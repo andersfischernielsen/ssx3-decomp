@@ -633,7 +633,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC || (c.bus.read32(ENABLED) >> $id) & 1 == 0 {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     behave(c, $id)
                 }
@@ -642,7 +642,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -884,25 +884,18 @@ mod tests {
     }
 
     // A scrambled machine at `entry`, no fake unwinding unless the fixture arms one, then `fix`.
-    fn run(
-        entry: u32,
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_mapped(entry, old, typed, fakes::kernel_map, fix)
+    fn run(entry: u32, typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_mapped(entry, typed, fakes::kernel_map, fix)
     }
 
     // [`run`] with the old body's calls mapped by `map`.
     fn run_mapped(
         entry: u32,
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         map: fakes::MapFn,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -918,7 +911,6 @@ mod tests {
 
     // --- IntersectInfo_FindKeySegment. -----------------------------------------------------------
 
-    wrapped!(old_find, ssx3_ee::s11::f_00351a80__generated);
     wrapped!(typed_find, a_intersect_info_find_key_segment);
 
     // Branches: the segment after the cursor holds the time (answered without the scan: the
@@ -934,7 +926,7 @@ mod tests {
     // words are compared through the RAM, `f12` and `f13` through the wrapper.
     #[test]
     fn intersect_info_find_key_segment_boundary() {
-        run(0x0035_1a80, old_find, typed_find, &|c, r, _| {
+        run(0x0035_1a80, typed_find, &|c, r, _| {
             let n = pick(r, &COUNTS);
             let time = time_f(r);
             fill(c, r, SEG - 0x100, 0x200 / 4);
@@ -955,7 +947,6 @@ mod tests {
 
     // --- IntersectInfo_Evaluate. -----------------------------------------------------------------
 
-    wrapped_void!(old_eval, ssx3_ee::s11::f_00351538__generated);
     wrapped_void!(typed_eval, a_intersect_info_evaluate);
 
     // Branches: the 16 mask bits (masks 0, all, the top bit, the bottom bit, alternating,
@@ -972,7 +963,7 @@ mod tests {
     // the key search unwinds. `f12` is compared at the return (the time or what a callee left).
     #[test]
     fn intersect_info_evaluate_boundary() {
-        run(0x0035_1538, old_eval, typed_eval, &|c, r, _| {
+        run(0x0035_1538, typed_eval, &|c, r, _| {
             let time = time_f(r);
             eval_scene(c, r, time);
             arm_random(c, r, &[ID_FIND], &[]);
@@ -987,7 +978,6 @@ mod tests {
 
     // --- IntersectInfo_EvaluateMatrix. -----------------------------------------------------------
 
-    wrapped_void!(old_matrix, ssx3_ee::s11::f_00351800__generated);
     wrapped_void!(typed_matrix, a_intersect_info_evaluate_matrix);
 
     // The game image (the old body's real `Math_SinCos` needs its constants, and the
@@ -1038,46 +1028,39 @@ mod tests {
     // evaluation (fake) or a key search it makes (fake) unwinds.
     #[test]
     fn intersect_info_evaluate_matrix_boundary() {
-        run_mapped(
-            0x0035_1800,
-            old_matrix,
-            typed_matrix,
-            drop_sin_cos,
-            &|c, r, _| {
-                let time = matrix_scene(c, r);
-                arm_random(c, r, &[ID_EVAL, ID_FIND], &[]);
-                script(c, r, ID_EVAL);
-                find_script(c, r);
-                if r.next_u32() % 4 == 0 {
-                    let target = pick(
-                        r,
-                        &[
-                            INFO + INFO_OUT,
-                            INFO + INFO_OUT + 4,
-                            INFO + INFO_OUT + 8,
-                            INFO + INFO_ROTATION,
-                            INFO + INFO_ROTATION + 4,
-                            INFO + INFO_ROTATION + 8,
-                            GP_BASE - LIT_DEG_TO_RAD,
-                        ],
-                    );
-                    let value = small_f(r);
-                    let id = if r.next_u32() % 2 == 0 {
-                        ID_EVAL
-                    } else {
-                        ID_FIND
-                    };
-                    mutate(c, id, target, value);
-                }
-                c.f[12] = time;
-                args(c, r, INFO);
-            },
-        );
+        run_mapped(0x0035_1800, typed_matrix, drop_sin_cos, &|c, r, _| {
+            let time = matrix_scene(c, r);
+            arm_random(c, r, &[ID_EVAL, ID_FIND], &[]);
+            script(c, r, ID_EVAL);
+            find_script(c, r);
+            if r.next_u32() % 4 == 0 {
+                let target = pick(
+                    r,
+                    &[
+                        INFO + INFO_OUT,
+                        INFO + INFO_OUT + 4,
+                        INFO + INFO_OUT + 8,
+                        INFO + INFO_ROTATION,
+                        INFO + INFO_ROTATION + 4,
+                        INFO + INFO_ROTATION + 8,
+                        GP_BASE - LIT_DEG_TO_RAD,
+                    ],
+                );
+                let value = small_f(r);
+                let id = if r.next_u32() % 2 == 0 {
+                    ID_EVAL
+                } else {
+                    ID_FIND
+                };
+                mutate(c, id, target, value);
+            }
+            c.f[12] = time;
+            args(c, r, INFO);
+        });
     }
 
     // --- AnimCombo_v52. --------------------------------------------------------------------------
 
-    wrapped_void!(old_combo, ssx3_ee::s11::f_00359140__generated);
     wrapped_void!(typed_combo, a_anim_combo_v52);
 
     // The combo (random words, the three flag bytes zero or non-zero independently, the item
@@ -1169,7 +1152,7 @@ mod tests {
     // four.
     #[test]
     fn anim_combo_v52_boundary() {
-        run(0x0035_9140, old_combo, typed_combo, &|c, r, _| {
+        run(0x0035_9140, typed_combo, &|c, r, _| {
             combo_scene(c, r);
             arm_random(c, r, &[ID_MUL], &[ID_ANIM_OBJECT]);
             script(c, r, ID_ANIM_OBJECT);

@@ -965,7 +965,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
@@ -1003,11 +1002,7 @@ mod tests {
 
     fn fake_set_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_error),
-                ssx3_ee::s14::f_003f86f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_error));
         }
         c.g[V0][0] = c.bus.read32(CFG_SET_RET) as i32 as i64 as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1015,11 +1010,7 @@ mod tests {
 
     fn fake_abort_at_flush(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_abort_at_flush),
-                ssx3_ee::s14::f_003f8720__generated,
-            );
+            return fall_back(c, prev_cell(fake_abort_at_flush));
         }
         c.g[V0][0] = read_cfg64(c, CFG_FLUSH_LO, CFG_FLUSH_HI);
         c.pc = c.g[RA][0] as u32;
@@ -1027,11 +1018,7 @@ mod tests {
 
     fn fake_abort_at_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_abort_at_close),
-                ssx3_ee::s14::f_003f8768__generated,
-            );
+            return fall_back(c, prev_cell(fake_abort_at_close));
         }
         c.g[V0][0] = read_cfg64(c, CFG_CLOSE_LO, CFG_CLOSE_HI);
         c.pc = c.g[RA][0] as u32;
@@ -1039,11 +1026,7 @@ mod tests {
 
     fn fake_abort_at_finish(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_abort_at_finish),
-                ssx3_ee::s14::f_003f87b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_abort_at_finish));
         }
         c.g[V0][0] = read_cfg64(c, CFG_FINISH_LO, CFG_FINISH_HI);
         c.pc = c.g[RA][0] as u32;
@@ -1051,11 +1034,7 @@ mod tests {
 
     fn fake_get_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_error),
-                ssx3_ee::s14::f_003f8710__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_error));
         }
         c.g[V0][0] = read_cfg64(c, CFG_GET_LO, CFG_GET_HI);
         c.pc = c.g[RA][0] as u32;
@@ -1064,32 +1043,23 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003f_86f0, fake_set_error, prev_cell(fake_set_error));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F86F0),
-                fake_set_error,
-                prev_cell(fake_set_error),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F8720),
+                0x003f_8720,
                 fake_abort_at_flush,
                 prev_cell(fake_abort_at_flush),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F8768),
+                0x003f_8768,
                 fake_abort_at_close,
                 prev_cell(fake_abort_at_close),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F87B0),
+                0x003f_87b0,
                 fake_abort_at_finish,
                 prev_cell(fake_abort_at_finish),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F8710),
-                fake_get_error,
-                prev_cell(fake_get_error),
-            );
+            hook(0x003f_8710, fake_get_error, prev_cell(fake_get_error));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1107,24 +1077,19 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = start(c, seed, entry);
             fix(c, &mut r, seed);
         });
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path $(,)?) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1136,17 +1101,11 @@ mod tests {
     // Leaf: mask bits 0..7, bit 0 set (no loop), a set bit at each index 1..7, no low-8 bit
     // (bit 8 + bit 15 ignored -> 8), and upper bits above 16 masked off.
 
-    result_pair!(
-        old_first_device,
-        new_first_device,
-        ssx3_ee::s14::f_003f8550__generated,
-        a_slogin_mc_first_device_in_mask,
-    );
+    result_pair!(new_first_device, a_slogin_mc_first_device_in_mask,);
 
     #[test]
     fn slogin_mc_first_device_in_mask_boundary() {
         fakes::boundary_mapped(
-            old_first_device,
             new_first_device,
             240,
             &|c, seed| {
@@ -1178,17 +1137,11 @@ mod tests {
     // Leaf: bit 7 set (no loop), each set bit 0..6, no low-8 bit (bit 8 ignored -> -1), and upper
     // bits above 16 masked off.
 
-    result_pair!(
-        old_last_device,
-        new_last_device,
-        ssx3_ee::s14::f_003f8588__generated,
-        a_slogin_mc_last_device_in_mask,
-    );
+    result_pair!(new_last_device, a_slogin_mc_last_device_in_mask,);
 
     #[test]
     fn slogin_mc_last_device_in_mask_boundary() {
         fakes::boundary_mapped(
-            old_last_device,
             new_last_device,
             240,
             &|c, seed| {
@@ -1222,17 +1175,11 @@ mod tests {
     // 0xaa, random (with upper bits ignored); found at first/next candidate, wrapped to -32768
     // scanning low bits, and exhausted at either end.
 
-    result_pair!(
-        old_next_device,
-        new_next_device,
-        ssx3_ee::s14::f_003f85c0__generated,
-        a_slogin_mc_next_device_in_mask,
-    );
+    result_pair!(new_next_device, a_slogin_mc_next_device_in_mask,);
 
     #[test]
     fn slogin_mc_next_device_in_mask_boundary() {
         fakes::boundary_mapped(
-            old_next_device,
             new_next_device,
             240,
             &|c, seed| {
@@ -1291,17 +1238,11 @@ mod tests {
     // Leaf: popcounts 0, 1, 8 (0xff/0xffff low 8), 4 (0x55/0xaa), bit 8 ignored (0x100 -> 0), and
     // random masks.
 
-    result_pair!(
-        old_count_devices,
-        new_count_devices,
-        ssx3_ee::s14::f_003f86b8__generated,
-        a_slogin_mc_count_devices_in_mask,
-    );
+    result_pair!(new_count_devices, a_slogin_mc_count_devices_in_mask,);
 
     #[test]
     fn slogin_mc_count_devices_in_mask_boundary() {
         fakes::boundary_mapped(
-            old_count_devices,
             new_count_devices,
             200,
             &|c, seed| {
@@ -1331,17 +1272,11 @@ mod tests {
     // Leaf: op 11/12/13 suppress the write (v0=1); every other op (0, 10, 14, 0xffffffff and random)
     // writes the error (v0=0), including error value 0 and sign-bit words.
 
-    result_pair!(
-        old_set_error,
-        new_set_error,
-        ssx3_ee::s14::f_003f86f0__generated,
-        a_slogin_mc_set_error,
-    );
+    result_pair!(new_set_error, a_slogin_mc_set_error,);
 
     #[test]
     fn slogin_mc_set_error_boundary() {
         fakes::boundary_mapped(
-            old_set_error,
             new_set_error,
             200,
             &|c, seed| {
@@ -1382,17 +1317,11 @@ mod tests {
     // Leaf: returned error word sign-extended into the 64-bit v0 (0, positive, 0x7fffffff,
     // 0x80000000, 0xffffffff and random).
 
-    result_pair!(
-        old_get_error,
-        new_get_error,
-        ssx3_ee::s14::f_003f8710__generated,
-        a_slogin_mc_get_error,
-    );
+    result_pair!(new_get_error, a_slogin_mc_get_error,);
 
     #[test]
     fn slogin_mc_get_error_boundary() {
         fakes::boundary_mapped(
-            old_get_error,
             new_get_error,
             200,
             &|c, seed| {
@@ -1423,12 +1352,7 @@ mod tests {
     // and the descriptor reads); the driver flush callback is the FAKE miss target and receives
     // the descriptor sign-extended in a0 (and the driver pointer in a1).
 
-    result_pair!(
-        old_abort_at_flush,
-        new_abort_at_flush,
-        ssx3_ee::s14::f_003f8720__generated,
-        a_slogin_mc_abort_at_flush,
-    );
+    result_pair!(new_abort_at_flush, a_slogin_mc_abort_at_flush,);
 
     fn abort_at_flush_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, STATE, 0x40);
@@ -1467,7 +1391,6 @@ mod tests {
     #[test]
     fn slogin_mc_abort_at_flush_boundary() {
         run_calls(
-            old_abort_at_flush,
             new_abort_at_flush,
             0x003f_8720,
             120,
@@ -1478,12 +1401,7 @@ mod tests {
     // --- SLoginMc_AbortAtClose. ----------------------------------------------------------------
     // Same branches as flush for operation 12 / state 0x19 and the driver close callback (+0x1c).
 
-    result_pair!(
-        old_abort_at_close,
-        new_abort_at_close,
-        ssx3_ee::s14::f_003f8768__generated,
-        a_slogin_mc_abort_at_close,
-    );
+    result_pair!(new_abort_at_close, a_slogin_mc_abort_at_close,);
 
     fn abort_at_close_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, STATE, 0x40);
@@ -1522,7 +1440,6 @@ mod tests {
     #[test]
     fn slogin_mc_abort_at_close_boundary() {
         run_calls(
-            old_abort_at_close,
             new_abort_at_close,
             0x003f_8768,
             120,
@@ -1535,12 +1452,7 @@ mod tests {
     // the FAKE releaseUnit target with state 0x1a then op 13 written after *out; releaseUnit gets
     // a0 = unit, a1 = driver, a2 = 0x1a, a3 = 13); *out aliasing the state op/phase/descriptor.
 
-    result_pair!(
-        old_abort_at_finish,
-        new_abort_at_finish,
-        ssx3_ee::s14::f_003f87b0__generated,
-        a_slogin_mc_abort_at_finish,
-    );
+    result_pair!(new_abort_at_finish, a_slogin_mc_abort_at_finish,);
 
     fn abort_at_finish_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, STATE, 0x40);
@@ -1578,7 +1490,6 @@ mod tests {
     #[test]
     fn slogin_mc_abort_at_finish_boundary() {
         run_calls(
-            old_abort_at_finish,
             new_abort_at_finish,
             0x003f_87b0,
             120,
@@ -1595,12 +1506,7 @@ mod tests {
     // descriptor, state op or the reply word (proving the *out = 1 write occurs before the state
     // and reply reads).
 
-    result_pair!(
-        old_io_step,
-        new_io_step,
-        ssx3_ee::s14::f_003f8ef8__generated,
-        a_slogin_mc_io_step,
-    );
+    result_pair!(new_io_step, a_slogin_mc_io_step,);
 
     fn io_step_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         let nz1: u64 = match seed % 5 {
@@ -1798,7 +1704,7 @@ mod tests {
 
     #[test]
     fn slogin_mc_io_step_boundary() {
-        run_calls(old_io_step, new_io_step, 0x003f_8ef8, 264, &io_step_fixture);
+        run_calls(new_io_step, 0x003f_8ef8, 264, &io_step_fixture);
     }
 
     // --- SLoginMc_CloseStep. -------------------------------------------------------------------
@@ -1810,12 +1716,7 @@ mod tests {
     // 0x17, 0x1b and 0xffffffff rejected with *out = 2; *out aliasing the state op, phase,
     // descriptor or error word.
 
-    result_pair!(
-        old_close_step,
-        new_close_step,
-        ssx3_ee::s14::f_003f8ff0__generated,
-        a_slogin_mc_close_step,
-    );
+    result_pair!(new_close_step, a_slogin_mc_close_step,);
 
     fn close_step_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         let nz1: u64 = match seed % 5 {
@@ -1931,13 +1832,7 @@ mod tests {
 
     #[test]
     fn slogin_mc_close_step_boundary() {
-        run_calls(
-            old_close_step,
-            new_close_step,
-            0x003f_8ff0,
-            288,
-            &close_step_fixture,
-        );
+        run_calls(new_close_step, 0x003f_8ff0, 288, &close_step_fixture);
     }
 
     // --- SLoginMc_AbortStep. -------------------------------------------------------------------
@@ -1947,12 +1842,7 @@ mod tests {
     // whole non-canonical 64-bit v0 after *out = 2; phases 0x17, 0x1b and 0xffffffff rejected with
     // *out = 2; *out aliasing the phase word.
 
-    result_pair!(
-        old_abort_step,
-        new_abort_step,
-        ssx3_ee::s14::f_003f9130__generated,
-        a_slogin_mc_abort_step,
-    );
+    result_pair!(new_abort_step, a_slogin_mc_abort_step,);
 
     fn abort_step_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, STATE, 0x40);
@@ -2026,29 +1916,17 @@ mod tests {
 
     #[test]
     fn slogin_mc_abort_step_boundary() {
-        run_calls(
-            old_abort_step,
-            new_abort_step,
-            0x003f_9130,
-            288,
-            &abort_step_fixture,
-        );
+        run_calls(new_abort_step, 0x003f_9130, 288, &abort_step_fixture);
     }
 
     // --- SLoginMc_IsInitialized. ---------------------------------------------------------------
     // Leaf: driver word 0 -> 0; nonzero pointers including sign-bit words -> 1.
 
-    result_pair!(
-        old_is_initialized,
-        new_is_initialized,
-        ssx3_ee::s14::f_003f9208__generated,
-        a_slogin_mc_is_initialized,
-    );
+    result_pair!(new_is_initialized, a_slogin_mc_is_initialized,);
 
     #[test]
     fn slogin_mc_is_initialized_boundary() {
         fakes::boundary_mapped(
-            old_is_initialized,
             new_is_initialized,
             160,
             &|c, seed| {
@@ -2077,7 +1955,6 @@ pub(crate) mod step_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::login_fakes::{GET_ERROR, *};
-    use crate::ssx3_ee::s14;
 
     const OUT: u32 = SPARE;
     const DETAIL: u32 = SPARE + 0x10;
@@ -2142,7 +2019,6 @@ pub(crate) mod step_tests {
         const NEXT: u32 = NEXT_DEVICE_IN_MASK;
         check(Row {
             entry: 0x003f_8c38,
-            old: s14::f_003f8c38__generated,
             table: TYPED,
             seeds: MODES + 10,
             fixture: open_step,
@@ -2175,7 +2051,6 @@ pub(crate) mod step_tests {
     fn slogin_setup_icon_sys_boundary() {
         check(Row {
             entry: 0x003f_8258,
-            old: s14::f_003f8258__generated,
             table: TYPED,
             seeds: 6,
             fixture: setup_icon_sys,

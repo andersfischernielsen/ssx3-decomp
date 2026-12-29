@@ -859,7 +859,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_body(c, $idx);
                 }
@@ -868,7 +868,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine (no unwind unless the fixture sets one).
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(UNWIND, u32::MAX);
             }
@@ -899,15 +899,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -997,52 +990,44 @@ mod tests {
     // `CheckScoreMilestone`: the table end (a negative threshold), a threshold above the value, a
     // threshold equal to and below it; random indices, multipliers, kinds; unwinds at the five
     // removals and the number.
-    store_v0!(milestone_old, ssx3_ee::s00::f_00119210__generated);
     store_v0!(milestone_new, a_check_score_milestone);
     #[test]
     fn check_score_milestone_boundary() {
-        run(
-            milestone_old,
-            milestone_new,
-            0x0011_9210,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                let n = r.next_u32() % 4;
-                put32(c, IDX, n);
-                for k in 0..5u32 {
-                    let thr = if (seed + k) % 6 == 0 {
-                        (-1.0f32 - (r.next_u32() % 5) as f32).to_bits()
-                    } else {
-                        (k as f32 * 3.0 + (r.next_u32() % 100) as f32 * 0.01).to_bits()
-                    };
-                    put32(c, TBL + 8 * k, thr);
-                    put32(c, TBL + 8 * k + 4, r.f32(100.0));
-                }
-                let thr = f32::from_bits(c.bus.read32(TBL + 8 * n));
-                c.f[12] = match seed % 4 {
-                    0 => thr.to_bits(),
-                    1 => (thr + 1.0).to_bits(),
-                    2 => (thr - 1.0).to_bits(),
-                    _ => r.edge_f32(),
+        run(milestone_new, 0x0011_9210, SEEDS, &|c, r, seed| {
+            base(c, r);
+            let n = r.next_u32() % 4;
+            put32(c, IDX, n);
+            for k in 0..5u32 {
+                let thr = if (seed + k) % 6 == 0 {
+                    (-1.0f32 - (r.next_u32() % 5) as f32).to_bits()
+                } else {
+                    (k as f32 * 3.0 + (r.next_u32() % 100) as f32 * 0.01).to_bits()
                 };
-                put32(c, M + RM_POINTS_MULTIPLIER, r.f32(3.0));
-                put32(c, RES, 0);
-                seta(c, 1, IDX);
-                seta(c, 2, TBL);
-                seta(c, 3, r.next_u32() % 0x30);
-                unwinds(c, r, seed, 3, 7);
-            },
-        );
+                put32(c, TBL + 8 * k, thr);
+                put32(c, TBL + 8 * k + 4, r.f32(100.0));
+            }
+            let thr = f32::from_bits(c.bus.read32(TBL + 8 * n));
+            c.f[12] = match seed % 4 {
+                0 => thr.to_bits(),
+                1 => (thr + 1.0).to_bits(),
+                2 => (thr - 1.0).to_bits(),
+                _ => r.edge_f32(),
+            };
+            put32(c, M + RM_POINTS_MULTIPLIER, r.f32(3.0));
+            put32(c, RES, 0);
+            seta(c, 1, IDX);
+            seta(c, 2, TBL);
+            seta(c, 3, r.next_u32() % 0x30);
+            unwinds(c, r, seed, 3, 7);
+        });
     }
 
     // `OnRiderReset`: the flag zero and not, random pending score, speed and constants; unwinds
     // at the three calls.
-    store_f0!(reset_old, ssx3_ee::s00::f_00119368__generated);
     store_f0!(reset_new, a_on_rider_reset);
     #[test]
     fn on_rider_reset_boundary() {
-        run(reset_old, reset_new, 0x0011_9368, SEEDS, &|c, r, seed| {
+        run(reset_new, 0x0011_9368, SEEDS, &|c, r, seed| {
             base(c, r);
             seta(c, 1, if seed % 2 == 0 { 0 } else { r.next_u32() | 1 });
             lit_put(c, LIT_RESET_FACTOR_ZERO, r.edge_f32());
@@ -1054,48 +1039,33 @@ mod tests {
     }
 
     // `OnRaceFinished`: the combo bank, and an unwind in it.
-    store_f0!(finished_old, ssx3_ee::s00::f_001193e0__generated);
     store_f0!(finished_new, a_on_race_finished);
     #[test]
     fn on_race_finished_boundary() {
-        run(
-            finished_old,
-            finished_new,
-            0x0011_93e0,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                put32(c, RESF, 0);
-                unwinds(c, r, seed, 3, 1);
-            },
-        );
+        run(finished_new, 0x0011_93e0, SEEDS, &|c, r, seed| {
+            base(c, r);
+            put32(c, RESF, 0);
+            unwinds(c, r, seed, 3, 1);
+        });
     }
 
     // `OnKnockdownOpponent`: a random count, and an unwind in the HUD call.
-    store_f0!(knockdown_old, ssx3_ee::s00::f_00119400__generated);
     store_f0!(knockdown_new, a_on_knockdown_opponent);
     #[test]
     fn on_knockdown_opponent_boundary() {
-        run(
-            knockdown_old,
-            knockdown_new,
-            0x0011_9400,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                put32(c, RESF, 0);
-                unwinds(c, r, seed, 3, 1);
-            },
-        );
+        run(knockdown_new, 0x0011_9400, SEEDS, &|c, r, seed| {
+            base(c, r);
+            put32(c, RESF, 0);
+            unwinds(c, r, seed, 3, 1);
+        });
     }
 
     // `RecordBestJump`: no bank; a bank with the best above, below and equal to the jump, edge
     // floats; an unwind in the delayed number.
-    store_f0!(jump_old, ssx3_ee::s00::f_00119448__generated);
     store_f0!(jump_new, a_record_best_jump);
     #[test]
     fn record_best_jump_boundary() {
-        run(jump_old, jump_new, 0x0011_9448, SEEDS, &|c, r, seed| {
+        run(jump_new, 0x0011_9448, SEEDS, &|c, r, seed| {
             base(c, r);
             put32(c, M + RM_HUDFX, if seed % 4 == 0 { 0 } else { HUD });
             let best = r.f32(50.0);
@@ -1116,11 +1086,10 @@ mod tests {
     // `OnSplitMarker`: the sub-object's vtable (slots 7 and 8 point at fakes), accept and
     // refuse, the manager taking and refusing, the two rider flags in every combination;
     // unwinds at each call.
-    store_f0!(split_old, ssx3_ee::s00::f_001194c0__generated);
     store_f0!(split_new, a_on_split_marker);
     #[test]
     fn on_split_marker_boundary() {
-        run(split_old, split_new, 0x0011_94c0, 400, &|c, r, seed| {
+        run(split_new, 0x0011_94c0, 400, &|c, r, seed| {
             base(c, r);
             put32(c, RIDER + R_SPLIT_SUB, VT);
             let d7 = (r.next_u32() as i16 & !3) as u16;
@@ -1141,11 +1110,10 @@ mod tests {
     }
 
     // `ChainUberGrind`: random counters and timers; unwinds at `FinishTrick` and `ResetTrick`.
-    store_f0!(uber_old, ssx3_ee::s00::f_00119958__generated);
     store_f0!(uber_new, a_chain_uber_grind);
     #[test]
     fn chain_uber_grind_boundary() {
-        run(uber_old, uber_new, 0x0011_9958, SEEDS, &|c, r, seed| {
+        run(uber_new, 0x0011_9958, SEEDS, &|c, r, seed| {
             base(c, r);
             seta(c, 1, r.next_u32());
             put32(c, RESF, 0);
@@ -1154,11 +1122,10 @@ mod tests {
     }
 
     // `StartBoardPress`: the press seconds negative, zero and positive; an unwind in the clear.
-    store_f0!(press_old, ssx3_ee::s00::f_001199f8__generated);
     store_f0!(press_new, a_start_board_press);
     #[test]
     fn start_board_press_boundary() {
-        run(press_old, press_new, 0x0011_99f8, SEEDS, &|c, r, seed| {
+        run(press_new, 0x0011_99f8, SEEDS, &|c, r, seed| {
             base(c, r);
             put32(c, M + RM_CUR_PRESS_SEC, r.edge_f32());
             seta(c, 1, r.next_u32());
@@ -1169,11 +1136,10 @@ mod tests {
 
     // `FinishBoardPress`: the +0x30 timer negative, zero and positive (the sixth argument);
     // unwinds at both calls.
-    store_f0!(finish_old, ssx3_ee::s00::f_00119a38__generated);
     store_f0!(finish_new, a_finish_board_press);
     #[test]
     fn finish_board_press_boundary() {
-        run(finish_old, finish_new, 0x0011_9a38, SEEDS, &|c, r, seed| {
+        run(finish_new, 0x0011_9a38, SEEDS, &|c, r, seed| {
             base(c, r);
             put32(c, M + RM_TRICK_30, r.edge_f32());
             put32(c, RESF, 0);
@@ -1182,32 +1148,24 @@ mod tests {
     }
 
     // `SetPressSpin`: edge spin amounts and constants; an unwind in `SetSpinAmount`.
-    store_f0!(press_spin_old, ssx3_ee::s00::f_00119ad8__generated);
     store_f0!(press_spin_new, a_set_press_spin);
     #[test]
     fn set_press_spin_boundary() {
-        run(
-            press_spin_old,
-            press_spin_new,
-            0x0011_9ad8,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                put32(c, M + RM_SPIN_AMOUNT, r.edge_f32());
-                lit_put(c, LIT_PRESS_SPIN_ADD, r.edge_f32());
-                seta(c, 1, r.next_u32());
-                put32(c, RESF, 0);
-                unwinds(c, r, seed, 4, 1);
-            },
-        );
+        run(press_spin_new, 0x0011_9ad8, SEEDS, &|c, r, seed| {
+            base(c, r);
+            put32(c, M + RM_SPIN_AMOUNT, r.edge_f32());
+            lit_put(c, LIT_PRESS_SPIN_ADD, r.edge_f32());
+            seta(c, 1, r.next_u32());
+            put32(c, RESF, 0);
+            unwinds(c, r, seed, 4, 1);
+        });
     }
 
     // `StartHandplant`: edge powers and steps; an unwind in the clear.
-    store_f0!(plant_old, ssx3_ee::s00::f_00119bf0__generated);
     store_f0!(plant_new, a_start_handplant);
     #[test]
     fn start_handplant_boundary() {
-        run(plant_old, plant_new, 0x0011_9bf0, SEEDS, &|c, r, seed| {
+        run(plant_new, 0x0011_9bf0, SEEDS, &|c, r, seed| {
             base(c, r);
             put32(c, M + RM_CUR_TRICK_POWER, r.edge_f32());
             lit_put(c, LIT_HANDPLANT_POWER, r.edge_f32());
@@ -1219,47 +1177,33 @@ mod tests {
 
     // `StartSpinTrick`: the power negative, zero and positive (the block that starts the spin
     // and the memset only run for a positive one); unwinds at the announce, memset and clear.
-    store_f0!(spin_trick_old, ssx3_ee::s00::f_00119c98__generated);
     store_f0!(spin_trick_new, a_start_spin_trick);
     #[test]
     fn start_spin_trick_boundary() {
-        run(
-            spin_trick_old,
-            spin_trick_new,
-            0x0011_9c98,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                let p = match seed % 3 {
-                    0 => r.edge_f32(),
-                    1 => r.f32(5.0) & 0x7fff_ffff,
-                    _ => 0,
-                };
-                put32(c, M + RM_CUR_TRICK_POWER, p);
-                seta(c, 1, r.next_u32());
-                put32(c, RESF, 0);
-                unwinds(c, r, seed, 4, 4);
-            },
-        );
+        run(spin_trick_new, 0x0011_9c98, SEEDS, &|c, r, seed| {
+            base(c, r);
+            let p = match seed % 3 {
+                0 => r.edge_f32(),
+                1 => r.f32(5.0) & 0x7fff_ffff,
+                _ => 0,
+            };
+            put32(c, M + RM_CUR_TRICK_POWER, p);
+            seta(c, 1, r.next_u32());
+            put32(c, RESF, 0);
+            unwinds(c, r, seed, 4, 4);
+        });
     }
 
     // `OnMissionCompleted`: a random amount; unwinds at both calls.
-    store_f0!(mission_old, ssx3_ee::s00::f_0011a110__generated);
     store_f0!(mission_new, a_on_mission_completed);
     #[test]
     fn on_mission_completed_boundary() {
-        run(
-            mission_old,
-            mission_new,
-            0x0011_a110,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                seta(c, 1, r.next_u32());
-                put32(c, RESF, 0);
-                unwinds(c, r, seed, 3, 2);
-            },
-        );
+        run(mission_new, 0x0011_a110, SEEDS, &|c, r, seed| {
+            base(c, r);
+            seta(c, 1, r.next_u32());
+            put32(c, RESF, 0);
+            unwinds(c, r, seed, 3, 2);
+        });
     }
 
     /// `SetSpinAmount` / `SetFlipAmount`: edge amounts, powers and factors (the power kept at
@@ -1273,31 +1217,28 @@ mod tests {
         put32(c, RESF, 0);
     }
 
-    store_f0!(spin_old, ssx3_ee::s00::f_00119898__generated);
     store_f0!(spin_new, a_set_spin_amount);
     #[test]
     fn set_spin_amount_boundary() {
-        run(spin_old, spin_new, 0x0011_9898, SEEDS, &|c, r, _| {
+        run(spin_new, 0x0011_9898, SEEDS, &|c, r, _| {
             amount(c, r, RM_SPIN_AMOUNT, LIT_SPIN_FACTOR)
         });
     }
 
-    store_f0!(flip_old, ssx3_ee::s00::f_001198d8__generated);
     store_f0!(flip_new, a_set_flip_amount);
     #[test]
     fn set_flip_amount_boundary() {
-        run(flip_old, flip_new, 0x0011_98d8, SEEDS, &|c, r, _| {
+        run(flip_new, 0x0011_98d8, SEEDS, &|c, r, _| {
             amount(c, r, RM_FLIP_AMOUNT, LIT_FLIP_FACTOR)
         });
     }
 
     // `GetTrickBonus`: edge floats for the power and the factor (saturating conversions,
     // negative values, values below and above a multiple of ten).
-    store_v0!(bonus_old, ssx3_ee::s00::f_00117908__generated);
     store_v0!(bonus_new, a_get_trick_bonus);
     #[test]
     fn get_trick_bonus_boundary() {
-        run(bonus_old, bonus_new, 0x0011_7908, SEEDS, &|c, r, seed| {
+        run(bonus_new, 0x0011_7908, SEEDS, &|c, r, seed| {
             base(c, r);
             put32(c, M + RM_CUR_TRICK_STYLE_POWER, r.edge_f32());
             let k = match seed % 3 {
@@ -1316,60 +1257,52 @@ mod tests {
     /// not above zero), the speed limit (count above and below 10); unwinds at the four calls.
     #[test]
     fn rider_update_target_speed_boundary() {
-        run(
-            ssx3_ee::s00::f_0011b3f8__generated,
-            a_update_target_speed,
-            0x0011_b3f8,
-            400,
-            &|c, r, seed| {
-                base(c, r);
-                put32(c, GAME_GP - LIT_MANAGER_PTR, P1);
-                put32(c, P1 + 0x84, P2);
-                put32(c, P2 + 0x44, P3);
-                for i in 0..0x180u32 {
-                    put32(c, P3 + 4 * i, r.f32(2.0));
-                }
-                for i in 0..0x80u32 {
-                    put32(c, TUNING_TABLE + 4 * i, r.f32(3.0));
-                }
-                put32(c, RIDER + R_TUNING_INDEX, r.next_u32() % 4);
-                let speed = match seed % 6 {
-                    0 => r.f32(5.0) | 0x8000_0000,
-                    _ => {
-                        ((r.next_u32() % 45) as f32 + (r.next_u32() % 100) as f32 * 0.01).to_bits()
-                    }
-                };
-                put32(c, RIDER + R_SPEED, speed);
-                lit_put(
-                    c,
-                    LIT_BAND_1,
-                    (5.0f32 + (r.next_u32() % 10) as f32 * 0.1).to_bits(),
-                );
-                lit_put(
-                    c,
-                    LIT_BAND_2,
-                    (15.0f32 + (r.next_u32() % 10) as f32 * 0.1).to_bits(),
-                );
-                lit_put(
-                    c,
-                    LIT_BAND_3,
-                    (30.0f32 + (r.next_u32() % 10) as f32 * 0.1).to_bits(),
-                );
-                lit_put(c, LIT_TARGET_MAIN_1, r.f32(30.0));
-                lit_put(c, LIT_TARGET_SCALE, r.f32(2.0));
-                lit_put(c, LIT_SMOOTH_KEEP, r.f32(1.0));
-                lit_put(c, LIT_SMOOTH_FALL, r.f32(1.0));
-                lit_put(c, LIT_SLOW_FACTOR, r.f32(1.0));
-                put32(c, RIDER + R_BLEND, r.f32(1.0));
-                put32(c, RIDER + R_TARGET_SPEED, r.f32(30.0));
-                put32(c, RIDER + R_SPEED_LIMIT, r.f32(30.0));
-                put32(c, RIDER + R_COUNT_2F4, r.next_u32() % 20);
-                if seed % 2 == 0 {
-                    let s = c.bus.read32(RIDER + R_STATE_320);
-                    put32(c, RIDER + R_STATE_324, s);
-                }
-                unwinds(c, r, seed, 5, 4);
-            },
-        );
+        run(a_update_target_speed, 0x0011_b3f8, 400, &|c, r, seed| {
+            base(c, r);
+            put32(c, GAME_GP - LIT_MANAGER_PTR, P1);
+            put32(c, P1 + 0x84, P2);
+            put32(c, P2 + 0x44, P3);
+            for i in 0..0x180u32 {
+                put32(c, P3 + 4 * i, r.f32(2.0));
+            }
+            for i in 0..0x80u32 {
+                put32(c, TUNING_TABLE + 4 * i, r.f32(3.0));
+            }
+            put32(c, RIDER + R_TUNING_INDEX, r.next_u32() % 4);
+            let speed = match seed % 6 {
+                0 => r.f32(5.0) | 0x8000_0000,
+                _ => ((r.next_u32() % 45) as f32 + (r.next_u32() % 100) as f32 * 0.01).to_bits(),
+            };
+            put32(c, RIDER + R_SPEED, speed);
+            lit_put(
+                c,
+                LIT_BAND_1,
+                (5.0f32 + (r.next_u32() % 10) as f32 * 0.1).to_bits(),
+            );
+            lit_put(
+                c,
+                LIT_BAND_2,
+                (15.0f32 + (r.next_u32() % 10) as f32 * 0.1).to_bits(),
+            );
+            lit_put(
+                c,
+                LIT_BAND_3,
+                (30.0f32 + (r.next_u32() % 10) as f32 * 0.1).to_bits(),
+            );
+            lit_put(c, LIT_TARGET_MAIN_1, r.f32(30.0));
+            lit_put(c, LIT_TARGET_SCALE, r.f32(2.0));
+            lit_put(c, LIT_SMOOTH_KEEP, r.f32(1.0));
+            lit_put(c, LIT_SMOOTH_FALL, r.f32(1.0));
+            lit_put(c, LIT_SLOW_FACTOR, r.f32(1.0));
+            put32(c, RIDER + R_BLEND, r.f32(1.0));
+            put32(c, RIDER + R_TARGET_SPEED, r.f32(30.0));
+            put32(c, RIDER + R_SPEED_LIMIT, r.f32(30.0));
+            put32(c, RIDER + R_COUNT_2F4, r.next_u32() % 20);
+            if seed % 2 == 0 {
+                let s = c.bus.read32(RIDER + R_STATE_320);
+                put32(c, RIDER + R_STATE_324, s);
+            }
+            unwinds(c, r, seed, 5, 4);
+        });
     }
 }

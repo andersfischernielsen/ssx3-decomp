@@ -936,7 +936,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1002,7 +1001,7 @@ mod tests {
         ($name:ident, $module:ident, $generated:ident, $value:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = $value;
                 c.pc = c.g[RA][0] as u32;
@@ -1067,11 +1066,7 @@ mod tests {
     );
     fn fake_ui_object_set_anim_param(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_set_anim_param),
-                ssx3_ee::s13::f_003a0048__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_set_anim_param));
         }
         let key = c.g[A1][0] & 0xffff;
         let data = c.f[12] as u64;
@@ -1081,11 +1076,7 @@ mod tests {
 
     fn fake_ui_list_v03(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_list_v03),
-                ssx3_ee::s13::f_00397a68__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_list_v03));
         }
         let n = c.bus.read32(CFG_CALLS);
         c.bus.write32(CFG_CALLS, n.wrapping_add(1));
@@ -1100,11 +1091,7 @@ mod tests {
 
     fn fake_fixunssfsi(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fixunssfsi),
-                ssx3_ee::s15::f_004139f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_fixunssfsi));
         }
         let fp = f32::from_bits(c.f[12]);
         let v: u32 = if !(fp > 0.0) {
@@ -1121,72 +1108,59 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003975E0),
+                0x0039_75e0,
                 fake_ui_anim_apply,
                 prev_cell(fake_ui_anim_apply),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003974B0),
+                0x0039_74b0,
                 fake_ui_anim_advance,
                 prev_cell(fake_ui_anim_advance),
             );
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A4868),
+                0x003a_4868,
                 fake_list_node_dtor_body,
                 prev_cell(fake_list_node_dtor_body),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397948),
+                0x0039_7948,
                 fake_list_delete_all,
                 prev_cell(fake_list_delete_all),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FC48),
+                0x0039_fc48,
                 fake_ui_object_dtor,
                 prev_cell(fake_ui_object_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039BE70),
+                0x0039_be70,
                 fake_ui_pair_free_children,
                 prev_cell(fake_ui_pair_free_children),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039A670),
+                0x0039_a670,
                 fake_ui_list_box_clear,
                 prev_cell(fake_ui_list_box_clear),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0B38),
+                0x003a_0b38,
                 fake_ui_text_free_strings,
                 prev_cell(fake_ui_text_free_strings),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A18C0),
+                0x003a_18c0,
                 fake_cui_text_scroll_clear_lines,
                 prev_cell(fake_cui_text_scroll_clear_lines),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0048),
+                0x003a_0048,
                 fake_ui_object_set_anim_param,
                 prev_cell(fake_ui_object_set_anim_param),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397A68),
-                fake_ui_list_v03,
-                prev_cell(fake_ui_list_v03),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004139F8),
-                fake_fixunssfsi,
-                prev_cell(fake_fixunssfsi),
-            );
+            hook(0x0039_7a68, fake_ui_list_v03, prev_cell(fake_ui_list_v03));
+            hook(0x0041_39f8, fake_fixunssfsi, prev_cell(fake_fixunssfsi));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1201,12 +1175,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1220,16 +1189,11 @@ mod tests {
     // event low 16 bits zero/nonzero with high bits; whole animation/this lanes. Calls both
     // UIAnim_Apply and UIAnim_Advance.
 
-    pair_u64!(
-        old_update_anim,
-        new_update_anim,
-        ssx3_ee::s13::f_003a3d28__generated,
-        a_ui_vector_update_anim
-    );
+    pair_u64!(new_update_anim, a_ui_vector_update_anim);
 
     #[test]
     fn ui_vector_update_anim_boundary() {
-        fakes::boundary(old_update_anim, new_update_anim, 64, &|c, seed| {
+        fakes::boundary(new_update_anim, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_3d28);
             let this = OBJ + 0x80;
             fill(c, &mut r, this, 0x40 / 4);
@@ -1281,56 +1245,31 @@ mod tests {
         c.f[13] = r.edge_f32();
     }
 
-    pair_u64!(
-        old_visitor_dtor,
-        new_visitor_dtor,
-        ssx3_ee::s13::f_003a47a8__generated,
-        a_ui_visitor_dtor
-    );
+    pair_u64!(new_visitor_dtor, a_ui_visitor_dtor);
 
     #[test]
     fn ui_visitor_dtor_boundary() {
-        fakes::boundary(old_visitor_dtor, new_visitor_dtor, 48, &|c, seed| {
+        fakes::boundary(new_visitor_dtor, 48, &|c, seed| {
             reset_dtor_setup(c, seed, 0x003a_47a8);
         });
     }
 
-    pair_u64!(
-        old_input_visitor_dtor,
-        new_input_visitor_dtor,
-        ssx3_ee::s13::f_003a4cd0__generated,
-        a_ui_input_visitor_dtor
-    );
+    pair_u64!(new_input_visitor_dtor, a_ui_input_visitor_dtor);
 
     #[test]
     fn ui_input_visitor_dtor_boundary() {
-        fakes::boundary(
-            old_input_visitor_dtor,
-            new_input_visitor_dtor,
-            48,
-            &|c, seed| {
-                reset_dtor_setup(c, seed, 0x003a_4cd0);
-            },
-        );
+        fakes::boundary(new_input_visitor_dtor, 48, &|c, seed| {
+            reset_dtor_setup(c, seed, 0x003a_4cd0);
+        });
     }
 
-    pair_u64!(
-        old_focus_visitor_dtor,
-        new_focus_visitor_dtor,
-        ssx3_ee::s13::f_003a4d40__generated,
-        a_ui_focus_visitor_dtor
-    );
+    pair_u64!(new_focus_visitor_dtor, a_ui_focus_visitor_dtor);
 
     #[test]
     fn ui_focus_visitor_dtor_boundary() {
-        fakes::boundary(
-            old_focus_visitor_dtor,
-            new_focus_visitor_dtor,
-            48,
-            &|c, seed| {
-                reset_dtor_setup(c, seed, 0x003a_4d40);
-            },
-        );
+        fakes::boundary(new_focus_visitor_dtor, 48, &|c, seed| {
+            reset_dtor_setup(c, seed, 0x003a_4d40);
+        });
     }
 
     // --- UIListNode_dtor / UIThread_dtor. -----------------------------------------------------
@@ -1359,30 +1298,20 @@ mod tests {
         c.f[13] = r.edge_f32();
     }
 
-    pair_u64!(
-        old_list_node_dtor,
-        new_list_node_dtor,
-        ssx3_ee::s13::f_003a47f8__generated,
-        a_ui_list_node_dtor
-    );
+    pair_u64!(new_list_node_dtor, a_ui_list_node_dtor);
 
     #[test]
     fn ui_list_node_dtor_boundary() {
-        fakes::boundary(old_list_node_dtor, new_list_node_dtor, 48, &|c, seed| {
+        fakes::boundary(new_list_node_dtor, 48, &|c, seed| {
             list_node_dtor_setup(c, seed, 0x003a_47f8);
         });
     }
 
-    pair_u64!(
-        old_thread_dtor,
-        new_thread_dtor,
-        ssx3_ee::s13::f_003a5b48__generated,
-        a_ui_thread_dtor
-    );
+    pair_u64!(new_thread_dtor, a_ui_thread_dtor);
 
     #[test]
     fn ui_thread_dtor_boundary() {
-        fakes::boundary(old_thread_dtor, new_thread_dtor, 48, &|c, seed| {
+        fakes::boundary(new_thread_dtor, 48, &|c, seed| {
             list_node_dtor_setup(c, seed, 0x003a_5b48);
         });
     }
@@ -1391,16 +1320,11 @@ mod tests {
     // Branches: DeleteAll, two node unlink bodies (inline node at this+0xc, node at this),
     // delete for odd flags; vtable words at +0x18, +0x14, +8 in order; whole this/flags lanes.
 
-    pair_u64!(
-        old_list_dtor,
-        new_list_dtor,
-        ssx3_ee::s13::f_003a4888__generated,
-        a_ui_list_dtor
-    );
+    pair_u64!(new_list_dtor, a_ui_list_dtor);
 
     #[test]
     fn ui_list_dtor_boundary() {
-        fakes::boundary(old_list_dtor, new_list_dtor, 48, &|c, seed| {
+        fakes::boundary(new_list_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_4888);
             let this = OBJ + 0x200;
             fill(c, &mut r, this, 0x80 / 4);
@@ -1447,55 +1371,40 @@ mod tests {
         c.f[13] = r.edge_f32();
     }
 
-    pair_u64!(
-        old_group_dtor,
-        new_group_dtor,
-        ssx3_ee::s13::f_003a5068__generated,
-        a_c_ui_group_dtor
-    );
+    pair_u64!(new_group_dtor, a_c_ui_group_dtor);
 
     #[test]
     fn c_ui_group_dtor_boundary() {
-        fakes::boundary(old_group_dtor, new_group_dtor, 48, &|c, seed| {
+        fakes::boundary(new_group_dtor, 48, &|c, seed| {
             group_dtor_setup(c, seed, 0x003a_5068);
         });
     }
 
-    pair_u64!(
-        old_menu_dtor,
-        new_menu_dtor,
-        ssx3_ee::s13::f_003a52a0__generated,
-        a_ui_menu_dtor
-    );
+    pair_u64!(new_menu_dtor, a_ui_menu_dtor);
 
     #[test]
     fn ui_menu_dtor_boundary() {
-        fakes::boundary(old_menu_dtor, new_menu_dtor, 48, &|c, seed| {
+        fakes::boundary(new_menu_dtor, 48, &|c, seed| {
             group_dtor_setup(c, seed, 0x003a_52a0);
         });
     }
 
-    pair_u64!(
-        old_scroll_dtor,
-        new_scroll_dtor,
-        ssx3_ee::s13::f_003a62a0__generated,
-        a_c_ui_text_scroll_dtor
-    );
+    pair_u64!(new_scroll_dtor, a_c_ui_text_scroll_dtor);
 
     #[test]
     fn c_ui_text_scroll_dtor_boundary() {
-        fakes::boundary(old_scroll_dtor, new_scroll_dtor, 48, &|c, seed| {
+        fakes::boundary(new_scroll_dtor, 48, &|c, seed| {
             group_dtor_setup(c, seed, 0x003a_62a0);
         });
     }
 
     macro_rules! derived_dtor_test {
-        ($old:ident, $new:ident, $oldf:expr, $newf:ident, $test:ident, $entry:expr) => {
-            pair_u64!($old, $new, $oldf, $newf);
+        ($new:ident, $newf:ident, $test:ident, $entry:expr) => {
+            pair_u64!($new, $newf);
 
             #[test]
             fn $test() {
-                fakes::boundary($old, $new, 40, &|c, seed| {
+                fakes::boundary($new, 40, &|c, seed| {
                     group_dtor_setup(c, seed, $entry);
                 });
             }
@@ -1503,25 +1412,19 @@ mod tests {
     }
 
     derived_dtor_test!(
-        old_pair_dtor,
         new_pair_dtor,
-        ssx3_ee::s13::f_003a54b8__generated,
         a_ui_pair_dtor,
         ui_pair_dtor_boundary,
         0x003a_54b8
     );
     derived_dtor_test!(
-        old_list_box_dtor,
         new_list_box_dtor,
-        ssx3_ee::s13::f_003a5658__generated,
         a_ui_list_box_dtor,
         ui_list_box_dtor_boundary,
         0x003a_5658
     );
     derived_dtor_test!(
-        old_text_dtor,
         new_text_dtor,
-        ssx3_ee::s13::f_003a5da8__generated,
         a_ui_text_dtor,
         ui_text_dtor_boundary,
         0x003a_5da8
@@ -1563,13 +1466,12 @@ mod tests {
     }
 
     macro_rules! flag_test {
-        ($old:ident, $new:ident, $oldf:expr, $newf:ident, $test:ident, $entry:expr, $off:expr) => {
-            pair_u64!($old, $new, $oldf, $newf);
+        ($new:ident, $newf:ident, $test:ident, $entry:expr, $off:expr) => {
+            pair_u64!($new, $newf);
 
             #[test]
             fn $test() {
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     64,
                     &|c, seed| flag_setup(c, seed, $entry, $off),
@@ -1581,99 +1483,77 @@ mod tests {
     }
 
     flag_test!(
-        old_object_v04,
         new_object_v04,
-        ssx3_ee::s13::f_003a49e8__generated,
         a_ui_object_v04,
         ui_object_v04_boundary,
         0x003a_49e8,
         UI_FLAGS_OBJECT
     );
     flag_test!(
-        old_object_v05,
         new_object_v05,
-        ssx3_ee::s13::f_003a4a08__generated,
         a_ui_object_v05,
         ui_object_v05_boundary,
         0x003a_4a08,
         UI_FLAGS_OBJECT
     );
     flag_test!(
-        old_object_set_focus,
         new_object_set_focus,
-        ssx3_ee::s13::f_003a4a48__generated,
         a_ui_object_set_focus,
         ui_object_set_focus_boundary,
         0x003a_4a48,
         UI_FLAGS_OBJECT
     );
     flag_test!(
-        old_list_box_v24,
         new_list_box_v24,
-        ssx3_ee::s13::f_003a5708__generated,
         a_ui_list_box_v24,
         ui_list_box_v24_boundary,
         0x003a_5708,
         UI_FLAGS_WIDGET
     );
     flag_test!(
-        old_text_v23,
         new_text_v23,
-        ssx3_ee::s13::f_003a5e68__generated,
         a_ui_text_v23,
         ui_text_v23_boundary,
         0x003a_5e68,
         UI_FLAGS_WIDGET
     );
     flag_test!(
-        old_text_v24,
         new_text_v24,
-        ssx3_ee::s13::f_003a5e88__generated,
         a_ui_text_v24,
         ui_text_v24_boundary,
         0x003a_5e88,
         UI_FLAGS_WIDGET
     );
     flag_test!(
-        old_text_v25,
         new_text_v25,
-        ssx3_ee::s13::f_003a5ea8__generated,
         a_ui_text_v25,
         ui_text_v25_boundary,
         0x003a_5ea8,
         UI_FLAGS_WIDGET
     );
     flag_test!(
-        old_text_v26,
         new_text_v26,
-        ssx3_ee::s13::f_003a5ec8__generated,
         a_ui_text_v26,
         ui_text_v26_boundary,
         0x003a_5ec8,
         UI_FLAGS_WIDGET
     );
     flag_test!(
-        old_text_v27,
         new_text_v27,
-        ssx3_ee::s13::f_003a5ee8__generated,
         a_ui_text_v27,
         ui_text_v27_boundary,
         0x003a_5ee8,
         UI_FLAGS_WIDGET
     );
     flag_test!(
-        old_scroll_v23,
         new_scroll_v23,
-        ssx3_ee::s13::f_003a6378__generated,
         a_c_ui_text_scroll_v23,
         c_ui_text_scroll_v23_boundary,
         0x003a_6378,
         UI_FLAGS_WIDGET
     );
     flag_test!(
-        old_scroll_v24,
         new_scroll_v24,
-        ssx3_ee::s13::f_003a6398__generated,
         a_c_ui_text_scroll_v24,
         c_ui_text_scroll_v24_boundary,
         0x003a_6398,
@@ -1684,16 +1564,11 @@ mod tests {
     // Branches: vtable pointer at obj+8, signed deltas (0, +4, -4, extreme), state word at
     // list+4 (sign-extended), target FAKE/FAKE+0x10; returns 0. Whole obj lane forwarded as a2.
 
-    pair_u64!(
-        old_focus_visit,
-        new_focus_visit,
-        ssx3_ee::s13::f_003a4d70__generated,
-        a_ui_focus_visitor_visit
-    );
+    pair_u64!(new_focus_visit, a_ui_focus_visitor_visit);
 
     #[test]
     fn ui_focus_visitor_visit_boundary() {
-        fakes::boundary(old_focus_visit, new_focus_visit, 64, &|c, seed| {
+        fakes::boundary(new_focus_visit, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_4d70);
             let list = OBJ + 0x100;
             let obj = OBJ + 0x200;
@@ -1734,16 +1609,11 @@ mod tests {
     // answers include high-word-only nonzero; signed functor deltas; UIList_v03 fake keyed by
     // call index in fixture memory.
 
-    pair_u64!(
-        old_group_v03,
-        new_group_v03,
-        ssx3_ee::s13::f_003a51d0__generated,
-        a_ui_group_v03
-    );
+    pair_u64!(new_group_v03, a_ui_group_v03);
 
     #[test]
     fn c_ui_group_v03_boundary() {
-        fakes::boundary(old_group_v03, new_group_v03, 80, &|c, seed| {
+        fakes::boundary(new_group_v03, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_51d0);
             let this = OBJ + 0x100;
             let functor = OBJ + 0x200;
@@ -1802,16 +1672,11 @@ mod tests {
         0x003a_37dc,
     ];
 
-    pair_u64!(
-        old_set_anim_param,
-        new_set_anim_param,
-        ssx3_ee::s13::f_003a36d0__generated,
-        a_ui_vector_set_anim_param
-    );
+    pair_u64!(new_set_anim_param, a_ui_vector_set_anim_param);
 
     #[test]
     fn ui_vector_set_anim_param_boundary() {
-        fakes::boundary(old_set_anim_param, new_set_anim_param, 160, &|c, seed| {
+        fakes::boundary(new_set_anim_param, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_36d0);
             for (i, word) in ANIM_TABLE.iter().enumerate() {
                 put32(c, 0x0049_4110 + 4 * i as u32, *word);
@@ -1871,16 +1736,11 @@ mod tests {
     // position adds, q/s/t, four colour conversions through fixed 0x4139f8, f12 = alpha/2; strip
     // draw with f12 last colour, f13 incoming y); signed slot deltas; layer/state words.
 
-    pair_u64!(
-        old_render,
-        new_render,
-        ssx3_ee::s13::f_003a39f8__generated,
-        a_ui_vector_render
-    );
+    pair_u64!(new_render, a_ui_vector_render);
 
     #[test]
     fn ui_vector_render_boundary() {
-        fakes::boundary(old_render, new_render, 128, &|c, seed| {
+        fakes::boundary(new_render, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_39f8);
             let this = OBJ + 0x100;
             let positions = ARRAYS;
@@ -1981,17 +1841,11 @@ mod tests {
     // pointers, overlaps (source equals/nears destination); reads all 12 source bytes before
     // the unaligned doubleword + word store; v0 = loaded source doubleword.
 
-    pair_u64!(
-        old_set_vec3,
-        new_set_vec3,
-        ssx3_ee::s04::f_001dd950__generated,
-        a_ui_object_set_vec3_at_9c
-    );
+    pair_u64!(new_set_vec3, a_ui_object_set_vec3_at_9c);
 
     #[test]
     fn ui_object_set_vec3_at_9c_boundary() {
         fakes::boundary_mapped(
-            old_set_vec3,
             new_set_vec3,
             64,
             &|c, seed| {

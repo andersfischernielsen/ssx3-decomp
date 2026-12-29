@@ -2192,14 +2192,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -2223,7 +2217,7 @@ mod tests {
         ($name:ident, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -2239,7 +2233,7 @@ mod tests {
     // index and `first` (so a wrong first curve shows in RAM).
     gated!(
         fake_sample_channel,
-        ssx3_ee::s10::f_00311318__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let n = c.bus.read32(SC_N);
             c.bus.write32(SC_N, n + 1);
@@ -2254,64 +2248,61 @@ mod tests {
     );
 
     // `AllocChanCache(bank, curves)`: a node of the bank's pool, picked by the curve count.
-    gated!(fake_alloc, ssx3_ee::s10::f_00310f18__generated, |c| {
-        let bank = c.g[A0][0] as u32;
-        let curves = c.g[A1][0] as u32;
-        let pool = c.bus.read32(CHAN_CACHE + 4 * bank);
-        answer(c, pool + CN_SIZE * (curves & 3));
-    });
+    gated!(
+        fake_alloc,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let bank = c.g[A0][0] as u32;
+            let curves = c.g[A1][0] as u32;
+            let pool = c.bus.read32(CHAN_CACHE + 4 * bank);
+            answer(c, pool + CN_SIZE * (curves & 3));
+        }
+    );
 
-    gated!(fake_decode, ssx3_ee::s10::f_003130a8__generated, |c| {
-        answer(c, 0)
-    });
-    gated!(fake_eval, ssx3_ee::s10::f_00312c20__generated, |c| {
-        answer(c, 0)
-    });
-    gated!(fake_free_caches, ssx3_ee::s10::f_00311110__generated, |c| {
-        answer(c, 0)
-    });
-    gated!(fake_ea_free, ssx3_ee::s10::f_00317e98__generated, |c| {
-        answer(c, 0)
-    });
-    gated!(fake_delete, ssx3_ee::s10::f_00317e50__generated, |c| {
-        answer(c, 0)
-    });
+    gated!(
+        fake_decode,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
+    gated!(
+        fake_eval,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
+    gated!(
+        fake_free_caches,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
+    gated!(
+        fake_ea_free,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
+    gated!(
+        fake_delete,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
 
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = [
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = [
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311318),
+                0x0031_1318,
                 fake_sample_channel,
+                prev_cell(fake_sample_channel),
             ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00310F18),
-                fake_alloc,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003130A8),
-                fake_decode,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00312C20),
-                fake_eval,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311110),
-                fake_free_caches,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ea_free,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-            ),
+            (0x0031_0f18, fake_alloc, prev_cell(fake_alloc)),
+            (0x0031_30a8, fake_decode, prev_cell(fake_decode)),
+            (0x0031_2c20, fake_eval, prev_cell(fake_eval)),
+            (0x0031_1110, fake_free_caches, prev_cell(fake_free_caches)),
+            (0x0031_7e98, fake_ea_free, prev_cell(fake_ea_free)),
+            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(SC_N, 0);
@@ -2368,14 +2359,8 @@ mod tests {
         put32(c, MODEL + AM_MASK + 4, pick(r, &[0, 1, 0x100]));
     }
 
-    fn visibility(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        table_ok: bool,
-        channels: &'static [u32],
-    ) {
-        run(old, typed, entry, &move |c, r, _| {
+    fn visibility(typed: fn(&mut Cpu), entry: u32, table_ok: bool, channels: &'static [u32]) {
+        run(typed, entry, &move |c, r, _| {
             model_fix(c, r, table_ok);
             small_masks(c, r);
             let part = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -2389,9 +2374,8 @@ mod tests {
     /// Differing, equal and wrapping words.
     #[test]
     fn compare_int_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030db90__generated);
         store_v0!(t, a_compare_int);
-        run(o, t, 0x0030_db90, &|c, r, _| {
+        run(t, 0x0030_db90, &|c, r, _| {
             for i in 0..4 {
                 let any = r.next_u32();
                 let v = pick(r, &[0, 1, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff, any]);
@@ -2405,65 +2389,42 @@ mod tests {
     /// Random float pairs (zeros, negatives, arbitrary bits).
     #[test]
     fn set_color_scale_boundary() {
-        run(
-            ssx3_ee::s10::f_0030dba0__generated,
-            a_set_color_scale,
-            0x0030_dba0,
-            &|c, r, _| {
-                fill(c, r, MODEL, 0x58);
-                c.f[12] = rf(r);
-                c.f[13] = rf(r);
-                args(c, &[MODEL]);
-            },
-        );
+        run(a_set_color_scale, 0x0030_dba0, &|c, r, _| {
+            fill(c, r, MODEL, 0x58);
+            c.f[12] = rf(r);
+            c.f[13] = rf(r);
+            args(c, &[MODEL]);
+        });
     }
 
     /// A part past the maximum, a missing table, an unloaded part, a hit with a negative channel
     /// (all four slots) and with each slot.
     #[test]
     fn show_part_boundary() {
-        visibility(
-            ssx3_ee::s10::f_0030e9e0__generated,
-            a_show_part,
-            0x0030_e9e0,
-            false,
-            &[0xffff_ffff, 0, 1, 2, 3],
-        );
+        visibility(a_show_part, 0x0030_e9e0, false, &[0xffff_ffff, 0, 1, 2, 3]);
     }
 
     /// As `show_part`; a single slot leaves the mask set when another slot is still used and
     /// takes it out when none is (the slots start random).
     #[test]
     fn hide_part_boundary() {
-        visibility(
-            ssx3_ee::s10::f_0030ea80__generated,
-            a_hide_part,
-            0x0030_ea80,
-            false,
-            &[0xffff_ffff, 0, 1, 2, 3],
-        );
+        visibility(a_hide_part, 0x0030_ea80, false, &[0xffff_ffff, 0, 1, 2, 3]);
     }
 
     /// No, one, several and a negative count of parts.
     #[test]
     fn hide_all_parts_boundary() {
-        run(
-            ssx3_ee::s10::f_0030eb60__generated,
-            a_hide_all_parts,
-            0x0030_eb60,
-            &|c, r, _| {
-                model_fix(c, r, true);
-                args(c, &[MODEL]);
-            },
-        );
+        run(a_hide_all_parts, 0x0030_eb60, &|c, r, _| {
+            model_fix(c, r, true);
+            args(c, &[MODEL]);
+        });
     }
 
     /// As `show_part`: the used flag of each slot, 0 for a missing part.
     #[test]
     fn is_part_visible_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030ebc0__generated);
         store_v0!(t, a_is_part_visible);
-        run(o, t, 0x0030_ebc0, &|c, r, _| {
+        run(t, 0x0030_ebc0, &|c, r, _| {
             model_fix(c, r, false);
             let part = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
             let channel = pick(r, &[0, 1, 2, 3]);
@@ -2474,32 +2435,22 @@ mod tests {
     /// As `show_part`; the variant lands in the part's reference index.
     #[test]
     fn show_part_variant_boundary() {
-        run(
-            ssx3_ee::s10::f_0030ec18__generated,
-            a_show_part_variant,
-            0x0030_ec18,
-            &|c, r, _| {
-                model_fix(c, r, false);
-                small_masks(c, r);
-                let part = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-                args(c, &[MODEL, part, r.next_u32() % 5]);
-            },
-        );
+        run(a_show_part_variant, 0x0030_ec18, &|c, r, _| {
+            model_fix(c, r, false);
+            small_masks(c, r);
+            let part = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+            args(c, &[MODEL, part, r.next_u32() % 5]);
+        });
     }
 
     /// Every part number (no range check; the table is always there).
     #[test]
     fn lock_part_boundary() {
-        run(
-            ssx3_ee::s10::f_0030eca0__generated,
-            a_lock_part,
-            0x0030_eca0,
-            &|c, r, _| {
-                model_fix(c, r, true);
-                small_masks(c, r);
-                args(c, &[MODEL, r.next_u32() % 10]);
-            },
-        );
+        run(a_lock_part, 0x0030_eca0, &|c, r, _| {
+            model_fix(c, r, true);
+            small_masks(c, r);
+            args(c, &[MODEL, r.next_u32() % 10]);
+        });
     }
 
     // --- Replay state. ---------------------------------------------------------------------------
@@ -2519,49 +2470,39 @@ mod tests {
     /// Small, zero and large bone counts; both a positive and a negative slot delta.
     #[test]
     fn load_state_boundary() {
-        run(
-            ssx3_ee::s10::f_00310ee0__generated,
-            a_load_state,
-            0x0031_0ee0,
-            &|c, r, _| {
-                fill(c, r, MODEL, 0x58);
-                put32(
-                    c,
-                    MODEL + AM_NUM_BONES,
-                    pick(r, &[0, 1, 5, 0x100, 0xffff_ffff]),
-                );
-                let stream = stream_fix(c, r, 0x10);
-                // A live typed skeleton: the stream sees its bytes (released before the call).
-                put32(c, MODEL + AM_BONES, SKEL_BLOCK);
-                c.note_block(SKEL_BLOCK, 0x100);
-                let _ = c.array::<SkelPoses>(SKEL_BLOCK);
-                args(c, &[MODEL, stream]);
-            },
-        );
+        run(a_load_state, 0x0031_0ee0, &|c, r, _| {
+            fill(c, r, MODEL, 0x58);
+            put32(
+                c,
+                MODEL + AM_NUM_BONES,
+                pick(r, &[0, 1, 5, 0x100, 0xffff_ffff]),
+            );
+            let stream = stream_fix(c, r, 0x10);
+            // A live typed skeleton: the stream sees its bytes (released before the call).
+            put32(c, MODEL + AM_BONES, SKEL_BLOCK);
+            c.note_block(SKEL_BLOCK, 0x100);
+            let _ = c.array::<SkelPoses>(SKEL_BLOCK);
+            args(c, &[MODEL, stream]);
+        });
     }
 
     /// As `load_state`, through the other slot.
     #[test]
     fn save_state_boundary() {
-        run(
-            ssx3_ee::s10::f_00310ea8__generated,
-            a_save_state,
-            0x0031_0ea8,
-            &|c, r, _| {
-                fill(c, r, MODEL, 0x58);
-                put32(
-                    c,
-                    MODEL + AM_NUM_BONES,
-                    pick(r, &[0, 1, 5, 0x100, 0xffff_ffff]),
-                );
-                let stream = stream_fix(c, r, 0x8);
-                // A live typed skeleton: the stream sees its bytes (released before the call).
-                put32(c, MODEL + AM_BONES, SKEL_BLOCK);
-                c.note_block(SKEL_BLOCK, 0x100);
-                let _ = c.array::<SkelPoses>(SKEL_BLOCK);
-                args(c, &[MODEL, stream]);
-            },
-        );
+        run(a_save_state, 0x0031_0ea8, &|c, r, _| {
+            fill(c, r, MODEL, 0x58);
+            put32(
+                c,
+                MODEL + AM_NUM_BONES,
+                pick(r, &[0, 1, 5, 0x100, 0xffff_ffff]),
+            );
+            let stream = stream_fix(c, r, 0x8);
+            // A live typed skeleton: the stream sees its bytes (released before the call).
+            put32(c, MODEL + AM_BONES, SKEL_BLOCK);
+            c.note_block(SKEL_BLOCK, 0x100);
+            let _ = c.array::<SkelPoses>(SKEL_BLOCK);
+            args(c, &[MODEL, stream]);
+        });
     }
 
     // --- Animation data base and ADF data source. ----------------------------------------------
@@ -2570,9 +2511,8 @@ mod tests {
     /// `memset` and the reset run for real.
     #[test]
     fn ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00311048__generated);
         store_v0!(t, a_ctor);
-        run(o, t, 0x0031_1048, &|c, r, _| {
+        run(t, 0x0031_1048, &|c, r, _| {
             let this = DATA + 0x2000;
             fill(c, r, this, 0x100);
             fill(c, r, CHAN_CACHE, 96);
@@ -2584,64 +2524,44 @@ mod tests {
     /// `flags` with and without the delete bit.
     #[test]
     fn dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_00311088__generated,
-            a_dtor,
-            0x0031_1088,
-            &|c, r, _| {
-                arm(c);
-                put32(c, GAME_GP + ANIM_DBS_GP, r.next_u32());
-                args(c, &[DATA + 0x2000, r.next_u32() % 4]);
-            },
-        );
+        run(a_dtor, 0x0031_1088, &|c, r, _| {
+            arm(c);
+            put32(c, GAME_GP + ANIM_DBS_GP, r.next_u32());
+            args(c, &[DATA + 0x2000, r.next_u32() % 4]);
+        });
     }
 
     /// Both tables start random.
     #[test]
     fn reset_chan_cache_table_boundary() {
-        run(
-            ssx3_ee::s10::f_003110d0__generated,
-            a_reset_chan_cache_table,
-            0x0031_10d0,
-            &|c, r, _| {
-                fill(c, r, CHAN_CACHE, 96);
-            },
-        );
+        run(a_reset_chan_cache_table, 0x0031_10d0, &|c, r, _| {
+            fill(c, r, CHAN_CACHE, 96);
+        });
     }
 
     #[test]
     fn adf_set_data_boundary() {
-        run(
-            ssx3_ee::s10::f_00311290__generated,
-            a_adf_set_data,
-            0x0031_1290,
-            &|c, r, _| {
-                let this = DATA + 0x300;
-                let src = DATA + 0x400;
-                fill(c, r, this, 8);
-                put32(c, src + 4, r.next_u32() % 0x4000);
-                put32(c, src + 8, r.next_u32() % 0x4000);
-                put32(c, src + 0xc, r.next_u32() % 0x4000);
-                args(c, &[this, src]);
-            },
-        );
+        run(a_adf_set_data, 0x0031_1290, &|c, r, _| {
+            let this = DATA + 0x300;
+            let src = DATA + 0x400;
+            fill(c, r, this, 8);
+            put32(c, src + 4, r.next_u32() % 0x4000);
+            put32(c, src + 8, r.next_u32() % 0x4000);
+            put32(c, src + 0xc, r.next_u32() % 0x4000);
+            args(c, &[this, src]);
+        });
     }
 
     /// No data and data; with and without the delete bit.
     #[test]
     fn adf_dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_003112c8__generated,
-            a_adf_dtor,
-            0x0031_12c8,
-            &|c, r, _| {
-                arm(c);
-                let this = DATA + 0x300;
-                fill(c, r, this, 8);
-                put32(c, this, pick(r, &[0, DATA + 0x500]));
-                args(c, &[this, r.next_u32() % 4]);
-            },
-        );
+        run(a_adf_dtor, 0x0031_12c8, &|c, r, _| {
+            arm(c);
+            let this = DATA + 0x300;
+            fill(c, r, this, 8);
+            put32(c, this, pick(r, &[0, DATA + 0x500]));
+            args(c, &[this, r.next_u32() % 4]);
+        });
     }
 
     const DB: u32 = DATA + 0x1000;
@@ -2731,12 +2651,9 @@ mod tests {
     /// than asked for.
     #[test]
     fn sample_channel_boundary() {
-        run(
-            ssx3_ee::s10::f_00311318__generated,
-            a_sample_channel,
-            0x0031_1318,
-            &|c, r, _| sample_channel_fix(c, r),
-        );
+        run(a_sample_channel, 0x0031_1318, &|c, r, _| {
+            sample_channel_fix(c, r)
+        });
     }
 
     // --- The part sampler. ---------------------------------------------------------------------
@@ -2917,9 +2834,8 @@ mod tests {
     /// position); all eight axis selectors; quaternion components below and above one.
     #[test]
     fn sample_part_transform_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030ecd8__generated);
         store_v0!(t, a_sample_part_transform);
-        run(o, t, 0x0030_ecd8, &|c, r, _| {
+        run(t, 0x0030_ecd8, &|c, r, _| {
             fill(c, r, MODEL, 0x58);
             sample_part_fix(c, r);
         });
@@ -2985,23 +2901,17 @@ mod tests {
     /// the board part id and the other ids; the first-use flag set and clear.
     #[test]
     fn render_boundary() {
-        run(
-            ssx3_ee::s10::f_00310640__generated,
-            a_render,
-            0x0031_0640,
-            &|c, r, _| render_fix(c, r, VT_DRAW, 0x2858),
-        );
+        run(a_render, 0x0031_0640, &|c, r, _| {
+            render_fix(c, r, VT_DRAW, 0x2858)
+        });
     }
 
     /// As `render`, with the shadow pass's table, array and draw slot, and the ids 1 and 2.
     #[test]
     fn render_shadow_boundary() {
-        run(
-            ssx3_ee::s10::f_00310948__generated,
-            a_render_shadow,
-            0x0031_0948,
-            &|c, r, _| render_fix(c, r, VT_DRAW_SHADOW, 0x285c),
-        );
+        run(a_render_shadow, 0x0031_0948, &|c, r, _| {
+            render_fix(c, r, VT_DRAW_SHADOW, 0x285c)
+        });
     }
 
     // --- List 2. -------------------------------------------------------------------------------
@@ -3031,40 +2941,39 @@ mod tests {
 
     // `operator new`: a block of the test heap by call index (nothing is written into it by the
     // fake; the typed side and the old body see the same pointers).
-    gated!(fake_new, ssx3_ee::s10::f_00317e30__generated, |c| {
-        let n = c.bus.read32(NEW_N);
-        c.bus.write32(NEW_N, n + 1);
-        // A tagged block, as the allocator notes it.
-        let size = c.g[A0][0] as u32;
-        c.note_block(DATA + 0xa000 + n * 0x400, size);
-        answer(c, DATA + 0xa000 + n * 0x400)
-    });
-    gated!(fake_mem_fill, ssx3_ee::s14::f_003e6448__generated, |c| {
-        answer(c, 0)
-    });
-    gated!(fake_load_pack, ssx3_ee::s14::f_003e22f0__generated, |c| {
-        answer(c, PACK)
-    });
+    gated!(
+        fake_new,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let n = c.bus.read32(NEW_N);
+            c.bus.write32(NEW_N, n + 1);
+            // A tagged block, as the allocator notes it.
+            let size = c.g[A0][0] as u32;
+            c.note_block(DATA + 0xa000 + n * 0x400, size);
+            answer(c, DATA + 0xa000 + n * 0x400)
+        }
+    );
+    gated!(
+        fake_mem_fill,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
+    gated!(
+        fake_load_pack,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, PACK) }
+    );
 
     /// [`arm`] and the fakes of list 2.
     fn arm2(c: &mut Cpu) {
         arm(c);
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 3] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_mem_fill,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E22F0),
-                fake_load_pack,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
+            (0x0031_7e30, fake_new, prev_cell(fake_new)),
+            (0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill)),
+            (0x003e_22f0, fake_load_pack, prev_cell(fake_load_pack)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(NEW_N, 0);
     }
@@ -3079,16 +2988,11 @@ mod tests {
     /// One word per call to `RiderModel_AddModelRef`: the count is 0, 1, several or large.
     #[test]
     fn add_model_ref_boundary() {
-        run(
-            ssx3_ee::s10::f_0030db70__generated,
-            a_add_model_ref,
-            0x0030_db70,
-            &|c, r, _| {
-                fill(c, r, MODEL, 0x58);
-                put32(c, MODEL + AM_NUM_TEXTURE_FILES, pick(r, &[0, 1, 5, 40]));
-                args(c, &[MODEL, r.next_u32()]);
-            },
-        );
+        run(a_add_model_ref, 0x0030_db70, &|c, r, _| {
+            fill(c, r, MODEL, 0x58);
+            put32(c, MODEL + AM_NUM_TEXTURE_FILES, pick(r, &[0, 1, 5, 40]));
+            args(c, &[MODEL, r.next_u32()]);
+        });
     }
 
     /// No, one and several parts; the id of the header (a signed byte, negative too) found in
@@ -3096,42 +3000,37 @@ mod tests {
     /// allocations and fills, the fields from the header, the count).
     #[test]
     fn load_variant_boundary() {
-        run(
-            ssx3_ee::s10::f_0030d8b8__generated,
-            a_load_variant,
-            0x0030_d8b8,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, MODEL, 0x58);
-                put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3]));
-                let lod_refs = pick(r, &[1, 2, 4]);
-                put32(c, MODEL + AM_NUM_LOD_REFS, lod_refs);
-                put32(c, MODEL + AM_PARTS, PARTS);
-                // The part array (room for the new part) and each LOD's refs are typed arrays;
-                // the `used` words are 0 or 1 whole (the typed flag keeps the bytes after it).
-                c.note_block(PARTS, 4 * P_SIZE);
-                for p in 0..4 {
-                    let e = PARTS + p * P_SIZE;
+        run(a_load_variant, 0x0030_d8b8, &|c, r, _| {
+            arm2(c);
+            fill(c, r, MODEL, 0x58);
+            put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3]));
+            let lod_refs = pick(r, &[1, 2, 4]);
+            put32(c, MODEL + AM_NUM_LOD_REFS, lod_refs);
+            put32(c, MODEL + AM_PARTS, PARTS);
+            // The part array (room for the new part) and each LOD's refs are typed arrays;
+            // the `used` words are 0 or 1 whole (the typed flag keeps the bytes after it).
+            c.note_block(PARTS, 4 * P_SIZE);
+            for p in 0..4 {
+                let e = PARTS + p * P_SIZE;
+                if p < 3 {
+                    fill(c, r, e, 22);
+                    put32(c, e + P_ID, pick(r, &[0, 1, 2, 3, 0xffff_ffff]));
+                }
+                for k in 0..4 {
+                    put32(c, e + P_LODS + 8 * k, pick(r, &[0, 1]));
                     if p < 3 {
-                        fill(c, r, e, 22);
-                        put32(c, e + P_ID, pick(r, &[0, 1, 2, 3, 0xffff_ffff]));
-                    }
-                    for k in 0..4 {
-                        put32(c, e + P_LODS + 8 * k, pick(r, &[0, 1]));
-                        if p < 3 {
-                            let refs = REFS + (p * 4 + k) * 0x40;
-                            put32(c, e + P_LODS + 8 * k + 4, refs);
-                            c.note_block(refs, 4 * 0x10);
-                        }
+                        let refs = REFS + (p * 4 + k) * 0x40;
+                        put32(c, e + P_LODS + 8 * k + 4, refs);
+                        c.note_block(refs, 4 * 0x10);
                     }
                 }
-                fill(c, r, HDR, 0x18);
-                c.bus.write8(HDR + 0x52, pick(r, &[0, 1, 2, 3, 0xff]) as u8);
-                // A variant the model has (a new part's refs hold `numLodRefs` of them).
-                let (lod, index) = (r.next_u32() % 4, r.next_u32() % lod_refs);
-                args(c, &[MODEL, lod, HDR, index]);
-            },
-        );
+            }
+            fill(c, r, HDR, 0x18);
+            c.bus.write8(HDR + 0x52, pick(r, &[0, 1, 2, 3, 0xff]) as u8);
+            // A variant the model has (a new part's refs hold `numLodRefs` of them).
+            let (lod, index) = (r.next_u32() % 4, r.next_u32() % lod_refs);
+            args(c, &[MODEL, lod, HDR, index]);
+        });
     }
 
     /// The model of the name lookups: three parts of bone name records ("a", "b", "c", "ab"), the
@@ -3178,9 +3077,8 @@ mod tests {
     /// parts through the table.
     #[test]
     fn find_bone_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00310c48__generated);
         store_v0!(t, a_find_bone);
-        run(o, t, 0x0031_0c48, &|c, r, _| {
+        run(t, 0x0031_0c48, &|c, r, _| {
             bone_names_fix(c, r, false);
             let name: &[u8] =
                 [b"a" as &[u8], b"b", b"c", b"ab", b"zz"][(r.next_u32() % 5) as usize];
@@ -3196,9 +3094,8 @@ mod tests {
     /// only by prefix, unknown names.
     #[test]
     fn get_bone_mask_boundary() {
-        store_v0_64!(o, ssx3_ee::s10::f_00310ce8__generated);
         store_v0_64!(t, a_get_bone_mask);
-        run(o, t, 0x0031_0ce8, &|c, r, _| {
+        run(t, 0x0031_0ce8, &|c, r, _| {
             bone_names_fix(c, r, true);
             const TOKENS: [&str; 8] = ["a", "b", "c", "morph", "mor", "ab", "zz", ""];
             let count = r.next_u32() % 5;
@@ -3222,9 +3119,8 @@ mod tests {
     /// (each with a curve array), the ring closed and the head set; no and many curves.
     #[test]
     fn alloc_chan_cache_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00310f18__generated);
         store_v0!(t, a_alloc_chan_cache);
-        run(o, t, 0x0031_0f18, &|c, r, _| {
+        run(t, 0x0031_0f18, &|c, r, _| {
             arm2(c);
             fill(c, r, CHAN_CACHE, 96);
             let part = pick(r, &[0, 1, 5, 47]);
@@ -3237,33 +3133,28 @@ mod tests {
     /// nodes: only a callee could clear it.)
     #[test]
     fn free_chan_caches_boundary() {
-        run(
-            ssx3_ee::s10::f_00311110__generated,
-            a_free_chan_caches,
-            0x0031_1110,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, OWN, 6);
-                for i in 0..CHAN_CACHE_WORDS {
-                    let pool = DATA + 0x10000 + i * 0x300;
-                    let live = r.next_u32() % 3 != 0;
-                    put32(c, CHAN_CACHE + 4 * i, if live { pool } else { 0 });
-                    put32(c, CHAN_CACHE_LRU + 4 * i, r.next_u32());
-                    if live {
-                        for n in 0..CHAN_CACHE_NODES {
-                            let node = pool + n * CN_SIZE;
-                            put32(c, node, pick(r, &[0, OWN, OWN + 8, OWN + 16]));
-                            put32(
-                                c,
-                                node + CN_ACCESS,
-                                pick(r, &[0, DATA + 0x500, DATA + 0x600]),
-                            );
-                        }
+        run(a_free_chan_caches, 0x0031_1110, &|c, r, _| {
+            arm(c);
+            fill(c, r, OWN, 6);
+            for i in 0..CHAN_CACHE_WORDS {
+                let pool = DATA + 0x10000 + i * 0x300;
+                let live = r.next_u32() % 3 != 0;
+                put32(c, CHAN_CACHE + 4 * i, if live { pool } else { 0 });
+                put32(c, CHAN_CACHE_LRU + 4 * i, r.next_u32());
+                if live {
+                    for n in 0..CHAN_CACHE_NODES {
+                        let node = pool + n * CN_SIZE;
+                        put32(c, node, pick(r, &[0, OWN, OWN + 8, OWN + 16]));
+                        put32(
+                            c,
+                            node + CN_ACCESS,
+                            pick(r, &[0, DATA + 0x500, DATA + 0x600]),
+                        );
                     }
                 }
-                args(c, &[DATA + 0x2000, r.next_u32() % 4]);
-            },
-        );
+            }
+            args(c, &[DATA + 0x2000, r.next_u32() % 4]);
+        });
     }
 
     fn adf_archive(c: &mut Cpu, r: &mut Rng, src: u32) {
@@ -3275,9 +3166,8 @@ mod tests {
     /// The data cleared and the sections published (`SetData` runs for real).
     #[test]
     fn cadf_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00311220__generated);
         store_v0!(t, a_cadf_ctor);
-        run(o, t, 0x0031_1220, &|c, r, _| {
+        run(t, 0x0031_1220, &|c, r, _| {
             let this = DATA + 0x300;
             let src = DATA + 0x400;
             fill(c, r, this, 8);
@@ -3289,9 +3179,8 @@ mod tests {
     /// The pack from the loader, kept as the data and published (`SetData` runs for real).
     #[test]
     fn adf_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00311250__generated);
         store_v0!(t, a_adf_ctor);
-        run(o, t, 0x0031_1250, &|c, r, _| {
+        run(t, 0x0031_1250, &|c, r, _| {
             arm2(c);
             let this = DATA + 0x300;
             fill(c, r, this, 8);
@@ -3304,9 +3193,8 @@ mod tests {
     /// or in none (the origin); hot spots and bone indexes; random matrices.
     #[test]
     fn get_part_point_world_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00310458__generated);
         store_v0!(t, a_get_part_point_world);
-        run(o, t, 0x0031_0458, &|c, r, _| {
+        run(t, 0x0031_0458, &|c, r, _| {
             fill(c, r, MODEL, 0x58);
             put32(c, MODEL + AM_NUM_PARTS, pick(r, &[0, 1, 3, 4, 0xffff_ffff]));
             put32(c, MODEL + AM_PARTS, PARTS);

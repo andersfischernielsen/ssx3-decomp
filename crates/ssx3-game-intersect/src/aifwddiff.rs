@@ -955,11 +955,7 @@ mod tests {
     /// direction, answers a whole number made of the arguments.
     fn fake_collide(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_collide),
-                ssx3_ee::s10::f_0032ca78__generated,
-            );
+            return fall_back(c, prev_cell(fake_collide));
         }
         let dir = quad(c, T0);
         let mut rec = vec![0x32ca78];
@@ -979,11 +975,7 @@ mod tests {
     /// content too: `SpatialHash_Move` hands a copy in its frame); the table stays as it is.
     fn fake_remove(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_remove),
-                ssx3_ee::s10::f_003284b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_remove));
         }
         let key = quad(c, A3);
         let at = quad(c, T0);
@@ -1002,11 +994,7 @@ mod tests {
     /// `SpatialHash_Insert`: records the whole arguments and the key.
     fn fake_insert(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_insert),
-                ssx3_ee::s10::f_00328c20__generated,
-            );
+            return fall_back(c, prev_cell(fake_insert));
         }
         let key = quad(c, A3);
         let mut rec = vec![0x328c20];
@@ -1023,11 +1011,7 @@ mod tests {
     /// the pool, zeroed.
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let p = c.bus.read32(POOL_NEXT);
         c.bus.write32(POOL_NEXT, p + POOL_BLOCK);
@@ -1040,11 +1024,7 @@ mod tests {
     /// `__builtin_delete`: records the pointer.
     fn fake_delete(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let a0 = reg32(c, A0);
         log(c, &[0x317e50, a0]);
@@ -1052,31 +1032,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0032CA78),
-            fake_collide,
-            prev_cell(fake_collide),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003284B8),
-            fake_remove,
-            prev_cell(fake_remove),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328C20),
-            fake_insert,
-            prev_cell(fake_insert),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
+        hook(0x0032_ca78, fake_collide, prev_cell(fake_collide));
+        hook(0x0032_84b8, fake_remove, prev_cell(fake_remove));
+        hook(0x0032_8c20, fake_insert, prev_cell(fake_insert));
+        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1099,7 +1059,6 @@ mod tests {
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// armed, then `fix`.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -1107,7 +1066,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1133,7 +1091,6 @@ mod tests {
     #[test]
     fn ai_fwd_diff_cache_touch_boundary() {
         run(
-            ssx3_ee::s10::f_00327ac0__generated,
             a_ai_fwd_diff_cache_touch,
             0x0032_7ac0,
             SEEDS,
@@ -1229,7 +1186,6 @@ mod tests {
     #[test]
     fn ai_fwd_diff_cache_hash_insert_boundary() {
         run(
-            ssx3_ee::s10::f_00327bb0__generated,
             a_ai_fwd_diff_cache_hash_insert,
             0x0032_7bb0,
             SEEDS,
@@ -1256,7 +1212,6 @@ mod tests {
     #[test]
     fn ai_fwd_diff_cache_hash_remove_boundary() {
         run(
-            ssx3_ee::s10::f_00327b30__generated,
             a_ai_fwd_diff_cache_hash_remove,
             0x0032_7b30,
             SEEDS,
@@ -1286,14 +1241,10 @@ mod tests {
     /// registers have stray upper halves (the answer is the whole `a0`).
     #[test]
     fn roller_modifier_copy_matrix_block_boundary() {
-        fn old(c: &mut Cpu) {
-            store_v0(c, ssx3_ee::s10::f_00327cc8__generated);
-        }
         fn typed(c: &mut Cpu) {
             store_v0(c, a_roller_modifier_copy_matrix_block);
         }
         run(
-            old,
             typed,
             0x0032_7cc8,
             SEEDS,
@@ -1328,14 +1279,10 @@ mod tests {
     /// back).
     #[test]
     fn sphere_tree_collide_triangle2_sided_boundary() {
-        fn old(c: &mut Cpu) {
-            store_v0(c, ssx3_ee::s10::f_00328030__generated);
-        }
         fn typed(c: &mut Cpu) {
             store_v0(c, a_sphere_tree_collide_triangle2_sided);
         }
         run(
-            old,
             typed,
             0x0032_8030,
             SEEDS,
@@ -1402,14 +1349,10 @@ mod tests {
     /// and every mix of the candidates (1 or 2, rarely 0).
     #[test]
     fn spatial_key_classify_aabb_boundary() {
-        fn old(c: &mut Cpu) {
-            store_v0(c, ssx3_ee::s10::f_00328360__generated);
-        }
         fn typed(c: &mut Cpu) {
             store_v0(c, a_spatial_key_classify_aabb);
         }
         run(
-            old,
             typed,
             0x0032_8360,
             SEEDS,
@@ -1489,7 +1432,6 @@ mod tests {
     #[test]
     fn spatial_key_from_aabb_boundary() {
         run(
-            ssx3_ee::s10::f_00328f28__generated,
             a_spatial_key_from_aabb,
             0x0032_8f28,
             SEEDS,
@@ -1549,7 +1491,6 @@ mod tests {
     #[test]
     fn spatial_key_from_aabb_value_boundary() {
         run(
-            ssx3_ee::s10::f_00328f28__generated,
             a_spatial_key_from_aabb_value,
             0x0032_8f28,
             SEEDS,
@@ -1591,7 +1532,6 @@ mod tests {
     #[test]
     fn spatial_key_from_aabb_alias_boundary() {
         run(
-            ssx3_ee::s10::f_00328f28__generated,
             a_spatial_key_from_aabb,
             0x0032_8f28,
             120,
@@ -1684,7 +1624,6 @@ mod tests {
     #[test]
     fn spatial_hash_update_boundary() {
         run(
-            ssx3_ee::s10::f_003291e0__generated,
             a_spatial_hash_update,
             0x0032_91e0,
             400,

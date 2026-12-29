@@ -1807,7 +1807,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use ssx3_ee::s13;
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 40;
@@ -1832,15 +1831,8 @@ mod tests {
     const WK: u32 = DATA + 0x30000; // the work area (0x8000)
 
     /// Boundary run: a scrambled machine at `entry` (the generated twin needs `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1919,17 +1911,11 @@ mod tests {
     /// Three words stored (the old values are random).
     #[test]
     fn install_dts_boundary() {
-        run(
-            s13::f_003bc930__generated,
-            a_install_dts,
-            0x003b_c930,
-            4,
-            &|c, r, _| {
-                for w in [HOOK_SIZES, HOOK_INIT, HOOK_ENCODE] {
-                    c.bus.write32(w, r.next_u32());
-                }
-            },
-        );
+        run(a_install_dts, 0x003b_c930, 4, &|c, r, _| {
+            for w in [HOOK_SIZES, HOOK_INIT, HOOK_ENCODE] {
+                c.bus.write32(w, r.next_u32());
+            }
+        });
     }
 
     /// What a transfer left behind: the scratchpad, copied into RAM (the harness compares RAM).
@@ -1942,18 +1928,8 @@ mod tests {
         }
     }
 
-    fn dma_to_old(c: &mut Cpu) {
-        s13::f_003bc968__generated(c);
-        snapshot(c);
-    }
-
     fn dma_to_new(c: &mut Cpu) {
         a_dma_to_spr(c);
-        snapshot(c);
-    }
-
-    fn dma_from_old(c: &mut Cpu) {
-        s13::f_003bca28__generated(c);
         snapshot(c);
     }
 
@@ -1999,20 +1975,16 @@ mod tests {
     /// RAM) are compared; the channel registers are not (#411).
     #[test]
     fn dma_to_spr_boundary() {
-        run(dma_to_old, dma_to_new, 0x003b_c968, SEEDS, &|c, r, seed| {
+        run(dma_to_new, 0x003b_c968, SEEDS, &|c, r, seed| {
             dma_fixture(c, r, seed, true)
         });
     }
 
     #[test]
     fn dma_from_spr_boundary() {
-        run(
-            dma_from_old,
-            dma_from_new,
-            0x003b_ca28,
-            SEEDS,
-            &|c, r, seed| dma_fixture(c, r, seed, false),
-        );
+        run(dma_from_new, 0x003b_ca28, SEEDS, &|c, r, seed| {
+            dma_fixture(c, r, seed, false)
+        });
     }
 
     // --- Header and packers. -------------------------------------------------------------
@@ -2021,26 +1993,18 @@ mod tests {
     /// runs for real. All the loops and both tails are reached.
     #[test]
     fn write_header_boundary() {
-        run(
-            s13::f_003bcba0__generated,
-            a_write_header,
-            0x003b_cba0,
-            SEEDS,
-            &|c, r, seed| world(c, r, 1 + seed % 2, seed / 2 % 6, 0xe0),
-        );
+        run(a_write_header, 0x003b_cba0, SEEDS, &|c, r, seed| {
+            world(c, r, 1 + seed % 2, seed / 2 % 6, 0xe0)
+        });
     }
 
     /// Zero to five channels (even and odd pairs, the pair rounding up), random scale factors
     /// (full bytes: the shifted halves overlap exactly as the old code's did).
     #[test]
     fn pack_header_mode1_boundary() {
-        run(
-            s13::f_003bd9c0__generated,
-            a_pack_header_mode1,
-            0x003b_d9c0,
-            SEEDS,
-            &|c, r, seed| world(c, r, 1, seed % 6, 0xe0),
-        );
+        run(a_pack_header_mode1, 0x003b_d9c0, SEEDS, &|c, r, seed| {
+            world(c, r, 1, seed % 6, 0xe0)
+        });
     }
 
     /// Zero to five channels (odd and even blocks) and the LFE channel through the real
@@ -2048,16 +2012,10 @@ mod tests {
     /// take both signs.
     #[test]
     fn pack_header_mode2_boundary() {
-        run(
-            s13::f_003be6e0__generated,
-            a_pack_header_mode2,
-            0x003b_e6e0,
-            SEEDS,
-            &|c, r, seed| {
-                world(c, r, 2, seed % 6, 0xe0);
-                args(c, &[PTRS]);
-            },
-        );
+        run(a_pack_header_mode2, 0x003b_e6e0, SEEDS, &|c, r, seed| {
+            world(c, r, 2, seed % 6, 0xe0);
+            args(c, &[PTRS]);
+        });
     }
 
     // --- Channel encoders. ---------------------------------------------------------------
@@ -2066,30 +2024,18 @@ mod tests {
     /// branches), every channel block, the quantizers and the peak search for real.
     #[test]
     fn encode_channel_mode1_boundary() {
-        run(
-            s13::f_003bd5b8__generated,
-            a_encode_channel_mode1,
-            0x003b_d5b8,
-            SEEDS,
-            &|c, r, seed| {
-                world(c, r, 1, 4, 0xe0);
-                args(c, &[seed % 5]);
-            },
-        );
+        run(a_encode_channel_mode1, 0x003b_d5b8, SEEDS, &|c, r, seed| {
+            world(c, r, 1, 4, 0xe0);
+            args(c, &[seed % 5]);
+        });
     }
 
     #[test]
     fn encode_channel_mode2_boundary() {
-        run(
-            s13::f_003bde08__generated,
-            a_encode_channel_mode2,
-            0x003b_de08,
-            SEEDS,
-            &|c, r, seed| {
-                world(c, r, 2, 5, 0xe0);
-                args(c, &[seed % 5]);
-            },
-        );
+        run(a_encode_channel_mode2, 0x003b_de08, SEEDS, &|c, r, seed| {
+            world(c, r, 2, 5, 0xe0);
+            args(c, &[seed % 5]);
+        });
     }
 
     // --- Analysis and frame. -------------------------------------------------------------
@@ -2133,11 +2079,6 @@ mod tests {
         args(c, &[pcm, BANDS, hist]);
     }
 
-    fn analysis_old(c: &mut Cpu) {
-        s13::f_003bd220__generated(c);
-        snapshot(c);
-    }
-
     fn analysis_new(c: &mut Cpu) {
         a_analysis_filterbank(c);
         snapshot(c);
@@ -2145,20 +2086,9 @@ mod tests {
 
     #[test]
     fn analysis_filterbank_boundary() {
-        run(
-            analysis_old,
-            analysis_new,
-            0x003b_d220,
-            SEEDS,
-            &|c, r, seed| analysis_fixture(c, r, seed),
-        );
-    }
-
-    fn frame_old(c: &mut Cpu) {
-        s13::f_003bf0f0__generated(c);
-        let v = c.g[V0][0] as u32;
-        c.bus.write32(RES + 0x100, v);
-        snapshot(c);
+        run(analysis_new, 0x003b_d220, SEEDS, &|c, r, seed| {
+            analysis_fixture(c, r, seed)
+        });
     }
 
     fn frame_new(c: &mut Cpu) {
@@ -2168,13 +2098,30 @@ mod tests {
         snapshot(c);
     }
 
+    /// Events deliver nothing (the old body's loop heads check them; the typed side has none):
+    /// the hardware the encoder touches (the scratchpad DMA, the clock) may make one due, and
+    /// the machine's delivery would unwind the old body at a loop head. A run past the cycle
+    /// budget still fails.
+    fn no_event(c: &mut Cpu) -> bool {
+        let budget = crate::difftest::cycle_budget();
+        assert!(
+            c.cycles < budget,
+            "cycle budget exceeded ({} cycles, pc {:#x}): runaway on test data",
+            c.cycles,
+            c.pc
+        );
+        c.next_event = budget;
+        false
+    }
+
     /// Mode 1 and 2, one to five channels, all four filter lengths (the fourth takes the
     /// default table of the scratchpad path and none in RAM), the work area in RAM or in the
     /// scratchpad, a repeated output (no header rewrite), an odd output and a misaligned input
     /// (both `-3` exits), an unaligned `buf`.
     #[test]
     fn encode_frame_boundary() {
-        run(frame_old, frame_new, 0x003b_f0f0, 72, &|c, r, seed| {
+        run(frame_new, 0x003b_f0f0, 72, &|c, r, seed| {
+            c.hooks.event = no_event;
             let mode = 1 + seed % 2;
             let n4 = [0xe0, 0x160, 0x1e0, 0x100][(seed / 2 % 4) as usize];
             let nch = 1 + seed / 8 % 5;
@@ -2203,49 +2150,37 @@ mod tests {
     /// destination overlapping the source (each block is read whole before it is written).
     #[test]
     fn copy_block_boundary() {
-        run(
-            s13::f_003bf3e0__generated,
-            a_copy_block,
-            0x003b_f3e0,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, DATA + 0x4000, 0x400);
-                let src = DATA + 0x4000 + 4 * (seed % 5);
-                let dst = match seed / 5 % 3 {
-                    0 => DATA + 0x6000,
-                    1 => src + 0x40,
-                    _ => src + 0x90,
-                };
-                args(c, &[src, dst, 32 * (1 + seed % 4) + seed / 7 % 32]);
-            },
-        );
+        run(a_copy_block, 0x003b_f3e0, SEEDS, &|c, r, seed| {
+            fill(c, r, DATA + 0x4000, 0x400);
+            let src = DATA + 0x4000 + 4 * (seed % 5);
+            let dst = match seed / 5 % 3 {
+                0 => DATA + 0x6000,
+                1 => src + 0x40,
+                _ => src + 0x90,
+            };
+            args(c, &[src, dst, 32 * (1 + seed % 4) + seed / 7 % 32]);
+        });
     }
 
     /// One to four blocks, random 16-bit samples of both signs and the extremes, a count with
     /// a remainder.
     #[test]
     fn pcm_to_float_boundary() {
-        run(
-            s13::f_003bf440__generated,
-            a_pcm_to_float,
-            0x003b_f440,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, DATA + 0x4000, 0x400);
-                for k in 0..8u32 {
-                    let w = [0x8000_7fff, 0xffff_0001, 0][(k % 3) as usize];
-                    c.bus.write32(DATA + 0x4000 + 4 * k, w);
-                }
-                args(
-                    c,
-                    &[
-                        DATA + 0x4000 + 8 * (seed % 3),
-                        DATA + 0x6000,
-                        16 * (1 + seed % 4) + seed / 5 % 16,
-                    ],
-                );
-            },
-        );
+        run(a_pcm_to_float, 0x003b_f440, SEEDS, &|c, r, seed| {
+            fill(c, r, DATA + 0x4000, 0x400);
+            for k in 0..8u32 {
+                let w = [0x8000_7fff, 0xffff_0001, 0][(k % 3) as usize];
+                c.bus.write32(DATA + 0x4000 + 4 * k, w);
+            }
+            args(
+                c,
+                &[
+                    DATA + 0x4000 + 8 * (seed % 3),
+                    DATA + 0x6000,
+                    16 * (1 + seed % 4) + seed / 5 % 16,
+                ],
+            );
+        });
     }
 
     fn window_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -2263,35 +2198,23 @@ mod tests {
     /// Sane and edge-case floats (zeros, denormals, exponent 255, large values).
     #[test]
     fn window_filter4_boundary() {
-        run(
-            s13::f_003bf4c0__generated,
-            a_window_filter4,
-            0x003b_f4c0,
-            SEEDS,
-            &|c, r, seed| window_fixture(c, r, seed),
-        );
+        run(a_window_filter4, 0x003b_f4c0, SEEDS, &|c, r, seed| {
+            window_fixture(c, r, seed)
+        });
     }
 
     #[test]
     fn window_filter6_boundary() {
-        run(
-            s13::f_003bf5a0__generated,
-            a_window_filter6,
-            0x003b_f5a0,
-            SEEDS,
-            &|c, r, seed| window_fixture(c, r, seed),
-        );
+        run(a_window_filter6, 0x003b_f5a0, SEEDS, &|c, r, seed| {
+            window_fixture(c, r, seed)
+        });
     }
 
     #[test]
     fn window_filter8_boundary() {
-        run(
-            s13::f_003bf6b0__generated,
-            a_window_filter8,
-            0x003b_f6b0,
-            SEEDS,
-            &|c, r, seed| window_fixture(c, r, seed),
-        );
+        run(a_window_filter8, 0x003b_f6b0, SEEDS, &|c, r, seed| {
+            window_fixture(c, r, seed)
+        });
     }
 
     /// A stage buffer pair: random floats (sane or edge) at `src`, the output area random too
@@ -2318,57 +2241,37 @@ mod tests {
 
     #[test]
     fn filter_stage1_boundary() {
-        run(
-            s13::f_003bf800__generated,
-            a_filter_stage1,
-            0x003b_f800,
-            SEEDS,
-            &|c, r, seed| stage_fixture(c, r, seed, false),
-        );
+        run(a_filter_stage1, 0x003b_f800, SEEDS, &|c, r, seed| {
+            stage_fixture(c, r, seed, false)
+        });
     }
 
     #[test]
     fn filter_stage2_boundary() {
-        run(
-            s13::f_003bf8d0__generated,
-            a_filter_stage2,
-            0x003b_f8d0,
-            SEEDS,
-            &|c, r, seed| stage_fixture(c, r, seed, true),
-        );
+        run(a_filter_stage2, 0x003b_f8d0, SEEDS, &|c, r, seed| {
+            stage_fixture(c, r, seed, true)
+        });
     }
 
     #[test]
     fn filter_stage3_boundary() {
-        run(
-            s13::f_003bf960__generated,
-            a_filter_stage3,
-            0x003b_f960,
-            SEEDS,
-            &|c, r, seed| stage_fixture(c, r, seed, true),
-        );
+        run(a_filter_stage3, 0x003b_f960, SEEDS, &|c, r, seed| {
+            stage_fixture(c, r, seed, true)
+        });
     }
 
     #[test]
     fn filter_stage4_boundary() {
-        run(
-            s13::f_003bfac0__generated,
-            a_filter_stage4,
-            0x003b_fac0,
-            SEEDS,
-            &|c, r, seed| stage_fixture(c, r, seed, true),
-        );
+        run(a_filter_stage4, 0x003b_fac0, SEEDS, &|c, r, seed| {
+            stage_fixture(c, r, seed, true)
+        });
     }
 
     #[test]
     fn filter_stage5_boundary() {
-        run(
-            s13::f_003bfb90__generated,
-            a_filter_stage5,
-            0x003b_fb90,
-            SEEDS,
-            &|c, r, seed| stage_fixture(c, r, seed, true),
-        );
+        run(a_filter_stage5, 0x003b_fb90, SEEDS, &|c, r, seed| {
+            stage_fixture(c, r, seed, true)
+        });
     }
 
     // --- List n5-sndenc-2: stages 6 to 10, peaks, quantizers, LFE, bit writer. ---------------
@@ -2403,81 +2306,55 @@ mod tests {
     /// it is read before the first store.
     #[test]
     fn filter_stage6_boundary() {
-        run(
-            s13::f_003bfc50__generated,
-            a_filter_stage6,
-            0x003b_fc50,
-            SEEDS,
-            &|c, r, seed| stage_fixture(c, r, seed, true),
-        );
+        run(a_filter_stage6, 0x003b_fc50, SEEDS, &|c, r, seed| {
+            stage_fixture(c, r, seed, true)
+        });
     }
 
     #[test]
     fn filter_stage7_boundary() {
-        run(
-            s13::f_003bfd60__generated,
-            a_filter_stage7,
-            0x003b_fd60,
-            SEEDS,
-            &|c, r, seed| stage3_fixture(c, r, seed, false),
-        );
+        run(a_filter_stage7, 0x003b_fd60, SEEDS, &|c, r, seed| {
+            stage3_fixture(c, r, seed, false)
+        });
     }
 
     #[test]
     fn filter_stage8_boundary() {
-        run(
-            s13::f_003bfe80__generated,
-            a_filter_stage8,
-            0x003b_fe80,
-            SEEDS,
-            &|c, r, seed| stage3_fixture(c, r, seed, false),
-        );
+        run(a_filter_stage8, 0x003b_fe80, SEEDS, &|c, r, seed| {
+            stage3_fixture(c, r, seed, false)
+        });
     }
 
     #[test]
     fn filter_stage9_boundary() {
-        run(
-            s13::f_003bffa0__generated,
-            a_filter_stage9,
-            0x003b_ffa0,
-            SEEDS,
-            &|c, r, seed| stage3_fixture(c, r, seed, false),
-        );
+        run(a_filter_stage9, 0x003b_ffa0, SEEDS, &|c, r, seed| {
+            stage3_fixture(c, r, seed, false)
+        });
     }
 
     /// The four strides (rows 16 bytes apart overlap each other's neighbours' stores in order).
     #[test]
     fn filter_stage10_boundary() {
-        run(
-            s13::f_003c01a0__generated,
-            a_filter_stage10,
-            0x003c_01a0,
-            SEEDS,
-            &|c, r, seed| stage3_fixture(c, r, seed, true),
-        );
+        run(a_filter_stage10, 0x003c_01a0, SEEDS, &|c, r, seed| {
+            stage3_fixture(c, r, seed, true)
+        });
     }
 
     /// Random words (sign bits set and clear) in six blocks; the peaks of every group.
     #[test]
     fn find_subband_peaks_boundary() {
-        run(
-            s13::f_003c03e0__generated,
-            a_find_subband_peaks,
-            0x003c_03e0,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, DATA + 0x4000, 0x180);
-                if seed % 2 == 1 {
-                    // Small magnitudes with the sign bit random: the maxima differ per group.
-                    for k in 0..0x180u32 {
-                        let v = (r.next_u32() % 1000) | (r.next_u32() & 0x8000_0000);
-                        c.bus.write32(DATA + 0x4000 + 4 * k, v);
-                    }
+        run(a_find_subband_peaks, 0x003c_03e0, SEEDS, &|c, r, seed| {
+            fill(c, r, DATA + 0x4000, 0x180);
+            if seed % 2 == 1 {
+                // Small magnitudes with the sign bit random: the maxima differ per group.
+                for k in 0..0x180u32 {
+                    let v = (r.next_u32() % 1000) | (r.next_u32() & 0x8000_0000);
+                    c.bus.write32(DATA + 0x4000 + 4 * k, v);
                 }
-                fill(c, r, DATA + 0x6000, 0x40);
-                args(c, &[DATA + 0x4000, DATA + 0x6000]);
-            },
-        );
+            }
+            fill(c, r, DATA + 0x6000, 0x40);
+            args(c, &[DATA + 0x4000, DATA + 0x6000]);
+        });
     }
 
     /// 16 floats (sane, large or edge cases that saturate the conversion), a scale in `f12`
@@ -2500,35 +2377,23 @@ mod tests {
 
     #[test]
     fn quantize10_boundary() {
-        run(
-            s13::f_003c0564__generated,
-            a_quantize10,
-            0x003c_0564,
-            48,
-            &|c, r, seed| quantize_fixture(c, r, seed),
-        );
+        run(a_quantize10, 0x003c_0564, 48, &|c, r, seed| {
+            quantize_fixture(c, r, seed)
+        });
     }
 
     #[test]
     fn quantize8_boundary() {
-        run(
-            s13::f_003c05e0__generated,
-            a_quantize8,
-            0x003c_05e0,
-            48,
-            &|c, r, seed| quantize_fixture(c, r, seed),
-        );
+        run(a_quantize8, 0x003c_05e0, 48, &|c, r, seed| {
+            quantize_fixture(c, r, seed)
+        });
     }
 
     #[test]
     fn quantize5_boundary() {
-        run(
-            s13::f_003c0640__generated,
-            a_quantize5,
-            0x003c_0640,
-            48,
-            &|c, r, seed| quantize_fixture(c, r, seed),
-        );
+        run(a_quantize5, 0x003c_0640, 48, &|c, r, seed| {
+            quantize_fixture(c, r, seed)
+        });
     }
 
     /// 512 samples of 16 bits in several amplitudes (silence, small, full scale), sane or
@@ -2536,35 +2401,29 @@ mod tests {
     /// eight outputs are compared through RAM.
     #[test]
     fn lfe_decimate_boundary() {
-        run(
-            s13::f_003c06b0__generated,
-            a_lfe_decimate,
-            0x003c_06b0,
-            SEEDS,
-            &|c, r, seed| {
-                let amp = [0u32, 3, 400, 32767][(seed % 4) as usize];
-                for k in 0..0x200u32 {
-                    let v = if amp == 0 {
-                        0
-                    } else {
-                        (r.next_u32() % (2 * amp + 1)) as i32 - amp as i32
-                    };
-                    c.bus.write16(DATA + 0x4000 + 2 * k, v as u16);
-                }
-                if seed % 3 == 2 {
-                    put_edge_floats(c, r, DATA + 0x5000, 13);
-                    put_edge_floats(c, r, DATA + 0x6100, 6);
+        run(a_lfe_decimate, 0x003c_06b0, SEEDS, &|c, r, seed| {
+            let amp = [0u32, 3, 400, 32767][(seed % 4) as usize];
+            for k in 0..0x200u32 {
+                let v = if amp == 0 {
+                    0
                 } else {
-                    put_floats(c, r, DATA + 0x5000, 13, 1.0);
-                    put_floats(c, r, DATA + 0x6100, 6, 100.0);
-                }
-                fill(c, r, DATA + 0x6000, 0x10);
-                args(
-                    c,
-                    &[DATA + 0x4000, DATA + 0x6000, DATA + 0x6100, DATA + 0x5000],
-                );
-            },
-        );
+                    (r.next_u32() % (2 * amp + 1)) as i32 - amp as i32
+                };
+                c.bus.write16(DATA + 0x4000 + 2 * k, v as u16);
+            }
+            if seed % 3 == 2 {
+                put_edge_floats(c, r, DATA + 0x5000, 13);
+                put_edge_floats(c, r, DATA + 0x6100, 6);
+            } else {
+                put_floats(c, r, DATA + 0x5000, 13, 1.0);
+                put_floats(c, r, DATA + 0x6100, 6, 100.0);
+            }
+            fill(c, r, DATA + 0x6000, 0x10);
+            args(
+                c,
+                &[DATA + 0x4000, DATA + 0x6000, DATA + 0x6100, DATA + 0x5000],
+            );
+        });
     }
 
     /// Bit counts below one, of one, a byte and across bytes, 32 and above (the old shifts
@@ -2572,26 +2431,20 @@ mod tests {
     /// even byte indexes.
     #[test]
     fn put_bits_boundary() {
-        run(
-            s13::f_003bcae8__generated,
-            a_put_bits,
-            0x003b_cae8,
-            72,
-            &|c, r, seed| {
-                world(c, r, 1, 2, 0xe0);
-                const N: [i32; 12] = [-3, 0, 1, 5, 8, 9, 16, 24, 31, 32, 33, 40];
-                let n = N[(seed % 12) as usize];
-                let pos = r.next_u32() % 0x4000;
-                let pos = if seed / 12 % 3 == 0 { pos & !7 } else { pos };
-                c.bus.write16(ST + ST_BITPOS, pos as u16);
-                let v = if seed / 12 % 2 == 0 {
-                    r.next_u32()
-                } else {
-                    u32::MAX
-                };
-                args(c, &[v, n as u32]);
-            },
-        );
+        run(a_put_bits, 0x003b_cae8, 72, &|c, r, seed| {
+            world(c, r, 1, 2, 0xe0);
+            const N: [i32; 12] = [-3, 0, 1, 5, 8, 9, 16, 24, 31, 32, 33, 40];
+            let n = N[(seed % 12) as usize];
+            let pos = r.next_u32() % 0x4000;
+            let pos = if seed / 12 % 3 == 0 { pos & !7 } else { pos };
+            c.bus.write16(ST + ST_BITPOS, pos as u16);
+            let v = if seed / 12 % 2 == 0 {
+                r.next_u32()
+            } else {
+                u32::MAX
+            };
+            args(c, &[v, n as u32]);
+        });
     }
 
     /// The LFE input in four amplitudes (silence with a zero filter state takes the table of
@@ -2600,32 +2453,26 @@ mod tests {
     /// `SNDENC_LfeDecimate` runs. The index byte and the eight output bytes are compared.
     #[test]
     fn encode_lfe_boundary() {
-        run(
-            s13::f_003bd078__generated,
-            a_encode_lfe,
-            0x003b_d078,
-            SEEDS,
-            &|c, r, seed| {
-                world(c, r, 2, 5, 0xe0);
-                let amp = [0u32, 2, 3000, 32767][(seed % 4) as usize];
-                for k in 0..0x200u32 {
-                    let v = if amp == 0 {
-                        0
-                    } else {
-                        (r.next_u32() % (2 * amp + 1)) as i32 - amp as i32
-                    };
-                    c.bus.write16(PCM + 2 * k, v as u16);
-                }
-                if amp == 0 {
-                    for k in 0..6u32 {
-                        c.bus.write32(ST + 0x6c + 4 * k, 0);
-                    }
+        run(a_encode_lfe, 0x003b_d078, SEEDS, &|c, r, seed| {
+            world(c, r, 2, 5, 0xe0);
+            let amp = [0u32, 2, 3000, 32767][(seed % 4) as usize];
+            for k in 0..0x200u32 {
+                let v = if amp == 0 {
+                    0
                 } else {
-                    put_floats(c, r, ST + 0x6c, 6, 50.0);
+                    (r.next_u32() % (2 * amp + 1)) as i32 - amp as i32
+                };
+                c.bus.write16(PCM + 2 * k, v as u16);
+            }
+            if amp == 0 {
+                for k in 0..6u32 {
+                    c.bus.write32(ST + 0x6c + 4 * k, 0);
                 }
-                fill(c, r, DATA + 0x4000, 8);
-                args(c, &[PCM, DATA + 0x4000, DATA + 0x4010]);
-            },
-        );
+            } else {
+                put_floats(c, r, ST + 0x6c, 6, 50.0);
+            }
+            fill(c, r, DATA + 0x4000, 8);
+            args(c, &[PCM, DATA + 0x4000, DATA + 0x4010]);
+        });
     }
 }

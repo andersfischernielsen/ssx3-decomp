@@ -358,7 +358,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
 
     /// Private fixture range: DATA + 0x174_0000 .. DATA + 0x178_0000.
     const FIX: u32 = DATA + 0x174_0000;
@@ -398,34 +397,31 @@ mod tests {
         ($name:ident, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 fakes::fold(c, $generated)
             }
         };
     }
 
-    fold_fake!(fold_swap_words, ssx3_ee::s13::f_00398a60__generated);
-    fold_fake!(fold_apply_alignment, ssx3_ee::s13::f_0039feb8__generated);
-    fold_fake!(fold_sin_cos, ssx3_ee::s10::f_0031be50__generated);
+    fold_fake!(
+        fold_swap_words,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fold_fake!(
+        fold_apply_alignment,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fold_fake!(fold_sin_cos, ssx3_game_base::difftest::fakes::deleted_body);
 
     fn arm() {
-        use std::ptr::addr_of_mut;
+        hook(0x0039_8a60, fold_swap_words, prev_cell(fold_swap_words));
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00398A60),
-            fold_swap_words,
-            prev_cell(fold_swap_words),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FEB8),
+            0x0039_feb8,
             fold_apply_alignment,
             prev_cell(fold_apply_alignment),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-            fold_sin_cos,
-            prev_cell(fold_sin_cos),
-        );
+        hook(0x0031_be50, fold_sin_cos, prev_cell(fold_sin_cos));
     }
 
     /// The virtual calls (the size getter and the sprite drawer) are fake targets: the getter
@@ -454,10 +450,6 @@ mod tests {
         }
     }
 
-    fn old_ui_icon_render(c: &mut Cpu) {
-        ssx3_ee::s13::f_00398a78__generated(c);
-    }
-
     fn new_ui_icon_render(c: &mut Cpu) {
         a_ui_icon_render(c);
     }
@@ -472,7 +464,6 @@ mod tests {
     fn ui_icon_render_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_ui_icon_render,
             new_ui_icon_render,
             256,
             &|c, seed| {

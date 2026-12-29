@@ -516,11 +516,9 @@ mod tests {
     const SELF_NORMAL: u32 = 0x40;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv`
     /// row `boardwakefx_6`).
@@ -576,11 +574,7 @@ mod tests {
 
     fn fake_get_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(
-                c,
-                prev_cell(fake_get_position),
-                ssx3_ee::s01::f_00140910__generated,
-            );
+            fall_back(c, prev_cell(fake_get_position));
             return;
         }
         let at = match c.bus.read32(CFG + CFG_POS_RET) {
@@ -593,11 +587,7 @@ mod tests {
 
     fn fake_get_layer_anim_id(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(
-                c,
-                prev_cell(fake_get_layer_anim_id),
-                ssx3_ee::s10::f_00312aa0__generated,
-            );
+            fall_back(c, prev_cell(fake_get_layer_anim_id));
             return;
         }
         let v = c.bus.read32(CFG + CFG_ANIM_RET);
@@ -606,13 +596,9 @@ mod tests {
     }
 
     fn arm() {
+        hook(0x0014_0910, fake_get_position, prev_cell(fake_get_position));
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140910),
-            fake_get_position,
-            prev_cell(fake_get_position),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00312AA0),
+            0x0031_2aa0,
             fake_get_layer_anim_id,
             prev_cell(fake_get_layer_anim_id),
         );
@@ -919,10 +905,6 @@ mod tests {
         r
     }
 
-    fn old_points(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e6c08__generated(c);
-    }
-
     fn new_points(c: &mut Cpu) {
         a_c_speed_boost_streamer_fx_update_points(c);
     }
@@ -944,7 +926,7 @@ mod tests {
     #[test]
     fn c_speed_boost_streamer_fx_update_points_boundary() {
         arm();
-        fakes::boundary(old_points, new_points, 160, &|c, seed| {
+        fakes::boundary(new_points, 160, &|c, seed| {
             prepare(c, seed);
         });
     }

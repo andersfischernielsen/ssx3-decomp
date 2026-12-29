@@ -243,7 +243,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use crate::ssx3_ee::{s11, s12};
+
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0};
 
     const BASE: u32 = DATA + 0x6b_1000;
@@ -286,7 +286,6 @@ mod tests {
     #[test]
     fn sky_box_clear_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s11::f_00353d98__generated),
             |c| run(c, a_sky_box_clear),
             4,
             &|c, seed| {
@@ -301,7 +300,6 @@ mod tests {
     #[test]
     fn gs_pkt_add_scissor_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s12::f_003623d8__generated),
             |c| run(c, a_add_scissor),
             16,
             &|c, seed| {
@@ -335,7 +333,6 @@ mod tests {
     #[test]
     fn gs_pkt_add_clamp_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s12::f_003625c0__generated),
             |c| run(c, a_add_clamp),
             49,
             &|c, seed| {
@@ -355,7 +352,6 @@ mod tests {
     #[test]
     fn gs_pkt_add_zbuf_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s12::f_00362660__generated),
             |c| run(c, a_add_zbuf),
             96,
             &|c, seed| {
@@ -377,7 +373,6 @@ mod tests {
     #[test]
     fn gs_pkt_add_test_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s12::f_003626d8__generated),
             |c| run(c, a_add_test),
             160,
             &|c, seed| {
@@ -431,7 +426,6 @@ mod tests {
     #[test]
     fn defer_man_append_packet_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s12::f_00362978__generated),
             |c| run(c, defer_man_append_packet),
             20,
             &|c, seed| {

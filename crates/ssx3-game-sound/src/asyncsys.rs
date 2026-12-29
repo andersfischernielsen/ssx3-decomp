@@ -620,7 +620,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::driver_fakes::{self, OBJECT, OTHER, Returns, Row, Script, VIRTUAL_A, VIRTUAL_B};
+    use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script, VIRTUAL_A, VIRTUAL_B};
 
     /// The gate word of this unit's fakes and its magic.
     const GATE: u32 = DATA + 0x2100;
@@ -666,14 +666,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -729,27 +729,18 @@ mod tests {
         };
     }
 
-    wrapped!(old_get_instance, ssx3_ee::s07::f_0028b180__generated);
     wrapped!(typed_get_instance, a_ssx_audio_system_get_instance);
-    wrapped!(old_is_in_game, ssx3_ee::s07::f_0028b1b0__generated);
     wrapped!(typed_is_in_game, a_ssx_audio_system_is_in_game);
-    wrapped!(old_get_app, ssx3_ee::s07::f_0028b1c0__generated);
     wrapped!(typed_get_app, a_ssx_audio_system_get_app);
-    wrapped!(old_get_be_library, ssx3_ee::s07::f_0028b1e8__generated);
     wrapped!(typed_get_be_library, a_ssx_audio_system_get_be_library);
-    wrapped!(old_get_view_count, ssx3_ee::s07::f_0028b1f8__generated);
     wrapped!(typed_get_view_count, a_ssx_audio_system_get_view_count);
-    wrapped!(old_get_view, ssx3_ee::s07::f_0028b210__generated);
     wrapped!(typed_get_view, a_ssx_audio_system_get_view);
-    wrapped!(old_get_frame_rate, ssx3_ee::s07::f_0028b240__generated);
     wrapped!(typed_get_frame_rate, a_audio_get_frame_rate);
-    wrapped!(old_bank_ctor, ssx3_ee::s07::f_0028b248__generated);
     wrapped!(typed_bank_ctor, a_snd_bank_ctor);
 
     /// Boundary run for leaves with no calls (the fake-call minimum does not apply).
-    fn run_leaf(old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+    fn run_leaf(typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             LEAF_SEEDS,
             &|c, seed| {
@@ -766,13 +757,12 @@ mod tests {
     /// Boundary run with the gated callees armed: a scrambled machine at `entry`, the fakes
     /// hooked, then `fix`.
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -786,7 +776,7 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_get_instance_boundary() {
-        run_leaf(old_get_instance, typed_get_instance, &|c, r, seed| {
+        run_leaf(typed_get_instance, &|c, r, seed| {
             c.pc = 0x0028_b180;
             let v = match seed % 4 {
                 0 => 0,
@@ -800,7 +790,7 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_in_game_boundary() {
-        run_leaf(old_is_in_game, typed_is_in_game, &|c, r, seed| {
+        run_leaf(typed_is_in_game, &|c, r, seed| {
             c.pc = 0x0028_b1b0;
             let world = match seed % 5 {
                 0 => 0,
@@ -821,7 +811,7 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_get_app_boundary() {
-        run_leaf(old_get_app, typed_get_app, &|c, r, seed| {
+        run_leaf(typed_get_app, &|c, r, seed| {
             c.pc = 0x0028_b1c0;
             let v = match seed % 4 {
                 0 => 0,
@@ -834,7 +824,7 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_get_be_library_boundary() {
-        run_leaf(old_get_be_library, typed_get_be_library, &|c, r, seed| {
+        run_leaf(typed_get_be_library, &|c, r, seed| {
             c.pc = 0x0028_b1e8;
             let world = match seed % 4 {
                 0 => 0,
@@ -853,7 +843,7 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_get_view_count_boundary() {
-        run_leaf(old_get_view_count, typed_get_view_count, &|c, r, seed| {
+        run_leaf(typed_get_view_count, &|c, r, seed| {
             c.pc = 0x0028_b1f8;
             let world = DATA + 0x21000;
             let audio = DATA + 0x22000;
@@ -877,7 +867,7 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_get_view_boundary() {
-        run_leaf(old_get_view, typed_get_view, &|c, r, seed| {
+        run_leaf(typed_get_view, &|c, r, seed| {
             c.pc = 0x0028_b210;
             let world = DATA + 0x21000;
             let audio = DATA + 0x22000;
@@ -902,16 +892,14 @@ mod tests {
 
     #[test]
     fn audio_get_frame_rate_boundary() {
-        run_leaf(
-            old_get_frame_rate,
-            typed_get_frame_rate,
-            &|c: &mut Cpu, _: &mut Rng, _: u32| c.pc = 0x0028_b240,
-        );
+        run_leaf(typed_get_frame_rate, &|c: &mut Cpu, _: &mut Rng, _: u32| {
+            c.pc = 0x0028_b240
+        });
     }
 
     #[test]
     fn snd_bank_ctor_boundary() {
-        run_leaf(old_bank_ctor, typed_bank_ctor, &|c, r, _| {
+        run_leaf(typed_bank_ctor, &|c, r, _| {
             c.pc = 0x0028_b248;
             let this = DATA + 0x20000 + 4 * (r.next_u32() & 0x3f);
             fill(c, r, this, 0x10);
@@ -921,33 +909,26 @@ mod tests {
 
     #[test]
     fn snd_bank_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_0028b278__generated,
-            a_snd_bank_dtor,
-            0x0028_b278,
-            LEAF_SEEDS,
-            &|c, r, seed| {
-                let this = DATA + 0x20000 + 0x40 * (seed % 8) as u32;
-                fill(c, r, this, 0x40 / 4);
-                c.g[A0][0] = sx(this);
-                let flags = match seed % 7 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xffff_ffff,
-                    5 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                c.g[A1][0] = sx(flags);
-            },
-        );
+        run_calls(a_snd_bank_dtor, 0x0028_b278, LEAF_SEEDS, &|c, r, seed| {
+            let this = DATA + 0x20000 + 0x40 * (seed % 8) as u32;
+            fill(c, r, this, 0x40 / 4);
+            c.g[A0][0] = sx(this);
+            let flags = match seed % 7 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xffff_ffff,
+                5 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            c.g[A1][0] = sx(flags);
+        });
     }
 
     #[test]
     fn snd_bank_unload_linked_boundary() {
         run_calls(
-            ssx3_ee::s07::f_0028b2d0__generated,
             a_snd_bank_unload_linked,
             0x0028_b2d0,
             LEAF_SEEDS + 30,
@@ -1225,9 +1206,7 @@ mod tests {
         const READ: &[u32] = &[ASYNC_FILE_IS_DONE, VIRTUAL_B, SND_LOAD_QUEUE_START_NEXT];
         driver_fakes::check(Row {
             entry: 0x0028_aaf8,
-            old: ssx3_ee::s07::f_0028aaf8__generated,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 1300,
             unwind_seeds: 216,
             fixture: update_fixture,
@@ -1288,7 +1267,6 @@ mod tests {
     #[test]
     fn snd_load_queue_start_next_boundary() {
         run_calls(
-            ssx3_ee::s07::f_0028a298__generated,
             a_snd_load_queue_start_next,
             0x0028_a298,
             START_SEEDS,

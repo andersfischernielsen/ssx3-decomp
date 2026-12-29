@@ -924,9 +924,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintmission`).
@@ -991,11 +989,7 @@ mod tests {
 
     fn fake_memman_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memman_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_memman_alloc));
         }
         let __v = c.bus.read64(CFG_ALLOC);
         answer(c, __v);
@@ -1003,11 +997,7 @@ mod tests {
 
     fn fake_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_profile),
-                ssx3_ee::s01::f_0014a0e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_profile));
         }
         let __v = c.bus.read64(CFG_PROFILE);
         answer(c, __v);
@@ -1015,11 +1005,7 @@ mod tests {
 
     fn fake_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_character),
-                ssx3_ee::s01::f_0014a080__generated,
-            );
+            return fall_back(c, prev_cell(fake_character));
         }
         let v = c.bus.read64(CFG_CHAR);
         if c.bus.read32(CFG_MUTATE) != 0 {
@@ -1031,11 +1017,7 @@ mod tests {
 
     fn fake_find_mission(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_mission),
-                ssx3_ee::s01::f_00154240__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_mission));
         }
         let __v = c.bus.read64(CFG_FIND);
         answer(c, __v);
@@ -1043,11 +1025,7 @@ mod tests {
 
     fn fake_is_mission_complete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_mission_complete),
-                ssx3_ee::s01::f_00153d78__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_mission_complete));
         }
         let n = c.bus.read32(CFG_COUNT);
         c.bus.write32(CFG_COUNT, n.wrapping_add(1));
@@ -1057,44 +1035,24 @@ mod tests {
 
     fn fake_count_missions_on_track(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_count_missions_on_track),
-                ssx3_ee::s01::f_001542a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_count_missions_on_track));
         }
         let __v = c.bus.read64(CFG_ANSWER);
         answer(c, __v);
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0031_7d70, fake_memman_alloc, prev_cell(fake_memman_alloc));
+        hook(0x0014_a0e0, fake_profile, prev_cell(fake_profile));
+        hook(0x0014_a080, fake_character, prev_cell(fake_character));
+        hook(0x0015_4240, fake_find_mission, prev_cell(fake_find_mission));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_memman_alloc,
-            prev_cell(fake_memman_alloc),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
-            fake_profile,
-            prev_cell(fake_profile),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
-            fake_character,
-            prev_cell(fake_character),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00154240),
-            fake_find_mission,
-            prev_cell(fake_find_mission),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00153D78),
+            0x0015_3d78,
             fake_is_mission_complete,
             prev_cell(fake_is_mission_complete),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001542A0),
+            0x0015_42a0,
             fake_count_missions_on_track,
             prev_cell(fake_count_missions_on_track),
         );
@@ -1134,12 +1092,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1154,32 +1107,25 @@ mod tests {
     // gp - 0x1eb8 and returns the slot word (including sign-extended existing pointers).
 
     pair_u64!(
-        old_be_mission_int_get_instance,
         new_be_mission_int_get_instance,
-        ssx3_ee::s01::f_001532a0__generated,
         a_be_mission_int_get_instance
     );
 
     #[test]
     fn be_mission_int_get_instance_boundary() {
-        fakes::boundary(
-            old_be_mission_int_get_instance,
-            new_be_mission_int_get_instance,
-            64,
-            &|c, seed| {
-                let _ = prepare(c, seed, 0x0015_32a0);
-                let slot = GAME_GP.wrapping_sub(G_MISSIONINT_INSTANCE);
-                let existing = match seed % 4 {
-                    0 => 0x8000_1234u32,
-                    1 => 0,
-                    2 => OBJ,
-                    _ => 0,
-                };
-                put32(c, slot, existing);
-                put64(c, CFG_ALLOC, OBJ as u64);
-                clear(c, OBJ, 8);
-            },
-        );
+        fakes::boundary(new_be_mission_int_get_instance, 64, &|c, seed| {
+            let _ = prepare(c, seed, 0x0015_32a0);
+            let slot = GAME_GP.wrapping_sub(G_MISSIONINT_INSTANCE);
+            let existing = match seed % 4 {
+                0 => 0x8000_1234u32,
+                1 => 0,
+                2 => OBJ,
+                _ => 0,
+            };
+            put32(c, slot, existing);
+            put64(c, CFG_ALLOC, OBJ as u64);
+            clear(c, OBJ, 8);
+        });
     }
 
     // --- BEMissionInt_GetTotalCollectibles (0x153350). ----------------------------------------
@@ -1188,16 +1134,13 @@ mod tests {
     // negative signed values.
 
     pair_u64!(
-        old_be_mission_int_get_total_collectibles,
         new_be_mission_int_get_total_collectibles,
-        ssx3_ee::s01::f_00153350__generated,
         a_be_mission_int_get_total_collectibles
     );
 
     #[test]
     fn be_mission_int_get_total_collectibles_boundary() {
         fakes::boundary_mapped(
-            old_be_mission_int_get_total_collectibles,
             new_be_mission_int_get_total_collectibles,
             32,
             &|c, seed| {
@@ -1225,16 +1168,13 @@ mod tests {
     // match, no match, and signed-byte summation over the 22 records.
 
     pair_u64!(
-        old_be_mission_int_get_peak_collectible_total,
         new_be_mission_int_get_peak_collectible_total,
-        ssx3_ee::s01::f_00153390__generated,
         a_be_mission_int_get_peak_collectible_total
     );
 
     #[test]
     fn be_mission_int_get_peak_collectible_total_boundary() {
         fakes::boundary_mapped(
-            old_be_mission_int_get_peak_collectible_total,
             new_be_mission_int_get_peak_collectible_total,
             32,
             &|c, seed| {
@@ -1263,40 +1203,33 @@ mod tests {
     // hoisted read); idx takes high-half garbage. Collected byte is signed.
 
     pair_u64!(
-        old_be_mission_int_get_collected_count,
         new_be_mission_int_get_collected_count,
-        ssx3_ee::s01::f_00153498__generated,
         a_be_mission_int_get_collected_count
     );
 
     #[test]
     fn be_mission_int_get_collected_count_boundary() {
-        fakes::boundary(
-            old_be_mission_int_get_collected_count,
-            new_be_mission_int_get_collected_count,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_3498);
-                let profile_low = seed % 2;
-                let char_low = (seed / 2) % 3;
-                put64(c, CFG_PROFILE, high_bits(&mut r, seed) | profile_low as u64);
-                put64(c, CFG_CHAR, high_bits(&mut r, seed + 1) | char_low as u64);
-                let current = ((seed / 3) % 6) as u32;
-                let idx = ((seed / 4) % 7) as u32;
-                let mutate = seed % 3 == 0;
-                let new_cur = ((seed / 5) % 6) as u32;
-                put32(c, CFG_MUTATE, mutate as u32);
-                put32(c, CFG_CURRENT_NEW, new_cur);
-                put32(c, D_CURRENT_TRACK, current);
-                let base = agg_base(profile_low, char_low);
-                seed_agg(c, &mut r, base, 24);
-                let rider = full64(&mut r);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = rider;
-                c.g[A2][0] = high_bits(&mut r, seed + 2) | idx as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_mission_int_get_collected_count, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_3498);
+            let profile_low = seed % 2;
+            let char_low = (seed / 2) % 3;
+            put64(c, CFG_PROFILE, high_bits(&mut r, seed) | profile_low as u64);
+            put64(c, CFG_CHAR, high_bits(&mut r, seed + 1) | char_low as u64);
+            let current = ((seed / 3) % 6) as u32;
+            let idx = ((seed / 4) % 7) as u32;
+            let mutate = seed % 3 == 0;
+            let new_cur = ((seed / 5) % 6) as u32;
+            put32(c, CFG_MUTATE, mutate as u32);
+            put32(c, CFG_CURRENT_NEW, new_cur);
+            put32(c, D_CURRENT_TRACK, current);
+            let base = agg_base(profile_low, char_low);
+            seed_agg(c, &mut r, base, 24);
+            let rider = full64(&mut r);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = rider;
+            c.g[A2][0] = high_bits(&mut r, seed + 2) | idx as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BEMissionInt_GetTrackCollectedCount (0x153520). --------------------------------------
@@ -1304,16 +1237,13 @@ mod tests {
     // and reads the signed collected byte at idx * 12 + 4 (idx high-half garbage ignored).
 
     pair_u64!(
-        old_be_mission_int_get_track_collected_count,
         new_be_mission_int_get_track_collected_count,
-        ssx3_ee::s01::f_00153520__generated,
         a_be_mission_int_get_track_collected_count
     );
 
     #[test]
     fn be_mission_int_get_track_collected_count_boundary() {
         fakes::boundary(
-            old_be_mission_int_get_track_collected_count,
             new_be_mission_int_get_track_collected_count,
             64,
             &|c, seed| {
@@ -1340,16 +1270,13 @@ mod tests {
     // high-half word. Sums the signed collected bytes of matching entries.
 
     pair_u64!(
-        old_be_mission_int_count_collected_on_peak,
         new_be_mission_int_count_collected_on_peak,
-        ssx3_ee::s01::f_001535c0__generated,
         a_be_mission_int_count_collected_on_peak
     );
 
     #[test]
     fn be_mission_int_count_collected_on_peak_boundary() {
         fakes::boundary(
-            old_be_mission_int_count_collected_on_peak,
             new_be_mission_int_count_collected_on_peak,
             64,
             &|c, seed| {
@@ -1382,16 +1309,13 @@ mod tests {
     // peak owners and matching/non-matching owner words as above; sums signed collected bytes.
 
     pair_u64!(
-        old_be_mission_int_count_collected_on_peak_for,
         new_be_mission_int_count_collected_on_peak_for,
-        ssx3_ee::s01::f_00153688__generated,
         a_be_mission_int_count_collected_on_peak_for
     );
 
     #[test]
     fn be_mission_int_count_collected_on_peak_for_boundary() {
         fakes::boundary_mapped(
-            old_be_mission_int_count_collected_on_peak_for,
             new_be_mission_int_count_collected_on_peak_for,
             64,
             &|c, seed| {
@@ -1424,38 +1348,31 @@ mod tests {
     // sometimes mutated by the character fake; idx has high-half garbage.
 
     pair_u64!(
-        old_be_mission_int_get_collected_mask,
         new_be_mission_int_get_collected_mask,
-        ssx3_ee::s01::f_00153858__generated,
         a_be_mission_int_get_collected_mask
     );
 
     #[test]
     fn be_mission_int_get_collected_mask_boundary() {
-        fakes::boundary(
-            old_be_mission_int_get_collected_mask,
-            new_be_mission_int_get_collected_mask,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_3858);
-                let profile_low = seed % 2;
-                let char_low = (seed / 2) % 3;
-                put64(c, CFG_PROFILE, high_bits(&mut r, seed) | profile_low as u64);
-                put64(c, CFG_CHAR, high_bits(&mut r, seed + 1) | char_low as u64);
-                let current = ((seed / 3) % 6) as u32;
-                let idx = ((seed / 4) % 7) as u32;
-                let mutate = seed % 3 == 0;
-                let new_cur = ((seed / 5) % 6) as u32;
-                put32(c, CFG_MUTATE, mutate as u32);
-                put32(c, CFG_CURRENT_NEW, new_cur);
-                put32(c, D_CURRENT_TRACK, current);
-                let rider = full64(&mut r);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = rider;
-                c.g[A2][0] = high_bits(&mut r, seed + 2) | idx as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_mission_int_get_collected_mask, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_3858);
+            let profile_low = seed % 2;
+            let char_low = (seed / 2) % 3;
+            put64(c, CFG_PROFILE, high_bits(&mut r, seed) | profile_low as u64);
+            put64(c, CFG_CHAR, high_bits(&mut r, seed + 1) | char_low as u64);
+            let current = ((seed / 3) % 6) as u32;
+            let idx = ((seed / 4) % 7) as u32;
+            let mutate = seed % 3 == 0;
+            let new_cur = ((seed / 5) % 6) as u32;
+            put32(c, CFG_MUTATE, mutate as u32);
+            put32(c, CFG_CURRENT_NEW, new_cur);
+            put32(c, D_CURRENT_TRACK, current);
+            let rider = full64(&mut r);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = rider;
+            c.g[A2][0] = high_bits(&mut r, seed + 2) | idx as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BEMissionInt_IsCollected (0x1538e8). -------------------------------------------------
@@ -1465,75 +1382,68 @@ mod tests {
     // covers zero and bit-set values at the computed address with sentinels at neighbours.
 
     pair_u64!(
-        old_be_mission_int_is_collected,
         new_be_mission_int_is_collected,
-        ssx3_ee::s01::f_001538e8__generated,
         a_be_mission_int_is_collected
     );
 
     #[test]
     fn be_mission_int_is_collected_boundary() {
-        fakes::boundary(
-            old_be_mission_int_is_collected,
-            new_be_mission_int_is_collected,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_38e8);
-                let profile_low = seed % 2;
-                let char_low = (seed / 2) % 3;
-                put64(c, CFG_PROFILE, high_bits(&mut r, seed) | profile_low as u64);
-                put64(c, CFG_CHAR, high_bits(&mut r, seed + 1) | char_low as u64);
-                let current = ((seed / 3) % 6) as u32;
-                let idx = ((seed / 4) % 5) as u32;
-                let mutate = seed % 3 == 0;
-                let new_cur = ((seed / 5) % 6) as u32;
-                put32(c, CFG_MUTATE, mutate as u32);
-                put32(c, CFG_CURRENT_NEW, new_cur);
-                put32(c, D_CURRENT_TRACK, current);
-                let bit: u64 = match seed % 12 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 31,
-                    3 => 32,
-                    4 => 63,
-                    5 => 64,
-                    6 => (-1i64) as u64,
-                    7 => (-2i64) as u64,
-                    8 => (-33i64) as u64,
-                    9 => (-100i64) as u64,
-                    10 => 0xdead_beef_0000_0005u64,
-                    _ => 101,
-                };
-                let used_current = if mutate { new_cur } else { current };
-                let base = agg_base(profile_low, char_low);
-                let v1 = if (-1i64) < (bit as i64) {
-                    bit
-                } else {
-                    sx((bit as u32).wrapping_add(0x1f))
-                };
-                let word_off = (((v1 as u32 as i32) >> 5) as u32).wrapping_shl(2);
-                let addr = base
-                    .wrapping_add(AGG_FLAGS)
-                    .wrapping_add(idx.wrapping_mul(AGG_ENTRY_STRIDE))
-                    .wrapping_add(used_current.wrapping_mul(AGG_ENTRY_STRIDE))
-                    .wrapping_add(word_off);
-                for d in -2i32..=2 {
-                    let at = addr.wrapping_add((d * 4) as u32);
-                    put32(c, at, r.next_u32());
-                }
-                let word = if seed % 2 == 0 {
-                    0u32
-                } else {
-                    r.next_u32() | 0x8000_0001
-                };
-                put32(c, addr, word);
-                let rider = full64(&mut r);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = rider;
-                c.g[A2][0] = bit;
-                c.g[A3][0] = high_bits(&mut r, seed + 2) | idx as u64;
-            },
-        );
+        fakes::boundary(new_be_mission_int_is_collected, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_38e8);
+            let profile_low = seed % 2;
+            let char_low = (seed / 2) % 3;
+            put64(c, CFG_PROFILE, high_bits(&mut r, seed) | profile_low as u64);
+            put64(c, CFG_CHAR, high_bits(&mut r, seed + 1) | char_low as u64);
+            let current = ((seed / 3) % 6) as u32;
+            let idx = ((seed / 4) % 5) as u32;
+            let mutate = seed % 3 == 0;
+            let new_cur = ((seed / 5) % 6) as u32;
+            put32(c, CFG_MUTATE, mutate as u32);
+            put32(c, CFG_CURRENT_NEW, new_cur);
+            put32(c, D_CURRENT_TRACK, current);
+            let bit: u64 = match seed % 12 {
+                0 => 0,
+                1 => 1,
+                2 => 31,
+                3 => 32,
+                4 => 63,
+                5 => 64,
+                6 => (-1i64) as u64,
+                7 => (-2i64) as u64,
+                8 => (-33i64) as u64,
+                9 => (-100i64) as u64,
+                10 => 0xdead_beef_0000_0005u64,
+                _ => 101,
+            };
+            let used_current = if mutate { new_cur } else { current };
+            let base = agg_base(profile_low, char_low);
+            let v1 = if (-1i64) < (bit as i64) {
+                bit
+            } else {
+                sx((bit as u32).wrapping_add(0x1f))
+            };
+            let word_off = (((v1 as u32 as i32) >> 5) as u32).wrapping_shl(2);
+            let addr = base
+                .wrapping_add(AGG_FLAGS)
+                .wrapping_add(idx.wrapping_mul(AGG_ENTRY_STRIDE))
+                .wrapping_add(used_current.wrapping_mul(AGG_ENTRY_STRIDE))
+                .wrapping_add(word_off);
+            for d in -2i32..=2 {
+                let at = addr.wrapping_add((d * 4) as u32);
+                put32(c, at, r.next_u32());
+            }
+            let word = if seed % 2 == 0 {
+                0u32
+            } else {
+                r.next_u32() | 0x8000_0001
+            };
+            put32(c, addr, word);
+            let rider = full64(&mut r);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = rider;
+            c.g[A2][0] = bit;
+            c.g[A3][0] = high_bits(&mut r, seed + 2) | idx as u64;
+        });
     }
 
     // --- BEMissionInt_GetMissionText1/2/3 (0x153c88/0x153cd8/0x153d28). ----------------------
@@ -1582,16 +1492,13 @@ mod tests {
     }
 
     pair_u64!(
-        old_be_mission_int_get_mission_text1,
         new_be_mission_int_get_mission_text1,
-        ssx3_ee::s01::f_00153c88__generated,
         a_be_mission_int_get_mission_text1
     );
 
     #[test]
     fn be_mission_int_get_mission_text1_boundary() {
         fakes::boundary(
-            old_be_mission_int_get_mission_text1,
             new_be_mission_int_get_mission_text1,
             64,
             mission_text_fixture!(MISSION_TEXT1),
@@ -1599,101 +1506,87 @@ mod tests {
     }
 
     pair_u64!(
-        old_be_mission_int_get_mission_text2,
         new_be_mission_int_get_mission_text2,
-        ssx3_ee::s01::f_00153cd8__generated,
         a_be_mission_int_get_mission_text2
     );
 
     #[test]
     fn be_mission_int_get_mission_text2_boundary() {
-        fakes::boundary(
-            old_be_mission_int_get_mission_text2,
-            new_be_mission_int_get_mission_text2,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_3cd8);
-                fill(
-                    c,
-                    &mut r,
-                    MISSION_TABLE.wrapping_sub(MISSION_STRIDE),
-                    (MISSION_COUNT * MISSION_STRIDE + MISSION_STRIDE) / 4,
-                );
-                let index = match seed % 6 {
-                    0 => 0u64,
-                    1 => 5,
-                    2 => 42,
-                    3 => 87,
-                    4 => 0xffff_ffff_ffff_ffffu64,
-                    _ => 0x1234_5678_0000_0005u64,
-                };
-                put64(c, CFG_FIND, index);
-                let rec = mission_record(index);
-                put32(c, rec.wrapping_add(MISSION_TEXT2), r.next_u32());
-                put32(c, GAME_GP.wrapping_sub(G_WORLD), WORLD);
-                put32(c, WORLD.wrapping_add(WORLD_MISSION_OBJ), MISSION_OBJ);
-                put32(c, MISSION_OBJ.wrapping_add(MISSION_OBJ_TABLE), VTABLE_OBJ);
-                put16(
-                    c,
-                    VTABLE_OBJ.wrapping_add(MISSION_OBJ_DELTA),
-                    if seed % 2 == 0 { 0x40 } else { 0xfff0 },
-                );
-                put32(c, VTABLE_OBJ.wrapping_add(MISSION_OBJ_GETTER), fakes::FAKE);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_mission_int_get_mission_text2, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_3cd8);
+            fill(
+                c,
+                &mut r,
+                MISSION_TABLE.wrapping_sub(MISSION_STRIDE),
+                (MISSION_COUNT * MISSION_STRIDE + MISSION_STRIDE) / 4,
+            );
+            let index = match seed % 6 {
+                0 => 0u64,
+                1 => 5,
+                2 => 42,
+                3 => 87,
+                4 => 0xffff_ffff_ffff_ffffu64,
+                _ => 0x1234_5678_0000_0005u64,
+            };
+            put64(c, CFG_FIND, index);
+            let rec = mission_record(index);
+            put32(c, rec.wrapping_add(MISSION_TEXT2), r.next_u32());
+            put32(c, GAME_GP.wrapping_sub(G_WORLD), WORLD);
+            put32(c, WORLD.wrapping_add(WORLD_MISSION_OBJ), MISSION_OBJ);
+            put32(c, MISSION_OBJ.wrapping_add(MISSION_OBJ_TABLE), VTABLE_OBJ);
+            put16(
+                c,
+                VTABLE_OBJ.wrapping_add(MISSION_OBJ_DELTA),
+                if seed % 2 == 0 { 0x40 } else { 0xfff0 },
+            );
+            put32(c, VTABLE_OBJ.wrapping_add(MISSION_OBJ_GETTER), fakes::FAKE);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     pair_u64!(
-        old_be_mission_int_get_mission_text3,
         new_be_mission_int_get_mission_text3,
-        ssx3_ee::s01::f_00153d28__generated,
         a_be_mission_int_get_mission_text3
     );
 
     #[test]
     fn be_mission_int_get_mission_text3_boundary() {
-        fakes::boundary(
-            old_be_mission_int_get_mission_text3,
-            new_be_mission_int_get_mission_text3,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_3d28);
-                fill(
-                    c,
-                    &mut r,
-                    MISSION_TABLE.wrapping_sub(MISSION_STRIDE),
-                    (MISSION_COUNT * MISSION_STRIDE + MISSION_STRIDE) / 4,
-                );
-                let index = match seed % 6 {
-                    0 => 0u64,
-                    1 => 5,
-                    2 => 42,
-                    3 => 87,
-                    4 => 0xffff_ffff_ffff_ffffu64,
-                    _ => 0x1234_5678_0000_0005u64,
-                };
-                put64(c, CFG_FIND, index);
-                let rec = mission_record(index);
-                put32(c, rec.wrapping_add(MISSION_TEXT3), r.next_u32());
-                put32(c, GAME_GP.wrapping_sub(G_WORLD), WORLD);
-                put32(c, WORLD.wrapping_add(WORLD_MISSION_OBJ), MISSION_OBJ);
-                put32(c, MISSION_OBJ.wrapping_add(MISSION_OBJ_TABLE), VTABLE_OBJ);
-                put16(
-                    c,
-                    VTABLE_OBJ.wrapping_add(MISSION_OBJ_DELTA),
-                    if seed % 2 == 0 { 0x40 } else { 0xfff0 },
-                );
-                put32(c, VTABLE_OBJ.wrapping_add(MISSION_OBJ_GETTER), fakes::FAKE);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_mission_int_get_mission_text3, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_3d28);
+            fill(
+                c,
+                &mut r,
+                MISSION_TABLE.wrapping_sub(MISSION_STRIDE),
+                (MISSION_COUNT * MISSION_STRIDE + MISSION_STRIDE) / 4,
+            );
+            let index = match seed % 6 {
+                0 => 0u64,
+                1 => 5,
+                2 => 42,
+                3 => 87,
+                4 => 0xffff_ffff_ffff_ffffu64,
+                _ => 0x1234_5678_0000_0005u64,
+            };
+            put64(c, CFG_FIND, index);
+            let rec = mission_record(index);
+            put32(c, rec.wrapping_add(MISSION_TEXT3), r.next_u32());
+            put32(c, GAME_GP.wrapping_sub(G_WORLD), WORLD);
+            put32(c, WORLD.wrapping_add(WORLD_MISSION_OBJ), MISSION_OBJ);
+            put32(c, MISSION_OBJ.wrapping_add(MISSION_OBJ_TABLE), VTABLE_OBJ);
+            put16(
+                c,
+                VTABLE_OBJ.wrapping_add(MISSION_OBJ_DELTA),
+                if seed % 2 == 0 { 0x40 } else { 0xfff0 },
+            );
+            put32(c, VTABLE_OBJ.wrapping_add(MISSION_OBJ_GETTER), fakes::FAKE);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- Mission flag getters (0x153d78/0x153dd0/0x153e28/0x153e80/0x153ed8). ----------------
@@ -1728,12 +1621,12 @@ mod tests {
     }
 
     macro_rules! flag_get_boundary {
-        ($test:ident, $old:ident, $new:ident, $oldf:expr, $adm:ident, $entry:expr, $shift:expr) => {
-            pair_u64!($old, $new, $oldf, $adm);
+        ($test:ident, $new:ident, $adm:ident, $entry:expr, $shift:expr) => {
+            pair_u64!($new, $adm);
 
             #[test]
             fn $test() {
-                fakes::boundary($old, $new, 64, &|c, seed| {
+                fakes::boundary($new, 64, &|c, seed| {
                     flag_get_fixture(c, seed, $entry, $shift);
                 });
             }
@@ -1742,45 +1635,35 @@ mod tests {
 
     flag_get_boundary!(
         be_mission_int_is_mission_complete_boundary,
-        old_be_mission_int_is_mission_complete,
         new_be_mission_int_is_mission_complete,
-        ssx3_ee::s01::f_00153d78__generated,
         a_be_mission_int_is_mission_complete,
         0x0015_3d78,
         3
     );
     flag_get_boundary!(
         be_mission_int_get_mission_flag1_boundary,
-        old_be_mission_int_get_mission_flag1,
         new_be_mission_int_get_mission_flag1,
-        ssx3_ee::s01::f_00153dd0__generated,
         a_be_mission_int_get_mission_flag1,
         0x0015_3dd0,
         1
     );
     flag_get_boundary!(
         be_mission_int_get_mission_flag0_boundary,
-        old_be_mission_int_get_mission_flag0,
         new_be_mission_int_get_mission_flag0,
-        ssx3_ee::s01::f_00153e28__generated,
         a_be_mission_int_get_mission_flag0,
         0x0015_3e28,
         0
     );
     flag_get_boundary!(
         be_mission_int_get_mission_flag2_boundary,
-        old_be_mission_int_get_mission_flag2,
         new_be_mission_int_get_mission_flag2,
-        ssx3_ee::s01::f_00153e80__generated,
         a_be_mission_int_get_mission_flag2,
         0x0015_3e80,
         2
     );
     flag_get_boundary!(
         be_mission_int_get_mission_flag4_boundary,
-        old_be_mission_int_get_mission_flag4,
         new_be_mission_int_get_mission_flag4,
-        ssx3_ee::s01::f_00153ed8__generated,
         a_be_mission_int_get_mission_flag4,
         0x0015_3ed8,
         4
@@ -1792,12 +1675,12 @@ mod tests {
     // (word) are returned sign-extended.
 
     macro_rules! mission_field_boundary {
-        ($test:ident, $old:ident, $new:ident, $oldf:expr, $adm:ident, $entry:expr) => {
-            pair_u64!($old, $new, $oldf, $adm);
+        ($test:ident, $new:ident, $adm:ident, $entry:expr) => {
+            pair_u64!($new, $adm);
 
             #[test]
             fn $test() {
-                fakes::boundary($old, $new, 64, &|c, seed| {
+                fakes::boundary($new, 64, &|c, seed| {
                     let mut r = prepare(c, seed, $entry);
                     fill(
                         c,
@@ -1825,25 +1708,19 @@ mod tests {
 
     mission_field_boundary!(
         be_mission_int_get_mission_track_boundary,
-        old_be_mission_int_get_mission_track,
         new_be_mission_int_get_mission_track,
-        ssx3_ee::s01::f_00153f30__generated,
         a_be_mission_int_get_mission_track,
         0x0015_3f30
     );
     mission_field_boundary!(
         be_mission_int_get_mission_field18_boundary,
-        old_be_mission_int_get_mission_field18,
         new_be_mission_int_get_mission_field18,
-        ssx3_ee::s01::f_00153fa0__generated,
         a_be_mission_int_get_mission_field18,
         0x0015_3fa0
     );
     mission_field_boundary!(
         be_mission_int_get_mission_prereq_boundary,
-        old_be_mission_int_get_mission_prereq,
         new_be_mission_int_get_mission_prereq,
-        ssx3_ee::s01::f_00153fd8__generated,
         a_be_mission_int_get_mission_prereq,
         0x0015_3fd8
     );
@@ -1886,12 +1763,12 @@ mod tests {
     }
 
     macro_rules! flag_set_boundary {
-        ($test:ident, $old:ident, $new:ident, $oldf:expr, $adm:ident, $entry:expr, $shift:expr) => {
-            pair_u64!($old, $new, $oldf, $adm);
+        ($test:ident, $new:ident, $adm:ident, $entry:expr, $shift:expr) => {
+            pair_u64!($new, $adm);
 
             #[test]
             fn $test() {
-                fakes::boundary($old, $new, 64, &|c, seed| {
+                fakes::boundary($new, 64, &|c, seed| {
                     flag_set_fixture(c, seed, $entry, $shift);
                 });
             }
@@ -1900,45 +1777,35 @@ mod tests {
 
     flag_set_boundary!(
         be_mission_int_set_mission_flag0_boundary,
-        old_be_mission_int_set_mission_flag0,
         new_be_mission_int_set_mission_flag0,
-        ssx3_ee::s01::f_00154010__generated,
         a_be_mission_int_set_mission_flag0,
         0x0015_4010,
         0
     );
     flag_set_boundary!(
         be_mission_int_set_mission_flag1_boundary,
-        old_be_mission_int_set_mission_flag1,
         new_be_mission_int_set_mission_flag1,
-        ssx3_ee::s01::f_00154080__generated,
         a_be_mission_int_set_mission_flag1,
         0x0015_4080,
         1
     );
     flag_set_boundary!(
         be_mission_int_set_mission_flag2_boundary,
-        old_be_mission_int_set_mission_flag2,
         new_be_mission_int_set_mission_flag2,
-        ssx3_ee::s01::f_001540f0__generated,
         a_be_mission_int_set_mission_flag2,
         0x0015_40f0,
         2
     );
     flag_set_boundary!(
         be_mission_int_set_mission_complete_boundary,
-        old_be_mission_int_set_mission_complete,
         new_be_mission_int_set_mission_complete,
-        ssx3_ee::s01::f_00154160__generated,
         a_be_mission_int_set_mission_complete,
         0x0015_4160,
         3
     );
     flag_set_boundary!(
         be_mission_int_set_mission_flag4_boundary,
-        old_be_mission_int_set_mission_flag4,
         new_be_mission_int_set_mission_flag4,
-        ssx3_ee::s01::f_001541d0__generated,
         a_be_mission_int_set_mission_flag4,
         0x0015_41d0,
         4
@@ -1950,16 +1817,13 @@ mod tests {
     // compare, returns -1).
 
     pair_u64!(
-        old_be_mission_int_find_mission,
         new_be_mission_int_find_mission,
-        ssx3_ee::s01::f_00154240__generated,
         a_be_mission_int_find_mission
     );
 
     #[test]
     fn be_mission_int_find_mission_boundary() {
         fakes::boundary_mapped(
-            old_be_mission_int_find_mission,
             new_be_mission_int_find_mission,
             64,
             &|c, seed| {
@@ -2008,16 +1872,13 @@ mod tests {
     // BEMissionInt_CountMissionsOnTrack; the fake answer is arbitrary 64-bit and returned whole.
 
     pair_u64!(
-        old_be_mission_int_count_missions_on_current_track,
         new_be_mission_int_count_missions_on_current_track,
-        ssx3_ee::s01::f_00154278__generated,
         a_be_mission_int_count_missions_on_current_track
     );
 
     #[test]
     fn be_mission_int_count_missions_on_current_track_boundary() {
         fakes::boundary(
-            old_be_mission_int_count_missions_on_current_track,
             new_be_mission_int_count_missions_on_current_track,
             64,
             &|c, seed| {
@@ -2044,16 +1905,13 @@ mod tests {
     // single, multiple and negative-record matches over all 88 records.
 
     pair_u64!(
-        old_be_mission_int_count_missions_on_track,
         new_be_mission_int_count_missions_on_track,
-        ssx3_ee::s01::f_001542a0__generated,
         a_be_mission_int_count_missions_on_track
     );
 
     #[test]
     fn be_mission_int_count_missions_on_track_boundary() {
         fakes::boundary_mapped(
-            old_be_mission_int_count_missions_on_track,
             new_be_mission_int_count_missions_on_track,
             64,
             &|c, seed| {
@@ -2092,16 +1950,13 @@ mod tests {
     // non-increment.
 
     pair_u64!(
-        old_be_mission_int_count_completed_on_track,
         new_be_mission_int_count_completed_on_track,
-        ssx3_ee::s01::f_001542e0__generated,
         a_be_mission_int_count_completed_on_track
     );
 
     #[test]
     fn be_mission_int_count_completed_on_track_boundary() {
         fakes::boundary(
-            old_be_mission_int_count_completed_on_track,
             new_be_mission_int_count_completed_on_track,
             64,
             &|c, seed| {
@@ -2148,16 +2003,13 @@ mod tests {
     // and a non-matching high-half word, exercising double counting and zero matches.
 
     pair_u64!(
-        old_be_mission_int_count_missions_on_peak,
         new_be_mission_int_count_missions_on_peak,
-        ssx3_ee::s01::f_00154368__generated,
         a_be_mission_int_count_missions_on_peak
     );
 
     #[test]
     fn be_mission_int_count_missions_on_peak_boundary() {
         fakes::boundary_mapped(
-            old_be_mission_int_count_missions_on_peak,
             new_be_mission_int_count_missions_on_peak,
             64,
             &|c, seed| {

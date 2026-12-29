@@ -704,7 +704,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -822,11 +821,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         let size = c.g[A0][0] as u32;
         let ptr = match size {
@@ -841,11 +836,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -853,11 +844,7 @@ mod tests {
 
     fn fake_attach_modifier(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_attach_modifier),
-                ssx3_ee::s10::f_002fae38__generated,
-            );
+            return fall_back(c, prev_cell(fake_attach_modifier));
         }
         let v = c.bus.read32(ATTACH_RESULT);
         c.g[V0][0] = sx(v);
@@ -866,11 +853,7 @@ mod tests {
 
     fn fake_particle_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_particle_ctor),
-                ssx3_ee::s11::f_003578a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_particle_ctor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -878,11 +861,7 @@ mod tests {
 
     fn fake_flag_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flag_ctor),
-                ssx3_ee::s11::f_0034add8__generated,
-            );
+            return fall_back(c, prev_cell(fake_flag_ctor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -890,11 +869,7 @@ mod tests {
 
     fn fake_add_halo(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_halo),
-                ssx3_ee::s11::f_00355eb0__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_halo));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -902,11 +877,7 @@ mod tests {
 
     fn fake_node_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_node_interface),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_node_interface));
         }
         let v = c.bus.read32(IFACE_RESULT);
         let f = c.bus.read32(IFACE_FRESULT);
@@ -917,11 +888,7 @@ mod tests {
 
     fn fake_be_get(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_be_get),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_get));
         }
         let v = c.bus.read32(BE_RESULT);
         c.g[V0][0] = sx(v);
@@ -930,75 +897,45 @@ mod tests {
 
     fn fake_be_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_be_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_interface));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FAE38),
+                0x002f_ae38,
                 fake_attach_modifier,
                 prev_cell(fake_attach_modifier),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003578A8),
+                0x0035_78a8,
                 fake_particle_ctor,
                 prev_cell(fake_particle_ctor),
             );
+            hook(0x0034_add8, fake_flag_ctor, prev_cell(fake_flag_ctor));
+            hook(0x0035_5eb0, fake_add_halo, prev_cell(fake_add_halo));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034ADD8),
-                fake_flag_ctor,
-                prev_cell(fake_flag_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355EB0),
-                fake_add_halo,
-                prev_cell(fake_add_halo),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
+                0x0014_06c0,
                 fake_node_interface,
                 prev_cell(fake_node_interface),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get,
-                prev_cell(fake_be_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_interface,
-                prev_cell(fake_be_interface),
-            );
+            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
+            hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
         });
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RETURN_SLOT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1013,17 +950,11 @@ mod tests {
     // id -1 with a live vs null default object; id != -1 with a missing section, empty entry
     // and found object; object with no active node, active node with isMoveNode 0 vs nonzero
     // (adding the halo with signed vtable deltas); copy of the 12-byte nil result.
-    pair!(
-        old_add_halo,
-        new_add_halo,
-        ssx3_ee::s10::f_003057c0__generated,
-        a_wscript_fn_add_halo_modifier
-    );
+    pair!(new_add_halo, a_wscript_fn_add_halo_modifier);
 
     #[test]
     fn wscript_fn_add_halo_modifier_boundary() {
         fakes::boundary_mapped(
-            old_add_halo,
             new_add_halo,
             240,
             &|c, seed| {
@@ -1108,17 +1039,11 @@ mod tests {
     // table missing section / empty entry / found object; missing object (delete); active node
     // with AttachModifier 0 (clamp+create), > 0 (delete, keep record), < 0 (keep record, no
     // delete); lifetime clamp store vs no store; both allocator calls and the particle ctor.
-    pair!(
-        old_particle_node,
-        new_particle_node,
-        ssx3_ee::s10::f_002fd420__generated,
-        a_world_obj_factory_particle_node
-    );
+    pair!(new_particle_node, a_world_obj_factory_particle_node);
 
     #[test]
     fn world_obj_factory_particle_node_boundary() {
         fakes::boundary_mapped(
-            old_particle_node,
             new_particle_node,
             240,
             &|c, seed| {
@@ -1204,17 +1129,11 @@ mod tests {
     // table missing section / empty entry / found object; missing object -> -1.0f with no
     // slot call; active node present with signed vtable deltas -> slot-30 float result;
     // LunoVMRegister_AsFloat result store and ret pointer return.
-    pair!(
-        old_get_object_slot30,
-        new_get_object_slot30,
-        ssx3_ee::s10::f_00301680__generated,
-        a_wscript_fn_get_object_slot30
-    );
+    pair!(new_get_object_slot30, a_wscript_fn_get_object_slot30);
 
     #[test]
     fn wscript_fn_get_object_slot30_boundary() {
         fakes::boundary_mapped(
-            old_get_object_slot30,
             new_get_object_slot30,
             240,
             &|c, seed| {
@@ -1290,17 +1209,11 @@ mod tests {
     // table missing section / empty entry / found object; missing object skips both calls;
     // active node with AttachModifier 0 (create) vs nonzero 1/-1 (skip); allocator + flag ctor
     // on the create path; nil result copy.
-    pair!(
-        old_create_flag,
-        new_create_flag,
-        ssx3_ee::s10::f_002fc9c8__generated,
-        a_w_script_fn_create_flag
-    );
+    pair!(new_create_flag, a_w_script_fn_create_flag);
 
     #[test]
     fn w_script_fn_create_flag_boundary() {
         fakes::boundary_mapped(
-            old_create_flag,
             new_create_flag,
             240,
             &|c, seed| {
@@ -1376,17 +1289,11 @@ mod tests {
     // raw mismatched (field != 2) and float-conversion stores; first record word below 8 and
     // at/above 8 (including sign-bit/negative words); EventTypeMatches predicate both 0 and 1
     // through the seeded map/event-byte and faked BE calls; castInt store and ret return.
-    pair!(
-        old_is_event_type,
-        new_is_event_type,
-        ssx3_ee::s10::f_00302778__generated,
-        a_w_script_fn_is_event_type
-    );
+    pair!(new_is_event_type, a_w_script_fn_is_event_type);
 
     #[test]
     fn w_script_fn_is_event_type_boundary() {
         fakes::boundary_mapped(
-            old_is_event_type,
             new_is_event_type,
             240,
             &|c, seed| {
@@ -1446,17 +1353,11 @@ mod tests {
     // Branches reached: 64-bit i below 8 (0..7) taking both BE calls and the map/event compare
     // with equal and unequal sign-extended words (event bytes 0, 1, 0x7f, 0x80, 0xff);
     // 64-bit i at/above 8 (8, 9, u64::MAX, 0x1_0000_0000) returning 0 without calls.
-    pair!(
-        old_event_type_matches,
-        new_event_type_matches,
-        ssx3_ee::s10::f_00303df8__generated,
-        a_wscript_fn_event_type_matches
-    );
+    pair!(new_event_type_matches, a_wscript_fn_event_type_matches);
 
     #[test]
     fn wscript_fn_event_type_matches_boundary() {
         fakes::boundary_mapped(
-            old_event_type_matches,
             new_event_type_matches,
             160,
             &|c, seed| {

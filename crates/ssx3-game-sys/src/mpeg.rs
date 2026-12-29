@@ -343,7 +343,7 @@ mod tests {
         ($name:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::s15::$gen);
+                    return fakes::fall_back(c, fakes::prev_cell($name));
                 }
                 c.g[V0][0] = 0;
                 crate::abi::ret(c);
@@ -361,28 +361,16 @@ mod tests {
     );
 
     fn hook_leaves() {
+        fakes::hook(0x0040_2c30, leaf_dispatch, fakes::prev_cell(leaf_dispatch));
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C30),
-            leaf_dispatch,
-            fakes::prev_cell(leaf_dispatch),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406DF0),
+            0x0040_6df0,
             leaf_ipu_command,
             fakes::prev_cell(leaf_ipu_command),
         );
+        fakes::hook(0x0040_8b80, leaf_csc, fakes::prev_cell(leaf_csc));
+        fakes::hook(0x0040_8df0, leaf_csc_dma, fakes::prev_cell(leaf_csc_dma));
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408B80),
-            leaf_csc,
-            fakes::prev_cell(leaf_csc),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408DF0),
-            leaf_csc_dma,
-            fakes::prev_cell(leaf_csc_dma),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402E10),
+            0x0040_2e10,
             leaf_get_picture_common,
             fakes::prev_cell(leaf_get_picture_common),
         );
@@ -432,7 +420,6 @@ mod tests {
         // bits set (the mask), the empty picture. Not reached: the IPU error clear (the
         // fixture's IPU never has the error bit) and the busy wait (the IPU is idle).
         boundary_mapped(
-            ssx3_ee::s15::f_00409088__generated,
             a_convert_picture_csc,
             64,
             &|c, seed| {
@@ -460,38 +447,28 @@ mod tests {
     }
 
     /// The handler against the old body: the chunk and the final piece, a negative count, none
-    /// left; the state (old: the struct in RAM), the DMA registers, `D_STAT` and the result.
+    /// left; the state (old: the struct in RAM), the DMA registers, `D_STAT` and the result. In a
+    /// replay the typed side's are its recorded outcome.
     #[test]
     fn ipu_to_dma_handler_matches_the_generated_body() {
-        const XFER: u32 = DATA + 0x1000;
         let cnts = [0, 5, 0xffff, 0x1_0000, 0x2_0000, 0x1_ffff, 0xdead_beef, 1];
         for seed in 0..64u32 {
             let cnt = cnts[seed as usize % 8];
             let addr = SRC + (seed / 8) * 0x1230;
 
-            let mut old = fresh();
-            old.bus.write32(XFER, cnt);
-            old.bus.write32(XFER + 4, addr);
-            old.g[A0][0] = TO_IPU as u64;
-            old.g[A1][0] = XFER as u64;
-            old.pc = IPU_TO_DMA_HANDLER;
-            ssx3_ee::s15::f_00408fb0__generated(&mut old);
-            let v_old = old.g[V0][0] as u32;
-
+            use crate::difftest::vectors::{Digest, check_outcome};
             let mut new = fresh();
             *new.state::<IpuXfer>() = IpuXfer { cnt, addr };
             let v_new = ipu_to_dma_handler(&mut new, 4, 0);
-
-            assert_eq!(v_old, v_new, "seed {seed}: result");
             let st = *new.state::<IpuXfer>();
-            assert_eq!(
-                (old.bus.read32(XFER), old.bus.read32(XFER + 4)),
-                (st.cnt, st.addr),
-                "seed {seed}: state"
-            );
+            let mut d = Digest::default();
+            d.u64(v_new as u64);
+            d.u64(st.cnt as u64);
+            d.u64(st.addr as u64);
             for reg in [D4_MADR, D4_QWC, D_STAT] {
-                assert_eq!(old.lw(reg), new.lw(reg), "seed {seed}: register {reg:#x}");
+                d.u64(new.lw(reg));
             }
+            check_outcome(seed, &d);
         }
     }
 
@@ -539,7 +516,6 @@ mod tests {
     #[test]
     fn sce_mpeg_get_picture_raw8_matches_the_generated_body() {
         boundary_mapped(
-            ssx3_ee::s15::f_00402a58__generated,
             a_sce_mpeg_get_picture_raw8,
             64,
             &|c, seed| picture_setup(c, seed, 0x0040_2a58),
@@ -551,7 +527,6 @@ mod tests {
     #[test]
     fn sce_mpeg_get_picture_raw8xy_matches_the_generated_body() {
         boundary_mapped(
-            ssx3_ee::s15::f_00402aa0__generated,
             a_sce_mpeg_get_picture_raw8xy,
             64,
             &|c, seed| picture_setup(c, seed, 0x0040_2aa0),

@@ -800,12 +800,12 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$generated);
+                        return fall_back($c, prev_cell($name));
                     }
                     if matches!($target, LEGACY_GET_SIZE | LEGACY_SET_SIZE)
                         && $c.bus.read32(LEGACY_BRIDGE_GATE) != MAGIC
                     {
-                        return ssx3_ee::$shard::$generated($c);
+                        return ssx3_game_base::difftest::fakes::deleted_body($c);
                     }
                     let $record = record($c, $target, &[$($argument),*], &[$($float),*]);
                     let result: Option<u64> = $body;
@@ -814,7 +814,7 @@ mod tests {
             )*
             fn arm(c: &mut Cpu) {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );)*
@@ -995,14 +995,15 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::s13::$generated);
+                        return fall_back(c, prev_cell($name));
                     }
-                    ssx3_ee::s13::$generated(c);
+                    // The port, on both sides (a replay has no generated code).
+                    fall_back(c, prev_cell($name));
                 }
             )*
             fn arm_value_leaves() {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s13::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::s13::$slot)),
                     $name,
                     prev_cell($name),
                 );)*
@@ -1083,13 +1084,7 @@ mod tests {
     }
 
     macro_rules! oracle {
-        ($old:ident, $new:ident, $shard:ident, $generated:ident, $adapter:ident, $result:expr) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::$shard::$generated(c);
-                if $result {
-                    result(c);
-                }
-            }
+        ($new:ident, $adapter:ident, $result:expr) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 if $result {
@@ -1099,142 +1094,23 @@ mod tests {
         };
     }
 
-    oracle!(
-        old_enabled,
-        new_enabled,
-        s13,
-        f_003a4a28__generated,
-        ui_object_v06_a,
-        false
-    );
-    oracle!(
-        old_static,
-        new_static,
-        s13,
-        f_003a4a68__generated,
-        ui_object_v08_a,
-        false
-    );
-    oracle!(
-        old_visible,
-        new_visible,
-        s13,
-        f_003a4a88__generated,
-        ui_object_set_visible_a,
-        false
-    );
-    oracle!(
-        old_color,
-        new_color,
-        s13,
-        f_003a4af8__generated,
-        ui_object_set_color_a,
-        false
-    );
-    oracle!(
-        old_vector_color,
-        new_vector_color,
-        s13,
-        f_003a3398__generated,
-        ui_vector_set_color_a,
-        false
-    );
-    oracle!(
-        old_vector_ctor,
-        new_vector_ctor,
-        s13,
-        f_003a3280__generated,
-        ui_vector_ctor_a,
-        true
-    );
-    oracle!(
-        old_get_vec,
-        new_get_vec,
-        s13,
-        f_003a4c90__generated,
-        ui_object_get_vec3_at60_a,
-        false
-    );
-    oracle!(
-        old_set_vec,
-        new_set_vec,
-        s13,
-        f_003a4cb0__generated,
-        ui_object_set_vec3_at60_a,
-        false
-    );
-    oracle!(
-        old_first,
-        new_first,
-        s13,
-        f_00397840__generated,
-        ui_list_first_a,
-        true
-    );
-    oracle!(
-        old_update,
-        new_update,
-        s13,
-        f_0039e510__generated,
-        ui_state_update_a,
-        false
-    );
-    oracle!(
-        old_overlay,
-        new_overlay,
-        s05,
-        f_0020a380__generated,
-        cov_state_overlay_init_a,
-        false
-    );
-    oracle!(
-        old_state_ctor,
-        new_state_ctor,
-        s13,
-        f_0039e318__generated,
-        ui_state_ctor_2_a,
-        true
-    );
-    oracle!(
-        old_scroll_ctor,
-        new_scroll_ctor,
-        s13,
-        f_003a1148__generated,
-        c_ui_text_scroll_ctor_a,
-        true
-    );
-    oracle!(
-        old_object_ctor,
-        new_object_ctor,
-        s13,
-        f_0039fb30__generated,
-        ui_object_ctor_a,
-        true
-    );
-    oracle!(
-        old_find_object,
-        new_find_object,
-        s13,
-        f_0039d860__generated,
-        ui_screen_find_object_a,
-        true
-    );
-    oracle!(
-        old_render,
-        new_render,
-        s13,
-        f_0039e6b8__generated,
-        ui_state_render_a,
-        false
-    );
-    oracle!(
-        old_net_event,
-        new_net_event,
-        s13,
-        f_003a5b40__generated,
-        ui_state_on_net_event_a,
-        true
-    );
+    oracle!(new_enabled, ui_object_v06_a, false);
+    oracle!(new_static, ui_object_v08_a, false);
+    oracle!(new_visible, ui_object_set_visible_a, false);
+    oracle!(new_color, ui_object_set_color_a, false);
+    oracle!(new_vector_color, ui_vector_set_color_a, false);
+    oracle!(new_vector_ctor, ui_vector_ctor_a, true);
+    oracle!(new_get_vec, ui_object_get_vec3_at60_a, false);
+    oracle!(new_set_vec, ui_object_set_vec3_at60_a, false);
+    oracle!(new_first, ui_list_first_a, true);
+    oracle!(new_update, ui_state_update_a, false);
+    oracle!(new_overlay, cov_state_overlay_init_a, false);
+    oracle!(new_state_ctor, ui_state_ctor_2_a, true);
+    oracle!(new_scroll_ctor, c_ui_text_scroll_ctor_a, true);
+    oracle!(new_object_ctor, ui_object_ctor_a, true);
+    oracle!(new_find_object, ui_screen_find_object_a, true);
+    oracle!(new_render, ui_state_render_a, false);
+    oracle!(new_net_event, ui_state_on_net_event_a, true);
 
     fn flags(c: &mut Cpu, seed: u32, entry: u32) {
         setup(c, seed, entry);
@@ -1245,7 +1121,6 @@ mod tests {
     fn ui_object_v06_boundary() {
         // False, canonical true and high-word-only/noncanonical true.
         fakes::boundary_mapped(
-            old_enabled,
             new_enabled,
             20,
             &|c, s| flags(c, s, 0x003a_4a28),
@@ -1257,7 +1132,6 @@ mod tests {
     #[test]
     fn ui_object_v08_boundary() {
         fakes::boundary_mapped(
-            old_static,
             new_static,
             20,
             &|c, s| flags(c, s, 0x003a_4a68),
@@ -1269,7 +1143,6 @@ mod tests {
     #[test]
     fn ui_object_set_visible_boundary() {
         fakes::boundary_mapped(
-            old_visible,
             new_visible,
             20,
             &|c, s| flags(c, s, 0x003a_4a88),
@@ -1301,7 +1174,6 @@ mod tests {
         // bits include NaNs, signed zero and denormals without host arithmetic.
         for new in [new_color as GuestFn, value_color] {
             fakes::boundary_mapped(
-                old_color,
                 new,
                 30,
                 &|c, seed| {
@@ -1361,7 +1233,6 @@ mod tests {
         // No colour array, zero/multiple vertices, self/shifted input aliases,
         // destinations overlapping attributes, and PS2 multiply/truncate bits.
         fakes::boundary_mapped(
-            old_vector_color,
             new_vector_color,
             48,
             &|c, seed| {
@@ -1371,7 +1242,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_vector_color,
             value_vector_color,
             24,
             &|c, seed| {
@@ -1385,7 +1255,7 @@ mod tests {
     #[test]
     fn ui_vector_ctor_boundary() {
         // Base callback changes the attributes; success and base unwind.
-        fakes::boundary(old_vector_ctor, new_vector_ctor, 16, &|c, seed| {
+        fakes::boundary(new_vector_ctor, 16, &|c, seed| {
             setup(c, seed, 0x003a_3280);
             if seed & 4 != 0 {
                 c.bus.write32(UNWIND, 0);
@@ -1421,7 +1291,6 @@ mod tests {
         // All input lanes are read before any overlapping output store.
         for new in [new_get_vec as GuestFn, value_get_vec] {
             fakes::boundary_mapped(
-                old_get_vec,
                 new,
                 24,
                 &|c, seed| {
@@ -1438,7 +1307,6 @@ mod tests {
     fn ui_object_set_vec3_at60_boundary() {
         for new in [new_set_vec as GuestFn, value_set_vec] {
             fakes::boundary_mapped(
-                old_set_vec,
                 new,
                 24,
                 &|c, seed| {
@@ -1455,7 +1323,6 @@ mod tests {
     fn ui_list_first_boundary() {
         // Empty sentinel, nonempty list and sign-extended node pointers.
         fakes::boundary_mapped(
-            old_first,
             new_first,
             16,
             &|c, seed| {
@@ -1496,14 +1363,14 @@ mod tests {
         // Unbound pads, direct/any input, masked input, second pad, state
         // consumption, empty list, inactive screens, early/list-end consumption;
         // callbacks replace tables/links/mask/engine and unwind at each call.
-        fakes::boundary(old_update, new_update, 144, &update_setup);
+        fakes::boundary(new_update, 144, &update_setup);
     }
 
     #[test]
     fn cov_state_overlay_init_boundary() {
         // Missing game, mode 0/1/2/3/negative/wide compare, missing result,
         // live engine reload after ForceOff, saved manager across hash, unwinds.
-        fakes::boundary(old_overlay, new_overlay, 60, &|c, seed| {
+        fakes::boundary(new_overlay, 60, &|c, seed| {
             setup(c, seed, 0x0020_a380);
             c.g[A0][0] = wide(STATE, seed);
             c.g[GP][0] = (APP + 0x848 + 0x100) as u64;
@@ -1525,7 +1392,7 @@ mod tests {
     #[test]
     fn ui_state_ctor_2_boundary() {
         // Full-width arguments/result, live ctor observation, post-call stores.
-        fakes::boundary(old_state_ctor, new_state_ctor, 16, &|c, seed| {
+        fakes::boundary(new_state_ctor, 16, &|c, seed| {
             setup(c, seed, 0x0039_e318);
             c.g[A0][0] = wide(STATE, seed);
             if seed & 4 != 0 {
@@ -1537,7 +1404,7 @@ mod tests {
     #[test]
     fn c_ui_text_scroll_ctor_boundary() {
         // Base/list/nav mutation and each unwind point, signed/wide arguments.
-        fakes::boundary(old_scroll_ctor, new_scroll_ctor, 24, &|c, seed| {
+        fakes::boundary(new_scroll_ctor, 24, &|c, seed| {
             setup(c, seed, 0x003a_1148);
             if seed >= 8 {
                 c.bus.write32(UNWIND, seed / 8 - 1);
@@ -1548,7 +1415,6 @@ mod tests {
     #[test]
     fn ui_object_ctor_boundary() {
         fakes::boundary_mapped(
-            old_object_ctor,
             new_object_ctor,
             24,
             &|c, seed| {
@@ -1564,7 +1430,6 @@ mod tests {
         // Missing array, empty array, null entries, first/later match, miss;
         // noncanonical high hash words must not match a sign-extended lw.
         fakes::boundary_mapped(
-            old_find_object,
             new_find_object,
             36,
             &|c, seed| {
@@ -1603,7 +1468,7 @@ mod tests {
     fn ui_state_render_boundary() {
         // Empty list, hidden/visible roots, pre-render table/visibility edits,
         // sentinel mutations before the next visibility read, each unwind.
-        fakes::boundary(old_render, new_render, 48, &|c, seed| {
+        fakes::boundary(new_render, 48, &|c, seed| {
             setup(c, seed, 0x0039_e6b8);
             c.g[A0][0] = wide(STATE, seed);
             if seed % 6 == 0 {
@@ -1618,7 +1483,6 @@ mod tests {
     #[test]
     fn ui_state_on_net_event_boundary() {
         fakes::boundary_mapped(
-            old_net_event,
             new_net_event,
             8,
             &|c, seed| {
@@ -1736,62 +1600,6 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Copy)]
-    enum ValueOperation {
-        Get,
-        Set,
-        Color,
-        GetThenSet,
-    }
-
-    fn old_value_call(c: &mut Cpu, object: u64, slot: u32, buffer: u32) -> Flow {
-        let table = c.lw(at(object, NODE_VTABLE)) as u32;
-        let delta = c.lh(table.wrapping_add(slot));
-        let target = c.lw(table.wrapping_add(slot + 4)) as u32;
-        call(
-            c,
-            target,
-            &[sx((object as u32).wrapping_add(delta as u32)), sx(buffer)],
-        )?;
-        Ok(())
-    }
-
-    fn old_value(c: &mut Cpu, operation: ValueOperation) {
-        let object = abi::arg64(c, 0);
-        let source = abi::arg(c, 1);
-        let ra = c.g[RA][0];
-        let old_sp = c.g[SP][0];
-        let buffer = (old_sp as u32).wrapping_sub(0x20);
-        c.g[SP][0] = sx(buffer);
-        let outcome: Flow = (|| {
-            match operation {
-                ValueOperation::Get | ValueOperation::GetThenSet => {
-                    let initial = read_vec3(c, VALUE_INITIAL);
-                    write_vec3(c, buffer, initial);
-                    old_value_call(c, object, GET_SIZE_SLOT, buffer)?;
-                    if matches!(operation, ValueOperation::GetThenSet) {
-                        virtual_call(c, STATE as u64, 0x70, &[])?;
-                        old_value_call(c, object, SET_SIZE_SLOT, buffer)?;
-                    }
-                    let value = read_vec3(c, buffer);
-                    write_vec3(c, VALUE_RESULT, value);
-                }
-                ValueOperation::Set => {
-                    let value = read_vec3(c, source);
-                    write_vec3(c, buffer, value);
-                    old_value_call(c, object, SET_SIZE_SLOT, buffer)?;
-                }
-                ValueOperation::Color => {
-                    let value = read_color(c, source);
-                    write_color(c, buffer, value);
-                    old_value_call(c, object, SET_COLOR_SLOT, buffer)?;
-                }
-            }
-            Ok(())
-        })();
-        finish_value(c, outcome, ra, old_sp);
-    }
-
     fn finish_value(c: &mut Cpu, outcome: Flow, ra: u64, old_sp: u64) {
         c.bus.write32(VALUE_STATUS, outcome.is_ok() as u32);
         // After an unwind `sp` is not compared: the old body left its frame
@@ -1801,22 +1609,6 @@ mod tests {
             c.g[RA][0] = ra;
             abi::ret(c);
         }
-    }
-
-    fn old_get_virtual(c: &mut Cpu) {
-        old_value(c, ValueOperation::Get);
-    }
-
-    fn old_set_virtual(c: &mut Cpu) {
-        old_value(c, ValueOperation::Set);
-    }
-
-    fn old_color_virtual(c: &mut Cpu) {
-        old_value(c, ValueOperation::Color);
-    }
-
-    fn old_get_then_set_virtual(c: &mut Cpu) {
-        old_value(c, ValueOperation::GetThenSet);
     }
 
     fn new_get_virtual(c: &mut Cpu) {
@@ -1898,7 +1690,6 @@ mod tests {
         // vector's null geometry preserves every initial bit; nonnull counts
         // 0/4 overwrite the result. No t0-t3/f14-f15 are interface inputs.
         fakes::boundary_mapped(
-            old_get_virtual,
             new_get_virtual,
             32,
             &value_get_setup,
@@ -1910,7 +1701,6 @@ mod tests {
         // The gated legacy fake performs no write, a partial write or a full
         // write, and can unwind after those writes. Keep its external journal.
         fakes::boundary_mapped(
-            old_get_virtual,
             new_get_legacy_buffer,
             24,
             &legacy_value_setup,
@@ -1921,19 +1711,11 @@ mod tests {
 
     #[test]
     fn ui_object_set_vec3_virtual_boundary() {
-        fakes::boundary_mapped(
-            old_set_virtual,
-            new_set_virtual,
-            32,
-            &value_setup,
-            internal_value_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_set_virtual, 32, &value_setup, internal_value_map, &[]);
         // A real UIState-family callback replaces the table and changes object
         // size between the getter and setter. The next setter resolves the new
         // target/adjustment, while its input remains the Rust-owned getter value.
         fakes::boundary_mapped(
-            old_get_then_set_virtual,
             new_get_then_set_virtual,
             32,
             &value_setup,
@@ -1941,7 +1723,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_set_virtual,
             new_set_legacy_buffer,
             24,
             &legacy_value_setup,
@@ -1954,19 +1735,11 @@ mod tests {
     fn ui_object_set_color_virtual_boundary() {
         // Both existing real slot-11 targets execute their actual old bodies;
         // counts 0/4, optional vertex arrays, signed deltas and exact float bits.
-        fakes::boundary_mapped(
-            old_color_virtual,
-            new_color_virtual,
-            32,
-            &value_setup,
-            internal_value_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_color_virtual, 32, &value_setup, internal_value_map, &[]);
         // No other colour implementation is in the inspected closure. Exercise
         // the generic 16-byte fallback adapter using those same real families;
         // these calls remain external and are NOT removed from either journal.
         fakes::boundary_mapped(
-            old_color_virtual,
             new_color_legacy_buffer,
             16,
             &value_setup,

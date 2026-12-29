@@ -755,7 +755,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `animnode`).
@@ -837,11 +836,7 @@ mod tests {
 
     fn fake_floating_v49(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_floating_v49),
-                ssx3_ee::s11::f_0034f048__generated,
-            );
+            return fall_back(c, prev_cell(fake_floating_v49));
         }
         mutate(c, CFG_FV49_MUT_ADDR, CFG_FV49_MUT_VAL);
         let ans = c.bus.read64(CFG + CFG_FV49_RET);
@@ -852,11 +847,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         let ans = c.bus.read64(CFG + CFG_DELETE_RET);
         clobber(c);
@@ -866,11 +857,7 @@ mod tests {
 
     fn fake_mod_obj_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mod_obj_dtor),
-                ssx3_ee::s11::f_003553c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_mod_obj_dtor));
         }
         let ans = c.bus.read64(CFG + CFG_DTOR_RET);
         clobber(c);
@@ -880,11 +867,7 @@ mod tests {
 
     fn fake_mod_obj_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mod_obj_ctor),
-                ssx3_ee::s11::f_00355280__generated,
-            );
+            return fall_back(c, prev_cell(fake_mod_obj_ctor));
         }
         mutate(c, CFG_CTOR_MUT_ADDR, CFG_CTOR_MUT_VAL);
         let ans = c.bus.read64(CFG + CFG_CTOR_RET);
@@ -895,11 +878,7 @@ mod tests {
 
     fn fake_alloc_bound_box(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_bound_box),
-                ssx3_ee::s11::f_0034eeb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_bound_box));
         }
         mutate(c, CFG_BBOX_MUT_ADDR, CFG_BBOX_MUT_VAL);
         let ans = c.bus.read64(CFG + CFG_BBOX_RET);
@@ -910,11 +889,7 @@ mod tests {
 
     fn fake_operator_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new_named),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new_named));
         }
         mutate(c, CFG_NEW_MUT_ADDR, CFG_NEW_MUT_VAL);
         let ans = c.bus.read64(CFG + CFG_NEW_RET);
@@ -974,11 +949,7 @@ mod tests {
 
     fn fake_mod_obj_v42(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mod_obj_v42),
-                ssx3_ee::s11::f_00356ae0__generated,
-            );
+            return fall_back(c, prev_cell(fake_mod_obj_v42));
         }
         mutate(c, C2_MV42_ADDR + (CFG2 - CFG), C2_MV42_VAL + (CFG2 - CFG));
         clobber(c);
@@ -988,11 +959,7 @@ mod tests {
 
     fn fake_compute_velocities(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_compute_velocities),
-                ssx3_ee::s11::f_0034e798__generated,
-            );
+            return fall_back(c, prev_cell(fake_compute_velocities));
         }
         clobber(c);
         c.g[V0][0] = 0;
@@ -1001,11 +968,7 @@ mod tests {
 
     fn fake_mod_obj_ctor_2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mod_obj_ctor_2),
-                ssx3_ee::s11::f_003552d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_mod_obj_ctor_2));
         }
         mutate(c, CFG_CTOR_MUT_ADDR, CFG_CTOR_MUT_VAL);
         let ans = c.bus.read64(CFG + CFG_CTOR_RET);
@@ -1017,11 +980,7 @@ mod tests {
     /// `IntersectInfo_EvalDerivative(info, vel, rotVel)`: writes both out-vectors.
     fn fake_eval_derivative(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_eval_derivative),
-                ssx3_ee::s11::f_00351660__generated,
-            );
+            return fall_back(c, prev_cell(fake_eval_derivative));
         }
         let (vel, rot) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
         for k in 0..3 {
@@ -1040,11 +999,7 @@ mod tests {
     /// `Math_SinCos(&s, &c, angle)`: writes one word to each pointer.
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sin_cos),
-                ssx3_ee::s10::f_0031be50__generated,
-            );
+            return fall_back(c, prev_cell(fake_sin_cos));
         }
         let (s, co) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
         let w = bump(c);
@@ -1107,73 +1062,47 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0034_f048, fake_floating_v49, prev_cell(fake_floating_v49));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034F048),
-                fake_floating_v49,
-                prev_cell(fake_floating_v49),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
+            hook(0x0035_53c0, fake_mod_obj_dtor, prev_cell(fake_mod_obj_dtor));
+            hook(0x0035_5280, fake_mod_obj_ctor, prev_cell(fake_mod_obj_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003553C0),
-                fake_mod_obj_dtor,
-                prev_cell(fake_mod_obj_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355280),
-                fake_mod_obj_ctor,
-                prev_cell(fake_mod_obj_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034EEB8),
+                0x0034_eeb8,
                 fake_alloc_bound_box,
                 prev_cell(fake_alloc_bound_box),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_named,
                 prev_cell(fake_operator_new_named),
             );
+            hook(0x0035_6ae0, fake_mod_obj_v42, prev_cell(fake_mod_obj_v42));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00356AE0),
-                fake_mod_obj_v42,
-                prev_cell(fake_mod_obj_v42),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034E798),
+                0x0034_e798,
                 fake_compute_velocities,
                 prev_cell(fake_compute_velocities),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003552D8),
+                0x0035_52d8,
                 fake_mod_obj_ctor_2,
                 prev_cell(fake_mod_obj_ctor_2),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351660),
+                0x0035_1660,
                 fake_eval_derivative,
                 prev_cell(fake_eval_derivative),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-                fake_sin_cos,
-                prev_cell(fake_sin_cos),
-            );
+            hook(0x0031_be50, fake_sin_cos, prev_cell(fake_sin_cos));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1189,17 +1118,11 @@ mod tests {
     // denormal start compared as zero). High bits of the `self` argument are ignored in the
     // address; the return value is written to RESULT and compared.
 
-    pair!(
-        old_is_time_in_window,
-        new_is_time_in_window,
-        ssx3_ee::s11::f_0034ebe0__generated,
-        a_anim_object_is_time_in_window
-    );
+    pair!(new_is_time_in_window, a_anim_object_is_time_in_window);
 
     #[test]
     fn anim_object_is_time_in_window_boundary() {
         fakes::boundary_mapped(
-            old_is_time_in_window,
             new_is_time_in_window,
             48,
             &|c, seed| {
@@ -1248,16 +1171,11 @@ mod tests {
     // positive low word, sign-extended from a negative word, and replaced by the subclass
     // teardown fake (re-read after the call); `this` and `flags` keep nonzero upper words.
 
-    pair!(
-        old_floating_v01,
-        new_floating_v01,
-        ssx3_ee::s11::f_0034ee68__generated,
-        a_floating_v01
-    );
+    pair!(new_floating_v01, a_floating_v01);
 
     #[test]
     fn floating_v01_boundary() {
-        fakes::boundary(old_floating_v01, new_floating_v01, 64, &|c, seed| {
+        fakes::boundary(new_floating_v01, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0034_ee68, 0);
             c.pc = 0x0034_ee68;
             reset(c);
@@ -1294,16 +1212,11 @@ mod tests {
     // count zero, small positive, negative (sign-extended shifted size) and wrap-to-zero,
     // allocation answer zero and nonzero/upper-word bits; `self` returned whole 64-bit.
 
-    pair!(
-        old_floating_ctor,
-        new_floating_ctor,
-        ssx3_ee::s11::f_0034ec58__generated,
-        a_floating_ctor
-    );
+    pair!(new_floating_ctor, a_floating_ctor);
 
     #[test]
     fn floating_ctor_boundary() {
-        fakes::boundary(old_floating_ctor, new_floating_ctor, 120, &|c, seed| {
+        fakes::boundary(new_floating_ctor, 120, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0034_ec58, 0);
             c.pc = 0x0034_ec58;
             reset(c);
@@ -1387,34 +1300,29 @@ mod tests {
 
     #[test]
     fn anim_object_get_node_position_boundary() {
-        fakes::boundary(
-            ssx3_ee::s11::f_0034e600__generated,
-            a_anim_object_get_node_position,
-            96,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0034_e600, 0);
-                c.pc = 0x0034_e600;
-                node_setup(c, seed);
-                fill(c, &mut r, OBJ, 0x100 / 4);
-                fill(c, &mut r, OUT, 8);
-                ffill(c, &mut r, MATRIX, 0x80 / 4);
-                slot(c, &mut r, VT, SLOT_NODE_MATRIX, N_NODE_MATRIX);
-                slot(c, &mut r, VT, SLOT_NODE_TABLE, N_NODE_TABLE);
-                put32(c, OBJ + AO_VTABLE, VT);
-                let node = r.next_u32();
-                let selected = if seed % 2 == 0 { node } else { node ^ 0x40 };
-                put32(c, OBJ + AO_SELECTED, selected);
-                let hi = |on: bool| if on { 0xdead_beef_0000_0000u64 } else { 0 };
-                c.g[A0][0] = hi(seed % 5 == 0) | OBJ as u64;
-                c.g[A1][0] = if seed % 7 == 3 {
-                    hi(true) | node as u64
-                } else {
-                    sx(node)
-                };
-                c.g[A2][0] = hi(seed % 3 == 0) | ((seed / 2) % 24) as u64;
-                c.g[A3][0] = OUT as u64;
-            },
-        );
+        fakes::boundary(a_anim_object_get_node_position, 96, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0034_e600, 0);
+            c.pc = 0x0034_e600;
+            node_setup(c, seed);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            fill(c, &mut r, OUT, 8);
+            ffill(c, &mut r, MATRIX, 0x80 / 4);
+            slot(c, &mut r, VT, SLOT_NODE_MATRIX, N_NODE_MATRIX);
+            slot(c, &mut r, VT, SLOT_NODE_TABLE, N_NODE_TABLE);
+            put32(c, OBJ + AO_VTABLE, VT);
+            let node = r.next_u32();
+            let selected = if seed % 2 == 0 { node } else { node ^ 0x40 };
+            put32(c, OBJ + AO_SELECTED, selected);
+            let hi = |on: bool| if on { 0xdead_beef_0000_0000u64 } else { 0 };
+            c.g[A0][0] = hi(seed % 5 == 0) | OBJ as u64;
+            c.g[A1][0] = if seed % 7 == 3 {
+                hi(true) | node as u64
+            } else {
+                sx(node)
+            };
+            c.g[A2][0] = hi(seed % 3 == 0) | ((seed / 2) % 24) as u64;
+            c.g[A3][0] = OUT as u64;
+        });
     }
 
     // --- AnimObject_v42. ----------------------------------------------------------------------
@@ -1434,7 +1342,6 @@ mod tests {
     #[test]
     fn anim_object_v42_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_0034e698__generated,
             a_anim_object_v42,
             96,
             &|c, seed| {
@@ -1483,58 +1390,53 @@ mod tests {
 
     #[test]
     fn anim_object_compute_node_velocities_boundary() {
-        fakes::boundary(
-            ssx3_ee::s11::f_0034e798__generated,
-            a_anim_object_compute_node_velocities,
-            200,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0034_e798, 0);
-                c.pc = 0x0034_e798;
-                node_setup(c, seed);
-                fill(c, &mut r, OBJ, 0x100 / 4);
-                c.bus.write16(OBJ + AO_FLAGS, (seed % 2) as u16);
-                put32(c, OBJ + AO_TIME, r.f32(1.0));
-                put32(c, OBJ + AO_BASE + AO_MODEL_FROM_BASE, MODEL_V);
-                put32(c, MODEL_V + MODEL_DEFS, DEFS_V);
-                let count = if seed % 11 == 10 {
-                    0xffff_fffe
+        fakes::boundary(a_anim_object_compute_node_velocities, 200, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0034_e798, 0);
+            c.pc = 0x0034_e798;
+            node_setup(c, seed);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            c.bus.write16(OBJ + AO_FLAGS, (seed % 2) as u16);
+            put32(c, OBJ + AO_TIME, r.f32(1.0));
+            put32(c, OBJ + AO_BASE + AO_MODEL_FROM_BASE, MODEL_V);
+            put32(c, MODEL_V + MODEL_DEFS, DEFS_V);
+            let count = if seed % 11 == 10 {
+                0xffff_fffe
+            } else {
+                (seed / 2) % 5
+            };
+            put32(c, DEFS_V + DEFS_COUNT, count);
+            put32(c, DEFS_V + DEFS_ENTRIES, ENTRIES);
+            for i in 0..4u32 {
+                let parent = if i == 0 || r.next_u32() % 3 == 0 {
+                    0xffff_ffff
                 } else {
-                    (seed / 2) % 5
+                    r.next_u32() % i
                 };
-                put32(c, DEFS_V + DEFS_COUNT, count);
-                put32(c, DEFS_V + DEFS_ENTRIES, ENTRIES);
-                for i in 0..4u32 {
-                    let parent = if i == 0 || r.next_u32() % 3 == 0 {
-                        0xffff_ffff
-                    } else {
-                        r.next_u32() % i
-                    };
-                    put32(c, ENTRIES + ENTRY_STRIDE * i + ENTRY_PARENT, parent);
-                    let active = (r.next_u32() % 4 != 0) as u32;
-                    put32(c, ENTRIES + ENTRY_STRIDE * i + ENTRY_ACTIVE, active);
-                }
-                put32(c, OBJ + AO_MATS, MATS);
-                put32(c, OBJ + AO_NODES, NODES);
-                put32(c, OBJ + AO_DELTAS, DELTAS);
-                ffill(c, &mut r, MATS, 0x100 / 4);
-                ffill(c, &mut r, DELTAS, 0x100 / 4);
-                ffill(c, &mut r, NODES, 0x140 / 4);
-                slot(c, &mut r, VT, 0x198, N_PRE_UPDATE);
-                slot(c, &mut r, VT, 0x1a8, N_SPEED);
-                put32(c, OBJ + AO_VTABLE, VT);
-                put32(c, GAME_GP.wrapping_add(GP_APP), APP);
-                put32(c, APP + APP_RATE, r.next_u32() % 100);
-                put32(c, GAME_GP.wrapping_sub(0x2aa4), DEG_TO_RAD_BITS);
-                crate::difftest::put_vec(
-                    c,
-                    ZERO_QUAD,
-                    [r.f32(2.0), r.f32(2.0), r.f32(2.0), r.f32(2.0)],
-                );
-                c.g[A0][0] = OBJ as u64;
-                // The old body passes its stale `a3` to the derivative; the typed side zeroes it.
-                c.g[A3][0] = 0;
-            },
-        );
+                put32(c, ENTRIES + ENTRY_STRIDE * i + ENTRY_PARENT, parent);
+                let active = (r.next_u32() % 4 != 0) as u32;
+                put32(c, ENTRIES + ENTRY_STRIDE * i + ENTRY_ACTIVE, active);
+            }
+            put32(c, OBJ + AO_MATS, MATS);
+            put32(c, OBJ + AO_NODES, NODES);
+            put32(c, OBJ + AO_DELTAS, DELTAS);
+            ffill(c, &mut r, MATS, 0x100 / 4);
+            ffill(c, &mut r, DELTAS, 0x100 / 4);
+            ffill(c, &mut r, NODES, 0x140 / 4);
+            slot(c, &mut r, VT, 0x198, N_PRE_UPDATE);
+            slot(c, &mut r, VT, 0x1a8, N_SPEED);
+            put32(c, OBJ + AO_VTABLE, VT);
+            put32(c, GAME_GP.wrapping_add(GP_APP), APP);
+            put32(c, APP + APP_RATE, r.next_u32() % 100);
+            put32(c, GAME_GP.wrapping_sub(0x2aa4), DEG_TO_RAD_BITS);
+            crate::difftest::put_vec(
+                c,
+                ZERO_QUAD,
+                [r.f32(2.0), r.f32(2.0), r.f32(2.0), r.f32(2.0)],
+            );
+            c.g[A0][0] = OBJ as u64;
+            // The old body passes its stale `a3` to the derivative; the typed side zeroes it.
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Floating_ctor_2. ---------------------------------------------------------------------
@@ -1545,16 +1447,11 @@ mod tests {
     // as a 64-bit lane with garbage in the upper word. The `ModObj_ctor_2` call gets `a3 = 0`
     // (the old body leaves a stale `a3`).
 
-    pair!(
-        old_floating_ctor_2,
-        new_floating_ctor_2,
-        ssx3_ee::s11::f_0034ed88__generated,
-        a_floating_ctor_2
-    );
+    pair!(new_floating_ctor_2, a_floating_ctor_2);
 
     #[test]
     fn floating_ctor_2_boundary() {
-        fakes::boundary(old_floating_ctor_2, new_floating_ctor_2, 120, &|c, seed| {
+        fakes::boundary(new_floating_ctor_2, 120, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0034_ed88, 0);
             c.pc = 0x0034_ed88;
             node_setup(c, seed);

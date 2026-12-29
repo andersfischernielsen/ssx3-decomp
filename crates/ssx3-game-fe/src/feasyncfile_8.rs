@@ -3807,7 +3807,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     // This module's private range: the gate word, the magic and every fixture object.
     const DATA8: u32 = 0x011c_0000;
@@ -4040,13 +4039,13 @@ mod tests {
     /// The string-library callees the old body of a text entry runs as their generated bodies.
     fn real_string_body(target: u32) -> Option<fn(&mut Cpu)> {
         Some(match target {
-            0x0031_7fe8 => ssx3_ee::s10::f_00317fe8__generated,
-            0x0031_80b8 => ssx3_ee::s10::f_003180b8__generated,
-            0x0031_8260 => ssx3_ee::s10::f_00318260__generated,
-            0x0031_82d8 => ssx3_ee::s10::f_003182d8__generated,
-            0x0031_8448 => ssx3_ee::s10::f_00318448__generated,
-            0x0031_84e8 => ssx3_ee::s10::f_003184e8__generated,
-            0x0031_8910 => ssx3_ee::s10::f_00318910__generated,
+            0x0031_7fe8 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_80b8 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_8260 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_82d8 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_8448 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_84e8 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_8910 => ssx3_game_base::difftest::fakes::deleted_body,
             _ => return None,
         })
     }
@@ -4089,10 +4088,12 @@ mod tests {
                 c.g[V0][0] = length as u64;
                 c.pc = ra;
             }
-            OPERATOR_NEW_NAMED => ssx3_ee::s10::f_00317e30__generated(c),
-            EA_MEM_FREE => ssx3_ee::s10::f_00317e98__generated(c),
-            MEMCPY => ssx3_ee::s15::f_0041605c__generated(c),
-            STRLEN => ssx3_ee::s15::f_00416810__generated(c),
+            OPERATOR_NEW_NAMED => ssx3_game_base::difftest::fakes::deleted_body(c),
+            EA_MEM_FREE => ssx3_game_base::difftest::fakes::deleted_body(c),
+            MEMCPY => ssx3_game_base::difftest::fakes::deleted_body(c),
+            // `strlen`'s port (the slot's body before the hook): the text fittings' typed side
+            // calls it, and the typed side runs no generated code (replay has none).
+            STRLEN => fakes::fall_back(c, fakes::prev_cell(fake_00416810)),
             _ => return false,
         }
         true
@@ -4106,15 +4107,11 @@ mod tests {
             // `Format` is folded (the typed side formats natively); the other string-library
             // callees run as generated bodies, their entries dropped by the test's map.
             if target == BX_STRING_FORMAT {
-                return fakes::fold(c, ssx3_ee::s10::f_003194a8__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
             if target == BX_STRING_CTOR_CSTR && r32(c, ENTRY_WORD) == 0x0026_0e50 {
                 // Both sides call the same public constructor for the two named errors.
-                return fakes::fall_back(
-                    c,
-                    fakes::prev_cell(fake_003182d8),
-                    ssx3_ee::s10::f_003182d8__generated,
-                );
+                return fakes::fall_back(c, fakes::prev_cell(fake_003182d8));
             }
             if let Some(body) = real_string_body(target) {
                 return body(c);
@@ -4123,17 +4120,17 @@ mod tests {
         // The old body of `RefreshMessage` formats the row label with `sprintf`; the typed side
         // formats natively.
         if r32(c, ENTRY_WORD) == 0x001c_2468 && target == SPRINTF {
-            return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         // `OnWidgetCreated` formats each row name privately and hashes it: the old body's
         // `sprintf` and the `StrHash` of that stack text run as the real generated bodies (they
         // take no call index, answer or unwind point; the typed side formats and hashes natively).
         if r32(c, ENTRY_WORD) == 0x001c_2298 {
             if target == SPRINTF {
-                return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
             if target == STR_HASH && private_stack(c.g[A0][0] as u32) {
-                return fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
         }
         // The validators' popup configuration object is gone from the typed bodies: the old
@@ -4141,29 +4138,29 @@ mod tests {
         // their calls out of the comparison.
         if matches!(r32(c, ENTRY_WORD), 0x001b_9b18 | 0x001b_9d68 | 0x001b_9fa0) {
             if target == POPUP_CONFIRM_CFG_CTOR {
-                return fakes::fold(c, ssx3_ee::s03::f_001c55f8__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
             if target == POPUP_CONFIRM_CFG_DTOR {
-                return fakes::fold(c, ssx3_ee::s03::f_001c5750__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
         }
         // The fitting loop measures natively: the old body's `Font_MeasureText` runs for real
         // (folded) on the planted font.
         if matches!(r32(c, ENTRY_WORD), 0x001b_9950 | 0x001c_2578) && target == FONT_MEASURE_TEXT {
-            return fakes::fold(c, ssx3_ee::s12::f_00391fb0__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         // The default quick message is escaped natively by the typed side.
         if matches!(r32(c, ENTRY_WORD), 0x001c_2740 | 0x001c_2468)
             && target == USTR_TO_ESCAPED_ASCII
         {
-            return fakes::fold(c, ssx3_ee::s14::f_003dcb20__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         if r32(c, OWN_TEXT) != 0 {
             if target == USTR_SPRINTF {
-                return fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
             if target == USTR_SPRINTF_ASCII_FMT {
-                return fakes::fold(c, ssx3_ee::s08::f_002c2718__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
         }
         let n = r32(c, CALL_COUNT);
@@ -4258,14 +4255,14 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }
@@ -4274,811 +4271,811 @@ mod tests {
         (
             fake_00317e30,
             ssx3_ee::s10::OVERRIDE_00317E30,
-            ssx3_ee::s10::f_00317e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7e30
         ), // operator_new_named
         (
             fake_00317e98,
             ssx3_ee::s10::OVERRIDE_00317E98,
-            ssx3_ee::s10::f_00317e98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7e98
         ), // EA_MemFree
         (
             fake_0041605c,
             ssx3_ee::s15::OVERRIDE_0041605C,
-            ssx3_ee::s15::f_0041605c__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_605c
         ), // memcpy
         (
             fake_00416810,
             ssx3_ee::s15::OVERRIDE_00416810,
-            ssx3_ee::s15::f_00416810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_6810
         ), // strlen
         (
             fake_0014dc80,
             ssx3_ee::s01::OVERRIDE_0014DC80,
-            ssx3_ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_dc80
         ), // BELibrary_GetInstance
         (
             fake_0014dd58,
             ssx3_ee::s01::OVERRIDE_0014DD58,
-            ssx3_ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_dd58
         ), // BELibrary_GetInterface
         (
             fake_0014f678,
             ssx3_ee::s01::OVERRIDE_0014F678,
-            ssx3_ee::s01::f_0014f678__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_f678
         ), // BEOptionInt_GetQuickMessageKey
         (
             fake_0014f6a8,
             ssx3_ee::s01::OVERRIDE_0014F6A8,
-            ssx3_ee::s01::f_0014f6a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_f6a8
         ), // BEOptionInt_GetQuickMessage
         (
             fake_0014f6e8,
             ssx3_ee::s01::OVERRIDE_0014F6E8,
-            ssx3_ee::s01::f_0014f6e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_f6e8
         ), // BEOptionInt_ResetQuickMessage
         (
             fake_0014f758,
             ssx3_ee::s01::OVERRIDE_0014F758,
-            ssx3_ee::s01::f_0014f758__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_f758
         ), // BEOptionInt_ResetQuickMessages
         (
             fake_001887a0,
             ssx3_ee::s02::OVERRIDE_001887A0,
-            ssx3_ee::s02::f_001887a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0018_87a0
         ), // cFEStateOptions_ctor
         (
             fake_0018d7f0,
             ssx3_ee::s02::OVERRIDE_0018D7F0,
-            ssx3_ee::s02::f_0018d7f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0018_d7f0
         ), // cFEStateOptionsDeviceSelect_ctor
         (
             fake_001a8500,
             ssx3_ee::s03::OVERRIDE_001A8500,
-            ssx3_ee::s03::f_001a8500__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8500
         ), // NetFEState_ctor
         (
             fake_001a85d0,
             ssx3_ee::s03::OVERRIDE_001A85D0,
-            ssx3_ee::s03::f_001a85d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_85d0
         ), // NetFEState_dtor
         (
             fake_001a8768,
             ssx3_ee::s03::OVERRIDE_001A8768,
-            ssx3_ee::s03::f_001a8768__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8768
         ), // NetFEState_Init
         (
             fake_001a8770,
             ssx3_ee::s03::OVERRIDE_001A8770,
-            ssx3_ee::s03::f_001a8770__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8770
         ), // NetFEState_Update
         (
             fake_001a8918,
             ssx3_ee::s03::OVERRIDE_001A8918,
-            ssx3_ee::s03::f_001a8918__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8918
         ), // NetFEState_OnWidgetAction
         (
             fake_001a8a40,
             ssx3_ee::s03::OVERRIDE_001A8A40,
-            ssx3_ee::s03::f_001a8a40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8a40
         ), // NetFEState_GotoNextState
         (
             fake_001a8e40,
             ssx3_ee::s03::OVERRIDE_001A8E40,
-            ssx3_ee::s03::f_001a8e40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8e40
         ), // NetFEState_HandleNetEvent
         (
             fake_001a9150,
             ssx3_ee::s03::OVERRIDE_001A9150,
-            ssx3_ee::s03::f_001a9150__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9150
         ), // NetFEState_OpenKeyboardTextId
         (
             fake_001a97b8,
             ssx3_ee::s03::OVERRIDE_001A97B8,
-            ssx3_ee::s03::f_001a97b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_97b8
         ), // NetFEState_OnChildEvent
         (
             fake_001a98b8,
             ssx3_ee::s03::OVERRIDE_001A98B8,
-            ssx3_ee::s03::f_001a98b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_98b8
         ), // NetFEState_MakePasswordMask
         (
             fake_001a9930,
             ssx3_ee::s03::OVERRIDE_001A9930,
-            ssx3_ee::s03::f_001a9930__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9930
         ), // NetFEState_ShowDisconnectedPopup
         (
             fake_001a9a18,
             ssx3_ee::s03::OVERRIDE_001A9A18,
-            ssx3_ee::s03::f_001a9a18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9a18
         ), // NetFEState_FillYesNoList
         (
             fake_001a9b58,
             ssx3_ee::s03::OVERRIDE_001A9B58,
-            ssx3_ee::s03::f_001a9b58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9b58
         ), // NetFEState_OpenMessenger
         (
             fake_001a9bc0,
             ssx3_ee::s03::OVERRIDE_001A9BC0,
-            ssx3_ee::s03::f_001a9bc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9bc0
         ), // NetFEState_ShowPopup
         (
             fake_001a9c50,
             ssx3_ee::s03::OVERRIDE_001A9C50,
-            ssx3_ee::s03::f_001a9c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9c50
         ), // NetFEState_GetPopup
         (
             fake_001abf70,
             ssx3_ee::s03::OVERRIDE_001ABF70,
-            ssx3_ee::s03::f_001abf70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_bf70
         ), // FEScreenBlank_ctor
         (
             fake_001abfa8,
             ssx3_ee::s03::OVERRIDE_001ABFA8,
-            ssx3_ee::s03::f_001abfa8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_bfa8
         ), // FEScreenBlank_Init
         (
             fake_001ad130,
             ssx3_ee::s03::OVERRIDE_001AD130,
-            ssx3_ee::s03::f_001ad130__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_d130
         ), // cFEStateSelectPersona_ctor
         (
             fake_001b6ed0,
             ssx3_ee::s03::OVERRIDE_001B6ED0,
-            ssx3_ee::s03::f_001b6ed0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_6ed0
         ), // cFEStateNetAccountMem_ctor
         (
             fake_001b70a8,
             ssx3_ee::s03::OVERRIDE_001B70A8,
-            ssx3_ee::s03::f_001b70a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_70a8
         ), // cFEStateNetAccountMem_ClearAccountStrings
         (
             fake_001b70d0,
             ssx3_ee::s03::OVERRIDE_001B70D0,
-            ssx3_ee::s03::f_001b70d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_70d0
         ), // cFEStateNetAccountMem_SetState
         (
             fake_001b7650,
             ssx3_ee::s03::OVERRIDE_001B7650,
-            ssx3_ee::s03::f_001b7650__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7650
         ), // cFEStateNetAccountMem_ShowPopup
         (
             fake_001b7778,
             ssx3_ee::s03::OVERRIDE_001B7778,
-            ssx3_ee::s03::f_001b7778__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7778
         ), // cFEStateNetAccountMem_StoreAccountStrings
         (
             fake_001b77a8,
             ssx3_ee::s03::OVERRIDE_001B77A8,
-            ssx3_ee::s03::f_001b77a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_77a8
         ), // cFEStateNetAccountMem_UpdateState01
         (
             fake_001b77c8,
             ssx3_ee::s03::OVERRIDE_001B77C8,
-            ssx3_ee::s03::f_001b77c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_77c8
         ), // cFEStateNetAccountMem_UpdateState02
         (
             fake_001b7820,
             ssx3_ee::s03::OVERRIDE_001B7820,
-            ssx3_ee::s03::f_001b7820__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7820
         ), // cFEStateNetAccountMem_UpdateState06
         (
             fake_001b78f0,
             ssx3_ee::s03::OVERRIDE_001B78F0,
-            ssx3_ee::s03::f_001b78f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_78f0
         ), // cFEStateNetAccountMem_UpdateState08
         (
             fake_001b7938,
             ssx3_ee::s03::OVERRIDE_001B7938,
-            ssx3_ee::s03::f_001b7938__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7938
         ), // cFEStateNetAccountMem_UpdateState0C
         (
             fake_001b7a08,
             ssx3_ee::s03::OVERRIDE_001B7A08,
-            ssx3_ee::s03::f_001b7a08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7a08
         ), // cFEStateNetAccountMem_UpdateState0E
         (
             fake_001b7a50,
             ssx3_ee::s03::OVERRIDE_001B7A50,
-            ssx3_ee::s03::f_001b7a50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7a50
         ), // cFEStateNetAccountMem_UpdateState10
         (
             fake_001b7a98,
             ssx3_ee::s03::OVERRIDE_001B7A98,
-            ssx3_ee::s03::f_001b7a98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7a98
         ), // cFEStateNetAccountMem_UpdateState14
         (
             fake_001b7bc0,
             ssx3_ee::s03::OVERRIDE_001B7BC0,
-            ssx3_ee::s03::f_001b7bc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7bc0
         ), // cFEStateNetAccountMem_UpdateState16
         (
             fake_001b7c28,
             ssx3_ee::s03::OVERRIDE_001B7C28,
-            ssx3_ee::s03::f_001b7c28__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7c28
         ), // cFEStateNetAccountMem_UpdateState1A
         (
             fake_001b7c70,
             ssx3_ee::s03::OVERRIDE_001B7C70,
-            ssx3_ee::s03::f_001b7c70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7c70
         ), // cFEStateNetAccountMem_UpdateState1B
         (
             fake_001b7e40,
             ssx3_ee::s03::OVERRIDE_001B7E40,
-            ssx3_ee::s03::f_001b7e40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7e40
         ), // cFEStateNetAccountMem_ShowErrorPopup
         (
             fake_001b8238,
             ssx3_ee::s03::OVERRIDE_001B8238,
-            ssx3_ee::s03::f_001b8238__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_8238
         ), // cFEStateNetAccountMem_FormatNotDetectedText
         (
             fake_001b83c0,
             ssx3_ee::s03::OVERRIDE_001B83C0,
-            ssx3_ee::s03::f_001b83c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_83c0
         ), // cFEStateNetAccountMem_FormatFailedText
         (
             fake_001b8890,
             ssx3_ee::s03::OVERRIDE_001B8890,
-            ssx3_ee::s03::f_001b8890__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_8890
         ), // cFEStateNetAccountMem_PopupIdToState
         (
             fake_001b91c8,
             ssx3_ee::s03::OVERRIDE_001B91C8,
-            ssx3_ee::s03::f_001b91c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_91c8
         ), // cFEStateCreateStep1_OnSaveAccountAnswer
         (
             fake_001b92c8,
             ssx3_ee::s03::OVERRIDE_001B92C8,
-            ssx3_ee::s03::f_001b92c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_92c8
         ), // cFEStateCreateStep1_OnEditDonePopupEvent
         (
             fake_001b9558,
             ssx3_ee::s03::OVERRIDE_001B9558,
-            ssx3_ee::s03::f_001b9558__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9558
         ), // cFEStateCreateStep1_AllFieldsFilled
         (
             fake_001b95c0,
             ssx3_ee::s03::OVERRIDE_001B95C0,
-            ssx3_ee::s03::f_001b95c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_95c0
         ), // cFEStateCreateStep1_SetAccountNameText
         (
             fake_001b9610,
             ssx3_ee::s03::OVERRIDE_001B9610,
-            ssx3_ee::s03::f_001b9610__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9610
         ), // cFEStateCreateStep1_SetPasswordText
         (
             fake_001b9678,
             ssx3_ee::s03::OVERRIDE_001B9678,
-            ssx3_ee::s03::f_001b9678__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9678
         ), // cFEStateCreateStep1_SetConfirmPasswordText
         (
             fake_001b96e0,
             ssx3_ee::s03::OVERRIDE_001B96E0,
-            ssx3_ee::s03::f_001b96e0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_96e0
         ), // cFEStateCreateStep1_SetEmailText
         (
             fake_001b9740,
             ssx3_ee::s03::OVERRIDE_001B9740,
-            ssx3_ee::s03::f_001b9740__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9740
         ), // cFEStateCreateStep1_SetInformSelection
         (
             fake_001b97b0,
             ssx3_ee::s03::OVERRIDE_001B97B0,
-            ssx3_ee::s03::f_001b97b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_97b0
         ), // cFEStateCreateStep1_SetShareInfoSelection
         (
             fake_001b9820,
             ssx3_ee::s03::OVERRIDE_001B9820,
-            ssx3_ee::s03::f_001b9820__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9820
         ), // cFEStateCreateStep1_OnKeyboardDone
         (
             fake_001b9950,
             ssx3_ee::s03::OVERRIDE_001B9950,
-            ssx3_ee::s03::f_001b9950__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9950
         ), // cFEStateCreateStep1_SetTruncatedText
         (
             fake_001b9b18,
             ssx3_ee::s03::OVERRIDE_001B9B18,
-            ssx3_ee::s03::f_001b9b18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9b18
         ), // cFEStateCreateStep1_ValidateEmail
         (
             fake_001b9cd8,
             ssx3_ee::s03::OVERRIDE_001B9CD8,
-            ssx3_ee::s03::f_001b9cd8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9cd8
         ), // cFEStateCreateStep1_IsEmailFormatValid
         (
             fake_001b9d68,
             ssx3_ee::s03::OVERRIDE_001B9D68,
-            ssx3_ee::s03::f_001b9d68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9d68
         ), // cFEStateCreateStep1_ValidateAccountName
         (
             fake_001b9f68,
             ssx3_ee::s03::OVERRIDE_001B9F68,
-            ssx3_ee::s03::f_001b9f68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9f68
         ), // cFEStateCreateStep1_CharInRange
         (
             fake_001b9fa0,
             ssx3_ee::s03::OVERRIDE_001B9FA0,
-            ssx3_ee::s03::f_001b9fa0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9fa0
         ), // cFEStateCreateStep1_ValidatePassword
         (
             fake_001ba110,
             ssx3_ee::s03::OVERRIDE_001BA110,
-            ssx3_ee::s03::f_001ba110__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a110
         ), // cFEStateCreateStep1_ValidateFields
         (
             fake_001ba178,
             ssx3_ee::s03::OVERRIDE_001BA178,
-            ssx3_ee::s03::f_001ba178__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a178
         ), // cFEStateCreateStep1_BackupAccountInfo
         (
             fake_001ba218,
             ssx3_ee::s03::OVERRIDE_001BA218,
-            ssx3_ee::s03::f_001ba218__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a218
         ), // cFEStateCreateStep1_RestoreAccountInfo
         (
             fake_001ba280,
             ssx3_ee::s03::OVERRIDE_001BA280,
-            ssx3_ee::s03::f_001ba280__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a280
         ), // cFEStateCreateStep1_SubmitEdits
         (
             fake_001ba358,
             ssx3_ee::s03::OVERRIDE_001BA358,
-            ssx3_ee::s03::f_001ba358__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a358
         ), // cFEStateCreateStep1_DetectChanges
         (
             fake_001ba3e0,
             ssx3_ee::s03::OVERRIDE_001BA3E0,
-            ssx3_ee::s03::f_001ba3e0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a3e0
         ), // cFEStateCreateStep2_ctor
         (
             fake_001bfbb8,
             ssx3_ee::s03::OVERRIDE_001BFBB8,
-            ssx3_ee::s03::f_001bfbb8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_fbb8
         ), // cFEStateOnlineMainMenu_ctor
         (
             fake_001c0418,
             ssx3_ee::s03::OVERRIDE_001C0418,
-            ssx3_ee::s03::f_001c0418__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_0418
         ), // cFEStateOnlineAgreement_ctor
         (
             fake_001c1c50,
             ssx3_ee::s03::OVERRIDE_001C1C50,
-            ssx3_ee::s03::f_001c1c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_1c50
         ), // cFEStateNetSSXWorld_ctor
         (
             fake_001c20f8,
             ssx3_ee::s03::OVERRIDE_001C20F8,
-            ssx3_ee::s03::f_001c20f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_20f8
         ), // cFEStateNetQuickMessages_ctor
         (
             fake_001c2418,
             ssx3_ee::s03::OVERRIDE_001C2418,
-            ssx3_ee::s03::f_001c2418__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2418
         ), // cFEStateNetQuickMessages_RefreshAll
         (
             fake_001c2468,
             ssx3_ee::s03::OVERRIDE_001C2468,
-            ssx3_ee::s03::f_001c2468__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2468
         ), // cFEStateNetQuickMessages_RefreshMessage
         (
             fake_001c2578,
             ssx3_ee::s03::OVERRIDE_001C2578,
-            ssx3_ee::s03::f_001c2578__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2578
         ), // cFEStateNetQuickMessages_SetTextEllipsized
         (
             fake_001c2a18,
             ssx3_ee::s03::OVERRIDE_001C2A18,
-            ssx3_ee::s03::f_001c2a18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2a18
         ), // cFEStateNetQuickMessages_StoreEditedMessage
         (
             fake_001c2ba8,
             ssx3_ee::s03::OVERRIDE_001C2BA8,
-            ssx3_ee::s03::f_001c2ba8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2ba8
         ), // cFEStateNetQuickMessages_OnResetPopupEvent
         (
             fake_001c2c50,
             ssx3_ee::s03::OVERRIDE_001C2C50,
-            ssx3_ee::s03::f_001c2c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2c50
         ), // cFEStateNetQuickMessages_OnSavePopupEvent
         (
             fake_001c5018,
             ssx3_ee::s03::OVERRIDE_001C5018,
-            ssx3_ee::s03::f_001c5018__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_5018
         ), // cFEStateNetNews_ctor
         (
             fake_001c55f8,
             ssx3_ee::s03::OVERRIDE_001C55F8,
-            ssx3_ee::s03::f_001c55f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_55f8
         ), // cFEPopupConfirm_CfgCtor
         (
             fake_001c5750,
             ssx3_ee::s03::OVERRIDE_001C5750,
-            ssx3_ee::s03::f_001c5750__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_5750
         ), // cFEPopupConfirm_CfgDtor
         (
             fake_001c57c0,
             ssx3_ee::s03::OVERRIDE_001C57C0,
-            ssx3_ee::s03::f_001c57c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_57c0
         ), // cFEPopupConfirm_CfgSetOptionTextId
         (
             fake_001ce3c8,
             ssx3_ee::s04::OVERRIDE_001CE3C8,
-            ssx3_ee::s04::f_001ce3c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_e3c8
         ), // cKeyboardPopup_SetKeyEnabled
         (
             fake_001da510,
             ssx3_ee::s04::OVERRIDE_001DA510,
-            ssx3_ee::s04::f_001da510__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001d_a510
         ), // cFEStateNetHelpPopup_SetButtonHelp
         (
             fake_001da528,
             ssx3_ee::s04::OVERRIDE_001DA528,
-            ssx3_ee::s04::f_001da528__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001d_a528
         ), // cFEStateNetHelpPopup_SetNumButtons
         (
             fake_001da530,
             ssx3_ee::s04::OVERRIDE_001DA530,
-            ssx3_ee::s04::f_001da530__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001d_a530
         ), // cFEStateNetHelpPopup_SetBodyText
         (
             fake_0025bf18,
             ssx3_ee::s06::OVERRIDE_0025BF18,
-            ssx3_ee::s06::f_0025bf18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0025_bf18
         ), // LobbyMan_EditAccount
         (
             fake_00265880,
             ssx3_ee::s07::OVERRIDE_00265880,
-            ssx3_ee::s07::f_00265880__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5880
         ), // cSharedLoginMan_Create
         (
             fake_002658b8,
             ssx3_ee::s07::OVERRIDE_002658B8,
-            ssx3_ee::s07::f_002658b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_58b8
         ), // cSharedLoginMan_Destroy
         (
             fake_002659e8,
             ssx3_ee::s07::OVERRIDE_002659E8,
-            ssx3_ee::s07::f_002659e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_59e8
         ), // cSharedLoginMan_RequestCardInfoIfIdle
         (
             fake_00265a38,
             ssx3_ee::s07::OVERRIDE_00265A38,
-            ssx3_ee::s07::f_00265a38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5a38
         ), // cSharedLoginMan_CardSlot20
         (
             fake_00265a68,
             ssx3_ee::s07::OVERRIDE_00265A68,
-            ssx3_ee::s07::f_00265a68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5a68
         ), // cSharedLoginMan_Update
         (
             fake_00265cb0,
             ssx3_ee::s07::OVERRIDE_00265CB0,
-            ssx3_ee::s07::f_00265cb0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5cb0
         ), // cSharedLoginMan_IsCardUnformatted
         (
             fake_00265d08,
             ssx3_ee::s07::OVERRIDE_00265D08,
-            ssx3_ee::s07::f_00265d08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5d08
         ), // cSharedLoginMan_CardSlot47
         (
             fake_00265d38,
             ssx3_ee::s07::OVERRIDE_00265D38,
-            ssx3_ee::s07::f_00265d38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5d38
         ), // cSharedLoginMan_CardSlot63
         (
             fake_00265d68,
             ssx3_ee::s07::OVERRIDE_00265D68,
-            ssx3_ee::s07::f_00265d68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5d68
         ), // cSharedLoginMan_IsCardMissing
         (
             fake_00265df0,
             ssx3_ee::s07::OVERRIDE_00265DF0,
-            ssx3_ee::s07::f_00265df0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5df0
         ), // cSharedLoginMan_RequestLoad
         (
             fake_00265e00,
             ssx3_ee::s07::OVERRIDE_00265E00,
-            ssx3_ee::s07::f_00265e00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5e00
         ), // cSharedLoginMan_RequestUpdate
         (
             fake_00265e10,
             ssx3_ee::s07::OVERRIDE_00265E10,
-            ssx3_ee::s07::f_00265e10__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5e10
         ), // cSharedLoginMan_RequestCreate
         (
             fake_00265e20,
             ssx3_ee::s07::OVERRIDE_00265E20,
-            ssx3_ee::s07::f_00265e20__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5e20
         ), // cSharedLoginMan_RequestDelete
         (
             fake_00265e30,
             ssx3_ee::s07::OVERRIDE_00265E30,
-            ssx3_ee::s07::f_00265e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5e30
         ), // cSharedLoginMan_RequestFinish
         (
             fake_00265f18,
             ssx3_ee::s07::OVERRIDE_00265F18,
-            ssx3_ee::s07::f_00265f18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5f18
         ), // cSharedLoginMan_SetAccountName
         (
             fake_00265f68,
             ssx3_ee::s07::OVERRIDE_00265F68,
-            ssx3_ee::s07::f_00265f68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5f68
         ), // cSharedLoginMan_SetAccountPassword
         (
             fake_002c2508,
             ssx3_ee::s08::OVERRIDE_002C2508,
-            ssx3_ee::s08::f_002c2508__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002c_2508
         ), // UStr_Copy
         (
             fake_002c26d0,
             ssx3_ee::s08::OVERRIDE_002C26D0,
-            ssx3_ee::s08::f_002c26d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002c_26d0
         ), // UStr_Sprintf
         (
             fake_002c2718,
             ssx3_ee::s08::OVERRIDE_002C2718,
-            ssx3_ee::s08::f_002c2718__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002c_2718
         ), // UStr_SprintfAsciiFmt
         (
             fake_00317670,
             ssx3_ee::s10::OVERRIDE_00317670,
-            ssx3_ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7670
         ), // StrHash
         (
             fake_00317d70,
             ssx3_ee::s10::OVERRIDE_00317D70,
-            ssx3_ee::s10::f_00317d70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7d70
         ), // EA_MemAllocNamed
         (
             fake_00317fe8,
             ssx3_ee::s10::OVERRIDE_00317FE8,
-            ssx3_ee::s10::f_00317fe8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7fe8
         ), // cBXString_ctor_copy
         (
             fake_003180b8,
             ssx3_ee::s10::OVERRIDE_003180B8,
-            ssx3_ee::s10::f_003180b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_80b8
         ), // cBXString_Release
         (
             fake_00318260,
             ssx3_ee::s10::OVERRIDE_00318260,
-            ssx3_ee::s10::f_00318260__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_8260
         ), // cBXString_dtor
         (
             fake_003182d8,
             ssx3_ee::s10::OVERRIDE_003182D8,
-            ssx3_ee::s10::f_003182d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_82d8
         ), // cBXString_ctor_cstr
         (
             fake_00318448,
             ssx3_ee::s10::OVERRIDE_00318448,
-            ssx3_ee::s10::f_00318448__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_8448
         ), // cBXString_assign
         (
             fake_003184e8,
             ssx3_ee::s10::OVERRIDE_003184E8,
-            ssx3_ee::s10::f_003184e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_84e8
         ), // cBXString_assign_cstr
         (
             fake_00318910,
             ssx3_ee::s10::OVERRIDE_00318910,
-            ssx3_ee::s10::f_00318910__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_8910
         ), // cBXString_AppendCStr
         (
             fake_003194a8,
             ssx3_ee::s10::OVERRIDE_003194A8,
-            ssx3_ee::s10::f_003194a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_94a8
         ), // cBXString_Format
         (
             fake_00391fb0,
             ssx3_ee::s12::OVERRIDE_00391FB0,
-            ssx3_ee::s12::f_00391fb0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_1fb0
         ), // Font_MeasureText
         (
             fake_00397cc0,
             ssx3_ee::s13::OVERRIDE_00397CC0,
-            ssx3_ee::s13::f_00397cc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_7cc0
         ), // UIEngine_CreateScreen
         (
             fake_0039a738,
             ssx3_ee::s13::OVERRIDE_0039A738,
-            ssx3_ee::s13::f_0039a738__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a738
         ), // UIListBox_GetSelectedValue
         (
             fake_0039a768,
             ssx3_ee::s13::OVERRIDE_0039A768,
-            ssx3_ee::s13::f_0039a768__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a768
         ), // UIListBox_FindItemByValue
         (
             fake_0039a7a8,
             ssx3_ee::s13::OVERRIDE_0039A7A8,
-            ssx3_ee::s13::f_0039a7a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a7a8
         ), // UIListBox_SetSelection
         (
             fake_0039c870,
             ssx3_ee::s13::OVERRIDE_0039C870,
-            ssx3_ee::s13::f_0039c870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_c870
         ), // UIScreen_StartThread
         (
             fake_0039d860,
             ssx3_ee::s13::OVERRIDE_0039D860,
-            ssx3_ee::s13::f_0039d860__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_d860
         ), // UIScreen_FindObject
         (
             fake_0039f190,
             ssx3_ee::s13::OVERRIDE_0039F190,
-            ssx3_ee::s13::f_0039f190__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_f190
         ), // UIStateMgr_CloseTopStates
         (
             fake_0039f290,
             ssx3_ee::s13::OVERRIDE_0039F290,
-            ssx3_ee::s13::f_0039f290__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_f290
         ), // UIStateMgr_PushPopup
         (
             fake_0039f320,
             ssx3_ee::s13::OVERRIDE_0039F320,
-            ssx3_ee::s13::f_0039f320__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_f320
         ), // UIStateMgr_SwitchStateImmediate
         (
             fake_003a04f0,
             ssx3_ee::s13::OVERRIDE_003A04F0,
-            ssx3_ee::s13::f_003a04f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_04f0
         ), // UIText_GetFont
         (
             fake_003a0c50,
             ssx3_ee::s13::OVERRIDE_003A0C50,
-            ssx3_ee::s13::f_003a0c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0c50
         ), // UIText_SetString
         (
             fake_003a1000,
             ssx3_ee::s13::OVERRIDE_003A1000,
-            ssx3_ee::s13::f_003a1000__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_1000
         ), // UIText_SetTextId
         (
             fake_003dcb20,
             ssx3_ee::s14::OVERRIDE_003DCB20,
-            ssx3_ee::s14::f_003dcb20__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003d_cb20
         ), // UStr_ToEscapedAscii
         (
             fake_00417828,
             ssx3_ee::s15::OVERRIDE_00417828,
-            ssx3_ee::s15::f_00417828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_7828
         ), // sprintf
     );
@@ -5158,26 +5155,18 @@ mod tests {
         prepare(c, &mut rng, seed);
     }
 
-    fn boundary(
-        old: GuestFn,
-        typed: GuestFn,
-        entry: u32,
-        seeds: u32,
-        prepare: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| setup(c, seed, entry, prepare));
+    fn boundary(typed: GuestFn, entry: u32, seeds: u32, prepare: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| setup(c, seed, entry, prepare));
     }
 
     /// A function that makes no call: through the kernel map (a leaf has no fake calls).
     fn leaf_boundary(
-        old: GuestFn,
         typed: GuestFn,
         entry: u32,
         seeds: u32,
         prepare: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry, prepare),
@@ -5188,12 +5177,7 @@ mod tests {
 
     /// The old body and the adapter, each leaving the whole `v0` where the oracle sees it.
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                let value = c.g[V0][0];
-                c.bus.write64(RESULT, value);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let value = c.g[V0][0];
@@ -5780,6 +5764,9 @@ mod tests {
             pick(&[1.0f32, 0.25, 3.0, 1.0], seed / 25).to_bits(),
         );
         plant_font(c);
+        // The ellipsis both sides append and measure (`ELLIPSIS`): on hash bytes it is a long
+        // run of unknown glyphs, wider than any box, and the old loop cuts forever.
+        put_str(c, ELLIPSIS, "...");
         put_string(c, 0, pick(&SPEECHES, seed));
         arguments(
             c,
@@ -6023,9 +6010,8 @@ mod tests {
         }
     }
 
-    fn truncate_boundary(old: GuestFn, typed: GuestFn, entry: u32, seeds: u32) {
+    fn truncate_boundary(typed: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry, &prep_truncate),
@@ -6035,17 +6021,15 @@ mod tests {
     }
 
     fn text_boundary(
-        old: GuestFn,
         typed: GuestFn,
         entry: u32,
         seeds: u32,
         prepare: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        text_boundary_with(old, typed, entry, seeds, prepare, text_map);
+        text_boundary_with(typed, entry, seeds, prepare, text_map);
     }
 
     fn text_boundary_with(
-        old: GuestFn,
         typed: GuestFn,
         entry: u32,
         seeds: u32,
@@ -6053,7 +6037,6 @@ mod tests {
         map: fakes::MapFn,
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -6072,6 +6055,11 @@ mod tests {
         // Real wide texts for the localizer: the old body's default-message escaping runs for
         // real (folded) and the typed side escapes the same text natively.
         own_text(c);
+        // The row label's format (`MESSAGE_LABEL_FORMAT`), which the old body's real `sprintf`
+        // and the typed side's native formatting read, and the C library state that `sprintf`
+        // needs (on hash words its reent pointer leads it into a jump to a hash address).
+        difftest::c_library(c);
+        put_str(c, MESSAGE_LABEL_FORMAT, "message %d");
         let index = pick(&[0u64, 1, 2, 3, 4, 5, 6, 7, 8, 9], seed);
         w32(c, WIDGET + 0x50, 1.0f32.to_bits());
         w32(c, WIDGET + 0x54, 1.0f32.to_bits());
@@ -6143,64 +6131,33 @@ mod tests {
     }
 
     // modes 0..3, an unknown mode and a mode with only the upper word set; name and password absent or present (wide password pointer); the mode-3 branch copies the remembered login
-    result_pair!(
-        old_account_mem_ctor,
-        new_account_mem_ctor,
-        ssx3_ee::s03::f_001b6ed0__generated,
-        account_mem_ctor_a
-    );
+    result_pair!(new_account_mem_ctor, account_mem_ctor_a);
     #[test]
     fn account_mem_ctor_boundary() {
-        boundary(
-            old_account_mem_ctor,
-            new_account_mem_ctor,
-            0x001b_6ed0,
-            56,
-            &prep_acct_ctor,
-        );
+        boundary(new_account_mem_ctor, 0x001b_6ed0, 56, &prep_acct_ctor);
     }
 
     // whole-word flags pass through to the base destructor; vtable stores in order
     #[test]
     fn account_mem_dtor_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b7030__generated,
-            account_mem_dtor_a,
-            0x001b_7030,
-            16,
-            &prep_nothing,
-        );
+        boundary(account_mem_dtor_a, 0x001b_7030, 16, &prep_nothing);
     }
 
     // forwards to the blank screen init
-    result_pair!(
-        old_account_mem_init,
-        new_account_mem_init,
-        ssx3_ee::s03::f_001b7088__generated,
-        account_mem_init_a
-    );
+    result_pair!(new_account_mem_init, account_mem_init_a);
     #[test]
     fn account_mem_init_boundary() {
-        boundary(
-            old_account_mem_init,
-            new_account_mem_init,
-            0x001b_7088,
-            16,
-            &prep_acct,
-        );
+        boundary(new_account_mem_init, 0x001b_7088, 16, &prep_acct);
     }
 
     // both name bytes cleared before the store call
     result_pair!(
-        old_account_mem_clear_account_strings,
         new_account_mem_clear_account_strings,
-        ssx3_ee::s03::f_001b70a8__generated,
         account_mem_clear_account_strings_a
     );
     #[test]
     fn account_mem_clear_account_strings_boundary() {
         boundary(
-            old_account_mem_clear_account_strings,
             new_account_mem_clear_account_strings,
             0x001b_70a8,
             16,
@@ -6212,7 +6169,6 @@ mod tests {
     #[test]
     fn account_mem_set_state_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b70d0__generated,
             account_mem_set_state_a,
             0x001b_70d0,
             256,
@@ -6224,7 +6180,6 @@ mod tests {
     #[test]
     fn account_mem_show_popup_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7650__generated,
             account_mem_show_popup_a,
             0x001b_7650,
             64,
@@ -6234,15 +6189,12 @@ mod tests {
 
     // name then password
     result_pair!(
-        old_account_mem_store_account_strings,
         new_account_mem_store_account_strings,
-        ssx3_ee::s03::f_001b7778__generated,
         account_mem_store_account_strings_a
     );
     #[test]
     fn account_mem_store_account_strings_boundary() {
         boundary(
-            old_account_mem_store_account_strings,
             new_account_mem_store_account_strings,
             0x001b_7778,
             16,
@@ -6253,20 +6205,13 @@ mod tests {
     // always state 2
     #[test]
     fn account_mem_update_state_01_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b77a8__generated,
-            account_mem_update_state_01_a,
-            0x001b_77a8,
-            8,
-            &prep_acct,
-        );
+        boundary(account_mem_update_state_01_a, 0x001b_77a8, 8, &prep_acct);
     }
 
     // manager answer 4, 5 (kind 1 and others) and neither
     #[test]
     fn account_mem_update_state_02_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b77c8__generated,
             account_mem_update_state_02_a,
             0x001b_77c8,
             36,
@@ -6278,7 +6223,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_06_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7820__generated,
             account_mem_update_state_06_a,
             0x001b_7820,
             72,
@@ -6290,7 +6234,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_08_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b78f0__generated,
             account_mem_update_state_08_a,
             0x001b_78f0,
             24,
@@ -6302,7 +6245,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_0c_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7938__generated,
             account_mem_update_state_0c_a,
             0x001b_7938,
             72,
@@ -6314,7 +6256,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_0e_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7a08__generated,
             account_mem_update_state_0e_a,
             0x001b_7a08,
             24,
@@ -6326,7 +6267,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_10_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7a50__generated,
             account_mem_update_state_10_a,
             0x001b_7a50,
             24,
@@ -6338,7 +6278,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_14_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7a98__generated,
             account_mem_update_state_14_a,
             0x001b_7a98,
             96,
@@ -6350,7 +6289,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_16_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7bc0__generated,
             account_mem_update_state_16_a,
             0x001b_7bc0,
             24,
@@ -6362,7 +6300,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_1a_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7c28__generated,
             account_mem_update_state_1a_a,
             0x001b_7c28,
             24,
@@ -6374,7 +6311,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_1b_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7c70__generated,
             account_mem_update_state_1b_a,
             0x001b_7c70,
             24,
@@ -6385,20 +6321,13 @@ mod tests {
     // every state 0..31 with the manager kind 0, 1, 2, 5 and card-slot answers 0, 1, upper-word-only
     #[test]
     fn account_mem_update_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b7cb8__generated,
-            account_mem_update_a,
-            0x001b_7cb8,
-            128,
-            &prep_acct_update,
-        );
+        boundary(account_mem_update_a, 0x001b_7cb8, 128, &prep_acct_update);
     }
 
     // every kind 0..27 (and an upper-word kind), state 3/23/9/0/17/5, busy and pending set/clear, manager state 0x16/0x15, formatted/unformatted/missing card
     #[test]
     fn account_mem_show_error_popup_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7e40__generated,
             account_mem_show_error_popup_a,
             0x001b_7e40,
             392,
@@ -6410,7 +6339,6 @@ mod tests {
     #[test]
     fn account_mem_format_not_detected_text_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b8238__generated,
             account_mem_format_not_detected_text_a,
             0x001b_8238,
             34,
@@ -6422,7 +6350,6 @@ mod tests {
     #[test]
     fn account_mem_format_failed_text_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b83c0__generated,
             account_mem_format_failed_text_a,
             0x001b_83c0,
             34,
@@ -6434,7 +6361,6 @@ mod tests {
     #[test]
     fn account_mem_on_child_event_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b84d8__generated,
             account_mem_on_child_event_a,
             0x001b_84d8,
             7920,
@@ -6443,34 +6369,20 @@ mod tests {
     }
 
     // a1, a2 and the owner object forwarded to the slot-24 method
-    result_pair!(
-        old_account_mem_v24,
-        new_account_mem_v24,
-        ssx3_ee::s03::f_001b8860__generated,
-        account_mem_v24_a
-    );
+    result_pair!(new_account_mem_v24, account_mem_v24_a);
     #[test]
     fn account_mem_v24_boundary() {
-        boundary(
-            old_account_mem_v24,
-            new_account_mem_v24,
-            0x001b_8860,
-            8,
-            &prep_acct_v24,
-        );
+        boundary(new_account_mem_v24, 0x001b_8860, 8, &prep_acct_v24);
     }
 
     // 13, 21, 7, 25, others and upper-word ids
     result_pair!(
-        old_account_mem_popup_id_to_state,
         new_account_mem_popup_id_to_state,
-        ssx3_ee::s03::f_001b8890__generated,
         account_mem_popup_id_to_state_a
     );
     #[test]
     fn account_mem_popup_id_to_state_boundary() {
         leaf_boundary(
-            old_account_mem_popup_id_to_state,
             new_account_mem_popup_id_to_state,
             0x001b_8890,
             20,
@@ -6479,70 +6391,31 @@ mod tests {
     }
 
     // online 0, 1, an upper-word-only value and 2
-    result_pair!(
-        old_step1_ctor,
-        new_step1_ctor,
-        ssx3_ee::s03::f_001b88f0__generated,
-        step1_ctor_a
-    );
+    result_pair!(new_step1_ctor, step1_ctor_a);
     #[test]
     fn step1_ctor_boundary() {
-        boundary(
-            old_step1_ctor,
-            new_step1_ctor,
-            0x001b_88f0,
-            24,
-            &prep_step1_ctor,
-        );
+        boundary(new_step1_ctor, 0x001b_88f0, 24, &prep_step1_ctor);
     }
 
     // online flag 0, 1, 5; screen created or not (also upper-word-only)
-    result_pair!(
-        old_step1_init,
-        new_step1_init,
-        ssx3_ee::s03::f_001b8960__generated,
-        step1_init_a
-    );
+    result_pair!(new_step1_init, step1_init_a);
     #[test]
     fn step1_init_boundary() {
-        boundary(
-            old_step1_init,
-            new_step1_init,
-            0x001b_8960,
-            36,
-            &prep_step1_init,
-        );
+        boundary(new_step1_init, 0x001b_8960, 36, &prep_step1_init);
     }
 
     // forwards to the base update
-    result_pair!(
-        old_step1_update,
-        new_step1_update,
-        ssx3_ee::s03::f_001b89e8__generated,
-        step1_update_a
-    );
+    result_pair!(new_step1_update, step1_update_a);
     #[test]
     fn step1_update_boundary() {
-        boundary(
-            old_step1_update,
-            new_step1_update,
-            0x001b_89e8,
-            8,
-            &prep_step1,
-        );
+        boundary(new_step1_update, 0x001b_89e8, 8, &prep_step1);
     }
 
     // active 0, 1, upper-word-only; confirm button present or absent; fields filled or not
-    result_pair!(
-        old_step1_transition_in,
-        new_step1_transition_in,
-        ssx3_ee::s03::f_001b8a08__generated,
-        step1_transition_in_a
-    );
+    result_pair!(new_step1_transition_in, step1_transition_in_a);
     #[test]
     fn step1_transition_in_boundary() {
         boundary(
-            old_step1_transition_in,
             new_step1_transition_in,
             0x001b_8a08,
             24,
@@ -6554,7 +6427,6 @@ mod tests {
     #[test]
     fn step1_on_widget_created_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b8aa0__generated,
             step1_on_widget_created_a,
             0x001b_8aa0,
             28,
@@ -6566,7 +6438,6 @@ mod tests {
     #[test]
     fn step1_on_widget_action_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b8c38__generated,
             step1_on_widget_action_a,
             0x001b_8c38,
             7920,
@@ -6577,20 +6448,13 @@ mod tests {
     // ten help-popup stores/calls in order
     #[test]
     fn step1_fill_help_popup_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b9088__generated,
-            step1_fill_help_popup_a,
-            0x001b_9088,
-            8,
-            &prep_step1_menu,
-        );
+        boundary(step1_fill_help_popup_a, 0x001b_9088, 8, &prep_step1_menu);
     }
 
     // kinds 15, 16, 20, 22, upper-word 17 and others
     #[test]
     fn step1_on_save_account_answer_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b91c8__generated,
             step1_on_save_account_answer_a,
             0x001b_91c8,
             33,
@@ -6602,7 +6466,6 @@ mod tests {
     #[test]
     fn step1_on_edit_done_popup_event_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b92c8__generated,
             step1_on_edit_done_popup_event_a,
             0x001b_92c8,
             2900,
@@ -6613,44 +6476,21 @@ mod tests {
     // child ids 2078, 2092, 0 and 5
     #[test]
     fn step1_on_child_event_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b9428__generated,
-            step1_on_child_event_a,
-            0x001b_9428,
-            44,
-            &prep_step1_kind,
-        );
+        boundary(step1_on_child_event_a, 0x001b_9428, 44, &prep_step1_kind);
     }
 
     // event 0xce, upper-word 0xce and others
-    result_pair!(
-        old_step1_on_net_event,
-        new_step1_on_net_event,
-        ssx3_ee::s03::f_001b9488__generated,
-        step1_on_net_event_a
-    );
+    result_pair!(new_step1_on_net_event, step1_on_net_event_a);
     #[test]
     fn step1_on_net_event_boundary() {
-        boundary(
-            old_step1_on_net_event,
-            new_step1_on_net_event,
-            0x001b_9488,
-            16,
-            &prep_step1_net,
-        );
+        boundary(new_step1_on_net_event, 0x001b_9488, 16, &prep_step1_net);
     }
 
     // all 16 combinations of empty/non-empty strings
-    result_pair!(
-        old_step1_all_fields_filled,
-        new_step1_all_fields_filled,
-        ssx3_ee::s03::f_001b9558__generated,
-        step1_all_fields_filled_a
-    );
+    result_pair!(new_step1_all_fields_filled, step1_all_fields_filled_a);
     #[test]
     fn step1_all_fields_filled_boundary() {
         leaf_boundary(
-            old_step1_all_fields_filled,
             new_step1_all_fields_filled,
             0x001b_9558,
             32,
@@ -6661,32 +6501,19 @@ mod tests {
     // object found or not
     #[test]
     fn step1_set_account_name_text_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b95c0__generated,
-            step1_set_account_name_text_a,
-            0x001b_95c0,
-            24,
-            &prep_step1,
-        );
+        boundary(step1_set_account_name_text_a, 0x001b_95c0, 24, &prep_step1);
     }
 
     // object found or not
     #[test]
     fn step1_set_password_text_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b9610__generated,
-            step1_set_password_text_a,
-            0x001b_9610,
-            24,
-            &prep_step1,
-        );
+        boundary(step1_set_password_text_a, 0x001b_9610, 24, &prep_step1);
     }
 
     // object found or not
     #[test]
     fn step1_set_confirm_password_text_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b9678__generated,
             step1_set_confirm_password_text_a,
             0x001b_9678,
             24,
@@ -6698,7 +6525,6 @@ mod tests {
     #[test]
     fn step1_set_email_text_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b96e0__generated,
             step1_set_email_text_a,
             0x001b_96e0,
             24,
@@ -6709,20 +6535,13 @@ mod tests {
     // list found or not; answer zero/non-zero; the byte the callee wrote
     #[test]
     fn step1_set_inform_selection_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b9740__generated,
-            step1_set_inform_selection_a,
-            0x001b_9740,
-            24,
-            &prep_step1,
-        );
+        boundary(step1_set_inform_selection_a, 0x001b_9740, 24, &prep_step1);
     }
 
     // list found or not; answer zero/non-zero; the byte the callee wrote
     #[test]
     fn step1_set_share_info_selection_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b97b0__generated,
             step1_set_share_info_selection_a,
             0x001b_97b0,
             24,
@@ -6734,7 +6553,6 @@ mod tests {
     #[test]
     fn step1_on_keyboard_done_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b9820__generated,
             step1_on_keyboard_done_a,
             0x001b_9820,
             48,
@@ -6745,25 +6563,14 @@ mod tests {
     // five strings from empty to long, five widget widths, four scales: texts that fit and texts that are cut
     #[test]
     fn step1_set_truncated_text_boundary() {
-        truncate_boundary(
-            ssx3_ee::s03::f_001b9950__generated,
-            step1_set_truncated_text_a,
-            0x001b_9950,
-            100,
-        );
+        truncate_boundary(step1_set_truncated_text_a, 0x001b_9950, 100);
     }
 
     // nine addresses: empty (both popups), short, long without @ or ., valid
-    result_pair!(
-        old_step1_validate_email,
-        new_step1_validate_email,
-        ssx3_ee::s03::f_001b9b18__generated,
-        step1_validate_email_a
-    );
+    result_pair!(new_step1_validate_email, step1_validate_email_a);
     #[test]
     fn step1_validate_email_boundary() {
         boundary(
-            old_step1_validate_email,
             new_step1_validate_email,
             0x001b_9b18,
             36,
@@ -6773,15 +6580,12 @@ mod tests {
 
     // nine addresses with and without @ and .
     result_pair!(
-        old_step1_is_email_format_valid,
         new_step1_is_email_format_valid,
-        ssx3_ee::s03::f_001b9cd8__generated,
         step1_is_email_format_valid_a
     );
     #[test]
     fn step1_is_email_format_valid_boundary() {
         boundary(
-            old_step1_is_email_format_valid,
             new_step1_is_email_format_valid,
             0x001b_9cd8,
             36,
@@ -6791,15 +6595,12 @@ mod tests {
 
     // eleven names: empty, short, long, digit start, spaces, invalid character, valid
     result_pair!(
-        old_step1_validate_account_name,
         new_step1_validate_account_name,
-        ssx3_ee::s03::f_001b9d68__generated,
         step1_validate_account_name_a
     );
     #[test]
     fn step1_validate_account_name_boundary() {
         boundary(
-            old_step1_validate_account_name,
             new_step1_validate_account_name,
             0x001b_9d68,
             44,
@@ -6808,34 +6609,17 @@ mod tests {
     }
 
     // signed-byte boundaries and whole-word values
-    result_pair!(
-        old_step1_char_in_range,
-        new_step1_char_in_range,
-        ssx3_ee::s03::f_001b9f68__generated,
-        step1_char_in_range_a
-    );
+    result_pair!(new_step1_char_in_range, step1_char_in_range_a);
     #[test]
     fn step1_char_in_range_boundary() {
-        leaf_boundary(
-            old_step1_char_in_range,
-            new_step1_char_in_range,
-            0x001b_9f68,
-            120,
-            &prep_char_range,
-        );
+        leaf_boundary(new_step1_char_in_range, 0x001b_9f68, 120, &prep_char_range);
     }
 
     // six passwords against matching and different confirmations
-    result_pair!(
-        old_step1_validate_password,
-        new_step1_validate_password,
-        ssx3_ee::s03::f_001b9fa0__generated,
-        step1_validate_password_a
-    );
+    result_pair!(new_step1_validate_password, step1_validate_password_a);
     #[test]
     fn step1_validate_password_boundary() {
         boundary(
-            old_step1_validate_password,
             new_step1_validate_password,
             0x001b_9fa0,
             24,
@@ -6844,16 +6628,10 @@ mod tests {
     }
 
     // all 27 combinations of the three answers (zero, one, upper-word-only)
-    result_pair!(
-        old_step1_validate_fields,
-        new_step1_validate_fields,
-        ssx3_ee::s03::f_001ba110__generated,
-        step1_validate_fields_a
-    );
+    result_pair!(new_step1_validate_fields, step1_validate_fields_a);
     #[test]
     fn step1_validate_fields_boundary() {
         boundary(
-            old_step1_validate_fields,
             new_step1_validate_fields,
             0x001b_a110,
             27,
@@ -6864,104 +6642,51 @@ mod tests {
     // online and offline
     #[test]
     fn step1_backup_account_info_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001ba178__generated,
-            step1_backup_account_info_a,
-            0x001b_a178,
-            32,
-            &prep_step1,
-        );
+        boundary(step1_backup_account_info_a, 0x001b_a178, 32, &prep_step1);
     }
 
     // copies the backups into the record
     #[test]
     fn step1_restore_account_info_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001ba218__generated,
-            step1_restore_account_info_a,
-            0x001b_a218,
-            16,
-            &prep_step1,
-        );
+        boundary(step1_restore_account_info_a, 0x001b_a218, 16, &prep_step1);
     }
 
     // all eight combinations of the three change flags
     #[test]
     fn step1_submit_edits_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001ba280__generated,
-            step1_submit_edits_a,
-            0x001b_a280,
-            16,
-            &prep_step1_submit,
-        );
+        boundary(step1_submit_edits_a, 0x001b_a280, 16, &prep_step1_submit);
     }
 
     // record strings equal or different from the backups; list answers equal or different
     #[test]
     fn step1_detect_changes_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001ba358__generated,
-            step1_detect_changes_a,
-            0x001b_a358,
-            64,
-            &prep_step1,
-        );
+        boundary(step1_detect_changes_a, 0x001b_a358, 64, &prep_step1);
     }
 
     // kind 74 and the vtable
-    result_pair!(
-        old_ssx_world_ctor,
-        new_ssx_world_ctor,
-        ssx3_ee::s03::f_001c1c50__generated,
-        ssx_world_ctor_a
-    );
+    result_pair!(new_ssx_world_ctor, ssx_world_ctor_a);
     #[test]
     fn ssx_world_ctor_boundary() {
-        boundary(
-            old_ssx_world_ctor,
-            new_ssx_world_ctor,
-            0x001c_1c50,
-            8,
-            &prep_step1_ctor,
-        );
+        boundary(new_ssx_world_ctor, 0x001c_1c50, 8, &prep_step1_ctor);
     }
 
     // screen created or not; lobby answer zero or not
     #[test]
     fn ssx_world_init_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001c1c90__generated,
-            ssx_world_init_a,
-            0x001c_1c90,
-            24,
-            &prep_world_init,
-        );
+        boundary(ssx_world_init_a, 0x001c_1c90, 24, &prep_world_init);
     }
 
     // forwards to the base update
-    result_pair!(
-        old_ssx_world_update,
-        new_ssx_world_update,
-        ssx3_ee::s03::f_001c1d10__generated,
-        ssx_world_update_a
-    );
+    result_pair!(new_ssx_world_update, ssx_world_update_a);
     #[test]
     fn ssx_world_update_boundary() {
-        boundary(
-            old_ssx_world_update,
-            new_ssx_world_update,
-            0x001c_1d10,
-            8,
-            &prep_step1,
-        );
+        boundary(new_ssx_world_update, 0x001c_1d10, 8, &prep_step1);
     }
 
     // help popup calls in order
     #[test]
     fn ssx_world_fill_help_popup_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c1d30__generated,
             ssx_world_fill_help_popup_a,
             0x001c_1d30,
             8,
@@ -6973,7 +6698,6 @@ mod tests {
     #[test]
     fn ssx_world_on_widget_created_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c1e08__generated,
             ssx_world_on_widget_created_a,
             0x001c_1e08,
             20,
@@ -6985,7 +6709,6 @@ mod tests {
     #[test]
     fn ssx_world_on_widget_action_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c1ea8__generated,
             ssx_world_on_widget_action_a,
             0x001c_1ea8,
             264,
@@ -6994,58 +6717,29 @@ mod tests {
     }
 
     // kind 75 and the vtable
-    result_pair!(
-        old_quick_messages_ctor,
-        new_quick_messages_ctor,
-        ssx3_ee::s03::f_001c20f8__generated,
-        quick_messages_ctor_a
-    );
+    result_pair!(new_quick_messages_ctor, quick_messages_ctor_a);
     #[test]
     fn quick_messages_ctor_boundary() {
-        boundary(
-            old_quick_messages_ctor,
-            new_quick_messages_ctor,
-            0x001c_20f8,
-            8,
-            &prep_step1_ctor,
-        );
+        boundary(new_quick_messages_ctor, 0x001c_20f8, 8, &prep_step1_ctor);
     }
 
     // screen created or not; the dirty flag cleared
     #[test]
     fn quick_messages_init_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001c2138__generated,
-            quick_messages_init_a,
-            0x001c_2138,
-            12,
-            &prep_world_init,
-        );
+        boundary(quick_messages_init_a, 0x001c_2138, 12, &prep_world_init);
     }
 
     // forwards to the base update
-    result_pair!(
-        old_quick_messages_update,
-        new_quick_messages_update,
-        ssx3_ee::s03::f_001c21a0__generated,
-        quick_messages_update_a
-    );
+    result_pair!(new_quick_messages_update, quick_messages_update_a);
     #[test]
     fn quick_messages_update_boundary() {
-        boundary(
-            old_quick_messages_update,
-            new_quick_messages_update,
-            0x001c_21a0,
-            8,
-            &prep_quick,
-        );
+        boundary(new_quick_messages_update, 0x001c_21a0, 8, &prep_quick);
     }
 
     // help popup calls in order
     #[test]
     fn quick_messages_fill_help_popup_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c21c0__generated,
             quick_messages_fill_help_popup_a,
             0x001c_21c0,
             8,
@@ -7057,7 +6751,6 @@ mod tests {
     #[test]
     fn quick_messages_on_widget_created_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2298__generated,
             quick_messages_on_widget_created_a,
             0x001c_2298,
             52,
@@ -7067,15 +6760,12 @@ mod tests {
 
     // active 0, 1 and upper-word-only
     result_pair!(
-        old_quick_messages_transition_in,
         new_quick_messages_transition_in,
-        ssx3_ee::s03::f_001c23c0__generated,
         quick_messages_transition_in_a
     );
     #[test]
     fn quick_messages_transition_in_boundary() {
         boundary(
-            old_quick_messages_transition_in,
             new_quick_messages_transition_in,
             0x001c_23c0,
             24,
@@ -7086,13 +6776,7 @@ mod tests {
     // ten refresh calls
     #[test]
     fn quick_messages_refresh_all_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001c2418__generated,
-            quick_messages_refresh_all_a,
-            0x001c_2418,
-            16,
-            &prep_quick,
-        );
+        boundary(quick_messages_refresh_all_a, 0x001c_2418, 16, &prep_quick);
     }
 
     // rows 0..9; stored message absent (the escaped default is appended), present and
@@ -7101,7 +6785,6 @@ mod tests {
     #[test]
     fn quick_messages_refresh_message_boundary() {
         text_boundary(
-            ssx3_ee::s03::f_001c2468__generated,
             quick_messages_refresh_message_a,
             0x001c_2468,
             80,
@@ -7112,19 +6795,13 @@ mod tests {
     // as the step-1 text fitting
     #[test]
     fn quick_messages_set_text_ellipsized_boundary() {
-        truncate_boundary(
-            ssx3_ee::s03::f_001c2578__generated,
-            quick_messages_set_text_ellipsized_a,
-            0x001c_2578,
-            100,
-        );
+        truncate_boundary(quick_messages_set_text_ellipsized_a, 0x001c_2578, 100);
     }
 
     // messages 4, 5, 6, 8, 13, 7, 9, 12, upper-word 5, 0 and 99; rows 0..12 and negative; stored message absent/present; dirty and messenger flags
     #[test]
     fn quick_messages_on_widget_action_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2740__generated,
             quick_messages_on_widget_action_a,
             0x001c_2740,
             264,
@@ -7136,7 +6813,6 @@ mod tests {
     #[test]
     fn quick_messages_store_edited_message_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2a18__generated,
             quick_messages_store_edited_message_a,
             0x001c_2a18,
             72,
@@ -7148,7 +6824,6 @@ mod tests {
     #[test]
     fn quick_messages_on_child_event_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2b48__generated,
             quick_messages_on_child_event_a,
             0x001c_2b48,
             48,
@@ -7160,7 +6835,6 @@ mod tests {
     #[test]
     fn quick_messages_on_reset_popup_event_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2ba8__generated,
             quick_messages_on_reset_popup_event_a,
             0x001c_2ba8,
             36,
@@ -7172,7 +6846,6 @@ mod tests {
     #[test]
     fn quick_messages_on_save_popup_event_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2c50__generated,
             quick_messages_on_save_popup_event_a,
             0x001c_2c50,
             36,
@@ -7181,29 +6854,13 @@ mod tests {
     }
 
     // answers 0
-    result_pair!(
-        old_account_mem_v29,
-        new_account_mem_v29,
-        ssx3_ee::s04::f_001de908__generated,
-        account_mem_v29_a
-    );
+    result_pair!(new_account_mem_v29, account_mem_v29_a);
     #[test]
     fn account_mem_v29_boundary() {
-        leaf_boundary(
-            old_account_mem_v29,
-            new_account_mem_v29,
-            0x001d_e908,
-            8,
-            &prep_acct,
-        );
+        leaf_boundary(new_account_mem_v29, 0x001d_e908, 8, &prep_acct);
     }
 
     // returns at once
-    fn old_account_mem_v32(c: &mut Cpu) {
-        ssx3_ee::s04::f_001de910__generated(c);
-        let value = c.pc;
-        w32(c, RESULT, value);
-    }
     fn new_account_mem_v32(c: &mut Cpu) {
         account_mem_v32_a(c);
         let value = c.pc;
@@ -7211,25 +6868,14 @@ mod tests {
     }
     #[test]
     fn account_mem_v32_boundary() {
-        leaf_boundary(
-            old_account_mem_v32,
-            new_account_mem_v32,
-            0x001d_e910,
-            8,
-            &|c, rng, seed| {
-                prep_acct(c, rng, seed);
-                c.g[RA][0] = 0x0040_0000 + 8 * seed as u64;
-            },
-        );
+        leaf_boundary(new_account_mem_v32, 0x001d_e910, 8, &|c, rng, seed| {
+            prep_acct(c, rng, seed);
+            c.g[RA][0] = 0x0040_0000 + 8 * seed as u64;
+        });
     }
 
     // the two named tags, formatted unknown tags, zero, upper-word tags
-    result_pair!(
-        old_lobby_man_get_error_string,
-        new_lobby_man_get_error_string,
-        ssx3_ee::s06::f_00260e50__generated,
-        lobby_man_get_error_string_a
-    );
+    result_pair!(new_lobby_man_get_error_string, lobby_man_get_error_string_a);
     // Named tags ("dupl", "time", with and without upper-word garbage) and unknown tags (the
     // formatted text with the characters). The tags have no zero byte: the old buffer keeps the
     // bytes after a NUL inside the 64-byte buffer, the owned text does not need them (an
@@ -7237,7 +6883,6 @@ mod tests {
     #[test]
     fn lobby_man_get_error_string_boundary() {
         text_boundary_with(
-            old_lobby_man_get_error_string,
             new_lobby_man_get_error_string,
             0x0026_0e50,
             28,

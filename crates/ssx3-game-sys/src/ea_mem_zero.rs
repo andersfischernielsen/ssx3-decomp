@@ -102,7 +102,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $addr);
                 }
@@ -111,14 +111,14 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(std::ptr::addr_of_mut!($slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gates! {
-        (fake_mem_set, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_ee::s14::f_003e6448__generated),
+        (fake_mem_set, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {
@@ -154,11 +154,6 @@ mod tests {
             c.g[A0][0] = junk_above(r, 0x0080_1234);
             c.g[A1][0] = junk_above(r, 0x120);
         });
-        fakes::boundary(
-            |c| keep(c, ssx3_ee::s14::f_003e6220__generated),
-            |c| keep(c, a_mem_zero),
-            SEEDS,
-            &setup,
-        );
+        fakes::boundary(|c| keep(c, a_mem_zero), SEEDS, &setup);
     }
 }

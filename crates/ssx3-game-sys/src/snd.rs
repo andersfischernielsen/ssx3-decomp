@@ -5410,15 +5410,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -5437,7 +5430,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANSWER));
                 c.pc = c.g[RA][0] as u32;
@@ -5445,22 +5438,40 @@ mod tests {
         };
     }
 
-    fake_callee!(fake_calc_pitch, ssx3_ee::s13::f_003ba938__generated);
-    fake_callee!(fake_apply_pitch, ssx3_ee::s13::f_003c25e0__generated);
-    fake_callee!(fake_stop, ssx3_ee::s13::f_003b89e0__generated);
-    fake_callee!(fake_calc_volume, ssx3_ee::s13::f_003ba7b0__generated);
-    fake_callee!(fake_apply_volume, ssx3_ee::s13::f_003c2a50__generated);
-    fake_callee!(fake_apply_send, ssx3_ee::s13::f_003c27e0__generated);
-    fake_callee!(fake_release, ssx3_ee::s13::f_003ba550__generated);
-    fake_callee!(fake_handle, ssx3_ee::s13::f_003ba6e8__generated);
-    fake_callee!(fake_ee_pitch, ssx3_ee::s14::f_003c8a88__generated);
-    fake_callee!(fake_ee_volume, ssx3_ee::s14::f_003c8560__generated);
+    fake_callee!(
+        fake_calc_pitch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_apply_pitch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_stop, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_calc_volume,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_apply_volume,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_apply_send,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_release, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_handle, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_ee_pitch, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_ee_volume,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     /// `SND_NextHandleChannel(first, cursor)`: the first `NEXT_K` calls store the next index of
     /// the script at `NEXT_IDX` into `*cursor` and answer 1, then 0.
     fn fake_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next), ssx3_ee::s13::f_003baa00__generated);
+            return fall_back(c, prev_cell(fake_next));
         }
         let n = c.bus.read32(NEXT_N);
         c.bus.write32(NEXT_N, n + 1);
@@ -5478,54 +5489,21 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine, answering 0.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 11] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BA938),
-                fake_calc_pitch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C25E0),
-                fake_apply_pitch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B89E0),
-                fake_stop,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BA7B0),
-                fake_calc_volume,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C2A50),
-                fake_apply_volume,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C27E0),
-                fake_apply_send,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BA550),
-                fake_release,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BA6E8),
-                fake_handle,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BAA00),
-                fake_next,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8A88),
-                fake_ee_pitch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8560),
-                fake_ee_volume,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 11] = [
+            (0x003b_a938, fake_calc_pitch, prev_cell(fake_calc_pitch)),
+            (0x003c_25e0, fake_apply_pitch, prev_cell(fake_apply_pitch)),
+            (0x003b_89e0, fake_stop, prev_cell(fake_stop)),
+            (0x003b_a7b0, fake_calc_volume, prev_cell(fake_calc_volume)),
+            (0x003c_2a50, fake_apply_volume, prev_cell(fake_apply_volume)),
+            (0x003c_27e0, fake_apply_send, prev_cell(fake_apply_send)),
+            (0x003b_a550, fake_release, prev_cell(fake_release)),
+            (0x003b_a6e8, fake_handle, prev_cell(fake_handle)),
+            (0x003b_aa00, fake_next, prev_cell(fake_next)),
+            (0x003c_8a88, fake_ee_pitch, prev_cell(fake_ee_pitch)),
+            (0x003c_8560, fake_ee_volume, prev_cell(fake_ee_volume)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(ANSWER, 0);
@@ -5537,97 +5515,70 @@ mod tests {
     /// slot index through `lb`, a count that wraps to 0 at 0xff).
     #[test]
     fn add_tick_callback_boundary() {
-        run(
-            ssx3_ee::s13::f_003b5910__generated,
-            a_add_tick_callback,
-            0x003b_5910,
-            SEEDS,
-            &|c, r, _| {
-                put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 0xff]));
-                let n = pick(r, &[0, 1, 2, 3, 0x7f, 0x80, 0xc8, 0xff]);
-                put8(c, STATE + ST_TICK_CBS, n);
-                args(c, &[r.next_u32()]);
-            },
-        );
+        run(a_add_tick_callback, 0x003b_5910, SEEDS, &|c, r, _| {
+            put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 0xff]));
+            let n = pick(r, &[0, 1, 2, 3, 0x7f, 0x80, 0xc8, 0xff]);
+            put8(c, STATE + ST_TICK_CBS, n);
+            args(c, &[r.next_u32()]);
+        });
     }
 
     /// As the tick table, for the event table.
     #[test]
     fn add_event_callback_boundary() {
-        run(
-            ssx3_ee::s13::f_003b5a28__generated,
-            a_add_event_callback,
-            0x003b_5a28,
-            SEEDS,
-            &|c, r, _| {
-                put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 0xff]));
-                let n = pick(r, &[0, 1, 2, 3, 0x7f, 0x80, 0xc8, 0xff]);
-                put8(c, STATE + ST_EVENT_CBS, n);
-                args(c, &[r.next_u32()]);
-            },
-        );
+        run(a_add_event_callback, 0x003b_5a28, SEEDS, &|c, r, _| {
+            put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 0xff]));
+            let n = pick(r, &[0, 1, 2, 3, 0x7f, 0x80, 0xc8, 0xff]);
+            put8(c, STATE + ST_EVENT_CBS, n);
+            args(c, &[r.next_u32()]);
+        });
     }
 
     /// The limit below, at and above the block's end (also a sum that wraps).
     #[test]
     fn mem_clamp_block_boundary() {
-        run(
-            ssx3_ee::s13::f_003b5ba0__generated,
-            a_mem_clamp_block,
-            0x003b_5ba0,
-            SEEDS,
-            &|c, r, seed| {
-                let heap = DATA + 0x100;
-                let (addr, size) = match seed % 5 {
-                    0 => (0xffff_fff0, 0x20),
-                    1 => (r.next_u32() >> 8, r.next_u32() >> 8),
-                    _ => (r.next_u32() % 0x10_0000, r.next_u32() % 0x10_0000),
-                };
-                let sum = addr.wrapping_add(size);
-                let limit = match r.next_u32() % 6 {
-                    0 => sum,
-                    1 => sum.wrapping_sub(1),
-                    2 => sum.wrapping_add(1),
-                    3 => 0,
-                    4 => u32::MAX,
-                    _ => r.next_u32(),
-                };
-                put32(c, HEAP_PTR, heap);
-                put32(c, heap + 0xc, limit);
-                put32(c, DATA + 0x200, addr);
-                put32(c, DATA + 0x204, size);
-                args(c, &[DATA + 0x200, DATA + 0x204]);
-            },
-        );
+        run(a_mem_clamp_block, 0x003b_5ba0, SEEDS, &|c, r, seed| {
+            let heap = DATA + 0x100;
+            let (addr, size) = match seed % 5 {
+                0 => (0xffff_fff0, 0x20),
+                1 => (r.next_u32() >> 8, r.next_u32() >> 8),
+                _ => (r.next_u32() % 0x10_0000, r.next_u32() % 0x10_0000),
+            };
+            let sum = addr.wrapping_add(size);
+            let limit = match r.next_u32() % 6 {
+                0 => sum,
+                1 => sum.wrapping_sub(1),
+                2 => sum.wrapping_add(1),
+                3 => 0,
+                4 => u32::MAX,
+                _ => r.next_u32(),
+            };
+            put32(c, HEAP_PTR, heap);
+            put32(c, heap + 0xc, limit);
+            put32(c, DATA + 0x200, addr);
+            put32(c, DATA + 0x204, size);
+            args(c, &[DATA + 0x200, DATA + 0x204]);
+        });
     }
 
     /// Aligned and unaligned bases, small and large sizes.
     #[test]
     fn mem_init_heap_boundary() {
-        run(
-            ssx3_ee::s13::f_003b5bd0__generated,
-            a_mem_init_heap,
-            0x003b_5bd0,
-            SEEDS,
-            &|c, r, _| {
-                let base = DATA
-                    + 0x8000
-                    + pick(r, &[0, 1, 4, 8, 0xf, 0x10, 0x18])
-                    + 0x20 * (r.next_u32() % 8);
-                let random = r.next_u32() % 0x1_0000;
-                let size = pick(r, &[0x10, 0x20, 0x100, 0x1000, 0xf, 0x2f, random]);
-                args(c, &[base, size]);
-            },
-        );
+        run(a_mem_init_heap, 0x003b_5bd0, SEEDS, &|c, r, _| {
+            let base =
+                DATA + 0x8000 + pick(r, &[0, 1, 4, 8, 0xf, 0x10, 0x18]) + 0x20 * (r.next_u32() % 8);
+            let random = r.next_u32() % 0x1_0000;
+            let size = pick(r, &[0x10, 0x20, 0x100, 0x1000, 0xf, 0x2f, random]);
+            args(c, &[base, size]);
+        });
     }
 
     /// Carries out of every word, and the counter wrap with the whole carry chain (seeds
     /// divisible by 11 set it up exactly).
     #[test]
     fn random_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003bc5c8__generated);
         store_v0!(t, a_random);
-        run(o, t, 0x003b_c5c8, 600, &|c, r, seed| {
+        run(t, 0x003b_c5c8, 600, &|c, r, seed| {
             for i in 0..6 {
                 let v = match r.next_u32() % 5 {
                     0 => 0xffff_ffff,
@@ -5651,36 +5602,24 @@ mod tests {
     /// the total as a signed halfword.
     #[test]
     fn get_group_voice_range_boundary() {
-        run(
-            ssx3_ee::s13::f_003c0c18__generated,
-            a_get_group_voice_range,
-            0x003c_0c18,
-            SEEDS,
-            &|c, r, _| {
-                put8(c, STATE + ST_COUNT_B, pick(r, &[0, 8, 0x30, 0xff]));
-                put8(c, STATE + ST_COUNT_A, pick(r, &[0, 5, 0x30, 0xff]));
-                put16(
-                    c,
-                    STATE + ST_CHANNEL_COUNT,
-                    pick(r, &[0, 5, 48, 0x7fff, 0x8000, 0xffff]),
-                );
-                put32(c, DATA + 0x100, 0x5a5a_5a5a);
-                put32(c, DATA + 0x104, 0xa5a5_a5a5);
-                let group = pick(r, &[8, 0x100, 4, 0, 0x108, 0x104, 0x10c, 2, 1, 0x1ff]);
-                args(c, &[group, DATA + 0x100, DATA + 0x104]);
-            },
-        );
+        run(a_get_group_voice_range, 0x003c_0c18, SEEDS, &|c, r, _| {
+            put8(c, STATE + ST_COUNT_B, pick(r, &[0, 8, 0x30, 0xff]));
+            put8(c, STATE + ST_COUNT_A, pick(r, &[0, 5, 0x30, 0xff]));
+            put16(
+                c,
+                STATE + ST_CHANNEL_COUNT,
+                pick(r, &[0, 5, 48, 0x7fff, 0x8000, 0xffff]),
+            );
+            put32(c, DATA + 0x100, 0x5a5a_5a5a);
+            put32(c, DATA + 0x104, 0xa5a5_a5a5);
+            let group = pick(r, &[8, 0x100, 4, 0, 0x108, 0x104, 0x10c, 2, 1, 0x1ff]);
+            args(c, &[group, DATA + 0x100, DATA + 0x104]);
+        });
     }
 
     #[test]
     fn tick_stub_boundary() {
-        run(
-            ssx3_ee::s13::f_003c2438__generated,
-            a_tick_stub,
-            0x003c_2438,
-            8,
-            &|_, _, _| {},
-        );
+        run(a_tick_stub, 0x003c_2438, 8, &|_, _, _| {});
     }
 
     // --- Pitch. -----------------------------------------------------------------------------------
@@ -5690,9 +5629,8 @@ mod tests {
     /// cap of the SPU rate). The EE voice calls are faked.
     #[test]
     fn channel_apply_pitch_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c25e0__generated);
         store_v0!(t, a_channel_apply_pitch);
-        run(o, t, 0x003c_25e0, 600, &|c, r, seed| {
+        run(t, 0x003c_25e0, 600, &|c, r, seed| {
             arm(c);
             put32(c, STATE + ST_CHANNELS, CHANS);
             put32(c, SYNC + SY_PARAMS, PARAMS);
@@ -5726,13 +5664,12 @@ mod tests {
     /// negative steps and the -255 floor; the fraction table is random bytes.
     #[test]
     fn cents_to_pitch_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003ba888__generated);
         store_v0!(t, a_cents_to_pitch);
         const CENTS: [i32; 16] = [
             0, 1, 1199, 1200, 1201, -1, -1199, -1200, -1201, 2400, -2400, 14400, -14400, 100, -100,
             599,
         ];
-        run(o, t, 0x003b_a888, 800, &|c, r, seed| {
+        run(t, 0x003b_a888, 800, &|c, r, seed| {
             for i in 0..256 {
                 put8(c, CENTS_TABLE + i, r.next_u32());
             }
@@ -5781,13 +5718,7 @@ mod tests {
     /// no voices, no outputs, one to four voices; arbitrary pan bytes and float bits.
     #[test]
     fn channel_apply_volume_boundary() {
-        run(
-            ssx3_ee::s13::f_003c2a50__generated,
-            a_channel_apply_volume,
-            0x003c_2a50,
-            600,
-            &volume_fixture,
-        );
+        run(a_channel_apply_volume, 0x003c_2a50, 600, &volume_fixture);
     }
 
     /// The handle's first channel negative (the error comes back); no channel after it; the
@@ -5795,9 +5726,8 @@ mod tests {
     /// callees are faked: `SND_NextHandleChannel` walks a script of indices.
     #[test]
     fn set_volume_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b85f0__generated);
         store_v0!(t, a_set_volume);
-        run(o, t, 0x003b_85f0, 600, &|c, r, _| {
+        run(t, 0x003b_85f0, 600, &|c, r, _| {
             arm(c);
             put32(c, STATE + ST_CHANNELS, CHANS);
             put32(c, ANSWER, pick(r, &[0xffff_ffff, 0xffff_fff7, 0, 1, 2, 3]));
@@ -5833,41 +5763,35 @@ mod tests {
     /// loaded); `SND_ChannelApplyVolume` is faked.
     #[test]
     fn channel_apply_pan_boundary() {
-        run(
-            ssx3_ee::s13::f_003c38e0__generated,
-            a_channel_apply_pan,
-            0x003c_38e0,
-            900,
-            &|c, r, seed| {
-                elf_image(c);
-                arm(c);
-                put32(c, STATE + ST_CHANNELS, CHANS);
-                for w in 0..0x24 {
-                    let v = r.next_u32();
-                    put32(c, LAYOUTS + 4 * w, v);
-                }
-                for w in 0..48 * 8 {
-                    let v = rf(r);
-                    put32(c, GAINS + 4 * w, v);
-                }
-                let index = seed % 4;
-                let ch = CHANS + index * CH_SIZE;
-                put8(c, STATE + ST_SPEAKERS, pick(r, &[1, 2, 3, 4, 5, 5, 6, 0]));
-                put8(c, STATE + ST_AUX_SENDS, pick(r, &[0, 1, 2]));
-                put8(
-                    c,
-                    ch + CH_VOICE_COUNT,
-                    pick(r, &[0, 1, 1, 2, 3, 4, 5, 6, 6]),
-                );
-                for v in 0..6 {
-                    put16(c, ch + CH_VOICES + 2 * v, r.next_u32() % 0x1f);
-                    put16(c, ch + CH_VOICE_ANGLES + 2 * v, r.next_u32());
-                }
-                put16(c, ch + CH_ANGLE, r.next_u32());
-                put16(c, ch + CH_FLAGS, pick(r, &[0, 0x40, 8, 0x48, 0x40]));
-                args(c, &[index]);
-            },
-        );
+        run(a_channel_apply_pan, 0x003c_38e0, 900, &|c, r, seed| {
+            elf_image(c);
+            arm(c);
+            put32(c, STATE + ST_CHANNELS, CHANS);
+            for w in 0..0x24 {
+                let v = r.next_u32();
+                put32(c, LAYOUTS + 4 * w, v);
+            }
+            for w in 0..48 * 8 {
+                let v = rf(r);
+                put32(c, GAINS + 4 * w, v);
+            }
+            let index = seed % 4;
+            let ch = CHANS + index * CH_SIZE;
+            put8(c, STATE + ST_SPEAKERS, pick(r, &[1, 2, 3, 4, 5, 5, 6, 0]));
+            put8(c, STATE + ST_AUX_SENDS, pick(r, &[0, 1, 2]));
+            put8(
+                c,
+                ch + CH_VOICE_COUNT,
+                pick(r, &[0, 1, 1, 2, 3, 4, 5, 6, 6]),
+            );
+            for v in 0..6 {
+                put16(c, ch + CH_VOICES + 2 * v, r.next_u32() % 0x1f);
+                put16(c, ch + CH_VOICE_ANGLES + 2 * v, r.next_u32());
+            }
+            put16(c, ch + CH_ANGLE, r.next_u32());
+            put16(c, ch + CH_FLAGS, pick(r, &[0, 0x40, 8, 0x48, 0x40]));
+            args(c, &[index]);
+        });
     }
 
     // --- SPU reverb and memory. -------------------------------------------------------------------
@@ -5876,72 +5800,59 @@ mod tests {
     /// through (including addresses past the table); random work area sizes.
     #[test]
     fn set_spu_reverb_mode_boundary() {
-        run(
-            ssx3_ee::s13::f_003c3500__generated,
-            a_set_spu_reverb_mode,
-            0x003c_3500,
-            SEEDS,
-            &|c, r, _| {
-                for i in 0..16 {
-                    let v = r.next_u32() % 0x30_0000;
-                    put32(c, REVERB_WORK_TABLE + 4 * i, v);
-                }
-                put32(c, SYNC + SY_PARAMS, PARAMS);
-                put8(c, STATE + ST_REVERB_DEPTH, r.next_u32());
-                put8(c, STATE + ST_REVERB_DELAY, r.next_u32());
-                let mode = pick(
-                    r,
-                    &[
-                        0,
-                        1,
-                        2,
-                        3,
-                        5,
-                        6,
-                        10,
-                        20,
-                        30,
-                        40,
-                        50,
-                        100,
-                        110,
-                        120,
-                        7,
-                        8,
-                        9,
-                        130,
-                        1000,
-                        0xffff_ffff,
-                    ],
-                );
-                args(c, &[mode]);
-            },
-        );
+        run(a_set_spu_reverb_mode, 0x003c_3500, SEEDS, &|c, r, _| {
+            for i in 0..16 {
+                let v = r.next_u32() % 0x30_0000;
+                put32(c, REVERB_WORK_TABLE + 4 * i, v);
+            }
+            put32(c, SYNC + SY_PARAMS, PARAMS);
+            put8(c, STATE + ST_REVERB_DEPTH, r.next_u32());
+            put8(c, STATE + ST_REVERB_DELAY, r.next_u32());
+            let mode = pick(
+                r,
+                &[
+                    0,
+                    1,
+                    2,
+                    3,
+                    5,
+                    6,
+                    10,
+                    20,
+                    30,
+                    40,
+                    50,
+                    100,
+                    110,
+                    120,
+                    7,
+                    8,
+                    9,
+                    130,
+                    1000,
+                    0xffff_ffff,
+                ],
+            );
+            args(c, &[mode]);
+        });
     }
 
     /// No voice block, flag 8 clear, and the levels with ordinary and arbitrary float bits.
     #[test]
     fn set_spu_fx_volume_boundary() {
-        run(
-            ssx3_ee::s13::f_003c36c8__generated,
-            a_set_spu_fx_volume,
-            0x003c_36c8,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, SYNC + SY_PARAMS, pick(r, &[0, PARAMS, PARAMS]));
-                let (left, right) = (rf(r), rf(r));
-                put32(c, FX_BUS + 0xc, left);
-                put32(c, FX_BUS + 0x10, right);
-                args(c, &[r.next_u32(), pick(r, &[0, 8, 0x18, 1, 0x10])]);
-            },
-        );
+        run(a_set_spu_fx_volume, 0x003c_36c8, SEEDS, &|c, r, _| {
+            put32(c, SYNC + SY_PARAMS, pick(r, &[0, PARAMS, PARAMS]));
+            let (left, right) = (rf(r), rf(r));
+            put32(c, FX_BUS + 0xc, left);
+            put32(c, FX_BUS + 0x10, right);
+            args(c, &[r.next_u32(), pick(r, &[0, 8, 0x18, 1, 0x10])]);
+        });
     }
 
     /// Defaults (-1) and explicit bases and ends around every limit: the start below 321 units
     /// (-8, nothing stored), the end above 0x8000 units (-8, the start stored), exact edges.
     #[test]
     fn spu_mem_set_base_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c4e50__generated);
         store_v0!(t, a_spu_mem_set_base);
         let bases: [u32; 12] = [
             0xffff_ffff,
@@ -5971,7 +5882,7 @@ mod tests {
             0x10_0000,
             64,
         ];
-        run(o, t, 0x003c_4e50, SEEDS, &|c, r, _| {
+        run(t, 0x003c_4e50, SEEDS, &|c, r, _| {
             let base = pick(r, &bases);
             let end = pick(r, &ends);
             put16(c, SYNC + SY_SPU_START, 0x5a5a);
@@ -6035,39 +5946,33 @@ mod tests {
     /// the last, and the volume recompute. The per-channel helpers are faked.
     #[test]
     fn tick_boundary() {
-        run(
-            ssx3_ee::s13::f_003b55f0__generated,
-            a_tick,
-            0x003b_55f0,
-            600,
-            &|c, r, _| {
-                arm(c);
-                put32(c, STATE + ST_CHANNELS, CHANS);
-                put32(c, STATE + ST_TICKS, pick(r, &[0, 5, 0xffff_ffff]));
-                put8(c, STATE + ST_TICK_CBS, pick(r, &[0, 1, 2, 3, 0x80]));
-                for i in 0..3 {
-                    put32(
-                        c,
-                        STATE + ST_TICK_CB_TABLE + 4 * i,
-                        NOWHERE + 0x10 * (i + 1),
-                    );
-                }
-                put16(
+        run(a_tick, 0x003b_55f0, 600, &|c, r, _| {
+            arm(c);
+            put32(c, STATE + ST_CHANNELS, CHANS);
+            put32(c, STATE + ST_TICKS, pick(r, &[0, 5, 0xffff_ffff]));
+            put8(c, STATE + ST_TICK_CBS, pick(r, &[0, 1, 2, 3, 0x80]));
+            for i in 0..3 {
+                put32(
                     c,
-                    STATE + ST_CHANNEL_COUNT,
-                    pick(r, &[0, 1, 2, 3, 4, 4, 0xffff]),
+                    STATE + ST_TICK_CB_TABLE + 4 * i,
+                    NOWHERE + 0x10 * (i + 1),
                 );
-                for w in 0..0x100 {
-                    let ticks = pick(r, &[0, 1, 5, 100, 0xffff_ffff, 0x8000_0000]);
-                    let target = r.next_u32();
-                    put32(c, ENV - 0x400 + 8 * w, ticks);
-                    put32(c, ENV - 0x400 + 8 * w + 4, target);
-                }
-                for k in 0..4 {
-                    tick_channel_fixture(c, r, CHANS + k * CH_SIZE);
-                }
-            },
-        );
+            }
+            put16(
+                c,
+                STATE + ST_CHANNEL_COUNT,
+                pick(r, &[0, 1, 2, 3, 4, 4, 0xffff]),
+            );
+            for w in 0..0x100 {
+                let ticks = pick(r, &[0, 1, 5, 100, 0xffff_ffff, 0x8000_0000]);
+                let target = r.next_u32();
+                put32(c, ENV - 0x400 + 8 * w, ticks);
+                put32(c, ENV - 0x400 + 8 * w + 4, target);
+            }
+            for k in 0..4 {
+                tick_channel_fixture(c, r, CHANS + k * CH_SIZE);
+            }
+        });
     }
 
     // --- Voice release. ---------------------------------------------------------------------------
@@ -6078,54 +5983,48 @@ mod tests {
     /// `SND_ChannelRelease` is faked.
     #[test]
     fn release_finished_voices_boundary() {
-        run(
-            ssx3_ee::s13::f_003c1298__generated,
-            a_release_finished_voices,
-            0x003c_1298,
-            900,
-            &|c, r, _| {
-                arm(c);
-                put32(c, STATE + ST_CHANNELS, CHANS);
-                put32(c, SYNC + SY_PARAMS, PARAMS);
-                put8(c, STATE + ST_COUNT_A, pick(r, &[0, 1, 2, 3, 3]));
-                put8(c, STATE + ST_COUNT_B, pick(r, &[0, 1, 2, 3, 3]));
-                put8(c, STATE + ST_OUTPUT_MODE, pick(r, &[0, 1, 2]));
-                for k in 0..8 {
-                    let ch = CHANS + k * CH_SIZE;
-                    put16(c, ch + CH_STOP, pick(r, &[0xffff, 0xffff, 0xffff, 0, 5]));
-                    put8(c, ch + CH_VOICE_COUNT, pick(r, &[0, 1, 2, 3]));
-                    for j in 0..3 {
-                        put16(c, ch + CH_VOICES + 2 * j, r.next_u32() % 0x20);
-                    }
+        run(a_release_finished_voices, 0x003c_1298, 900, &|c, r, _| {
+            arm(c);
+            put32(c, STATE + ST_CHANNELS, CHANS);
+            put32(c, SYNC + SY_PARAMS, PARAMS);
+            put8(c, STATE + ST_COUNT_A, pick(r, &[0, 1, 2, 3, 3]));
+            put8(c, STATE + ST_COUNT_B, pick(r, &[0, 1, 2, 3, 3]));
+            put8(c, STATE + ST_OUTPUT_MODE, pick(r, &[0, 1, 2]));
+            for k in 0..8 {
+                let ch = CHANS + k * CH_SIZE;
+                put16(c, ch + CH_STOP, pick(r, &[0xffff, 0xffff, 0xffff, 0, 5]));
+                put8(c, ch + CH_VOICE_COUNT, pick(r, &[0, 1, 2, 3]));
+                for j in 0..3 {
+                    put16(c, ch + CH_VOICES + 2 * j, r.next_u32() % 0x20);
                 }
-                for i in 0..4 {
-                    let random = r.next_u32() | 1;
-                    let key_a = pick(r, &[0, 0x0080_0000, 0x8000_0000, random]);
-                    put32(c, PARAMS + (i << 3) + KEY_A, key_a);
-                    let same = r.next_u32() % 2 == 0;
-                    put32(
-                        c,
-                        SYNC + SEEN_A + (i << 3),
-                        if same { key_a } else { r.next_u32() },
-                    );
-                    put32(c, SYNC + SEEN_A + (i << 3) + 4, pick(r, &[0, 0, 7]));
-                    let random = r.next_u32() | 1;
-                    let key_b = pick(r, &[0, random, random]);
-                    put32(c, PARAMS + (i << 4) + KEY_B, key_b);
-                    let same = r.next_u32() % 2 == 0;
-                    put32(
-                        c,
-                        SYNC + SEEN_B + (i << 3),
-                        if same { key_b } else { r.next_u32() },
-                    );
-                    put32(
-                        c,
-                        SYNC + SEEN_B + (i << 3) + 4,
-                        pick(r, &[0xffff_ffff, 0, 7]),
-                    );
-                }
-            },
-        );
+            }
+            for i in 0..4 {
+                let random = r.next_u32() | 1;
+                let key_a = pick(r, &[0, 0x0080_0000, 0x8000_0000, random]);
+                put32(c, PARAMS + (i << 3) + KEY_A, key_a);
+                let same = r.next_u32() % 2 == 0;
+                put32(
+                    c,
+                    SYNC + SEEN_A + (i << 3),
+                    if same { key_a } else { r.next_u32() },
+                );
+                put32(c, SYNC + SEEN_A + (i << 3) + 4, pick(r, &[0, 0, 7]));
+                let random = r.next_u32() | 1;
+                let key_b = pick(r, &[0, random, random]);
+                put32(c, PARAMS + (i << 4) + KEY_B, key_b);
+                let same = r.next_u32() % 2 == 0;
+                put32(
+                    c,
+                    SYNC + SEEN_B + (i << 3),
+                    if same { key_b } else { r.next_u32() },
+                );
+                put32(
+                    c,
+                    SYNC + SEEN_B + (i << 3) + 4,
+                    pick(r, &[0xffff_ffff, 0, 7]),
+                );
+            }
+        });
     }
 
     // --- Integer helpers. -------------------------------------------------------------------------
@@ -6134,7 +6033,6 @@ mod tests {
     /// `__muldi3`.
     #[test]
     fn umul32x32_boundary() {
-        store_v0_64!(o, ssx3_ee::s13::f_003c6380__generated);
         store_v0_64!(t, a_umul32x32);
         const V: [u32; 8] = [
             0,
@@ -6146,7 +6044,7 @@ mod tests {
             0x7fff_ffff,
             0xabcd,
         ];
-        run(o, t, 0x003c_6380, SEEDS, &|c, r, seed| {
+        run(t, 0x003c_6380, SEEDS, &|c, r, seed| {
             let a = if seed % 3 == 0 {
                 r.next_u32()
             } else {
@@ -6165,9 +6063,8 @@ mod tests {
     /// 64-bit dividends.
     #[test]
     fn udiv64by32_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c64a8__generated);
         store_v0!(t, a_udiv64by32);
-        run(o, t, 0x003c_64a8, 600, &|c, r, _| {
+        run(t, 0x003c_64a8, 600, &|c, r, _| {
             let x = match r.next_u32() % 4 {
                 0 => r.next_u32() as u64,
                 1 => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
@@ -6220,9 +6117,8 @@ mod tests {
     /// leaves are not reproduced).
     #[test]
     fn restore_vu0_flags_boundary() {
-        with_vu!(o, ssx3_ee::s13::f_003c07a8__generated);
         with_vu!(t, a_restore_vu0_flags);
-        run(o, t, 0x003c_07a8, 600, &|c, r, seed| {
+        run(t, 0x003c_07a8, 600, &|c, r, seed| {
             let status = match seed % 3 {
                 0 => r.next_u32(),
                 1 => pick(
@@ -6242,104 +6138,80 @@ mod tests {
     /// Scratch area of the fixtures of this list (descriptors, streams, tables).
     const BLOB: u32 = DATA + 0x8000;
 
-    fake_callee!(fake_apply_pan, ssx3_ee::s13::f_003c38e0__generated);
-    fake_callee!(fake_apply_fx, ssx3_ee::s13::f_003c2ec8__generated);
-    fake_callee!(fake_time_stretch, ssx3_ee::s13::f_003c3010__generated);
-    fake_callee!(fake_distortion, ssx3_ee::s13::f_003c30c8__generated);
-    fake_callee!(fake_lowpass, ssx3_ee::s13::f_003c3178__generated);
-    fake_callee!(fake_highpass, ssx3_ee::s13::f_003c3250__generated);
-    fake_callee!(fake_run_service, ssx3_ee::s13::f_003c60e0__generated);
-    fake_callee!(fake_validate, ssx3_ee::s13::f_003b64d8__generated);
-    fake_callee!(fake_get_patch, ssx3_ee::s13::f_003c6540__generated);
-    fake_callee!(fake_play_patch, ssx3_ee::s13::f_003bb588__generated);
-    fake_callee!(fake_pt_header, ssx3_ee::s13::f_003bbda0__generated);
-    fake_callee!(fake_mem_alloc, ssx3_ee::s13::f_003b5c60__generated);
-    fake_callee!(fake_mem_copy, ssx3_ee::s13::f_003c51e8__generated);
-    fake_callee!(fake_init_patch, ssx3_ee::s13::f_003c7218__generated);
-    fake_callee!(fake_ee_start, ssx3_ee::s14::f_003c8158__generated);
-    fake_callee!(fake_ee_activate, ssx3_ee::s14::f_003c83a0__generated);
-    fake_callee!(fake_ee_stop, ssx3_ee::s14::f_003c8468__generated);
-    fake_callee!(fake_ee_aux, ssx3_ee::s14::f_003c8598__generated);
+    fake_callee!(
+        fake_apply_pan,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_apply_fx, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_time_stretch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_distortion,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_lowpass, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_highpass, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_run_service,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_validate, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_get_patch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_play_patch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_pt_header,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_mem_alloc,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_mem_copy, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_init_patch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_ee_start, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_ee_activate,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_ee_stop, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_ee_aux, ssx3_game_base::difftest::fakes::deleted_body);
 
     /// The fakes of this list, hooked into their override slots (once per process; gated by
     /// the same word as [`arm`]'s). Call it after [`arm`].
     fn arm2(_c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 18] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C38E0),
-                fake_apply_pan,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C2EC8),
-                fake_apply_fx,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C3010),
-                fake_time_stretch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C30C8),
-                fake_distortion,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C3178),
-                fake_lowpass,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C3250),
-                fake_highpass,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C60E0),
-                fake_run_service,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B64D8),
-                fake_validate,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C6540),
-                fake_get_patch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BB588),
-                fake_play_patch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BBDA0),
-                fake_pt_header,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5C60),
-                fake_mem_alloc,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C51E8),
-                fake_mem_copy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C7218),
-                fake_init_patch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8158),
-                fake_ee_start,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C83A0),
-                fake_ee_activate,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8468),
-                fake_ee_stop,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8598),
-                fake_ee_aux,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 18] = [
+            (0x003c_38e0, fake_apply_pan, prev_cell(fake_apply_pan)),
+            (0x003c_2ec8, fake_apply_fx, prev_cell(fake_apply_fx)),
+            (0x003c_3010, fake_time_stretch, prev_cell(fake_time_stretch)),
+            (0x003c_30c8, fake_distortion, prev_cell(fake_distortion)),
+            (0x003c_3178, fake_lowpass, prev_cell(fake_lowpass)),
+            (0x003c_3250, fake_highpass, prev_cell(fake_highpass)),
+            (0x003c_60e0, fake_run_service, prev_cell(fake_run_service)),
+            (0x003b_64d8, fake_validate, prev_cell(fake_validate)),
+            (0x003c_6540, fake_get_patch, prev_cell(fake_get_patch)),
+            (0x003b_b588, fake_play_patch, prev_cell(fake_play_patch)),
+            (0x003b_bda0, fake_pt_header, prev_cell(fake_pt_header)),
+            (0x003b_5c60, fake_mem_alloc, prev_cell(fake_mem_alloc)),
+            (0x003c_51e8, fake_mem_copy, prev_cell(fake_mem_copy)),
+            (0x003c_7218, fake_init_patch, prev_cell(fake_init_patch)),
+            (0x003c_8158, fake_ee_start, prev_cell(fake_ee_start)),
+            (0x003c_83a0, fake_ee_activate, prev_cell(fake_ee_activate)),
+            (0x003c_8468, fake_ee_stop, prev_cell(fake_ee_stop)),
+            (0x003c_8598, fake_ee_aux, prev_cell(fake_ee_aux)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -6407,9 +6279,8 @@ mod tests {
     /// `SND_RestoreVu0Flags` runs. VF1 to VF31 and ACC are compared (not the flags).
     #[test]
     fn restore_vu0_context_boundary() {
-        with_vu_all!(o, ssx3_ee::s13::f_003c08f8__generated);
         with_vu_all!(t, a_restore_vu0_context);
-        run(o, t, 0x003c_08f8, 200, &|c, r, seed| {
+        run(t, 0x003c_08f8, 200, &|c, r, seed| {
             fill32(c, r, BLOB, 0x82);
             let flags = match seed % 3 {
                 0 => r.next_u32(),
@@ -6429,9 +6300,8 @@ mod tests {
     /// `SND_ReadBigEndian` runs.
     #[test]
     fn parse_next_tag_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c7388__generated);
         store_v0!(t, a_parse_next_tag);
-        run(o, t, 0x003c_7388, 600, &|c, r, _| {
+        run(t, 0x003c_7388, 600, &|c, r, _| {
             fill32(c, r, BLOB, 5);
             let mut p = BLOB + 0x100;
             put32(c, BLOB + TG_P, p);
@@ -6463,9 +6333,8 @@ mod tests {
     /// the edges (0, 0x7f, 0x80, 0xff) and random.
     #[test]
     fn read_big_endian_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c72f8__generated);
         store_v0!(t, a_read_big_endian);
-        run(o, t, 0x003c_72f8, 600, &|c, r, _| {
+        run(t, 0x003c_72f8, 600, &|c, r, _| {
             for k in 0..8 {
                 let v = pick_rnd(r, &[0, 0x7f, 0x80, 0xff]);
                 put8(c, BLOB + k, v);
@@ -6510,88 +6379,81 @@ mod tests {
         const OUT: u32 = BLOB + 0x1100;
         const EXTRA: u32 = BLOB + 0x1200;
         const FLAG: u32 = BLOB + 0x1300;
-        run(
-            ssx3_ee::s13::f_003bb820__generated,
-            a_parse_stream_header,
-            0x003b_b820,
-            900,
-            &|c, r, seed| {
-                arm(c);
-                arm2(c);
-                put32(c, ANSWER, BLOB + 0x2000);
-                put32(c, STATE + ST_SPEAKERS, pick(r, &[1, 2, 2, 6]));
-                fill32(c, r, STATE + ST_LAYOUT_TABLE, 0x12);
-                fill32(c, r, HDR, 2);
-                fill32(c, r, OUT, 0x1c);
-                fill32(c, r, EXTRA, 0xc);
-                put8(c, FLAG, r.next_u32());
-                let src = BLOB;
-                let magic: &[u8; 4] = match seed % 8 {
-                    0 | 1 | 2 | 3 => b"PTxx",
-                    4 => b"GSTR",
-                    5 => b"PQxx",
-                    6 => b"GSTx",
-                    _ => b"\0\0\0\0",
-                };
-                for (k, b) in magic.iter().enumerate() {
-                    put8(c, src + k as u32, *b as u32);
+        run(a_parse_stream_header, 0x003b_b820, 900, &|c, r, seed| {
+            arm(c);
+            arm2(c);
+            put32(c, ANSWER, BLOB + 0x2000);
+            put32(c, STATE + ST_SPEAKERS, pick(r, &[1, 2, 2, 6]));
+            fill32(c, r, STATE + ST_LAYOUT_TABLE, 0x12);
+            fill32(c, r, HDR, 2);
+            fill32(c, r, OUT, 0x1c);
+            fill32(c, r, EXTRA, 0xc);
+            put8(c, FLAG, r.next_u32());
+            let src = BLOB;
+            let magic: &[u8; 4] = match seed % 8 {
+                0 | 1 | 2 | 3 => b"PTxx",
+                4 => b"GSTR",
+                5 => b"PQxx",
+                6 => b"GSTx",
+                _ => b"\0\0\0\0",
+            };
+            for (k, b) in magic.iter().enumerate() {
+                put8(c, src + k as u32, *b as u32);
+            }
+            let mut p = src + 4;
+            let mut markers = 0;
+            for _ in 0..pick(r, &[0, 1, 3, 5, 7]) {
+                if r.next_u32() % 9 == 0 {
+                    put8(c, p, 0xfc);
+                    p += 1;
                 }
-                let mut p = src + 4;
-                let mut markers = 0;
-                for _ in 0..pick(r, &[0, 1, 3, 5, 7]) {
-                    if r.next_u32() % 9 == 0 {
-                        put8(c, p, 0xfc);
-                        p += 1;
+                let kind = r.next_u32() % 10;
+                let n = r.next_u32() as u8;
+                p = match kind {
+                    0 => emit_tag(c, p, 0x82, &[pick(r, &[1, 2, 3, 4]) as u8], false),
+                    1 => {
+                        let f = pick(r, &[0, 4, 0x10, 0x14, 0x100, 0x200, 0x300, 0x308, 8, 0x108]);
+                        emit_tag(c, p, 0x8c, &[(f >> 8) as u8, f as u8], false)
                     }
-                    let kind = r.next_u32() % 10;
-                    let n = r.next_u32() as u8;
-                    p = match kind {
-                        0 => emit_tag(c, p, 0x82, &[pick(r, &[1, 2, 3, 4]) as u8], false),
-                        1 => {
-                            let f =
-                                pick(r, &[0, 4, 0x10, 0x14, 0x100, 0x200, 0x300, 0x308, 8, 0x108]);
-                            emit_tag(c, p, 0x8c, &[(f >> 8) as u8, f as u8], false)
-                        }
-                        2 => {
-                            let id = pick(r, &[0xa0, 0x9c, 0x9d, 0x9e, 0x9f, 0xa6, 0xa7]);
-                            emit_tag(
-                                c,
-                                p,
-                                id,
-                                &[n, n ^ 0x5a, n.wrapping_add(7), 3][..1 + (n as usize % 4)],
-                                false,
-                            )
-                        }
-                        3 => {
-                            let id = pick(r, &[0x98, 0x99, 0x9a, 0x9b, 0xa4, 0xa5]);
-                            let len = pick(r, &[0, 1, 3, 8]) as usize;
-                            let data: Vec<u8> = (0..len).map(|k| n.wrapping_add(k as u8)).collect();
-                            emit_tag(c, p, id, &data, r.next_u32() % 4 == 0)
-                        }
-                        4 => {
-                            let id = pick(r, &[0x80, 0x13, 0x0a, 0x06]);
-                            emit_tag(c, p, id, &[n], false)
-                        }
-                        5 => {
-                            let id = pick(r, &[0x85, 0x88, 0x89, 0x94, 0x95, 0xa2, 0xa3]);
-                            emit_tag(c, p, id, &[n, 1, 0, 0][..1 + (n as usize % 4)], false)
-                        }
-                        6 => emit_tag(c, p, 0x84, &[n, 0x55], false),
-                        7 => emit_tag(c, p, 0x8a, &[n, 1, 2, 3, 4, 5], false),
-                        8 if markers < 4 => {
-                            markers += 1;
-                            let len = pick(r, &[0, 1, 4]) as usize;
-                            let data: Vec<u8> = (0..len).map(|k| n ^ k as u8).collect();
-                            emit_tag(c, p, 0x14, &data, false)
-                        }
-                        _ => emit_tag(c, p, pick(r, &[0x55, 0x01, 0xa1]), &[n], false),
-                    };
-                }
-                put8(c, p, 0xff);
-                let flag = pick(r, &[0, FLAG]);
-                args(c, &[r.next_u32(), src, HDR, OUT, EXTRA, flag]);
-            },
-        );
+                    2 => {
+                        let id = pick(r, &[0xa0, 0x9c, 0x9d, 0x9e, 0x9f, 0xa6, 0xa7]);
+                        emit_tag(
+                            c,
+                            p,
+                            id,
+                            &[n, n ^ 0x5a, n.wrapping_add(7), 3][..1 + (n as usize % 4)],
+                            false,
+                        )
+                    }
+                    3 => {
+                        let id = pick(r, &[0x98, 0x99, 0x9a, 0x9b, 0xa4, 0xa5]);
+                        let len = pick(r, &[0, 1, 3, 8]) as usize;
+                        let data: Vec<u8> = (0..len).map(|k| n.wrapping_add(k as u8)).collect();
+                        emit_tag(c, p, id, &data, r.next_u32() % 4 == 0)
+                    }
+                    4 => {
+                        let id = pick(r, &[0x80, 0x13, 0x0a, 0x06]);
+                        emit_tag(c, p, id, &[n], false)
+                    }
+                    5 => {
+                        let id = pick(r, &[0x85, 0x88, 0x89, 0x94, 0x95, 0xa2, 0xa3]);
+                        emit_tag(c, p, id, &[n, 1, 0, 0][..1 + (n as usize % 4)], false)
+                    }
+                    6 => emit_tag(c, p, 0x84, &[n, 0x55], false),
+                    7 => emit_tag(c, p, 0x8a, &[n, 1, 2, 3, 4, 5], false),
+                    8 if markers < 4 => {
+                        markers += 1;
+                        let len = pick(r, &[0, 1, 4]) as usize;
+                        let data: Vec<u8> = (0..len).map(|k| n ^ k as u8).collect();
+                        emit_tag(c, p, 0x14, &data, false)
+                    }
+                    _ => emit_tag(c, p, pick(r, &[0x55, 0x01, 0xa1]), &[n], false),
+                };
+            }
+            put8(c, p, 0xff);
+            let flag = pick(r, &[0, FLAG]);
+            args(c, &[r.next_u32(), src, HDR, OUT, EXTRA, flag]);
+        });
     }
 
     // --- Callback lists. --------------------------------------------------------------------------
@@ -6600,61 +6462,48 @@ mod tests {
     /// callbacks (nodes `{next, ?, fn, arg}`, the functions are addresses nothing is behind).
     #[test]
     fn run_change_callbacks_boundary() {
-        run(
-            ssx3_ee::s13::f_003b54e0__generated,
-            a_run_change_callbacks,
-            0x003b_54e0,
-            400,
-            &|c, r, _| {
-                let count = r.next_u32();
-                put32(c, STATE + ST_CHANGE_COUNT, count);
-                let same = r.next_u32() % 3 == 0;
-                put32(c, CHANGE_SEEN, if same { count } else { r.next_u32() });
-                let nodes = pick(r, &[0, 1, 2, 3]);
-                put32(c, STATE + ST_CHANGE_LIST, if nodes == 0 { 0 } else { BLOB });
-                for i in 0..nodes {
-                    let node = BLOB + 0x10 * i;
-                    put32(c, node, if i + 1 < nodes { node + 0x10 } else { 0 });
-                    put32(c, node + 8, NOWHERE + 0x10 * i);
-                    let arg = r.next_u32();
-                    put32(c, node + 0xc, arg);
-                }
-            },
-        );
+        run(a_run_change_callbacks, 0x003b_54e0, 400, &|c, r, _| {
+            let count = r.next_u32();
+            put32(c, STATE + ST_CHANGE_COUNT, count);
+            let same = r.next_u32() % 3 == 0;
+            put32(c, CHANGE_SEEN, if same { count } else { r.next_u32() });
+            let nodes = pick(r, &[0, 1, 2, 3]);
+            put32(c, STATE + ST_CHANGE_LIST, if nodes == 0 { 0 } else { BLOB });
+            for i in 0..nodes {
+                let node = BLOB + 0x10 * i;
+                put32(c, node, if i + 1 < nodes { node + 0x10 } else { 0 });
+                put32(c, node + 8, NOWHERE + 0x10 * i);
+                let arg = r.next_u32();
+                put32(c, node + 0xc, arg);
+            }
+        });
     }
 
     /// Disabled, enabled with 0 to 5 callbacks (and a negative count).
     #[test]
     fn run_service_callbacks_boundary() {
-        run(
-            ssx3_ee::s13::f_003c60e0__generated,
-            a_run_service_callbacks,
-            0x003c_60e0,
-            400,
-            &|c, r, _| {
-                put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 1, 1, 0xff]));
-                put8(
+        run(a_run_service_callbacks, 0x003c_60e0, 400, &|c, r, _| {
+            put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 1, 1, 0xff]));
+            put8(
+                c,
+                STATE + ST_SERVICE_COUNT,
+                pick(r, &[0, 1, 2, 3, 5, 0x80, 0xff]),
+            );
+            for k in 0..5 {
+                put32(
                     c,
-                    STATE + ST_SERVICE_COUNT,
-                    pick(r, &[0, 1, 2, 3, 5, 0x80, 0xff]),
+                    STATE + ST_SERVICE_FNS + 4 * k,
+                    NOWHERE + 0x100 + 0x10 * k,
                 );
-                for k in 0..5 {
-                    put32(
-                        c,
-                        STATE + ST_SERVICE_FNS + 4 * k,
-                        NOWHERE + 0x100 + 0x10 * k,
-                    );
-                }
-            },
-        );
+            }
+        });
     }
 
     /// One call of `SND_RunServiceCallbacks` (faked), 0 back.
     #[test]
     fn timer_service_callback_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b5450__generated);
         store_v0!(t, a_timer_service_callback);
-        run(o, t, 0x003b_5450, 20, &|c, _, _| {
+        run(t, 0x003b_5450, 20, &|c, _, _| {
             arm(c);
             arm2(c);
             args(c, &[0, 0, 0, 0]);
@@ -6667,9 +6516,8 @@ mod tests {
     /// `SND_HandleToChannel` is faked.
     #[test]
     fn get_volume_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b86c0__generated);
         store_v0!(t, a_get_volume);
-        run(o, t, 0x003b_86c0, 300, &|c, r, _| {
+        run(t, 0x003b_86c0, 300, &|c, r, _| {
             arm(c);
             put32(c, STATE + ST_CHANNELS, CHANS);
             put32(c, ANSWER, pick(r, &[0xffff_ffff, 0xffff_fff7, 0, 1, 2, 3]));
@@ -6683,9 +6531,8 @@ mod tests {
     /// Voices in and out of the table, counts from nothing to six and negative.
     #[test]
     fn is_voice_reserved_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003ba078__generated);
         store_v0!(t, a_is_voice_reserved);
-        run(o, t, 0x003b_a078, 400, &|c, r, _| {
+        run(t, 0x003b_a078, 400, &|c, r, _| {
             for k in 0..6 {
                 put16(
                     c,
@@ -6703,30 +6550,23 @@ mod tests {
     /// tables of random levels.
     #[test]
     fn get_pan_gains_boundary() {
-        run(
-            ssx3_ee::s13::f_003bc4c0__generated,
-            a_get_pan_gains,
-            0x003b_c4c0,
-            400,
-            &|c, r, _| {
-                put8(c, STATE + ST_SPEAKERS, pick(r, &[0, 1, 2, 4, 5, 6]));
-                for k in 0..6 {
-                    put32(c, PAN_TABLES + 4 * k, BLOB + 0x100 * k);
-                    fill32(c, r, BLOB + 0x100 * k, 0x40);
-                }
-                fill32(c, r, BLOB + 0x1000, 8);
-                args(c, &[r.next_u32(), BLOB + 0x1000]);
-            },
-        );
+        run(a_get_pan_gains, 0x003b_c4c0, 400, &|c, r, _| {
+            put8(c, STATE + ST_SPEAKERS, pick(r, &[0, 1, 2, 4, 5, 6]));
+            for k in 0..6 {
+                put32(c, PAN_TABLES + 4 * k, BLOB + 0x100 * k);
+                fill32(c, r, BLOB + 0x100 * k, 0x40);
+            }
+            fill32(c, r, BLOB + 0x1000, 8);
+            args(c, &[r.next_u32(), BLOB + 0x1000]);
+        });
     }
 
     /// The three effect kinds (8, 4, 0x100), with other flag bits around them, and the others
     /// (null); voices from 0 to large.
     #[test]
     fn get_fx_params_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b8218__generated);
         store_v0!(t, a_get_fx_params);
-        run(o, t, 0x003b_8218, 400, &|c, r, _| {
+        run(t, 0x003b_8218, 400, &|c, r, _| {
             let flags = pick_rnd(
                 r,
                 &[
@@ -6743,9 +6583,8 @@ mod tests {
     /// past the end, tables of 0 to 5 groups.
     #[test]
     fn next_voice_group_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c6158__generated);
         store_v0!(t, a_next_voice_group);
-        run(o, t, 0x003c_6158, 900, &|c, r, _| {
+        run(t, 0x003c_6158, 900, &|c, r, _| {
             let count = pick(r, &[0, 1, 2, 3, 5]);
             put8(c, STATE + ST_GROUP_COUNT, count);
             for k in 0..5 {
@@ -6777,9 +6616,8 @@ mod tests {
     /// not, carrying the next serials or others (the retry loop runs several times).
     #[test]
     fn next_handle_serial_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003bb0c8__generated);
         store_v0!(t, a_next_handle_serial);
-        run(o, t, 0x003b_b0c8, 600, &|c, r, _| {
+        run(t, 0x003b_b0c8, 600, &|c, r, _| {
             let serial = pick_rnd(r, &[0, 1, 2, 0xfd, 0xfe, 0xff]) & 0xff;
             put8(c, HANDLE_SERIAL, serial);
             put32(c, STATE + ST_CHANNELS, CHANS);
@@ -6801,9 +6639,8 @@ mod tests {
     /// playing are faked: they all answer one value, which comes back as the handle.
     #[test]
     fn play_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b6820__generated);
         store_v0!(t, a_play);
-        run(o, t, 0x003b_6820, 600, &|c, r, _| {
+        run(t, 0x003b_6820, 600, &|c, r, _| {
             arm(c);
             arm2(c);
             put32(
@@ -6827,9 +6664,8 @@ mod tests {
     /// steps and exact divisions. `SND_NextHandleChannel` walks a script of indices.
     #[test]
     fn fade_volume_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b8530__generated);
         store_v0!(t, a_fade_volume);
-        run(o, t, 0x003b_8530, 600, &|c, r, _| {
+        run(t, 0x003b_8530, 600, &|c, r, _| {
             arm(c);
             put32(c, STATE + ST_CHANNELS, CHANS);
             put32(c, ANSWER, pick(r, &[0xffff_ffff, 0xffff_fff7, 0, 1, 2, 3]));
@@ -6855,23 +6691,17 @@ mod tests {
     /// `SND_GetFxParams` runs over effect records of random bytes.
     #[test]
     fn channel_calc_send_boundary() {
-        run(
-            ssx3_ee::s13::f_003ba740__generated,
-            a_channel_calc_send,
-            0x003b_a740,
-            600,
-            &|c, r, seed| {
-                fill32(c, r, FX_RECORD_4, 0x20);
-                put32(c, STATE + ST_CHANNELS, CHANS);
-                let channel = seed % 4;
-                let ch = CHANS + channel * CH_SIZE;
-                put16(c, ch + CH_FLAGS, pick(r, &[8, 4, 0x100, 0, 0x10c, 0x108]));
-                for k in 0..8 {
-                    put8(c, ch + 0x60 + k, pick_rnd(r, &[0, 1, 0x7f, 0x80, 0xff]));
-                }
-                args(c, &[r.next_u32() % 4, channel]);
-            },
-        );
+        run(a_channel_calc_send, 0x003b_a740, 600, &|c, r, seed| {
+            fill32(c, r, FX_RECORD_4, 0x20);
+            put32(c, STATE + ST_CHANNELS, CHANS);
+            let channel = seed % 4;
+            let ch = CHANS + channel * CH_SIZE;
+            put16(c, ch + CH_FLAGS, pick(r, &[8, 4, 0x100, 0, 0x10c, 0x108]));
+            for k in 0..8 {
+                put8(c, ch + 0x60 + k, pick_rnd(r, &[0, 1, 0x7f, 0x80, 0xff]));
+            }
+            args(c, &[r.next_u32() % 4, channel]);
+        });
     }
 
     /// SPU channels (the mask bit set and cleared, in output mode 2 the twin voice too, both ways
@@ -6880,9 +6710,8 @@ mod tests {
     /// sends 0..3.
     #[test]
     fn channel_apply_send_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c27e0__generated);
         store_v0!(t, a_channel_apply_send);
-        run(o, t, 0x003c_27e0, 900, &|c, r, seed| {
+        run(t, 0x003c_27e0, 900, &|c, r, seed| {
             arm(c);
             arm2(c);
             let channel = seed % 4;
@@ -6905,7 +6734,6 @@ mod tests {
     #[test]
     fn channel_apply_fx_enable_boundary() {
         run(
-            ssx3_ee::s13::f_003c2ec8__generated,
             a_channel_apply_fx_enable,
             0x003c_2ec8,
             600,
@@ -6929,9 +6757,8 @@ mod tests {
     /// (`SND_ChannelRelease` faked); no voices to four.
     #[test]
     fn channel_stop_voices_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c2440__generated);
         store_v0!(t, a_channel_stop_voices);
-        run(o, t, 0x003c_2440, 900, &|c, r, seed| {
+        run(t, 0x003c_2440, 900, &|c, r, seed| {
             arm(c);
             arm2(c);
             let channel = seed % 4;
@@ -6949,9 +6776,8 @@ mod tests {
     /// compare (its register arguments and the calls are).
     #[test]
     fn channel_start_voices_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c3ee0__generated);
         store_v0!(t, a_channel_start_voices);
-        run(o, t, 0x003c_3ee0, 1200, &|c, r, seed| {
+        run(t, 0x003c_3ee0, 1200, &|c, r, seed| {
             arm(c);
             arm2(c);
             let channel = seed % 4;
@@ -7013,7 +6839,7 @@ mod tests {
         ($name:ident, $gen:path, $word:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = sx(c.bus.read32($word));
                 c.pc = c.g[RA][0] as u32;
@@ -7021,64 +6847,109 @@ mod tests {
         };
     }
 
-    fake_callee!(fake_set_ts, ssx3_ee::s14::f_003c8b40__generated);
-    fake_callee!(fake_set_dist, ssx3_ee::s14::f_003c8b80__generated);
-    fake_callee!(fake_set_lp, ssx3_ee::s14::f_003c8d00__generated);
-    fake_callee!(fake_set_hp, ssx3_ee::s14::f_003c8c30__generated);
-    fake_callee!(fake_synctask_add, ssx3_ee::s14::f_003e57f8__generated);
-    fake_callee!(fake_real_addexit, ssx3_ee::s14::f_003e4a30__generated);
-    fake_callee!(fake_calc_send, ssx3_ee::s13::f_003ba740__generated);
-    fake_callee!(fake_next_serial, ssx3_ee::s13::f_003bb0c8__generated);
-    fake_callee!(fake_fire_events, ssx3_ee::s13::f_003b5f98__generated);
-    fake_callee!(fake_random_seed, ssx3_ee::s13::f_003bc588__generated);
-    fake_callee!(fake_mutex_init, ssx3_ee::s13::f_003c3300__generated);
-    fake_callee!(fake_mutex_delete, ssx3_ee::s13::f_003c3358__generated);
-    fake_callee!(fake_lock, ssx3_ee::s13::f_003b58a0__generated);
-    fake_callee!(fake_unlock, ssx3_ee::s13::f_003b58d8__generated);
-    fake_callee!(fake_iop_shutdown, ssx3_ee::s13::f_003c2268__generated);
-    fake_callee!(fake_init_pan, ssx3_ee::s13::f_003bc0b0__generated);
-    fake_callee!(fake_apply_config, ssx3_ee::s13::f_003c0e28__generated);
-    fake_callee!(fake_relocate, ssx3_ee::s13::f_003b6788__generated);
-    fake_callee!(fake_set_config, ssx3_ee::s13::f_003b4fc0__generated);
+    fake_callee!(fake_set_ts, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_set_dist, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_set_lp, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_set_hp, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_synctask_add,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_real_addexit,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_calc_send,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_next_serial,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_fire_events,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_random_seed,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_mutex_init,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_mutex_delete,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_lock, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_unlock, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_iop_shutdown,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_init_pan, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_apply_config,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_relocate, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_set_config,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_word!(
         fake_random_range,
-        ssx3_ee::s13::f_003c72a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RR_ANS
     );
-    fake_word!(fake_random, ssx3_ee::s13::f_003bc5c8__generated, RND_ANS);
-    fake_word!(fake_midi, ssx3_ee::s13::f_003bc570__generated, MIDI_ANS);
+    fake_word!(
+        fake_random,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        RND_ANS
+    );
+    fake_word!(
+        fake_midi,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        MIDI_ANS
+    );
     fake_word!(
         fake_start_voices,
-        ssx3_ee::s13::f_003c3ee0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         START_ANS
     );
-    fake_word!(fake_iop_init, ssx3_ee::s13::f_003c1b80__generated, IOP_ANS);
+    fake_word!(
+        fake_iop_init,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        IOP_ANS
+    );
     fake_word!(
         fake_get_config,
-        ssx3_ee::s13::f_003b4dd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GETCFG_ANS
     );
     fake_word!(
         fake_default_cfg,
-        ssx3_ee::s13::f_003c0c90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         DEFCFG_ANS
     );
     fake_word!(
         fake_find_slot,
-        ssx3_ee::s13::f_003c6500__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SLOT_ANS
     );
-    fake_word!(fake_upload, ssx3_ee::s13::f_003c42d8__generated, UPLOAD_ANS);
+    fake_word!(
+        fake_upload,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        UPLOAD_ANS
+    );
 
     /// `SND_NextVoiceGroup(cursor, patch)`: the first `GROUPS_N` calls answer the next word of
     /// `GROUPS` and step the cursor, then 0.
     fn fake_next_group(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_next_group),
-                ssx3_ee::s13::f_003c6158__generated,
-            );
+            return fall_back(c, prev_cell(fake_next_group));
         }
         let cursor = c.g[A0][0] as u32;
         let i = c.bus.read32(cursor);
@@ -7094,11 +6965,7 @@ mod tests {
     /// `SND_GetGroupVoiceRange(group, lo, hi)`: stores the two scripted words.
     fn fake_range(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_range),
-                ssx3_ee::s13::f_003c0c18__generated,
-            );
+            return fall_back(c, prev_cell(fake_range));
         }
         let (lo, hi) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
         let (a, b) = (c.bus.read32(RANGE_LO), c.bus.read32(RANGE_HI));
@@ -7111,11 +6978,7 @@ mod tests {
     /// negative the handle word is stored.
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s13::f_003ba0b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let n = c.bus.read32(ALLOC_N);
         c.bus.write32(ALLOC_N, n + 1);
@@ -7133,11 +6996,7 @@ mod tests {
     /// 1 while there are more than `PARSE_K` timbres.
     fn fake_parse_patch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_parse_patch),
-                ssx3_ee::s13::f_003baac0__generated,
-            );
+            return fall_back(c, prev_cell(fake_parse_patch));
         }
         let n = c.bus.read32(PARSE_N);
         c.bus.write32(PARSE_N, n + 1);
@@ -7154,7 +7013,7 @@ mod tests {
     /// `SND_PlayPatchVoices(...)`: answers the next word of `PPV`.
     fn fake_ppv(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ppv), ssx3_ee::s13::f_003bb140__generated);
+            return fall_back(c, prev_cell(fake_ppv));
         }
         let n = c.bus.read32(PPV_N);
         c.bus.write32(PPV_N, n + 1);
@@ -7165,7 +7024,7 @@ mod tests {
     /// `SND_IsHandleDone(handle)`: bit `n` of `DONE_BITS`.
     fn fake_done(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_done), ssx3_ee::s13::f_003b8ab8__generated);
+            return fall_back(c, prev_cell(fake_done));
         }
         let n = c.bus.read32(DONE_N);
         c.bus.write32(DONE_N, n + 1);
@@ -7176,7 +7035,7 @@ mod tests {
     /// `SND_IopUploadWait(handle)`: not done twice, then done, over and over.
     fn fake_wait(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_wait), ssx3_ee::s13::f_003c42f8__generated);
+            return fall_back(c, prev_cell(fake_wait));
         }
         let n = c.bus.read32(WAIT_N);
         c.bus.write32(WAIT_N, n + 1);
@@ -7187,11 +7046,7 @@ mod tests {
     /// `SND_SpuMemAlloc(kind, size)`: one scripted answer per kind.
     fn fake_spu_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spu_alloc),
-                ssx3_ee::s13::f_003c4b70__generated,
-            );
+            return fall_back(c, prev_cell(fake_spu_alloc));
         }
         let word = if c.g[A0][0] as u32 == 0x100 {
             IOPMEM_ANS
@@ -7205,8 +7060,9 @@ mod tests {
     macro_rules! slots3 {
         ($(($shard:ident, $slot:ident, $fake:ident)),* $(,)?) => {
             vec![$((
-                std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                 $fake as fn(&mut Cpu),
+                prev_cell($fake),
             )),*]
         };
     }
@@ -7214,7 +7070,7 @@ mod tests {
     /// The fakes of this list, hooked into their override slots (once per process) and gated
     /// on for this machine (the gate word of [`arm`]). Slots no other fake uses.
     fn arm3(c: &mut Cpu) {
-        let slots: Vec<(*mut fn(&mut Cpu), fn(&mut Cpu))> = slots3![
+        let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = slots3![
             (s14, OVERRIDE_003C8B40, fake_set_ts),
             (s14, OVERRIDE_003C8B80, fake_set_dist),
             (s14, OVERRIDE_003C8D00, fake_set_lp),
@@ -7252,8 +7108,8 @@ mod tests {
             (s13, OVERRIDE_003C42F8, fake_wait),
             (s13, OVERRIDE_003B6788, fake_relocate),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -7272,9 +7128,8 @@ mod tests {
     /// `SND_Random` over a random generator state.
     #[test]
     fn random_range_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c72a0__generated);
         store_v0!(t, a_random_range);
-        run(o, t, 0x003c_72a0, 400, &|c, r, _| {
+        run(t, 0x003c_72a0, 400, &|c, r, _| {
             fill32(c, r, RAND, 6);
             let range = pick_rnd(
                 r,
@@ -7298,9 +7153,8 @@ mod tests {
     /// Levels in and out of the 128-entry table (negative, past the end) over random table words.
     #[test]
     fn midi_to_volume_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003bc570__generated);
         store_v0!(t, a_midi_to_volume);
-        run(o, t, 0x003b_c570, 300, &|c, r, _| {
+        run(t, 0x003b_c570, 300, &|c, r, _| {
             fill32(c, r, k::MIDI_TABLE, 0x40);
             let midi = pick_rnd(r, &[0, 1, 5, 0x7f, 0x80, 0xffff_ffff, 0xffff_ff00, 0x1000]);
             args(c, &[midi]);
@@ -7326,9 +7180,8 @@ mod tests {
 
     #[test]
     fn channel_apply_time_stretch_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c3010__generated);
         store_v0!(t, a_channel_apply_time_stretch);
-        run(o, t, 0x003c_3010, 500, &|c, r, seed| {
+        run(t, 0x003c_3010, 500, &|c, r, seed| {
             let channel = filter_fixture(c, r, seed);
             args(c, &[channel, r.next_u32()]);
         });
@@ -7337,23 +7190,16 @@ mod tests {
     /// The cutoff over rates 0 (the FPU's division by zero), 1, 22050, 48000 and 0xffff.
     #[test]
     fn channel_apply_lowpass_boundary() {
-        run(
-            ssx3_ee::s13::f_003c3178__generated,
-            a_channel_apply_lowpass,
-            0x003c_3178,
-            600,
-            &|c, r, seed| {
-                let channel = filter_fixture(c, r, seed);
-                let cutoff = pick_rnd(r, &[0, 1, 0xffff_ffff, 1000, 20000, 0x8000_0000]);
-                args(c, &[channel, cutoff]);
-            },
-        );
+        run(a_channel_apply_lowpass, 0x003c_3178, 600, &|c, r, seed| {
+            let channel = filter_fixture(c, r, seed);
+            let cutoff = pick_rnd(r, &[0, 1, 0xffff_ffff, 1000, 20000, 0x8000_0000]);
+            args(c, &[channel, cutoff]);
+        });
     }
 
     #[test]
     fn channel_apply_distortion_boundary() {
         run(
-            ssx3_ee::s13::f_003c30c8__generated,
             a_channel_apply_distortion,
             0x003c_30c8,
             500,
@@ -7366,24 +7212,17 @@ mod tests {
 
     #[test]
     fn channel_apply_highpass_boundary() {
-        run(
-            ssx3_ee::s13::f_003c3250__generated,
-            a_channel_apply_highpass,
-            0x003c_3250,
-            500,
-            &|c, r, seed| {
-                let channel = filter_fixture(c, r, seed);
-                args(c, &[channel, r.next_u32()]);
-            },
-        );
+        run(a_channel_apply_highpass, 0x003c_3250, 500, &|c, r, seed| {
+            let channel = filter_fixture(c, r, seed);
+            args(c, &[channel, r.next_u32()]);
+        });
     }
 
     /// The block over random bytes (every byte that is reset is compared).
     #[test]
     fn init_patch_params_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c7218__generated);
         store_v0!(t, a_init_patch_params);
-        run(o, t, 0x003c_7218, 100, &|c, r, _| {
+        run(t, 0x003c_7218, 100, &|c, r, _| {
             fill32(c, r, BLOB, 0x50);
             args(c, &[BLOB]);
         });
@@ -7393,7 +7232,6 @@ mod tests {
     #[test]
     fn iop_release_channel_callback_boundary() {
         run(
-            ssx3_ee::s13::f_003c0be8__generated,
             a_iop_release_channel_callback,
             0x003c_0be8,
             300,
@@ -7414,9 +7252,8 @@ mod tests {
     /// compare).
     #[test]
     fn channel_start_stream_voices_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003ce1b0__generated);
         store_v0!(t, a_channel_start_stream_voices);
-        run(o, t, 0x003c_e1b0, 900, &|c, r, seed| {
+        run(t, 0x003c_e1b0, 900, &|c, r, seed| {
             arm(c);
             arm2(c);
             arm3(c);
@@ -7444,9 +7281,8 @@ mod tests {
     /// Counts below 1 (none), 1 to 8; priorities of both signs and ties (the first wins).
     #[test]
     fn channel_find_max_voice_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c6580__generated);
         store_v0!(t, a_channel_find_max_voice);
-        run(o, t, 0x003c_6580, 600, &|c, r, seed| {
+        run(t, 0x003c_6580, 600, &|c, r, seed| {
             put32(c, STATE + ST_CHANNELS, CHANS);
             fill32(c, r, CHANS, 0x118);
             let channel = seed % 4;
@@ -7467,9 +7303,8 @@ mod tests {
     /// `SND_IsVoiceReserved` runs over the selection table.
     #[test]
     fn alloc_voices_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003ba0b0__generated);
         store_v0!(t, a_alloc_voices);
-        run(o, t, 0x003b_a0b0, 1500, &|c, r, _| {
+        run(t, 0x003b_a0b0, 1500, &|c, r, _| {
             arm(c);
             put32(c, STATE + ST_CHANNELS, CHANS);
             fill32(c, r, CHANS, 0x118);
@@ -7519,9 +7354,8 @@ mod tests {
     fn parse_patch_boundary() {
         const PATCH: u32 = BLOB + 0x1000;
         const STREAM: u32 = BLOB + 0x100;
-        store_v0!(o, ssx3_ee::s13::f_003baac0__generated);
         store_v0!(t, a_parse_patch);
-        run(o, t, 0x003b_aac0, 1200, &|c, r, _| {
+        run(t, 0x003b_aac0, 1200, &|c, r, _| {
             put32(c, BLOB, STREAM);
             fill32(c, r, PATCH, 0x80);
             put8(c, STATE + ST_SPEAKERS, pick(r, &[1, 2, 2, 6]));
@@ -7602,9 +7436,8 @@ mod tests {
         const HDR: u32 = BLOB + 0x400;
         const NOTE: u32 = BLOB + 0x200;
         const ENVELOPE: u32 = BLOB + 0x800;
-        store_v0!(o, ssx3_ee::s13::f_003bb140__generated);
         store_v0!(t, a_play_patch_voices);
-        run(o, t, 0x003b_b140, 1500, &|c, r, _| {
+        run(t, 0x003b_b140, 1500, &|c, r, _| {
             arm(c);
             arm2(c);
             arm3(c);
@@ -7668,9 +7501,8 @@ mod tests {
     #[test]
     fn play_patch_boundary() {
         const NOTE: u32 = BLOB + 0x200;
-        store_v0!(o, ssx3_ee::s13::f_003bb588__generated);
         store_v0!(t, a_play_patch);
-        run(o, t, 0x003b_b588, 1800, &|c, r, _| {
+        run(t, 0x003b_b588, 1800, &|c, r, _| {
             arm(c);
             arm2(c);
             arm3(c);
@@ -7744,7 +7576,6 @@ mod tests {
                 c.pc = ra as u32;
             }
         }
-        store_v0!(o, ssx3_ee::s13::f_003b4dd8__generated);
         store_v0!(t, a_get_config);
         store_v0!(value, stored_value);
         let fixture = |c: &mut Cpu, r: &mut Rng, _: u32| {
@@ -7758,17 +7589,16 @@ mod tests {
             let out = BLOB + 0x100 + pick(r, &[0, 0, 4, 8, 12]);
             args(c, &[out]);
         };
-        run(o, t, 0x003b_4dd8, 600, &fixture);
-        run(o, value, 0x003b_4dd8, 600, &fixture);
+        run(t, 0x003b_4dd8, 600, &fixture);
+        run(value, 0x003b_4dd8, 600, &fixture);
     }
 
     /// The configuration at aligned and unaligned addresses over random words
     /// (`SND_ApplyConfig` faked).
     #[test]
     fn set_config_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b4fc0__generated);
         store_v0!(t, a_set_config);
-        run(o, t, 0x003b_4fc0, 500, &|c, r, _| {
+        run(t, 0x003b_4fc0, 500, &|c, r, _| {
             arm3(c);
             fill32(c, r, STATE, 0x80);
             fill32(c, r, BLOB + 0x100, 0x40);
@@ -7784,9 +7614,8 @@ mod tests {
     /// not, speakers 2 and others; the heap clear and set up run for real.
     #[test]
     fn init_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b5158__generated);
         store_v0!(t, a_init);
-        run(o, t, 0x003b_5158, 900, &|c, r, _| {
+        run(t, 0x003b_5158, 900, &|c, r, _| {
             arm(c);
             arm2(c);
             arm3(c);
@@ -7804,9 +7633,8 @@ mod tests {
     /// The task registered or not (words 0, 1, 0xff).
     #[test]
     fn start_timer_service_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b5478__generated);
         store_v0!(t, a_start_timer_service);
-        run(o, t, 0x003b_5478, 200, &|c, r, _| {
+        run(t, 0x003b_5478, 200, &|c, r, _| {
             arm3(c);
             put32(c, k::SYSTASK_ADDED, pick(r, &[0, 1, 0xff]));
         });
@@ -7816,25 +7644,19 @@ mod tests {
     /// first, in the middle, last or absent (the entries repeat: only the first is removed).
     #[test]
     fn remove_tick_callback_boundary() {
-        run(
-            ssx3_ee::s13::f_003b5948__generated,
-            a_remove_tick_callback,
-            0x003b_5948,
-            700,
-            &|c, r, _| {
-                arm3(c);
-                put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 1, 1, 0xff]));
-                put8(
-                    c,
-                    STATE + ST_TICK_CBS,
-                    pick(r, &[0, 1, 2, 3, 5, 8, 0xff, 0x80]),
-                );
-                for i in 0..9 {
-                    put32(c, STATE + ST_TICK_CB_TABLE + 4 * i, pick(r, &[1, 2, 3, 4]));
-                }
-                args(c, &[pick(r, &[1, 2, 3, 4, 7])]);
-            },
-        );
+        run(a_remove_tick_callback, 0x003b_5948, 700, &|c, r, _| {
+            arm3(c);
+            put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 1, 1, 0xff]));
+            put8(
+                c,
+                STATE + ST_TICK_CBS,
+                pick(r, &[0, 1, 2, 3, 5, 8, 0xff, 0x80]),
+            );
+            for i in 0..9 {
+                put32(c, STATE + ST_TICK_CB_TABLE + 4 * i, pick(r, &[1, 2, 3, 4]));
+            }
+            args(c, &[pick(r, &[1, 2, 3, 4, 7])]);
+        });
     }
 
     /// Banks with neither part (8), IOP only, SPU only, both (7), sizes of 5 bytes, exactly one
@@ -7845,9 +7667,8 @@ mod tests {
     fn bank_add_boundary() {
         const HDR: u32 = BLOB + 0x400;
         const ENT: u32 = BLOB + 0x2000;
-        store_v0!(o, ssx3_ee::s13::f_003b6098__generated);
         store_v0!(t, a_bank_add);
-        run(o, t, 0x003b_6098, 1200, &|c, r, _| {
+        run(t, 0x003b_6098, 1200, &|c, r, _| {
             arm3(c);
             put32(c, STATE + k::S_BANKS, ENT);
             put32(c, SLOT_ANS, r.next_u32() % 4);
@@ -7885,7 +7706,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE4) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANSWER));
                 c.pc = c.g[RA][0] as u32;
@@ -7897,7 +7718,7 @@ mod tests {
         ($name:ident, $gen:path, $word:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE4) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = sx(c.bus.read32($word));
                 c.pc = c.g[RA][0] as u32;
@@ -7910,7 +7731,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE4) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(STAT_N);
                 c.bus.write32(STAT_N, n + 1);
@@ -7926,33 +7747,62 @@ mod tests {
 
     // The two on slots of older fakes (`arm2`'s) answer from their own words; they are hooked after
     // those (`arm4` runs `arm2` first), so with `GATE4` on they win and with it off they defer.
-    fake_word4!(fake_val4, ssx3_ee::s13::f_003b64d8__generated, VAL_ANS);
-    fake_word4!(fake_gp4, ssx3_ee::s13::f_003c6540__generated, GP_ANS);
-    fake_word4!(fake_size4, ssx3_ee::s13::f_003b6528__generated, SIZE_ANS);
-    fake_callee4!(fake_spu_free4, ssx3_ee::s13::f_003c4d78__generated);
-    fake_callee4!(fake_reloc_cb4, ssx3_ee::s13::f_003c3ea8__generated);
-    fake_callee4!(fake_mixer_mode4, ssx3_ee::s14::f_003c8148__generated);
-    fake_callee4!(fake_set_out4, ssx3_ee::s14::f_003cbc00__generated);
-    fake_callee4!(fake_reverb_mode4, ssx3_ee::s13::f_003c3500__generated);
-    fake_callee4!(fake_iop_effect4, ssx3_ee::s13::f_003c3450__generated);
-    fake_callee4!(fake_fx_load4, ssx3_ee::s14::f_003cc630__generated);
-    fake_callee4!(fake_fx_disable4, ssx3_ee::s14::f_003cc848__generated);
-    fake_callee4!(fake_upload4, ssx3_ee::s13::f_003c4788__generated);
-    fake_callee4!(fake_poll4, ssx3_ee::s13::f_003c4898__generated);
-    fake_callee4!(fake_start_next4, ssx3_ee::s13::f_003c4450__generated);
-    fake_callee4!(fake_kick4, ssx3_ee::s13::f_003c45e8__generated);
-    fake_stat4!(fake_stat_a4, ssx3_ee::s15::f_00424140__generated);
-    fake_stat4!(fake_stat_b4, ssx3_ee::s15::f_00424150__generated);
+    fake_word4!(
+        fake_val4,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        VAL_ANS
+    );
+    fake_word4!(
+        fake_gp4,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        GP_ANS
+    );
+    fake_word4!(
+        fake_size4,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        SIZE_ANS
+    );
+    fake_callee4!(
+        fake_spu_free4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(
+        fake_reloc_cb4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(
+        fake_mixer_mode4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(fake_set_out4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee4!(
+        fake_reverb_mode4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(
+        fake_iop_effect4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(fake_fx_load4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee4!(
+        fake_fx_disable4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(fake_upload4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee4!(fake_poll4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee4!(
+        fake_start_next4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(fake_kick4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_stat4!(fake_stat_a4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_stat4!(fake_stat_b4, ssx3_game_base::difftest::fakes::deleted_body);
 
     /// `SND_CalcPanGains(out, a, b, pos)`: stores the next pair of `PAN_OUT` (by call index) at
     /// `out`.
     fn fake_pan_gains4(c: &mut Cpu) {
         if c.bus.read32(GATE4) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pan_gains4),
-                ssx3_ee::s13::f_003bc000__generated,
-            );
+            return fall_back(c, prev_cell(fake_pan_gains4));
         }
         let n = c.bus.read32(PAN_N);
         c.bus.write32(PAN_N, n + 1);
@@ -7971,7 +7821,7 @@ mod tests {
         arm(c);
         arm2(c);
         arm3(c);
-        let slots: Vec<(*mut fn(&mut Cpu), fn(&mut Cpu))> = slots3![
+        let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = slots3![
             (s13, OVERRIDE_003B64D8, fake_val4),
             (s13, OVERRIDE_003C6540, fake_gp4),
             (s13, OVERRIDE_003B6528, fake_size4),
@@ -7991,8 +7841,8 @@ mod tests {
             (s15, OVERRIDE_00424150, fake_stat_b4),
             (s13, OVERRIDE_003BC000, fake_pan_gains4),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE4, MAGIC);
     }
@@ -8016,9 +7866,8 @@ mod tests {
     fn bank_remove_boundary() {
         const ENT: u32 = BLOB + 0x2000;
         const HDR: u32 = BLOB + 0x400;
-        store_v0!(o, ssx3_ee::s13::f_003b6300__generated);
         store_v0!(t, a_bank_remove);
-        run(o, t, 0x003b_6300, 900, &|c, r, _| {
+        run(t, 0x003b_6300, 900, &|c, r, _| {
             arm4(c);
             put32(c, ANSWER, pick(r, &[0, 0x1000]));
             put32(c, VAL_ANS, pick(r, &[0, 0, 0, 0xffff_fff8, 0xffff_ffee]));
@@ -8054,9 +7903,8 @@ mod tests {
     #[test]
     fn bank_move_boundary() {
         const ENT: u32 = BLOB + 0x2000;
-        store_v0!(o, ssx3_ee::s13::f_003b6548__generated);
         store_v0!(t, a_bank_move);
-        run(o, t, 0x003b_6548, 400, &|c, r, _| {
+        run(t, 0x003b_6548, 400, &|c, r, _| {
             arm4(c);
             put32(c, SIZE_ANS, pick(r, &[0xffff_fffa, 0, 8, 0x40, 0x100]));
             put32(c, STATE + k::S_BANKS, ENT);
@@ -8072,9 +7920,8 @@ mod tests {
     /// mask or not (masks 0, 8, 0x100, 0x108, 0xffff).
     #[test]
     fn bank_relocate_patches_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b6788__generated);
         store_v0!(t, a_bank_relocate_patches);
-        run(o, t, 0x003b_6788, 500, &|c, r, _| {
+        run(t, 0x003b_6788, 500, &|c, r, _| {
             arm4(c);
             timbres(c, r, &[0, 8, 0x100, 0x108, 0x40]);
             args(
@@ -8093,9 +7940,8 @@ mod tests {
     /// below zero or not.
     #[test]
     fn set_master_volume_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b8160__generated);
         store_v0!(t, a_set_master_volume);
-        run(o, t, 0x003b_8160, 500, &|c, r, _| {
+        run(t, 0x003b_8160, 500, &|c, r, _| {
             arm4(c);
             fill32(c, r, CHANS, 0x118);
             put32(c, STATE + ST_CHANNELS, CHANS);
@@ -8119,68 +7965,54 @@ mod tests {
     /// arbitrary bits).
     #[test]
     fn init_pan_tables_boundary() {
-        run(
-            ssx3_ee::s13::f_003bc0b0__generated,
-            a_init_pan_tables,
-            0x003b_c0b0,
-            150,
-            &|c, r, seed| {
-                arm4(c);
-                put32(c, ANSWER, BLOB + 0x2000);
-                put8(c, STATE + ST_SPEAKERS, pick(r, &[0, 1, 2, 2, 3, 4, 5, 6]));
-                const ANGLES: [u32; 11] = [
-                    0, 0x2000, 0x4000, 0x6000, 0x8000, 0xa000, 0xc000, 0xe000, 0xffff, 0x1234,
-                    0x7f00,
-                ];
-                for count in 1..=6u32 {
-                    let row = k4::SPEAKER_ANGLES + 12 * count;
-                    for h in 0..6 {
-                        let v = r.next_u32();
-                        put16(c, row + 2 * h, v);
-                    }
-                    let mut a: Vec<u32> = (0..count).map(|_| pick(r, &ANGLES)).collect();
-                    if seed % 5 != 0 {
-                        a.sort();
-                    }
-                    for (h, v) in a.into_iter().enumerate() {
-                        put16(c, row + 2 * h as u32, v);
-                    }
+        run(a_init_pan_tables, 0x003b_c0b0, 150, &|c, r, seed| {
+            arm4(c);
+            put32(c, ANSWER, BLOB + 0x2000);
+            put8(c, STATE + ST_SPEAKERS, pick(r, &[0, 1, 2, 2, 3, 4, 5, 6]));
+            const ANGLES: [u32; 11] = [
+                0, 0x2000, 0x4000, 0x6000, 0x8000, 0xa000, 0xc000, 0xe000, 0xffff, 0x1234, 0x7f00,
+            ];
+            for count in 1..=6u32 {
+                let row = k4::SPEAKER_ANGLES + 12 * count;
+                for h in 0..6 {
+                    let v = r.next_u32();
+                    put16(c, row + 2 * h, v);
                 }
-                for w in 0..8 {
-                    let v = match r.next_u32() % 4 {
-                        0 => rf(r),
-                        1 => pick(r, &[0x3f35_04f4, 0x3f80_0000, 0, 0x3f00_0000]),
-                        2 => pick(r, &[0xbf00_0000, 0x3b80_0000, 0x477f_ff00, 0x7f80_0000]),
-                        _ => r.next_u32(),
-                    };
-                    put32(c, PAN_OUT + 4 * w, v);
+                let mut a: Vec<u32> = (0..count).map(|_| pick(r, &ANGLES)).collect();
+                if seed % 5 != 0 {
+                    a.sort();
                 }
-            },
-        );
+                for (h, v) in a.into_iter().enumerate() {
+                    put16(c, row + 2 * h as u32, v);
+                }
+            }
+            for w in 0..8 {
+                let v = match r.next_u32() % 4 {
+                    0 => rf(r),
+                    1 => pick(r, &[0x3f35_04f4, 0x3f80_0000, 0, 0x3f00_0000]),
+                    2 => pick(r, &[0xbf00_0000, 0x3b80_0000, 0x477f_ff00, 0x7f80_0000]),
+                    _ => r.next_u32(),
+                };
+                put32(c, PAN_OUT + 4 * w, v);
+            }
+        });
     }
 
     /// Random generator words and seeds (0, 1, 0xffffffff, random).
     #[test]
     fn random_seed_boundary() {
-        run(
-            ssx3_ee::s13::f_003bc588__generated,
-            a_random_seed,
-            0x003b_c588,
-            100,
-            &|c, r, _| {
-                fill32(c, r, RAND, 6);
-                args(c, &[pick_rnd(r, &[0, 1, 0xffff_ffff])]);
-            },
-        );
+        run(a_random_seed, 0x003b_c588, 100, &|c, r, _| {
+            fill32(c, r, RAND, 6);
+            args(c, &[pick_rnd(r, &[0, 1, 0xffff_ffff])]);
+        });
     }
 
     /// Over random words in the state block (the written fields all differ from the old ones; the
     /// others stay) and a random module path pointer.
     #[test]
     fn set_default_config_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c0c90__generated);
         store_v0!(t, a_set_default_config);
-        run(o, t, 0x003c_0c90, 50, &|c, r, _| {
+        run(t, 0x003c_0c90, 50, &|c, r, _| {
             fill32(c, r, STATE, 0x80);
             put32(c, k4::MODULE_PATH, r.next_u32());
         });
@@ -8193,9 +8025,8 @@ mod tests {
     /// installed and not: the channel count changing (the live master channels re-panned) or not.
     #[test]
     fn apply_config_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c0e28__generated);
         store_v0!(t, a_apply_config);
-        run(o, t, 0x003c_0e28, 1500, &|c, r, _| {
+        run(t, 0x003c_0e28, 1500, &|c, r, _| {
             arm4(c);
             fill32(c, r, STATE, 0x80);
             let spdif = r.next_u32() % 4;
@@ -8251,33 +8082,26 @@ mod tests {
     /// S/PDIF modes 0 to 3 (the 0x800 byte buffer for bit 2).
     #[test]
     fn init_iop_cmd_buffer_boundary() {
-        run(
-            ssx3_ee::s13::f_003c1638__generated,
-            a_init_iop_cmd_buffer,
-            0x003c_1638,
-            600,
-            &|c, r, _| {
-                arm4(c);
-                put16(
-                    c,
-                    STATE + ST_EE_RATE,
-                    pick(r, &[48000, 24000, 36000, 0, 1000, 0xffff]),
-                );
-                put8(c, STATE + k4::S_ROUTE_FX, pick(r, &[0, 1]));
-                put8(c, STATE + ST_SPEAKERS, pick(r, &[0, 1, 2, 2, 5, 6]));
-                put8(c, STATE + ST_AUX_SENDS, pick(r, &[0, 1]));
-                put8(c, STATE + k4::S_SPDIF_MODE, r.next_u32() % 4);
-                put32(c, ANSWER, r.next_u32());
-            },
-        );
+        run(a_init_iop_cmd_buffer, 0x003c_1638, 600, &|c, r, _| {
+            arm4(c);
+            put16(
+                c,
+                STATE + ST_EE_RATE,
+                pick(r, &[48000, 24000, 36000, 0, 1000, 0xffff]),
+            );
+            put8(c, STATE + k4::S_ROUTE_FX, pick(r, &[0, 1]));
+            put8(c, STATE + ST_SPEAKERS, pick(r, &[0, 1, 2, 2, 5, 6]));
+            put8(c, STATE + ST_AUX_SENDS, pick(r, &[0, 1]));
+            put8(c, STATE + k4::S_SPDIF_MODE, r.next_u32() % 4);
+            put32(c, ANSWER, r.next_u32());
+        });
     }
 
     /// Counts over random values, the wrap at 0xffffffff.
     #[test]
     fn vblank_handler_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c1980__generated);
         store_v0!(t, a_vblank_handler);
-        run(o, t, 0x003c_1980, 50, &|c, r, _| {
+        run(t, 0x003c_1980, 50, &|c, r, _| {
             put32(
                 c,
                 STATE + ST_CHANGE_COUNT,
@@ -8291,33 +8115,26 @@ mod tests {
     /// route off), and an effect that is none of them.
     #[test]
     fn apply_group_effect_boundary() {
-        run(
-            ssx3_ee::s13::f_003c35f8__generated,
-            a_apply_group_effect,
-            0x003c_35f8,
-            500,
-            &|c, r, _| {
-                arm4(c);
-                put16(c, FX_BUS, r.next_u32());
-                put16(c, FX_RECORD_100, r.next_u32());
-                put16(c, STATE + k4::S_FX_BUS_TYPE, pick(r, &[0, 1, 1, 2]));
-                put8(c, STATE + k4::S_ROUTE_FX, pick(r, &[0, 0, 1]));
-                put32(c, STATE + k4::S_FX_BUS_DATA, r.next_u32());
-                put16(c, STATE + ST_EE_RATE, r.next_u32());
-                put32(c, k4::FX_ACTIVE, pick(r, &[0, 0x55]));
-                put32(c, ANSWER, r.next_u32());
-                args(c, &[pick(r, &[8, 0x100, 4, 4, 0, 7])]);
-            },
-        );
+        run(a_apply_group_effect, 0x003c_35f8, 500, &|c, r, _| {
+            arm4(c);
+            put16(c, FX_BUS, r.next_u32());
+            put16(c, FX_RECORD_100, r.next_u32());
+            put16(c, STATE + k4::S_FX_BUS_TYPE, pick(r, &[0, 1, 1, 2]));
+            put8(c, STATE + k4::S_ROUTE_FX, pick(r, &[0, 0, 1]));
+            put32(c, STATE + k4::S_FX_BUS_DATA, r.next_u32());
+            put16(c, STATE + ST_EE_RATE, r.next_u32());
+            put32(c, k4::FX_ACTIVE, pick(r, &[0, 0x55]));
+            put32(c, ANSWER, r.next_u32());
+            args(c, &[pick(r, &[8, 0x100, 4, 4, 0, 7])]);
+        });
     }
 
     /// The first base seen (the old base word 0) or not; the destination pointer apart from the
     /// base word and onto it.
     #[test]
     fn relocate_patch_callback_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c3ea8__generated);
         store_v0!(t, a_relocate_patch_callback);
-        run(o, t, 0x003c_3ea8, 300, &|c, r, _| {
+        run(t, 0x003c_3ea8, 300, &|c, r, _| {
             const HDR: u32 = BLOB + 0x100;
             fill32(c, r, HDR, 0x40);
             put32(
@@ -8333,9 +8150,8 @@ mod tests {
     /// The queue id 10 and the callee's answer.
     #[test]
     fn iop_upload_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c42d8__generated);
         store_v0!(t, a_iop_upload);
-        run(o, t, 0x003c_42d8, 100, &|c, r, _| {
+        run(t, 0x003c_42d8, 100, &|c, r, _| {
             arm4(c);
             put32(c, ANSWER, r.next_u32());
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
@@ -8345,9 +8161,8 @@ mod tests {
     /// The poll answer passed on.
     #[test]
     fn iop_upload_wait_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c42f8__generated);
         store_v0!(t, a_iop_upload_wait);
-        run(o, t, 0x003c_42f8, 100, &|c, r, _| {
+        run(t, 0x003c_42f8, 100, &|c, r, _| {
             arm4(c);
             put32(c, ANSWER, pick_rnd(r, &[0, 1]));
             args(c, &[r.next_u32()]);
@@ -8358,29 +8173,23 @@ mod tests {
     /// polls (the machine time passes), the new id kept.
     #[test]
     fn sif_set_dma_boundary() {
-        run(
-            ssx3_ee::s13::f_003c43c0__generated,
-            a_sif_set_dma,
-            0x003c_43c0,
-            400,
-            &|c, r, _| {
-                arm4(c);
-                // No native sound driver: the SIF stubs path.
-                c.hooks.sif_rpc = |_, _| None;
-                put32(c, STAT_N, 0);
-                put32(c, STAT_K, pick(r, &[0, 1, 3]));
-                put32(c, k4::SIF_LAST_ID, r.next_u32());
-                args(
-                    c,
-                    &[
-                        BLOB + 0x100,
-                        BLOB + 0x200,
-                        pick(r, &[0, 0x100, 0x1000]),
-                        pick(r, &[0, 1, 5]),
-                    ],
-                );
-            },
-        );
+        run(a_sif_set_dma, 0x003c_43c0, 400, &|c, r, _| {
+            arm4(c);
+            // No native sound driver: the SIF stubs path.
+            c.hooks.sif_rpc = |_, _| None;
+            put32(c, STAT_N, 0);
+            put32(c, STAT_K, pick(r, &[0, 1, 3]));
+            put32(c, k4::SIF_LAST_ID, r.next_u32());
+            args(
+                c,
+                &[
+                    BLOB + 0x100,
+                    BLOB + 0x200,
+                    pick(r, &[0, 0x100, 0x1000]),
+                    pick(r, &[0, 1, 5]),
+                ],
+            );
+        });
     }
 
     /// With the native sound driver the transfer goes through the hook: its id is the last
@@ -8401,18 +8210,12 @@ mod tests {
     /// Nested and not; busy and idle; queued counts 0, 1, 0x7f and (negative) 0x80, 0xff.
     #[test]
     fn sif_dma_kick_boundary() {
-        run(
-            ssx3_ee::s13::f_003c45e8__generated,
-            a_sif_dma_kick,
-            0x003c_45e8,
-            300,
-            &|c, r, _| {
-                arm4(c);
-                put8(c, SYNC + k4::Y_BUSY, pick(r, &[0, 0, 1]));
-                put8(c, SYNC + k4::Y_QUEUED, pick(r, &[0, 1, 0x7f, 0x80, 0xff]));
-                args(c, &[pick(r, &[0, 1, 5])]);
-            },
-        );
+        run(a_sif_dma_kick, 0x003c_45e8, 300, &|c, r, _| {
+            arm4(c);
+            put8(c, SYNC + k4::Y_BUSY, pick(r, &[0, 0, 1]));
+            put8(c, SYNC + k4::Y_QUEUED, pick(r, &[0, 1, 0x7f, 0x80, 0xff]));
+            args(c, &[pick(r, &[0, 1, 5])]);
+        });
     }
 
     /// Fill the 28 queue entries from a small set of keys (and sometimes leave them).
@@ -8436,9 +8239,8 @@ mod tests {
     /// transfers started less and more than 500 ticks ago (and at the tick wrap).
     #[test]
     fn sif_dma_poll_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c4898__generated);
         store_v0!(t, a_sif_dma_poll);
-        run(o, t, 0x003c_4898, 600, &|c, r, _| {
+        run(t, 0x003c_4898, 600, &|c, r, _| {
             arm4(c);
             let key = queue_fixture(c, r);
             put32(c, SYNC + k4::Y_STARTED, pick_rnd(r, &[0, 100, 0xffff_fe00]));
@@ -8454,37 +8256,25 @@ mod tests {
     /// The key found (busy cleared, count dropped, entry freed, the kick) or not.
     #[test]
     fn sif_dma_complete_boundary() {
-        run(
-            ssx3_ee::s13::f_003c4918__generated,
-            a_sif_dma_complete,
-            0x003c_4918,
-            400,
-            &|c, r, _| {
-                arm4(c);
-                let key = queue_fixture(c, r);
-                put8(c, SYNC + k4::Y_BUSY, pick(r, &[0, 1]));
-                args(c, &[key]);
-            },
-        );
+        run(a_sif_dma_complete, 0x003c_4918, 400, &|c, r, _| {
+            arm4(c);
+            let key = queue_fixture(c, r);
+            put8(c, SYNC + k4::Y_BUSY, pick(r, &[0, 1]));
+            args(c, &[key]);
+        });
     }
 
     /// Counts 0 to 3, 0x7f, and (a negative slot through `lb`) 0x80 to 0xff.
     #[test]
     fn add_service_callback_boundary() {
-        run(
-            ssx3_ee::s13::f_003c6018__generated,
-            a_add_service_callback,
-            0x003c_6018,
-            200,
-            &|c, r, _| {
-                put8(
-                    c,
-                    STATE + ST_SERVICE_COUNT,
-                    pick(r, &[0, 1, 2, 3, 0x7f, 0x80, 0xc8, 0xff]),
-                );
-                args(c, &[r.next_u32()]);
-            },
-        );
+        run(a_add_service_callback, 0x003c_6018, 200, &|c, r, _| {
+            put8(
+                c,
+                STATE + ST_SERVICE_COUNT,
+                pick(r, &[0, 1, 2, 3, 0x7f, 0x80, 0xc8, 0xff]),
+            );
+            args(c, &[r.next_u32()]);
+        });
     }
 
     /// No slots, one to three of them in use or free (the first free slot first, in the middle,
@@ -8492,9 +8282,8 @@ mod tests {
     #[test]
     fn bank_find_free_slot_boundary() {
         const ENT: u32 = BLOB + 0x2000;
-        store_v0!(o, ssx3_ee::s13::f_003c6500__generated);
         store_v0!(t, a_bank_find_free_slot);
-        run(o, t, 0x003c_6500, 300, &|c, r, _| {
+        run(t, 0x003c_6500, 300, &|c, r, _| {
             put32(c, STATE + k::S_BANKS, ENT);
             put16(c, STATE + k::S_MAX_BANKS, pick(r, &[0, 1, 3, 8]));
             for i in 0..8 {

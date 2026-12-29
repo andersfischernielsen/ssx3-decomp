@@ -504,7 +504,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -591,11 +590,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -614,22 +609,14 @@ mod tests {
 
     fn fake_query_own_stats(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_query_own_stats),
-                ssx3_ee::s06::f_0025cfe0__generated,
-            );
+            return fall_back(c, prev_cell(fake_query_own_stats));
         }
         finish(c, 0);
     }
 
     fn fake_parse_name_suggestions(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_parse_name_suggestions),
-                ssx3_ee::s06::f_0025bc48__generated,
-            );
+            return fall_back(c, prev_cell(fake_parse_name_suggestions));
         }
         finish(c, 0);
     }
@@ -637,19 +624,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025CFE0),
+                0x0025_cfe0,
                 fake_query_own_stats,
                 prev_cell(fake_query_own_stats),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025BC48),
+                0x0025_bc48,
                 fake_parse_name_suggestions,
                 prev_cell(fake_parse_name_suggestions),
             );
@@ -658,13 +640,12 @@ mod tests {
     }
 
     fn run_boundary(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(seed.wrapping_mul(8)));
@@ -687,7 +668,6 @@ mod tests {
     #[test]
     fn lobby_man_on_select_persona_reply_boundary() {
         run_boundary(
-            ssx3_ee::s06::f_0025ceb0__generated,
             a_lobby_man_on_select_persona_reply,
             0x0025_ceb0,
             16,
@@ -717,7 +697,6 @@ mod tests {
     #[test]
     fn lobby_man_on_create_persona_reply_boundary() {
         run_boundary(
-            ssx3_ee::s06::f_0025d2d8__generated,
             a_lobby_man_on_create_persona_reply,
             0x0025_d2d8,
             24,
@@ -750,7 +729,6 @@ mod tests {
 #[cfg(test)]
 mod request_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         LOBBY, NAMES, answer, boundary, interrupt, name, poke, put32, setup, text,
     };
@@ -761,7 +739,7 @@ mod request_tests {
         const NORMAL: u32 = 2 * NAMES;
         const CALLS: u32 = 5;
         boundary(
-            s06::f_0025cd50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_select_persona,
             NORMAL + 4 * CALLS,
             &|c, seed| {
@@ -789,7 +767,7 @@ mod request_tests {
         const NORMAL: u32 = NAMES + 2;
         const CALLS: u32 = 4;
         boundary(
-            s06::f_0025d1b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_create_persona,
             NORMAL + 2 * CALLS,
             &|c, seed| {
@@ -816,7 +794,6 @@ mod request_tests {
 mod reply_tests {
     use super::*;
     use crate::difftest::{SP as STACK, fresh};
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         INFO, LIST_HEAD, LOBBY, OLD_LIST, ROUNDS, VALUES, boundary, interrupt, poke, put32, reply,
         value,
@@ -846,7 +823,7 @@ mod reply_tests {
         // Four names.
         const CALLS: u32 = 11;
         boundary(
-            s06::f_0025c8a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_login_reply,
             NORMAL + ROUNDS * CALLS,
             &|c, seed| {
@@ -873,6 +850,7 @@ mod reply_tests {
                     ),
                 ];
                 reply(c, seed, 0x0025_c8a8, 0, &fields);
+                crate::tags::data::lobby_data(c);
                 c.bus.write8(OLD_CONSENT, 0);
                 if normal {
                     poke(c, 0, LOBBY + LOBBY_NUM_PERSONAS, seed % 6);
@@ -891,7 +869,7 @@ mod reply_tests {
         // Two calls, and a status that changes.
         const OTHER: u32 = ROUNDS * 2 + 1;
         boundary(
-            s06::f_0025c8a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_login_reply,
             TEXTS + ROUNDS * CALLS + 2 * OTHER,
             &|c, seed| {
@@ -929,6 +907,7 @@ mod reply_tests {
         ] {
             let mut c = fresh();
             reply(&mut c, 4, 0x0025_c8a8, 0, &[("SPAM", spam)]);
+            crate::tags::data::lobby_data(&mut c);
             c.bus.write8(OLD_CONSENT, b'Y');
             put32(&mut c, LOBBY + ACCOUNT_SPAM1, 7);
             a_lobby_man_on_login_reply(&mut c);
@@ -962,7 +941,7 @@ mod reply_tests {
         ];
         const NORMAL: u32 = 50;
         boundary(
-            s06::f_0025d048__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_own_stats_reply,
             NORMAL + ROUNDS + 2 + ROUNDS * 2,
             &|c, seed| {
@@ -974,6 +953,7 @@ mod reply_tests {
                     0x8000_0001
                 };
                 reply(c, seed, 0x0025_d048, status, &fields);
+                crate::tags::data::lobby_data(c);
                 match seed.checked_sub(NORMAL) {
                     None => {}
                     Some(n) if n < ROUNDS => interrupt(c, n, 1),

@@ -918,7 +918,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
     use crate::sound_state::adopt_stale;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1029,7 +1028,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1038,7 +1037,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1199,13 +1198,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1216,14 +1214,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1239,12 +1235,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1266,12 +1257,7 @@ mod tests {
     // negative result returned; unwinds at every callee. Not reached by bounded fixtures: the
     // wrapped-strlen `s0 < name` edge and the negative signed-alignment edge (count near
     // 0x08000000 would make the legacy memset length huge); the typed arithmetic mirrors both.
-    v0_pair!(
-        old_add_track,
-        new_add_track,
-        ssx3_ee::s14::f_003d25f0__generated,
-        a_path_add_track
-    );
+    v0_pair!(new_add_track, a_path_add_track);
 
     fn init_path_maps(c: &mut Cpu, r: &mut Rng) {
         for m in 0..4u32 {
@@ -1292,183 +1278,177 @@ mod tests {
 
     #[test]
     fn path_add_track_boundary() {
-        run_calls(
-            old_add_track,
-            new_add_track,
-            0x003d_25f0,
-            192,
-            &|c, r, seed| {
-                init_path_maps(c, r);
-                put32(c, PATH_SELECTED, PATH_MAPS + PATH_MAP_SIZE * (seed % 4));
-                put8(c, PATH_READY, if seed % 13 == 0 { 0 } else { 1 });
-                put8(c, PATH_DEBUG_BYTE, r.next_u32() as u8);
-                put32(c, PATH_BUSY, if seed % 13 == 5 { 1 } else { 0 });
-                put32(c, SELECT_SCRIPT, if seed % 17 == 0 { 0 } else { 1 });
+        run_calls(new_add_track, 0x003d_25f0, 192, &|c, r, seed| {
+            init_path_maps(c, r);
+            put32(c, PATH_SELECTED, PATH_MAPS + PATH_MAP_SIZE * (seed % 4));
+            put8(c, PATH_READY, if seed % 13 == 0 { 0 } else { 1 });
+            put8(c, PATH_DEBUG_BYTE, r.next_u32() as u8);
+            put32(c, PATH_BUSY, if seed % 13 == 5 { 1 } else { 0 });
+            put32(c, SELECT_SCRIPT, if seed % 17 == 0 { 0 } else { 1 });
 
-                let id = match seed % 8 {
-                    0 => 0x1100_0001,
-                    1 => 0x1100_0000,
-                    2 => 0x1100_0002,
-                    3 => 0x1100_0080,
-                    4 => (r.next_u32() & 0x7f00_0000) | (1 << 23),
-                    5 => ((r.next_u32() & 0xff) << 24) | (1 << (r.next_u32() % 24)),
-                    6 => ((r.next_u32() & 0xff) << 24) | (r.next_u32() & 0x00ff_ffff),
-                    _ => ((r.next_u32() & 0xff) << 24) | 1,
-                };
-                let selected = PATH_MAPS + PATH_MAP_SIZE * (seed % 4);
-                let slot = id.trailing_zeros().min(24);
-                let track_here = TRACKS + 0x200 * (slot % 24);
+            let id = match seed % 8 {
+                0 => 0x1100_0001,
+                1 => 0x1100_0000,
+                2 => 0x1100_0002,
+                3 => 0x1100_0080,
+                4 => (r.next_u32() & 0x7f00_0000) | (1 << 23),
+                5 => ((r.next_u32() & 0xff) << 24) | (1 << (r.next_u32() % 24)),
+                6 => ((r.next_u32() & 0xff) << 24) | (r.next_u32() & 0x00ff_ffff),
+                _ => ((r.next_u32() & 0xff) << 24) | 1,
+            };
+            let selected = PATH_MAPS + PATH_MAP_SIZE * (seed % 4);
+            let slot = id.trailing_zeros().min(24);
+            let track_here = TRACKS + 0x200 * (slot % 24);
+            put32(
+                c,
+                selected + MAP_TRACKS + 4 * slot,
+                if seed % 11 == 4 { track_here } else { 0 },
+            );
+
+            put32(
+                c,
+                FORCE_OPEN,
+                match seed % 6 {
+                    0 => 0xffff_fffb,
+                    1 => 0xffff_fff3,
+                    2 => 0,
+                    3 => 0x1234,
+                    4 => 0x7fff_ffff,
+                    _ => 0x100,
+                },
+            );
+            if seed % 7 == 4 {
+                let target_map = PATH_MAPS + PATH_MAP_SIZE * ((seed + 1) % 4);
                 put32(
                     c,
-                    selected + MAP_TRACKS + 4 * slot,
-                    if seed % 11 == 4 { track_here } else { 0 },
+                    target_map + MAP_TRACKS + 4 * slot,
+                    TRACKS + 0x200 * (slot % 24),
                 );
-
-                put32(
-                    c,
-                    FORCE_OPEN,
-                    match seed % 6 {
-                        0 => 0xffff_fffb,
-                        1 => 0xffff_fff3,
-                        2 => 0,
-                        3 => 0x1234,
-                        4 => 0x7fff_ffff,
-                        _ => 0x100,
-                    },
-                );
-                if seed % 7 == 4 {
-                    let target_map = PATH_MAPS + PATH_MAP_SIZE * ((seed + 1) % 4);
-                    put32(
-                        c,
-                        target_map + MAP_TRACKS + 4 * slot,
-                        TRACKS + 0x200 * (slot % 24),
-                    );
-                    put32(c, MUTATE_SELECTED, target_map);
-                }
-                put32(
-                    c,
-                    COUNT_SCRIPT,
-                    match seed % 4 {
-                        0 => 1,
-                        1 => 0,
-                        2 => 2,
-                        _ => 1,
-                    },
-                );
-
-                let len = r.next_u32() % 24;
-                let name = NAME_BUF;
-                for i in 0..len {
-                    let ch = TRACK_NAMES[(r.next_u32() as usize) % TRACK_NAMES.len()];
-                    put8(c, name + i, ch);
-                }
-                if len > 0 && seed % 5 == 0 {
-                    let sep = match seed % 3 {
-                        0 => b'\\',
-                        1 => b'/',
-                        _ => b':',
-                    };
-                    put8(c, name + len - 1, sep);
-                } else if len > 3 && seed % 5 == 1 {
-                    put8(c, name + len / 2, b'\\');
-                }
-                put8(c, name + len, 0);
-
-                let alnum: &[u8] = b"aZ9bX0cD8eF7gH6iJ5kL4mN3oP2qR1sT0uV9wX8yZ7";
-                match seed % 8 {
-                    0 => {
-                        for i in 0..0x20u32 {
-                            put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
-                        }
-                    }
-                    1 => {
-                        for i in 0..0x20u32 {
-                            put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
-                        }
-                        put8(c, TEMPLATE + 5, 0);
-                    }
-                    2 => {
-                        for i in 0..0x20u32 {
-                            put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
-                        }
-                        put8(c, TEMPLATE + 4, b'.');
-                    }
-                    3 => {
-                        for i in 0..0x20u32 {
-                            put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
-                        }
-                        put8(c, TEMPLATE + 12, 0);
-                    }
-                    4 => {
-                        for i in 0..0x20u32 {
-                            put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
-                        }
-                        put8(c, TEMPLATE + 12, b'-');
-                    }
-                    5 => {
-                        for i in 0..0x20u32 {
-                            put8(c, TEMPLATE + i, b"aB3"[i as usize % 3]);
-                        }
-                        put8(c, TEMPLATE + 8, 0);
-                    }
-                    6 => {
-                        for i in 0..0x20u32 {
-                            put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
-                        }
-                        put8(c, TEMPLATE + 1, 0);
-                    }
-                    _ => {
-                        let alpha = b"aB3.- xZ9_";
-                        for i in 0..0x20u32 {
-                            put8(
-                                c,
-                                TEMPLATE + i,
-                                alpha[(r.next_u32() as usize) % alpha.len()],
-                            );
-                        }
-                    }
-                }
-
-                let count = pick(r, &[0, 1, 2, 3, 6]);
-                let a2: u64 = match seed % 6 {
-                    0 => 500,
-                    1 => 10,
-                    2 => 49,
-                    3 => 50,
-                    4 => 0x0000_0001_0000_0000,
-                    _ => 0xffff_ffff_0000_0005,
-                };
-                fill(c, r, TRACK_REC, 0x400 / 4);
-                c.g[A0][0] = sx(id);
-                c.g[A1][0] = sx(name);
-                c.g[A2][0] = a2;
-                c.g[A3][0] = sx(DATA + 0x13000);
-                c.g[T0][0] = sx(count);
-                c.g[T1][0] = sx(pick(r, &[0, 1, 2, 6, 150]));
-                c.g[T2][0] = sx(TRACK_REC);
-                c.g[T3][0] = sx(pick(r, &[0x100, 0x200, 0x400, 0x37000]));
-
-                let unwind = match seed % 16 {
-                    0 => u32::MAX,
+                put32(c, MUTATE_SELECTED, target_map);
+            }
+            put32(
+                c,
+                COUNT_SCRIPT,
+                match seed % 4 {
+                    0 => 1,
                     1 => 0,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 => 4,
-                    6 => 5,
-                    7 => 6,
-                    8 => 7,
-                    9 => 8,
-                    10 => 8,
-                    11 => 9,
-                    12 => 9,
-                    13 => 7,
-                    14 => 6,
-                    _ => u32::MAX,
+                    2 => 2,
+                    _ => 1,
+                },
+            );
+
+            let len = r.next_u32() % 24;
+            let name = NAME_BUF;
+            for i in 0..len {
+                let ch = TRACK_NAMES[(r.next_u32() as usize) % TRACK_NAMES.len()];
+                put8(c, name + i, ch);
+            }
+            if len > 0 && seed % 5 == 0 {
+                let sep = match seed % 3 {
+                    0 => b'\\',
+                    1 => b'/',
+                    _ => b':',
                 };
-                put32(c, CFG_UNWIND, unwind);
-            },
-        );
+                put8(c, name + len - 1, sep);
+            } else if len > 3 && seed % 5 == 1 {
+                put8(c, name + len / 2, b'\\');
+            }
+            put8(c, name + len, 0);
+
+            let alnum: &[u8] = b"aZ9bX0cD8eF7gH6iJ5kL4mN3oP2qR1sT0uV9wX8yZ7";
+            match seed % 8 {
+                0 => {
+                    for i in 0..0x20u32 {
+                        put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
+                    }
+                }
+                1 => {
+                    for i in 0..0x20u32 {
+                        put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
+                    }
+                    put8(c, TEMPLATE + 5, 0);
+                }
+                2 => {
+                    for i in 0..0x20u32 {
+                        put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
+                    }
+                    put8(c, TEMPLATE + 4, b'.');
+                }
+                3 => {
+                    for i in 0..0x20u32 {
+                        put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
+                    }
+                    put8(c, TEMPLATE + 12, 0);
+                }
+                4 => {
+                    for i in 0..0x20u32 {
+                        put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
+                    }
+                    put8(c, TEMPLATE + 12, b'-');
+                }
+                5 => {
+                    for i in 0..0x20u32 {
+                        put8(c, TEMPLATE + i, b"aB3"[i as usize % 3]);
+                    }
+                    put8(c, TEMPLATE + 8, 0);
+                }
+                6 => {
+                    for i in 0..0x20u32 {
+                        put8(c, TEMPLATE + i, alnum[(i as usize) % alnum.len()]);
+                    }
+                    put8(c, TEMPLATE + 1, 0);
+                }
+                _ => {
+                    let alpha = b"aB3.- xZ9_";
+                    for i in 0..0x20u32 {
+                        put8(
+                            c,
+                            TEMPLATE + i,
+                            alpha[(r.next_u32() as usize) % alpha.len()],
+                        );
+                    }
+                }
+            }
+
+            let count = pick(r, &[0, 1, 2, 3, 6]);
+            let a2: u64 = match seed % 6 {
+                0 => 500,
+                1 => 10,
+                2 => 49,
+                3 => 50,
+                4 => 0x0000_0001_0000_0000,
+                _ => 0xffff_ffff_0000_0005,
+            };
+            fill(c, r, TRACK_REC, 0x400 / 4);
+            c.g[A0][0] = sx(id);
+            c.g[A1][0] = sx(name);
+            c.g[A2][0] = a2;
+            c.g[A3][0] = sx(DATA + 0x13000);
+            c.g[T0][0] = sx(count);
+            c.g[T1][0] = sx(pick(r, &[0, 1, 2, 6, 150]));
+            c.g[T2][0] = sx(TRACK_REC);
+            c.g[T3][0] = sx(pick(r, &[0x100, 0x200, 0x400, 0x37000]));
+
+            let unwind = match seed % 16 {
+                0 => u32::MAX,
+                1 => 0,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                5 => 4,
+                6 => 5,
+                7 => 6,
+                8 => 7,
+                9 => 8,
+                10 => 8,
+                11 => 9,
+                12 => 9,
+                13 => 7,
+                14 => 6,
+                _ => u32::MAX,
+            };
+            put32(c, CFG_UNWIND, unwind);
+        });
     }
 
     // --- PATH_StopTracks. ----------------------------------------------------------------------
@@ -1478,112 +1458,95 @@ mod tests {
     // post-voice CountTracks == 0 clears/sorts the selected map and != 0 skips it; ready and
     // CountTracks(0x0f000000) combinations for shutdown (clear ready) vs no shutdown; unwinds in
     // the platform calls.
-    v0_pair!(
-        old_stop_tracks,
-        new_stop_tracks,
-        ssx3_ee::s14::f_003d2a68__generated,
-        a_path_stop_tracks
-    );
+    v0_pair!(new_stop_tracks, a_path_stop_tracks);
 
     #[test]
     fn path_stop_tracks_boundary() {
-        run_calls(
-            old_stop_tracks,
-            new_stop_tracks,
-            0x003d_2a68,
-            160,
-            &|c, r, seed| {
-                init_path_maps(c, r);
-                let mode = seed % 9;
-                let selected = PATH_MAPS + PATH_MAP_SIZE * (seed % 4);
-                if mode == 8 {
-                    put32(
-                        c,
-                        PATH_SELECTED,
-                        PATH_MAPS + PATH_MAP_SIZE * ((seed + 2) % 4),
-                    );
-                } else {
-                    put32(c, PATH_SELECTED, selected);
-                }
-                put8(c, PATH_READY, if seed % 13 == 0 { 0 } else { 1 });
-                put32(c, PATH_BUSY, if seed % 13 == 5 { 1 } else { 0 });
-                put32(c, SELECT_SCRIPT, if seed % 17 == 0 { 0 } else { 1 });
-                for i in 1..8u32 {
-                    put32(
-                        c,
-                        SELECT_SCRIPT + 4 * i,
-                        if (seed + i as u32) % 4 == 0 { 0 } else { 1 },
-                    );
-                }
-                put32(c, COUNT_SCRIPT, seed % 3);
-                put32(c, COUNT_SCRIPT + 4, if seed % 5 == 0 { 0 } else { 1 });
-                put32(c, COUNT_SCRIPT + 8, if seed % 3 == 0 { 0 } else { 2 });
+        run_calls(new_stop_tracks, 0x003d_2a68, 160, &|c, r, seed| {
+            init_path_maps(c, r);
+            let mode = seed % 9;
+            let selected = PATH_MAPS + PATH_MAP_SIZE * (seed % 4);
+            if mode == 8 {
+                put32(
+                    c,
+                    PATH_SELECTED,
+                    PATH_MAPS + PATH_MAP_SIZE * ((seed + 2) % 4),
+                );
+            } else {
+                put32(c, PATH_SELECTED, selected);
+            }
+            put8(c, PATH_READY, if seed % 13 == 0 { 0 } else { 1 });
+            put32(c, PATH_BUSY, if seed % 13 == 5 { 1 } else { 0 });
+            put32(c, SELECT_SCRIPT, if seed % 17 == 0 { 0 } else { 1 });
+            for i in 1..8u32 {
+                put32(
+                    c,
+                    SELECT_SCRIPT + 4 * i,
+                    if (seed + i as u32) % 4 == 0 { 0 } else { 1 },
+                );
+            }
+            put32(c, COUNT_SCRIPT, seed % 3);
+            put32(c, COUNT_SCRIPT + 4, if seed % 5 == 0 { 0 } else { 1 });
+            put32(c, COUNT_SCRIPT + 8, if seed % 3 == 0 { 0 } else { 2 });
 
-                let top = [
-                    0xff00_0000u32,
-                    0x1100_0000,
-                    0x3300_0000,
-                    0x0f00_0000,
-                    0xf000_0000,
-                ][seed as usize % 5];
-                let mask = match seed % 6 {
-                    0 => 0xffff_ffff,
-                    1 => top | 0x0100_0001,
-                    2 => 0x1100_0001,
-                    3 => r.next_u32() | 0x0100_0000,
-                    4 => 0,
-                    _ => top | (r.next_u32() & 0x00ff_ffff),
+            let top = [
+                0xff00_0000u32,
+                0x1100_0000,
+                0x3300_0000,
+                0x0f00_0000,
+                0xf000_0000,
+            ][seed as usize % 5];
+            let mask = match seed % 6 {
+                0 => 0xffff_ffff,
+                1 => top | 0x0100_0001,
+                2 => 0x1100_0001,
+                3 => r.next_u32() | 0x0100_0000,
+                4 => 0,
+                _ => top | (r.next_u32() & 0x00ff_ffff),
+            };
+            for m in 0..4u32 {
+                let map = PATH_MAPS + PATH_MAP_SIZE * m;
+                let map_flags = match m {
+                    0 => top,
+                    1 => 0x1100_0000,
+                    2 => r.next_u32() & 0xff00_0000,
+                    _ => 0x3300_0000,
                 };
-                for m in 0..4u32 {
-                    let map = PATH_MAPS + PATH_MAP_SIZE * m;
-                    let map_flags = match m {
-                        0 => top,
-                        1 => 0x1100_0000,
-                        2 => r.next_u32() & 0xff00_0000,
-                        _ => 0x3300_0000,
-                    };
-                    put32(c, map + MAP_FLAGS, map_flags | (r.next_u32() & 0x00ff_ffff));
-                    put32(
-                        c,
-                        map + MAP_DATA,
-                        if (seed + m as u32) % 5 == 0 {
-                            0
-                        } else {
-                            0x0060_0000
-                        },
-                    );
-                    for j in 0..24u32 {
-                        let present = (r.next_u32() % 4 == 0) || (m == seed % 4 && j == 0);
-                        let track = if present { TRACKS + 0x200 * j } else { 0 };
-                        put32(c, map + MAP_TRACKS + 4 * j, track);
-                        put32(c, TRACKS + 0x200 * j + TRACK_HANDLE, r.next_u32() % 8);
-                    }
+                put32(c, map + MAP_FLAGS, map_flags | (r.next_u32() & 0x00ff_ffff));
+                put32(
+                    c,
+                    map + MAP_DATA,
+                    if (seed + m as u32) % 5 == 0 {
+                        0
+                    } else {
+                        0x0060_0000
+                    },
+                );
+                for j in 0..24u32 {
+                    let present = (r.next_u32() % 4 == 0) || (m == seed % 4 && j == 0);
+                    let track = if present { TRACKS + 0x200 * j } else { 0 };
+                    put32(c, map + MAP_TRACKS + 4 * j, track);
+                    put32(c, TRACKS + 0x200 * j + TRACK_HANDLE, r.next_u32() % 8);
                 }
-                c.g[A0][0] = sx(mask);
-                let unwind = match seed % 16 {
-                    0 => u32::MAX,
-                    1 => 0,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 => 4,
-                    6 => 5,
-                    7 => 6,
-                    8 => 7,
-                    _ => u32::MAX,
-                };
-                put32(c, CFG_UNWIND, unwind);
-            },
-        );
+            }
+            c.g[A0][0] = sx(mask);
+            let unwind = match seed % 16 {
+                0 => u32::MAX,
+                1 => 0,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                5 => 4,
+                6 => 5,
+                7 => 6,
+                8 => 7,
+                _ => u32::MAX,
+            };
+            put32(c, CFG_UNWIND, unwind);
+        });
     }
 
     // --- MusicPlayer_EmptyPlaylistHook / GetSongDataBuffer. ------------------------------------
-
-    fn old_empty_hook(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b4060__generated(c);
-        let pc = c.pc as u64;
-        c.bus.write64(RESULT, pc);
-    }
 
     fn new_empty_hook(c: &mut Cpu) {
         a_music_player_empty_playlist_hook(c);
@@ -1594,43 +1557,26 @@ mod tests {
     // Branches: none (empty `jr ra`); the wrapper journals the return address in `pc`.
     #[test]
     fn music_player_empty_playlist_hook_boundary() {
-        run_leaf(
-            old_empty_hook,
-            new_empty_hook,
-            0x002b_4060,
-            8,
-            &|_c, _r, _seed| {},
-        );
+        run_leaf(new_empty_hook, 0x002b_4060, 8, &|_c, _r, _seed| {});
     }
 
-    v0_pair!(
-        old_song_data_buffer,
-        new_song_data_buffer,
-        ssx3_ee::s08::f_002b4ae8__generated,
-        a_music_player_get_song_data_buffer
-    );
+    v0_pair!(new_song_data_buffer, a_music_player_get_song_data_buffer);
 
     // Branches: none; the loaded word is positive, negative and all-ones (sign extension).
     #[test]
     fn music_player_get_song_data_buffer_boundary() {
-        run_leaf(
-            old_song_data_buffer,
-            new_song_data_buffer,
-            0x002b_4ae8,
-            24,
-            &|c, r, seed| {
-                c.pc = 0x002b_4ae8;
-                let w = match seed % 5 {
-                    0 => 0,
-                    1 => 0x7fff_ffff,
-                    2 => 0x8000_0000,
-                    3 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                put32(c, SONG_OBJ + 0x5434, w);
-                c.g[A0][0] = sx(SONG_OBJ);
-            },
-        );
+        run_leaf(new_song_data_buffer, 0x002b_4ae8, 24, &|c, r, seed| {
+            c.pc = 0x002b_4ae8;
+            let w = match seed % 5 {
+                0 => 0,
+                1 => 0x7fff_ffff,
+                2 => 0x8000_0000,
+                3 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            put32(c, SONG_OBJ + 0x5434, w);
+            c.g[A0][0] = sx(SONG_OBJ);
+        });
     }
 
     // --- BankMonitor_dtor. ---------------------------------------------------------------------
@@ -1638,62 +1584,53 @@ mod tests {
     // (bit 0/bit 1, high-word-only nonzero); null instance array, zero and 1..4 instance counts
     // (descending destructor calls and array-0x10 free); BaseDtor always; SoundManagerRef_dtor for
     // bit 1 and delete for bit 0; unwinds in every callee.
-    fn old_monitor_dtor(c: &mut Cpu) {
-        ssx3_ee::s08::f_002ace40__generated(c);
-    }
     fn new_monitor_dtor(c: &mut Cpu) {
         a_bank_monitor_dtor(c);
     }
 
     #[test]
     fn bank_monitor_dtor_boundary() {
-        run_calls(
-            old_monitor_dtor,
-            new_monitor_dtor,
-            0x002a_ce40,
-            128,
-            &|c, r, seed| {
-                write_words(c, VT_BANK_MONITOR, &VT_BANK_MONITOR_WORDS);
-                fill(c, r, MON_OBJ, 0x900 / 4);
-                fill(c, r, MON_VBASE, 0x40 / 4);
-                put32(c, MON_OBJ, MON_VBASE);
-                let count = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    _ => 1 + (seed % 4),
-                };
-                if seed % 5 == 0 {
-                    put32(c, MON_OBJ + MONITOR_INSTANCES, 0);
-                } else {
-                    put32(c, MON_OBJ + MONITOR_INSTANCES, INSTANCES);
-                    put32(c, INSTANCES - 0x10, count);
-                    fill(c, r, INSTANCES, 4 * 0xc0 / 4);
-                }
-                let flags: u64 = match seed % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xffff_ffff,
-                    5 => 0x0000_0001_0000_0000,
-                    6 => 0xffff_ffff_0000_0000,
-                    _ => r.next_u32() as u64,
-                };
-                let unwind = match seed % 20 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => count as u32,
-                    4 => count as u32 + 1,
-                    _ => u32::MAX,
-                };
-                put32(c, CFG_UNWIND, unwind);
-                c.g[A0][0] = sx(MON_OBJ);
-                c.g[A1][0] = flags;
-            },
-        );
+        run_calls(new_monitor_dtor, 0x002a_ce40, 128, &|c, r, seed| {
+            write_words(c, VT_BANK_MONITOR, &VT_BANK_MONITOR_WORDS);
+            fill(c, r, MON_OBJ, 0x900 / 4);
+            fill(c, r, MON_VBASE, 0x40 / 4);
+            put32(c, MON_OBJ, MON_VBASE);
+            let count = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                _ => 1 + (seed % 4),
+            };
+            if seed % 5 == 0 {
+                put32(c, MON_OBJ + MONITOR_INSTANCES, 0);
+            } else {
+                put32(c, MON_OBJ + MONITOR_INSTANCES, INSTANCES);
+                put32(c, INSTANCES - 0x10, count);
+                fill(c, r, INSTANCES, 4 * 0xc0 / 4);
+            }
+            let flags: u64 = match seed % 8 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xffff_ffff,
+                5 => 0x0000_0001_0000_0000,
+                6 => 0xffff_ffff_0000_0000,
+                _ => r.next_u32() as u64,
+            };
+            let unwind = match seed % 20 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => count as u32,
+                4 => count as u32 + 1,
+                _ => u32::MAX,
+            };
+            put32(c, CFG_UNWIND, unwind);
+            c.g[A0][0] = sx(MON_OBJ);
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- BankMonitor_BaseDtor. -----------------------------------------------------------------
@@ -1702,96 +1639,78 @@ mod tests {
     // destructor, SoundManagerRef_dtor for bit 1, delete for bit 0; unwinds in the remove call,
     // the timer loop, and the final destructors. The `this + 0x98 == 0` and `start == end`
     // pointer-overflow checks cannot occur for a valid object pointer (not reached).
-    fn old_base_dtor(c: &mut Cpu) {
-        ssx3_ee::s08::f_002adac8__generated(c);
-    }
     fn new_base_dtor(c: &mut Cpu) {
         a_bank_monitor_base_dtor(c);
     }
 
     #[test]
     fn bank_monitor_base_dtor_boundary() {
-        run_calls(
-            old_base_dtor,
-            new_base_dtor,
-            0x002a_dac8,
-            128,
-            &|c, r, seed| {
-                write_words(c, VT_MONITOR_SOUND, &VT_MONITOR_SOUND_WORDS);
-                fill(c, r, MON_OBJ, 0x900 / 4);
-                fill(c, r, MON_VBASE, 0x40 / 4);
-                put32(c, MON_OBJ, MON_VBASE);
-                let flags: u64 = match seed % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xffff_ffff,
-                    5 => 0x0000_0001_0000_0000,
-                    6 => 0xffff_ffff_0000_0000,
-                    _ => r.next_u32() as u64,
-                };
-                let unwind = match seed % 16 {
-                    0 => u32::MAX,
-                    1 => 0,
-                    2 => 1,
-                    3 => 10,
-                    4 => 24,
-                    5 => 48,
-                    6 => 49,
-                    7 => 50,
-                    8 => u32::MAX,
-                    9 => u32::MAX,
-                    10 => 0,
-                    11 => 51,
-                    12 => 50,
-                    13 => 49,
-                    14 => 48,
-                    _ => 1,
-                };
-                put32(c, CFG_UNWIND, unwind);
-                c.g[A0][0] = sx(MON_OBJ);
-                c.g[A1][0] = flags;
-            },
-        );
+        run_calls(new_base_dtor, 0x002a_dac8, 128, &|c, r, seed| {
+            write_words(c, VT_MONITOR_SOUND, &VT_MONITOR_SOUND_WORDS);
+            fill(c, r, MON_OBJ, 0x900 / 4);
+            fill(c, r, MON_VBASE, 0x40 / 4);
+            put32(c, MON_OBJ, MON_VBASE);
+            let flags: u64 = match seed % 8 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xffff_ffff,
+                5 => 0x0000_0001_0000_0000,
+                6 => 0xffff_ffff_0000_0000,
+                _ => r.next_u32() as u64,
+            };
+            let unwind = match seed % 16 {
+                0 => u32::MAX,
+                1 => 0,
+                2 => 1,
+                3 => 10,
+                4 => 24,
+                5 => 48,
+                6 => 49,
+                7 => 50,
+                8 => u32::MAX,
+                9 => u32::MAX,
+                10 => 0,
+                11 => 51,
+                12 => 50,
+                13 => 49,
+                14 => 48,
+                _ => 1,
+            };
+            put32(c, CFG_UNWIND, unwind);
+            c.g[A0][0] = sx(MON_OBJ);
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- BankMonitor_FadeOutHandle. ------------------------------------------------------------
     // Branches: FindInstance returns 0 (no fade call) or an instance (fade call with -1, 0 and the
     // incoming f12 bits); three forwarded GetHandle arguments; unwinds in both calls.
-    fn old_fade_out(c: &mut Cpu) {
-        ssx3_ee::s08::f_002ad358__generated(c);
-    }
     fn new_fade_out(c: &mut Cpu) {
         a_bank_monitor_fade_out_handle(c);
     }
 
     #[test]
     fn bank_monitor_fade_out_handle_boundary() {
-        run_calls(
-            old_fade_out,
-            new_fade_out,
-            0x002a_d358,
-            64,
-            &|c, r, seed| {
-                put32(
-                    c,
-                    FORCE_FIND,
-                    if seed % 4 == 0 { 0 } else { DATA + 0x12000 },
-                );
-                let unwind = match seed % 8 {
-                    0 => 0,
-                    1 => 1,
-                    _ => u32::MAX,
-                };
-                put32(c, CFG_UNWIND, unwind);
-                c.g[A0][0] = sx(DATA + 0x11000);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(1 + (r.next_u32() & 7));
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+        run_calls(new_fade_out, 0x002a_d358, 64, &|c, r, seed| {
+            put32(
+                c,
+                FORCE_FIND,
+                if seed % 4 == 0 { 0 } else { DATA + 0x12000 },
+            );
+            let unwind = match seed % 8 {
+                0 => 0,
+                1 => 1,
+                _ => u32::MAX,
+            };
+            put32(c, CFG_UNWIND, unwind);
+            c.g[A0][0] = sx(DATA + 0x11000);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(1 + (r.next_u32() & 7));
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 
     // --- BankMonitor_CountPlaying / CountActive. -----------------------------------------------
@@ -1800,14 +1719,6 @@ mod tests {
     // journaled; unwinds in the loop.
     // The instances are live while RAM disagrees, and one that does not play starts to in its
     // `PollFree`; the generated side releases them before it runs.
-    fn old_count_playing(c: &mut Cpu) {
-        for i in 0..64u32 {
-            c.release_object(INSTANCES + 0xc0 * i);
-        }
-        ssx3_ee::s08::f_002ad730__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_count_playing(c: &mut Cpu) {
         a_bank_monitor_count_playing(c);
         let v = c.g[V0][0];
@@ -1857,181 +1768,133 @@ mod tests {
 
     #[test]
     fn bank_monitor_count_playing_boundary() {
-        run_calls(
-            old_count_playing,
-            new_count_playing,
-            0x002a_d730,
-            64,
-            &|c, r, seed| {
-                setup_instances(c, r, seed);
-                let starts = INSTANCES + 0xc0 * (seed % 64);
-                put32(c, starts + 8, 0);
-                put32(c, POLL_STARTS, starts);
-                for i in 0..64u32 {
-                    adopt_stale::<BankMonitorInstance>(c, INSTANCES + 0xc0 * i);
-                }
-                setup_poll(c, r, seed);
-                let unwind = match seed % 16 {
-                    0 => 0,
-                    1 => 31,
-                    2 => 63,
-                    _ => u32::MAX,
-                };
-                put32(c, CFG_UNWIND, unwind);
-                c.g[A0][0] = sx(MON_OBJ);
-            },
-        );
+        run_calls(new_count_playing, 0x002a_d730, 64, &|c, r, seed| {
+            setup_instances(c, r, seed);
+            let starts = INSTANCES + 0xc0 * (seed % 64);
+            put32(c, starts + 8, 0);
+            put32(c, POLL_STARTS, starts);
+            for i in 0..64u32 {
+                adopt_stale::<BankMonitorInstance>(c, INSTANCES + 0xc0 * i);
+            }
+            setup_poll(c, r, seed);
+            let unwind = match seed % 16 {
+                0 => 0,
+                1 => 31,
+                2 => 63,
+                _ => u32::MAX,
+            };
+            put32(c, CFG_UNWIND, unwind);
+            c.g[A0][0] = sx(MON_OBJ);
+        });
     }
 
-    v0_pair!(
-        old_count_active,
-        new_count_active,
-        ssx3_ee::s08::f_002ad7a8__generated,
-        a_bank_monitor_count_active
-    );
+    v0_pair!(new_count_active, a_bank_monitor_count_active);
 
     #[test]
     fn bank_monitor_count_active_boundary() {
-        run_calls(
-            old_count_active,
-            new_count_active,
-            0x002a_d7a8,
-            64,
-            &|c, r, seed| {
-                setup_instances(c, r, seed);
-                setup_poll(c, r, seed);
-                let unwind = match seed % 16 {
-                    0 => 0,
-                    1 => 31,
-                    2 => 63,
-                    _ => u32::MAX,
-                };
-                put32(c, CFG_UNWIND, unwind);
-                c.g[A0][0] = sx(MON_OBJ);
-            },
-        );
+        run_calls(new_count_active, 0x002a_d7a8, 64, &|c, r, seed| {
+            setup_instances(c, r, seed);
+            setup_poll(c, r, seed);
+            let unwind = match seed % 16 {
+                0 => 0,
+                1 => 31,
+                2 => 63,
+                _ => u32::MAX,
+            };
+            put32(c, CFG_UNWIND, unwind);
+            c.g[A0][0] = sx(MON_OBJ);
+        });
     }
 
     // --- PATH_PlatAlloc / PATH_PlatFree. -------------------------------------------------------
     // PATH_PlatAlloc branches: hook null (returns 0), hook installed (calls it with the name,
     // size and 0; journals the whole v0, normal and unwinding).
-    v0_pair!(
-        old_plat_alloc,
-        new_plat_alloc,
-        ssx3_ee::s08::f_002adfc8__generated,
-        a_path_plat_alloc
-    );
+    v0_pair!(new_plat_alloc, a_path_plat_alloc);
 
     #[test]
     fn path_plat_alloc_boundary() {
-        run_calls(
-            old_plat_alloc,
-            new_plat_alloc,
-            0x002a_dfc8,
-            64,
-            &|c, r, seed| {
-                let gp = c.g[GP][0] as u32;
-                put32(
-                    c,
-                    gp.wrapping_add(0x69c),
-                    if seed % 4 == 0 { 0 } else { ALLOC_TARGET },
-                );
-                put32(c, FORCE_ALLOC, r.next_u32());
-                // The hooked target is called at CFG_CALLS 0; unwind there on some seeds.
-                if seed % 5 == 0 {
-                    put32(c, CFG_UNWIND, 0);
-                }
-                c.g[A0][0] = sx(r.next_u32());
-            },
-        );
+        run_calls(new_plat_alloc, 0x002a_dfc8, 64, &|c, r, seed| {
+            let gp = c.g[GP][0] as u32;
+            put32(
+                c,
+                gp.wrapping_add(0x69c),
+                if seed % 4 == 0 { 0 } else { ALLOC_TARGET },
+            );
+            put32(c, FORCE_ALLOC, r.next_u32());
+            // The hooked target is called at CFG_CALLS 0; unwind there on some seeds.
+            if seed % 5 == 0 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            c.g[A0][0] = sx(r.next_u32());
+        });
     }
 
     // PATH_PlatFree branch: the single MEM_Free call with the block forwarded, normal and
     // unwinding (void; RAM call log and stack spill journaling are compared).
-    fn old_plat_free(c: &mut Cpu) {
-        ssx3_ee::s08::f_002ae000__generated(c);
-    }
     fn new_plat_free(c: &mut Cpu) {
         a_path_plat_free(c);
     }
 
     #[test]
     fn path_plat_free_boundary() {
-        run_calls(
-            old_plat_free,
-            new_plat_free,
-            0x002a_e000,
-            32,
-            &|c, r, seed| {
-                if seed % 4 == 0 {
-                    put32(c, CFG_UNWIND, 0);
-                }
-                c.g[A0][0] = sx(DATA + 0x12000 + 4 * (r.next_u32() & 0x3f));
-            },
-        );
+        run_calls(new_plat_free, 0x002a_e000, 32, &|c, r, seed| {
+            if seed % 4 == 0 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            c.g[A0][0] = sx(DATA + 0x12000 + 4 * (r.next_u32() & 0x3f));
+        });
     }
 
     // --- PATH_PlatGetTrackPosition. ------------------------------------------------------------
     // Branches: null slot (reads through 0x50), clean player, dirty player (refresh called), and a
     // refresh that repoints the slot table / changes the buffered word, so the reloaded slot
     // pointer and +0x50 are observed; unwinds in the refresh call; negative word sign extension.
-    v0_pair!(
-        old_get_track_position,
-        new_get_track_position,
-        ssx3_ee::s08::f_002aea38__generated,
-        a_path_plat_get_track_position
-    );
+    v0_pair!(new_get_track_position, a_path_plat_get_track_position);
 
     #[test]
     fn path_plat_get_track_position_boundary() {
-        run_calls(
-            old_get_track_position,
-            new_get_track_position,
-            0x002a_ea38,
-            96,
-            &|c, r, seed| {
-                let idx = seed % 8;
-                for i in 0..8u32 {
-                    put32(c, PATH_PLAT_TRACKS + 4 * i, 0);
+        run_calls(new_get_track_position, 0x002a_ea38, 96, &|c, r, seed| {
+            let idx = seed % 8;
+            for i in 0..8u32 {
+                put32(c, PATH_PLAT_TRACKS + 4 * i, 0);
+            }
+            fill(c, r, PLAT_PLAYER, 0x80 / 4);
+            fill(c, r, PLAT_PLAYER2, 0x80 / 4);
+            put32(c, PLAT_PLAYER + PLAT_BUFFERED, r.next_u32());
+            put32(c, PLAT_PLAYER2 + PLAT_BUFFERED, r.next_u32());
+            let slot = if seed % 5 == 0 {
+                0
+            } else {
+                put32(c, PATH_PLAT_TRACKS + 4 * idx, PLAT_PLAYER);
+                PLAT_PLAYER
+            };
+            let dirty = (seed / 5) % 2 == 0;
+            if slot != 0 {
+                put8(c, slot + PLAT_DIRTY, if dirty { 1 } else { 0 });
+            }
+            if dirty && slot != 0 {
+                let mode = (seed / 10) % 4;
+                let mut mut_flags: u32 = 0;
+                if mode == 1 || mode == 3 {
+                    mut_flags |= 1;
+                    put32(c, REFRESH_AT1, PATH_PLAT_TRACKS + 4 * idx);
+                    put32(c, REFRESH_VAL1, PLAT_PLAYER2);
                 }
-                fill(c, r, PLAT_PLAYER, 0x80 / 4);
-                fill(c, r, PLAT_PLAYER2, 0x80 / 4);
-                put32(c, PLAT_PLAYER + PLAT_BUFFERED, r.next_u32());
-                put32(c, PLAT_PLAYER2 + PLAT_BUFFERED, r.next_u32());
-                let slot = if seed % 5 == 0 {
-                    0
-                } else {
-                    put32(c, PATH_PLAT_TRACKS + 4 * idx, PLAT_PLAYER);
-                    PLAT_PLAYER
-                };
-                let dirty = (seed / 5) % 2 == 0;
-                if slot != 0 {
-                    put8(c, slot + PLAT_DIRTY, if dirty { 1 } else { 0 });
+                if mode == 2 || mode == 3 {
+                    mut_flags |= 2;
+                    put32(c, REFRESH_AT2, PLAT_PLAYER + PLAT_BUFFERED);
+                    put32(c, REFRESH_VAL2, r.next_u32());
                 }
-                if dirty && slot != 0 {
-                    let mode = (seed / 10) % 4;
-                    let mut mut_flags: u32 = 0;
-                    if mode == 1 || mode == 3 {
-                        mut_flags |= 1;
-                        put32(c, REFRESH_AT1, PATH_PLAT_TRACKS + 4 * idx);
-                        put32(c, REFRESH_VAL1, PLAT_PLAYER2);
-                    }
-                    if mode == 2 || mode == 3 {
-                        mut_flags |= 2;
-                        put32(c, REFRESH_AT2, PLAT_PLAYER + PLAT_BUFFERED);
-                        put32(c, REFRESH_VAL2, r.next_u32());
-                    }
-                    put32(c, REFRESH_MUTATE, mut_flags);
-                    if mut_flags & 1 != 0 && seed % 11 == 0 {
-                        put32(c, REFRESH_VAL1, 0);
-                    }
-                    if seed % 13 == 0 {
-                        put32(c, CFG_UNWIND, 0);
-                    }
+                put32(c, REFRESH_MUTATE, mut_flags);
+                if mut_flags & 1 != 0 && seed % 11 == 0 {
+                    put32(c, REFRESH_VAL1, 0);
                 }
-                c.g[A0][0] = sx(idx);
-            },
-        );
+                if seed % 13 == 0 {
+                    put32(c, CFG_UNWIND, 0);
+                }
+            }
+            c.g[A0][0] = sx(idx);
+        });
     }
 
     // --- PATH_PlatFindQueuedById. --------------------------------------------------------------
@@ -2040,86 +1903,75 @@ mod tests {
     // negative/zero/positive; match at first/middle/last entry, no match, and a key whose low
     // word matches but whose high word differs (whole 64-bit key compare); sign-extended
     // position; unwinds in the refresh call.
-    v0_pair!(
-        old_find_queued,
-        new_find_queued,
-        ssx3_ee::s08::f_002aeb40__generated,
-        a_path_plat_find_queued_by_id
-    );
+    v0_pair!(new_find_queued, a_path_plat_find_queued_by_id);
 
     #[test]
     fn path_plat_find_queued_by_id_boundary() {
-        run_calls(
-            old_find_queued,
-            new_find_queued,
-            0x002a_eb40,
-            112,
-            &|c, r, seed| {
-                let idx = seed % 8;
-                for i in 0..8u32 {
-                    put32(c, PATH_PLAT_TRACKS + 4 * i, 0);
+        run_calls(new_find_queued, 0x002a_eb40, 112, &|c, r, seed| {
+            let idx = seed % 8;
+            for i in 0..8u32 {
+                put32(c, PATH_PLAT_TRACKS + 4 * i, 0);
+            }
+            fill(c, r, PLAT_PLAYER, 0x80 / 4);
+            fill(c, r, PLAT_PLAYER2, 0x80 / 4);
+            fill(c, r, PLAT_REQUESTS_AT, 8 * 3);
+            let count: i8 = match seed % 7 {
+                0 => -2,
+                1 => -1,
+                2 => 0,
+                3 => 1,
+                4 => 2,
+                5 => 3,
+                _ => 4,
+            };
+            put8(c, PLAT_PLAYER + PLAT_REQUEST_COUNT, count as u8);
+            put8(c, PLAT_PLAYER2 + PLAT_REQUEST_COUNT, 1);
+            put32(c, PLAT_PLAYER + PLAT_REQUESTS, PLAT_REQUESTS_AT);
+            put32(c, PLAT_PLAYER2 + PLAT_REQUESTS, PLAT_REQUESTS_AT + 0x60);
+            for k in 0..6u32 {
+                let at = PLAT_REQUESTS_AT + 12 * k;
+                let h = 0x100 + 7 * k;
+                put32(c, at + REQUEST_HANDLE, h);
+                put32(c, at + REQUEST_POSITION, r.next_u32());
+                if k == 1 {
+                    put32(c, at + REQUEST_HANDLE, 0x1111);
                 }
-                fill(c, r, PLAT_PLAYER, 0x80 / 4);
-                fill(c, r, PLAT_PLAYER2, 0x80 / 4);
-                fill(c, r, PLAT_REQUESTS_AT, 8 * 3);
-                let count: i8 = match seed % 7 {
-                    0 => -2,
-                    1 => -1,
-                    2 => 0,
-                    3 => 1,
-                    4 => 2,
-                    5 => 3,
-                    _ => 4,
-                };
-                put8(c, PLAT_PLAYER + PLAT_REQUEST_COUNT, count as u8);
-                put8(c, PLAT_PLAYER2 + PLAT_REQUEST_COUNT, 1);
-                put32(c, PLAT_PLAYER + PLAT_REQUESTS, PLAT_REQUESTS_AT);
-                put32(c, PLAT_PLAYER2 + PLAT_REQUESTS, PLAT_REQUESTS_AT + 0x60);
-                for k in 0..6u32 {
-                    let at = PLAT_REQUESTS_AT + 12 * k;
-                    let h = 0x100 + 7 * k;
-                    put32(c, at + REQUEST_HANDLE, h);
-                    put32(c, at + REQUEST_POSITION, r.next_u32());
-                    if k == 1 {
-                        put32(c, at + REQUEST_HANDLE, 0x1111);
-                    }
+            }
+            let npos = count.max(0) as u32;
+            let mut key: u64 = match seed % 5 {
+                0 if npos > 0 => 0x100,
+                1 if npos > 0 => 0x100 + 7 * (npos - 1),
+                2 if npos > 1 => 0x100 + 7 * 1,
+                3 => 0x999,
+                _ if npos > 0 => 0x100,
+                _ => 0x123,
+            } as u64;
+            if seed % 11 == 3 {
+                key = 0x0000_0001_0000_1111;
+            }
+            let slot_null = seed % 8 == 7;
+            if !slot_null {
+                put32(c, PATH_PLAT_TRACKS + 4 * idx, PLAT_PLAYER);
+            }
+            if (seed / 8) % 3 == 0 && !slot_null {
+                put8(c, PLAT_PLAYER + PLAT_DIRTY, 1);
+                if seed % 4 == 0 {
+                    put32(c, REFRESH_MUTATE, 1);
+                    put32(c, REFRESH_AT1, PATH_PLAT_TRACKS + 4 * idx);
+                    put32(c, REFRESH_VAL1, PLAT_PLAYER2);
+                } else if seed % 4 == 1 {
+                    put32(c, REFRESH_MUTATE, 1);
+                    put32(c, REFRESH_AT1, PLAT_REQUESTS_AT + 12 + REQUEST_HANDLE);
+                    put32(c, REFRESH_VAL1, 0x100);
                 }
-                let npos = count.max(0) as u32;
-                let mut key: u64 = match seed % 5 {
-                    0 if npos > 0 => 0x100,
-                    1 if npos > 0 => 0x100 + 7 * (npos - 1),
-                    2 if npos > 1 => 0x100 + 7 * 1,
-                    3 => 0x999,
-                    _ if npos > 0 => 0x100,
-                    _ => 0x123,
-                } as u64;
-                if seed % 11 == 3 {
-                    key = 0x0000_0001_0000_1111;
+                if seed % 9 == 0 {
+                    put32(c, CFG_UNWIND, 0);
                 }
-                let slot_null = seed % 8 == 7;
-                if !slot_null {
-                    put32(c, PATH_PLAT_TRACKS + 4 * idx, PLAT_PLAYER);
-                }
-                if (seed / 8) % 3 == 0 && !slot_null {
-                    put8(c, PLAT_PLAYER + PLAT_DIRTY, 1);
-                    if seed % 4 == 0 {
-                        put32(c, REFRESH_MUTATE, 1);
-                        put32(c, REFRESH_AT1, PATH_PLAT_TRACKS + 4 * idx);
-                        put32(c, REFRESH_VAL1, PLAT_PLAYER2);
-                    } else if seed % 4 == 1 {
-                        put32(c, REFRESH_MUTATE, 1);
-                        put32(c, REFRESH_AT1, PLAT_REQUESTS_AT + 12 + REQUEST_HANDLE);
-                        put32(c, REFRESH_VAL1, 0x100);
-                    }
-                    if seed % 9 == 0 {
-                        put32(c, CFG_UNWIND, 0);
-                    }
-                } else if !slot_null {
-                    put8(c, PLAT_PLAYER + PLAT_DIRTY, 0);
-                }
-                c.g[A0][0] = sx(idx);
-                c.g[A1][0] = key;
-            },
-        );
+            } else if !slot_null {
+                put8(c, PLAT_PLAYER + PLAT_DIRTY, 0);
+            }
+            c.g[A0][0] = sx(idx);
+            c.g[A1][0] = key;
+        });
     }
 }

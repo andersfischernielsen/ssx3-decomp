@@ -788,7 +788,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, boundary_mapped, kernel_map};
     use crate::difftest::{DATA, Rng, fill};
-    use ssx3_ee::s15 as g;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ps2::platform::machine_of;
 
@@ -860,11 +859,7 @@ mod tests {
     }
 
     macro_rules! observed {
-        ($old:ident, $new:ident, $gen:path, $adapter:path, $v0:expr) => {
-            fn $old(c: &mut Cpu) {
-                $gen(c);
-                observe(c, $v0);
-            }
+        ($new:ident, $adapter:path, $v0:expr) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 observe(c, $v0);
@@ -872,35 +867,11 @@ mod tests {
         };
     }
 
-    observed!(o_phys, n_phys, g::f_003fdf28__generated, a_phys_addr, true);
-    observed!(
-        o_wait_idle,
-        n_wait_idle,
-        g::f_003fde30__generated,
-        a_wait_chan_idle,
-        false
-    );
-    observed!(
-        o_wait_madr,
-        n_wait_madr,
-        g::f_003fdea0__generated,
-        a_wait_madr,
-        false
-    );
-    observed!(
-        o_zero,
-        n_zero,
-        g::f_003fdf50__generated,
-        a_zero_bytes,
-        false
-    );
-    observed!(
-        o_get_chan,
-        n_get_chan,
-        g::f_003fdf88__generated,
-        a_get_chan,
-        true
-    );
+    observed!(n_phys, a_phys_addr, true);
+    observed!(n_wait_idle, a_wait_chan_idle, false);
+    observed!(n_wait_madr, a_wait_madr, false);
+    observed!(n_zero, a_zero_bytes, false);
+    observed!(n_get_chan, a_get_chan, true);
     /// `sceDmaReset`'s observation: the result, every channel's registers, `D_STAT` and the
     /// enable bit of `D_CTRL` (its other fields and the environment registers are no longer
     /// written, see [`put_env`]).
@@ -918,11 +889,6 @@ mod tests {
         }
     }
 
-    fn o_reset(c: &mut Cpu) {
-        g::f_003fdfb0__generated(c);
-        observe_reset(c);
-    }
-
     /// The typed side, with its one hardware call checked against the fixture's [`RESET_WANT`].
     fn n_reset(c: &mut Cpu) {
         let want = Hardware::ResetDmac {
@@ -935,94 +901,27 @@ mod tests {
         observe_reset(c);
     }
 
-    /// `sceDmaPutEnv`'s observation: only the result (the shadow copy is in RAM; the DMAC
-    /// registers are no longer written).
-    fn o_put_env(c: &mut Cpu) {
-        g::f_003fe090__generated(c);
-        let v = c.g[V0][0] as u32;
-        c.bus.write32(OBS, v);
-    }
     fn n_put_env(c: &mut Cpu) {
         a_put_env(c);
         let v = c.g[V0][0] as u32;
         c.bus.write32(OBS, v);
     }
-    observed!(o_send, n_send, g::f_003fe2b8__generated, a_send, false);
-    observed!(
-        o_send_n,
-        n_send_n,
-        g::f_003fe320__generated,
-        a_send_n,
-        false
-    );
-    observed!(
-        o_send_i,
-        n_send_i,
-        g::f_003fe398__generated,
-        a_send_i,
-        false
-    );
-    observed!(o_recv, n_recv, g::f_003fe410__generated, a_recv, false);
-    observed!(
-        o_recv_n,
-        n_recv_n,
-        g::f_003fe458__generated,
-        a_recv_n,
-        false
-    );
-    observed!(
-        o_recv_i,
-        n_recv_i,
-        g::f_003fe4d8__generated,
-        a_recv_i,
-        false
-    );
-    observed!(o_sync, n_sync, g::f_003fe558__generated, a_sync, true);
-    observed!(o_watch, n_watch, g::f_003fe590__generated, a_watch, true);
-    observed!(o_pause, n_pause, g::f_003fe5c8__generated, a_pause, true);
-    observed!(
-        o_set_from,
-        n_set_from,
-        g::f_00409310__generated,
-        a_set_from_chcr,
-        false
-    );
-    observed!(
-        o_set_to,
-        n_set_to,
-        g::f_00409388__generated,
-        a_set_to_chcr,
-        false
-    );
-    observed!(o_stop, n_stop, g::f_00409400__generated, a_stop_dma, false);
-    observed!(
-        o_restart,
-        n_restart,
-        g::f_004094e8__generated,
-        a_restart_dma,
-        false
-    );
-    observed!(
-        o_ipu_sync,
-        n_ipu_sync,
-        g::f_00409638__generated,
-        a_ipu_sync,
-        true
-    );
-    observed!(
-        o_init_to,
-        n_init_to,
-        g::f_004096a0__generated,
-        a_init_to_chcr,
-        false
-    );
-    observed!(
-        o_ipu_init,
-        n_ipu_init,
-        g::f_00409708__generated,
-        a_ipu_init,
-        false
-    );
+    observed!(n_send, a_send, false);
+    observed!(n_send_n, a_send_n, false);
+    observed!(n_send_i, a_send_i, false);
+    observed!(n_recv, a_recv, false);
+    observed!(n_recv_n, a_recv_n, false);
+    observed!(n_recv_i, a_recv_i, false);
+    observed!(n_sync, a_sync, true);
+    observed!(n_watch, a_watch, true);
+    observed!(n_pause, a_pause, true);
+    observed!(n_set_from, a_set_from_chcr, false);
+    observed!(n_set_to, a_set_to_chcr, false);
+    observed!(n_stop, a_stop_dma, false);
+    observed!(n_restart, a_restart_dma, false);
+    observed!(n_ipu_sync, a_ipu_sync, true);
+    observed!(n_init_to, a_init_to_chcr, false);
+    observed!(n_ipu_init, a_ipu_init, false);
 
     /// The old body's calls as the typed side makes them: the unit's own functions are direct
     /// Rust calls now (not compared), the kernel map for the rest.
@@ -1046,15 +945,15 @@ mod tests {
         r
     }
 
-    fn run(old: fn(&mut Cpu), new: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
-        boundary_mapped(old, new, seeds, setup, map, &[]);
+    fn run(new: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
+        boundary_mapped(new, seeds, setup, map, &[]);
     }
 
     /// The fake `scePrintf`: while its gate is set it counts the call and stores one word (the
     /// fixture's way to end a wait: MADR reaching its target), else the real function.
     fn fake_printf(c: &mut Cpu) {
         if c.bus.read32(PRINTF_GATE) != PRINTF_MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_printf), g::f_00425c60__generated);
+            return fakes::fall_back(c, fakes::prev_cell(fake_printf));
         }
         let n = c.bus.read32(PRINTF_COUNT);
         c.bus.write32(PRINTF_COUNT, n + 1);
@@ -1068,11 +967,7 @@ mod tests {
     }
 
     fn hook_printf(c: &mut Cpu, set_at: u32, set_to: u32) {
-        fakes::hook(
-            std::ptr::addr_of_mut!(g::OVERRIDE_00425C60),
-            fake_printf,
-            fakes::prev_cell(fake_printf),
-        );
+        fakes::hook(0x0042_5c60, fake_printf, fakes::prev_cell(fake_printf));
         c.bus.write32(PRINTF_GATE, PRINTF_MAGIC);
         c.bus.write32(PRINTF_COUNT, 0);
         c.bus.write32(PRINTF_SET_AT, set_at);
@@ -1097,7 +992,7 @@ mod tests {
     /// pass-through (other nibbles, including 0x8 and 0xf).
     #[test]
     fn phys_addr() {
-        run(o_phys, n_phys, 64, &|c, seed| {
+        run(n_phys, 64, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_df28, 0x003f_df28, false);
             let top = [7u32, 7, 0, 8, 0xf, 1][seed as usize % 6];
             c.g[A0][0] = sx(top << 28 | (r.next_u32() & 0x0fff_ffff));
@@ -1109,7 +1004,7 @@ mod tests {
     /// `wait_chan_idle_timeout`).
     #[test]
     fn wait_chan_idle() {
-        run(o_wait_idle, n_wait_idle, 32, &|c, seed| {
+        run(n_wait_idle, 32, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_de30, 0x003f_de30, seed % 2 == 0);
             c.g[A0][0] = DMA_CHAN as u64;
             c.bus.write32(DMA_CHAN, r.next_u32() & !CHCR_STR);
@@ -1135,7 +1030,7 @@ mod tests {
     /// Branches: MADR already at or past `pos` (default and explicit budget), nothing else.
     #[test]
     fn wait_madr() {
-        run(o_wait_madr, n_wait_madr, 64, &|c, seed| {
+        run(n_wait_madr, 64, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_dea0, 0x003f_dea0, seed % 2 == 0);
             c.g[A0][0] = DMA_CHAN as u64;
             let pos = 1 + seed % 5;
@@ -1155,7 +1050,7 @@ mod tests {
     /// (`D_ENABLER` bit 16 set and clear, interrupts on and off) run.
     #[test]
     fn wait_madr_timeout() {
-        run(o_wait_madr, n_wait_madr, 64, &|c, seed| {
+        run(n_wait_madr, 64, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_dea1, 0x003f_dea0, seed % 2 == 0);
             let pos = 0x0010_0000 + 0x10 * (seed % 7);
             c.g[A0][0] = DMA_CHAN as u64;
@@ -1178,7 +1073,7 @@ mod tests {
     /// address too).
     #[test]
     fn zero_bytes() {
-        run(o_zero, n_zero, 130, &|c, seed| {
+        run(n_zero, 130, &|c, seed| {
             setup(c, seed, 0x3f_df50, 0x003f_df50, false);
             c.g[A0][0] = (ZERO_BUF + seed / 65) as u64;
             c.g[A1][0] = (seed % 65) as u64;
@@ -1191,7 +1086,7 @@ mod tests {
     /// Branches: ids 0-9 (the table word) and 10, 11, 0x7fffffff, -1, -0x8000_0000 (NULL).
     #[test]
     fn get_chan() {
-        run(o_get_chan, n_get_chan, 40, &|c, seed| {
+        run(n_get_chan, 40, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_df88, 0x003f_df88, false);
             for i in 0..10 {
                 c.bus.write32(CHAN_TABLE + 4 * i, r.next_u32());
@@ -1217,7 +1112,7 @@ mod tests {
     /// the result (the old CHCR) are compared.
     #[test]
     fn pause() {
-        run(o_pause, n_pause, 64, &|c, seed| {
+        run(n_pause, 64, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_e5c8, 0x003f_e5c8, seed % 2 == 0);
             c.g[A0][0] = DMA_CHAN as u64;
             c.bus.write32(DMA_CHAN, r.next_u32());
@@ -1237,7 +1132,7 @@ mod tests {
     /// makes them).
     #[test]
     fn put_env() {
-        run(o_put_env, n_put_env, 100, &|c, seed| {
+        run(n_put_env, 100, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_e090, 0x003f_e090, false);
             random_dmac(c, &mut r);
             c.g[A0][0] = ENV_BUF as u64;
@@ -1271,7 +1166,7 @@ mod tests {
     /// after the run ([`observe_reset`]), and the typed side's `ResetDmac` is checked.
     #[test]
     fn reset() {
-        run(o_reset, n_reset, 96, &|c, seed| {
+        run(n_reset, 96, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_dfb0, 0x003f_dfb0, false);
             random_dmac(c, &mut r);
             let flag = seed % 3;
@@ -1323,42 +1218,42 @@ mod tests {
 
     #[test]
     fn send() {
-        run(o_send, n_send, 64, &|c, seed| {
+        run(n_send, 64, &|c, seed| {
             channel(c, seed, 0x3f_e2b8, 0x003f_e2b8, TADR)
         });
     }
 
     #[test]
     fn send_n() {
-        run(o_send_n, n_send_n, 64, &|c, seed| {
+        run(n_send_n, 64, &|c, seed| {
             channel(c, seed, 0x3f_e320, 0x003f_e320, MADR)
         });
     }
 
     #[test]
     fn send_i() {
-        run(o_send_i, n_send_i, 64, &|c, seed| {
+        run(n_send_i, 64, &|c, seed| {
             channel(c, seed, 0x3f_e398, 0x003f_e398, MADR)
         });
     }
 
     #[test]
     fn recv() {
-        run(o_recv, n_recv, 64, &|c, seed| {
+        run(n_recv, 64, &|c, seed| {
             channel(c, seed, 0x3f_e410, 0x003f_e410, MADR)
         });
     }
 
     #[test]
     fn recv_n() {
-        run(o_recv_n, n_recv_n, 64, &|c, seed| {
+        run(n_recv_n, 64, &|c, seed| {
             channel(c, seed, 0x3f_e458, 0x003f_e458, MADR)
         });
     }
 
     #[test]
     fn recv_i() {
-        run(o_recv_i, n_recv_i, 64, &|c, seed| {
+        run(n_recv_i, 64, &|c, seed| {
             channel(c, seed, 0x3f_e4d8, 0x003f_e4d8, MADR)
         });
     }
@@ -1367,7 +1262,7 @@ mod tests {
     /// idle channel, result 0).
     #[test]
     fn sync() {
-        run(o_sync, n_sync, 64, &|c, seed| {
+        run(n_sync, 64, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_e558, 0x003f_e558, false);
             c.g[A0][0] = DMA_CHAN as u64;
             let mode = [1u32, 0, 1, 2, 1, 0xffff_ffff][seed as usize % 6];
@@ -1382,7 +1277,7 @@ mod tests {
     /// already at or past `pos`, `size` 0 or random).
     #[test]
     fn watch() {
-        run(o_watch, n_watch, 64, &|c, seed| {
+        run(n_watch, 64, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_e590, 0x003f_e590, false);
             c.g[A0][0] = DMA_CHAN as u64;
             let pos = 1 + seed % 5;
@@ -1409,21 +1304,21 @@ mod tests {
 
     #[test]
     fn init_to_chcr() {
-        run(o_init_to, n_init_to, 32, &|c, seed| {
+        run(n_init_to, 32, &|c, seed| {
             chcr_fixture(c, seed, 0x40_96a0, 0x0040_96a0)
         });
     }
 
     #[test]
     fn set_from_chcr() {
-        run(o_set_from, n_set_from, 32, &|c, seed| {
+        run(n_set_from, 32, &|c, seed| {
             chcr_fixture(c, seed, 0x40_9310, 0x0040_9310)
         });
     }
 
     #[test]
     fn set_to_chcr() {
-        run(o_set_to, n_set_to, 32, &|c, seed| {
+        run(n_set_to, 32, &|c, seed| {
             chcr_fixture(c, seed, 0x40_9388, 0x0040_9388)
         });
     }
@@ -1432,7 +1327,7 @@ mod tests {
     /// the FIFO feed (offsets, order) shows in the IPU command counts and the IPU state.
     #[test]
     fn ipu_init() {
-        run(o_ipu_init, n_ipu_init, 16, &|c, seed| {
+        run(n_ipu_init, 16, &|c, seed| {
             let mut r = setup(c, seed, 0x40_9708, 0x0040_9708, seed % 2 == 0);
             random_dmac(c, &mut r);
             fill(c, &mut r, IPU_TABLE_IQ, 0x80);
@@ -1444,7 +1339,7 @@ mod tests {
     /// the idle IPU. Not reached: the output FIFO that stays queued (typed: halts).
     #[test]
     fn stop_dma() {
-        run(o_stop, n_stop, 32, &|c, seed| {
+        run(n_stop, 32, &|c, seed| {
             let mut r = setup(c, seed, 0x40_9400, 0x0040_9400, seed % 2 == 0);
             fill(c, &mut r, DUMP, 9);
             c.g[A0][0] = DUMP as u64;
@@ -1459,7 +1354,7 @@ mod tests {
     /// in bits 8-11 and 16-17, high bits the 7-bit command mask drops; `IPU_CTRL` bit 23 set.
     #[test]
     fn restart_dma() {
-        run(o_restart, n_restart, 120, &|c, seed| {
+        run(n_restart, 120, &|c, seed| {
             let mut r = setup(c, seed, 0x40_94e8, 0x0040_94e8, seed % 2 == 0);
             random_dmac(c, &mut r);
             let leg = seed / 12 % 5;
@@ -1499,7 +1394,7 @@ mod tests {
     /// the busy wait (typed: halts).
     #[test]
     fn ipu_sync() {
-        run(o_ipu_sync, n_ipu_sync, 32, &|c, seed| {
+        run(n_ipu_sync, 32, &|c, seed| {
             setup(c, seed, 0x40_9638, 0x0040_9638, false);
             c.g[A0][0] = sx([0u32, 1, 2, 0xffff_ffff][seed as usize % 4]);
         });

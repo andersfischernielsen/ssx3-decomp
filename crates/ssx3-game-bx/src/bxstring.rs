@@ -1422,7 +1422,6 @@ mod tests {
     };
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1490,7 +1489,7 @@ mod tests {
     macro_rules! gated {
         ($c:ident, $name:ident, $gen:path) => {
             if $c.bus.read32(GATE) != MAGIC {
-                return fall_back($c, prev_cell($name), $gen);
+                return fall_back($c, prev_cell($name));
             }
         };
     }
@@ -1506,26 +1505,38 @@ mod tests {
         gated!(
             c,
             fake_operator_new_named,
-            ssx3_ee::s10::f_00317e30__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         c.g[V0][0] = c.bus.read32(CFG_NEW_RET) as u64;
         ret(c);
     }
 
     fn fake_builtin_delete(c: &mut Cpu) {
-        gated!(c, fake_builtin_delete, ssx3_ee::s10::f_00317e50__generated);
+        gated!(
+            c,
+            fake_builtin_delete,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_ea_mem_free(c: &mut Cpu) {
-        gated!(c, fake_ea_mem_free, ssx3_ee::s10::f_00317e98__generated);
+        gated!(
+            c,
+            fake_ea_mem_free,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_alloc_buffer(c: &mut Cpu) {
-        gated!(c, fake_alloc_buffer, ssx3_ee::s10::f_00318040__generated);
+        gated!(
+            c,
+            fake_alloc_buffer,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let this = c.g[A0][0] as u32;
         let buf = c.bus.read32(CFG_ALLOC_BUF);
         c.bus.write32(this, buf);
@@ -1534,7 +1545,11 @@ mod tests {
     }
 
     fn fake_release(c: &mut Cpu) {
-        gated!(c, fake_release, ssx3_ee::s10::f_003180b8__generated);
+        gated!(
+            c,
+            fake_release,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let this = c.g[A0][0] as u32;
         c.bus.write32(this, EMPTY_STRING);
         c.g[V0][0] = 0;
@@ -1545,7 +1560,7 @@ mod tests {
         gated!(
             c,
             fake_copy_before_write,
-            ssx3_ee::s10::f_00318120__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         c.g[V0][0] = 0;
         ret(c);
@@ -1555,32 +1570,48 @@ mod tests {
         gated!(
             c,
             fake_alloc_before_write,
-            ssx3_ee::s10::f_00318188__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_assign_copy(c: &mut Cpu) {
-        gated!(c, fake_assign_copy, ssx3_ee::s10::f_003183d8__generated);
+        gated!(
+            c,
+            fake_assign_copy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_assign_cstr(c: &mut Cpu) {
-        gated!(c, fake_assign_cstr, ssx3_ee::s10::f_003184e8__generated);
+        gated!(
+            c,
+            fake_assign_cstr,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_concat_in_place(c: &mut Cpu) {
-        gated!(c, fake_concat_in_place, ssx3_ee::s10::f_00318830__generated);
+        gated!(
+            c,
+            fake_concat_in_place,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_memcpy(c: &mut Cpu) {
-        gated!(c, fake_memcpy, ssx3_ee::s15::f_0041605c__generated);
+        gated!(
+            c,
+            fake_memcpy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         let n = u32::min(c.g[A2][0] as u32, 0x400);
@@ -1593,7 +1624,11 @@ mod tests {
     }
 
     fn fake_strlen(c: &mut Cpu) {
-        gated!(c, fake_strlen, ssx3_ee::s15::f_00416810__generated);
+        gated!(
+            c,
+            fake_strlen,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
         while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
@@ -1604,67 +1639,38 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            0x0031_7e30,
             fake_operator_new_named,
             prev_cell(fake_operator_new_named),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            0x0031_7e50,
             fake_builtin_delete,
             prev_cell(fake_builtin_delete),
         );
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+        hook(0x0031_8040, fake_alloc_buffer, prev_cell(fake_alloc_buffer));
+        hook(0x0031_80b8, fake_release, prev_cell(fake_release));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318040),
-            fake_alloc_buffer,
-            prev_cell(fake_alloc_buffer),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003180B8),
-            fake_release,
-            prev_cell(fake_release),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318120),
+            0x0031_8120,
             fake_copy_before_write,
             prev_cell(fake_copy_before_write),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318188),
+            0x0031_8188,
             fake_alloc_before_write,
             prev_cell(fake_alloc_before_write),
         );
+        hook(0x0031_83d8, fake_assign_copy, prev_cell(fake_assign_copy));
+        hook(0x0031_84e8, fake_assign_cstr, prev_cell(fake_assign_cstr));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003183D8),
-            fake_assign_copy,
-            prev_cell(fake_assign_copy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003184E8),
-            fake_assign_cstr,
-            prev_cell(fake_assign_cstr),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318830),
+            0x0031_8830,
             fake_concat_in_place,
             prev_cell(fake_concat_in_place),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            fake_memcpy,
-            prev_cell(fake_memcpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-            fake_strlen,
-            prev_cell(fake_strlen),
-        );
+        hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+        hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1681,12 +1687,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1696,10 +1697,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1711,16 +1709,11 @@ mod tests {
     // refcounts 0..3 -> share buffer and increment; self == other in the shared path (the reload
     // after the empty store). Whole 64-bit pointer lanes with high bits.
 
-    pair!(
-        old_ctor_copy,
-        new_ctor_copy,
-        ssx3_ee::s10::f_00317fe8__generated,
-        a_bx_string_ctor_copy
-    );
+    pair!(new_ctor_copy, a_bx_string_ctor_copy);
 
     #[test]
     fn bx_string_ctor_copy_boundary() {
-        fakes::boundary(old_ctor_copy, new_ctor_copy, 16, &|c, seed| {
+        fakes::boundary(new_ctor_copy, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_7fe8);
             let alias = seed % 4 == 2;
             let this = if alias { OTHER } else { SELF };
@@ -1751,16 +1744,11 @@ mod tests {
     // Branches: zero whole size -> shared empty; small sizes -> operator_new_named + header/text;
     // high-word-only sizes (low 32 zero) -> nonzero whole but zero allocation/header size.
 
-    pair_void!(
-        old_alloc_buffer,
-        new_alloc_buffer,
-        ssx3_ee::s10::f_00318040__generated,
-        a_bx_string_alloc_buffer
-    );
+    pair_void!(new_alloc_buffer, a_bx_string_alloc_buffer);
 
     #[test]
     fn bx_string_alloc_buffer_boundary() {
-        fakes::boundary(old_alloc_buffer, new_alloc_buffer, 12, &|c, seed| {
+        fakes::boundary(new_alloc_buffer, 12, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8040);
             clear(c, SELF, 4);
             clear(c, NEWBUF.wrapping_sub(0x10), 0x100);
@@ -1780,16 +1768,11 @@ mod tests {
     // zero, EA_MemFree and reset to empty; refcount 0 -> -1 (nonzero) keeps the buffer. The
     // `buffer - 0xc == 0` (text 0xc) no-free branch needs low memory outside the fixture range.
 
-    pair_void!(
-        old_release,
-        new_release,
-        ssx3_ee::s10::f_003180b8__generated,
-        a_bx_string_release
-    );
+    pair_void!(new_release, a_bx_string_release);
 
     #[test]
     fn bx_string_release_boundary() {
-        fakes::boundary(old_release, new_release, 16, &|c, seed| {
+        fakes::boundary(new_release, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_80b8);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x20);
@@ -1816,41 +1799,31 @@ mod tests {
     // Branches: private (refcount 0, 1, -1) -> early return; shared (refcount 2..5) -> Release,
     // AllocBuffer(old length), memcpy(old length + 1) from the captured old buffer.
 
-    pair_void!(
-        old_copy_before_write,
-        new_copy_before_write,
-        ssx3_ee::s10::f_00318120__generated,
-        a_bx_string_copy_before_write
-    );
+    pair_void!(new_copy_before_write, a_bx_string_copy_before_write);
 
     #[test]
     fn bx_string_copy_before_write_boundary() {
-        fakes::boundary(
-            old_copy_before_write,
-            new_copy_before_write,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_8120);
-                clear(c, SELF, 4);
-                clear(c, BUF.wrapping_sub(0x10), 0x40);
-                clear(c, NEWBUF.wrapping_sub(0x10), 0x40);
-                let len = 2 + (seed % 6) as u32;
-                let shared = seed % 4 != 0;
-                let rc = if shared {
-                    2 + (seed % 4) as u32
-                } else if seed % 8 == 0 {
-                    0
-                } else {
-                    0xffff_ffff
-                };
-                string_obj(c, SELF, BUF, rc, len, 0x100);
-                for i in 0..=len {
-                    let b = if i == len { 0 } else { b'a' + (i as u8 % 26) };
-                    put8(c, BUF + i, b);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-            },
-        );
+        fakes::boundary(new_copy_before_write, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_8120);
+            clear(c, SELF, 4);
+            clear(c, BUF.wrapping_sub(0x10), 0x40);
+            clear(c, NEWBUF.wrapping_sub(0x10), 0x40);
+            let len = 2 + (seed % 6) as u32;
+            let shared = seed % 4 != 0;
+            let rc = if shared {
+                2 + (seed % 4) as u32
+            } else if seed % 8 == 0 {
+                0
+            } else {
+                0xffff_ffff
+            };
+            string_obj(c, SELF, BUF, rc, len, 0x100);
+            for i in 0..=len {
+                let b = if i == len { 0 } else { b'a' + (i as u8 % 26) };
+                put8(c, BUF + i, b);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        });
     }
 
     // --- cBXString_AllocBeforeWrite. -----------------------------------------------------------
@@ -1858,39 +1831,29 @@ mod tests {
     // capacity below needed -> rebuild; unique with capacity >= needed (including negative whole
     // needed and capacity == needed) -> early return; whole 64-bit needed above capacity.
 
-    pair_void!(
-        old_alloc_before_write,
-        new_alloc_before_write,
-        ssx3_ee::s10::f_00318188__generated,
-        a_bx_string_alloc_before_write
-    );
+    pair_void!(new_alloc_before_write, a_bx_string_alloc_before_write);
 
     #[test]
     fn bx_string_alloc_before_write_boundary() {
-        fakes::boundary(
-            old_alloc_before_write,
-            new_alloc_before_write,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_8188);
-                clear(c, SELF, 4);
-                clear(c, BUF.wrapping_sub(0x10), 0x20);
-                clear(c, NEWBUF.wrapping_sub(0x10), 0x20);
-                let (rc, cap, needed): (u32, u32, u64) = match seed % 8 {
-                    0 => (2, 0x100, 4),
-                    1 => (0, 4, 8),
-                    2 => (1, 0x100, 4),
-                    3 => (0xffff_ffff, 0x100, 4),
-                    4 => (1, 0x100, 0x1_0000_0000),
-                    5 => (1, 0x100, 0xffff_ffff_ffff_ffff),
-                    6 => (0x8000_0000, 0x10, 0x20),
-                    _ => (1, 8, 8),
-                };
-                string_obj(c, SELF, BUF, rc, 3, cap);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = needed;
-            },
-        );
+        fakes::boundary(new_alloc_before_write, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_8188);
+            clear(c, SELF, 4);
+            clear(c, BUF.wrapping_sub(0x10), 0x20);
+            clear(c, NEWBUF.wrapping_sub(0x10), 0x20);
+            let (rc, cap, needed): (u32, u32, u64) = match seed % 8 {
+                0 => (2, 0x100, 4),
+                1 => (0, 4, 8),
+                2 => (1, 0x100, 4),
+                3 => (0xffff_ffff, 0x100, 4),
+                4 => (1, 0x100, 0x1_0000_0000),
+                5 => (1, 0x100, 0xffff_ffff_ffff_ffff),
+                6 => (0x8000_0000, 0x10, 0x20),
+                _ => (1, 8, 8),
+            };
+            string_obj(c, SELF, BUF, rc, 3, cap);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = needed;
+        });
     }
 
     // --- cBXString_AllocCopy. ------------------------------------------------------------------
@@ -1898,16 +1861,11 @@ mod tests {
     // on dst; nonzero -> AllocBuffer(total), memcpy from src text + start with the raw count lane
     // (including high bits) and 32-bit start.
 
-    pair_void!(
-        old_alloc_copy,
-        new_alloc_copy,
-        ssx3_ee::s10::f_003181e8__generated,
-        a_bx_string_alloc_copy
-    );
+    pair_void!(new_alloc_copy, a_bx_string_alloc_copy);
 
     #[test]
     fn bx_string_alloc_copy_boundary() {
-        fakes::boundary(old_alloc_copy, new_alloc_copy, 15, &|c, seed| {
+        fakes::boundary(new_alloc_copy, 15, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_81e8);
             clear(c, SRC, 4);
             clear(c, OTHER, 4);
@@ -1937,16 +1895,11 @@ mod tests {
     // refcounts 1 and 0 -> free block plus optional delete. The `buffer - 0xc == 0` no-free branch
     // needs low memory outside the fixture range.
 
-    pair_void!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s10::f_00318260__generated,
-        a_bx_string_dtor
-    );
+    pair_void!(new_dtor, a_bx_string_dtor);
 
     #[test]
     fn bx_string_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 16, &|c, seed| {
+        fakes::boundary(new_dtor, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8260);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x20);
@@ -1970,16 +1923,11 @@ mod tests {
     // Branches: null str -> empty only; empty C string -> strlen only; nonempty strings (with and
     // without high pointer bits) -> AllocBuffer + memcpy of strlen bytes.
 
-    pair!(
-        old_ctor_cstr,
-        new_ctor_cstr,
-        ssx3_ee::s10::f_003182d8__generated,
-        a_bx_string_ctor_cstr
-    );
+    pair!(new_ctor_cstr, a_bx_string_ctor_cstr);
 
     #[test]
     fn bx_string_ctor_cstr_boundary() {
-        fakes::boundary(old_ctor_cstr, new_ctor_cstr, 12, &|c, seed| {
+        fakes::boundary(new_ctor_cstr, 12, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_82d8);
             clear(c, SELF, 4);
             clear(c, NEWBUF.wrapping_sub(0x10), 0x40);
@@ -2011,16 +1959,11 @@ mod tests {
     // high-word 5, unsigned -1) -> second strlen and copy full length; empty string with n 0 and 3
     // -> second strlen of 0, no allocation.
 
-    pair!(
-        old_ctor_cstr_n,
-        new_ctor_cstr_n,
-        ssx3_ee::s10::f_00318350__generated,
-        a_bx_string_ctor_cstr_n
-    );
+    pair!(new_ctor_cstr_n, a_bx_string_ctor_cstr_n);
 
     #[test]
     fn bx_string_ctor_cstr_n_boundary() {
-        fakes::boundary(old_ctor_cstr_n, new_ctor_cstr_n, 16, &|c, seed| {
+        fakes::boundary(new_ctor_cstr_n, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8350);
             clear(c, SELF, 4);
             clear(c, NEWBUF.wrapping_sub(0x10), 0x40);
@@ -2052,16 +1995,11 @@ mod tests {
     // Branches: self on shared empty buffer (AllocBeforeWrite leaves it, copy skipped); private
     // buffer -> memcpy, length store, NUL (with high bits in len/str lanes).
 
-    pair_void!(
-        old_assign_copy,
-        new_assign_copy,
-        ssx3_ee::s10::f_003183d8__generated,
-        a_bx_string_assign_copy
-    );
+    pair_void!(new_assign_copy, a_bx_string_assign_copy);
 
     #[test]
     fn bx_string_assign_copy_boundary() {
-        fakes::boundary(old_assign_copy, new_assign_copy, 12, &|c, seed| {
+        fakes::boundary(new_assign_copy, 12, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_83d8);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x40);
@@ -2097,16 +2035,11 @@ mod tests {
     // rhs negative -> copy; lhs negative & not empty -> copy; lhs negative & empty with rhs
     // writable -> share; lhs negative & empty with rhs negative -> copy; zero/positive extremes.
 
-    pair!(
-        old_assign,
-        new_assign,
-        ssx3_ee::s10::f_00318448__generated,
-        a_bx_string_assign
-    );
+    pair!(new_assign, a_bx_string_assign);
 
     #[test]
     fn bx_string_assign_boundary() {
-        fakes::boundary(old_assign, new_assign, 12, &|c, seed| {
+        fakes::boundary(new_assign, 12, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8448);
             clear(c, SELF, 4);
             clear(c, OTHER, 4);
@@ -2157,16 +2090,11 @@ mod tests {
     // (including high bits in len1/len2 and pointer lanes) -> AllocBuffer and two memcpys, the
     // second at text + low(len1).
 
-    pair_void!(
-        old_concat_copy,
-        new_concat_copy,
-        ssx3_ee::s10::f_00318540__generated,
-        a_bx_string_concat_copy
-    );
+    pair_void!(new_concat_copy, a_bx_string_concat_copy);
 
     #[test]
     fn bx_string_concat_copy_boundary() {
-        fakes::boundary(old_concat_copy, new_concat_copy, 15, &|c, seed| {
+        fakes::boundary(new_concat_copy, 15, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8540);
             clear(c, SELF, 4);
             clear(c, NEWBUF.wrapping_sub(0x10), 0x40);
@@ -2201,16 +2129,11 @@ mod tests {
     // Branches: null str -> len 0 without strlen; empty string -> strlen 0; nonempty strings
     // (with and without high pointer bits) -> strlen length forwarded with raw str lane.
 
-    pair!(
-        old_append_cstr,
-        new_append_cstr,
-        ssx3_ee::s10::f_00318910__generated,
-        a_bx_string_append_cstr
-    );
+    pair!(new_append_cstr, a_bx_string_append_cstr);
 
     #[test]
     fn bx_string_append_cstr_boundary() {
-        fakes::boundary(old_append_cstr, new_append_cstr, 12, &|c, seed| {
+        fakes::boundary(new_append_cstr, 12, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8910);
             clear(c, SELF, 4);
             clear(c, STRSRC.wrapping_sub(0x10), 0x20);
@@ -2241,16 +2164,11 @@ mod tests {
     // Branches: header lengths 0, 5, 0xffffffff (signed lw) and 2..4; text pointer loaded from
     // the holder word and passed on with its sign-extended length.
 
-    pair!(
-        old_append_str,
-        new_append_str,
-        ssx3_ee::s10::f_003189a0__generated,
-        a_bx_string_append_str
-    );
+    pair!(new_append_str, a_bx_string_append_str);
 
     #[test]
     fn bx_string_append_str_boundary() {
-        fakes::boundary(old_append_str, new_append_str, 8, &|c, seed| {
+        fakes::boundary(new_append_str, 8, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_89a0);
             clear(c, SELF, 4);
             clear(c, OTHER, 4);
@@ -2275,16 +2193,11 @@ mod tests {
     // Branches: len == whole -1 -> strlen (with text or shared empty); explicit len (2, high-word
     // 3, 7) -> no strlen; non-empty text -> length + NUL store; shared empty -> stores skipped.
 
-    pair_void!(
-        old_release_buffer,
-        new_release_buffer,
-        ssx3_ee::s10::f_00318a88__generated,
-        a_bx_string_release_buffer
-    );
+    pair_void!(new_release_buffer, a_bx_string_release_buffer);
 
     #[test]
     fn bx_string_release_buffer_boundary() {
-        fakes::boundary(old_release_buffer, new_release_buffer, 15, &|c, seed| {
+        fakes::boundary(new_release_buffer, 15, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8a88);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x40);
@@ -2311,16 +2224,11 @@ mod tests {
     // punctuation and byte 0x80 whose signed class entry has bit 1 -> uppercase (or -0x20) in
     // place.
 
-    pair_void!(
-        old_make_upper,
-        new_make_upper,
-        ssx3_ee::s10::f_00318d28__generated,
-        a_bx_string_make_upper
-    );
+    pair_void!(new_make_upper, a_bx_string_make_upper);
 
     #[test]
     fn bx_string_make_upper_boundary() {
-        fakes::boundary(old_make_upper, new_make_upper, 12, &|c, seed| {
+        fakes::boundary(new_make_upper, 12, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8d28);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x20);
@@ -2373,7 +2281,6 @@ mod tests {
     #[test]
     fn bx_string_make_upper_value_boundary() {
         fakes::boundary_mapped(
-            old_make_upper,
             new_make_upper_value,
             24,
             &|c, seed| {
@@ -2405,16 +2312,11 @@ mod tests {
     // Branches: index 0..7 across a private buffer; characters 0x41, 0, 0x7f, 0x80, 0xff, 0x61,
     // 0x22, 0xaa with extra register bits (only the low byte is stored).
 
-    pair_void!(
-        old_set_at,
-        new_set_at,
-        ssx3_ee::s10::f_00318e68__generated,
-        a_bx_string_set_at
-    );
+    pair_void!(new_set_at, a_bx_string_set_at);
 
     #[test]
     fn bx_string_set_at_boundary() {
-        fakes::boundary(old_set_at, new_set_at, 8, &|c, seed| {
+        fakes::boundary(new_set_at, 8, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8e68);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x20);
@@ -2444,25 +2346,33 @@ mod tests {
     macro_rules! gated_p {
         ($c:ident, $name:ident, $gen:path) => {
             if $c.bus.read32(GATE_P) != MAGIC_P {
-                return fall_back($c, prev_cell($name), $gen);
+                return fall_back($c, prev_cell($name));
             }
         };
     }
 
     fn p_fake_new(c: &mut Cpu) {
-        gated_p!(c, p_fake_new, ssx3_ee::s10::f_00317e30__generated);
+        gated_p!(c, p_fake_new, ssx3_game_base::difftest::fakes::deleted_body);
         c.g[V0][0] = c.bus.read32(P_NEW) as u64;
         ret(c);
     }
 
     fn p_fake_free(c: &mut Cpu) {
-        gated_p!(c, p_fake_free, ssx3_ee::s10::f_00317e98__generated);
+        gated_p!(
+            c,
+            p_fake_free,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn p_fake_memcpy(c: &mut Cpu) {
-        gated_p!(c, p_fake_memcpy, ssx3_ee::s15::f_0041605c__generated);
+        gated_p!(
+            c,
+            p_fake_memcpy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         let n = u32::min(c.g[A2][0] as u32, 0x400);
@@ -2475,7 +2385,11 @@ mod tests {
     }
 
     fn p_fake_strlen(c: &mut Cpu) {
-        gated_p!(c, p_fake_strlen, ssx3_ee::s15::f_00416810__generated);
+        gated_p!(
+            c,
+            p_fake_strlen,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
         while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
@@ -2486,27 +2400,10 @@ mod tests {
     }
 
     fn arm_p(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            p_fake_new,
-            prev_cell(p_fake_new),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            p_fake_free,
-            prev_cell(p_fake_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            p_fake_memcpy,
-            prev_cell(p_fake_memcpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-            p_fake_strlen,
-            prev_cell(p_fake_strlen),
-        );
+        hook(0x0031_7e30, p_fake_new, prev_cell(p_fake_new));
+        hook(0x0031_7e98, p_fake_free, prev_cell(p_fake_free));
+        hook(0x0041_605c, p_fake_memcpy, prev_cell(p_fake_memcpy));
+        hook(0x0041_6810, p_fake_strlen, prev_cell(p_fake_strlen));
         c.bus.write32(GATE_P, MAGIC_P);
     }
 
@@ -2577,17 +2474,11 @@ mod tests {
         }
     }
 
-    pair!(
-        old_op_plus_str_cstr,
-        new_op_plus_str_cstr,
-        ssx3_ee::s10::f_00318630__generated,
-        a_bx_string_op_plus_str_cstr
-    );
+    pair!(new_op_plus_str_cstr, a_bx_string_op_plus_str_cstr);
 
     #[test]
     fn bx_string_op_plus_str_cstr_boundary() {
         fakes::boundary_mapped(
-            old_op_plus_str_cstr,
             new_op_plus_str_cstr,
             24,
             &|c, seed| setup_plus(c, seed, 0x0031_8630, false),
@@ -2596,17 +2487,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_op_plus_cstr_str,
-        new_op_plus_cstr_str,
-        ssx3_ee::s10::f_003186d0__generated,
-        a_bx_string_op_plus_cstr_str
-    );
+    pair!(new_op_plus_cstr_str, a_bx_string_op_plus_cstr_str);
 
     #[test]
     fn bx_string_op_plus_cstr_str_boundary() {
         fakes::boundary_mapped(
-            old_op_plus_cstr_str,
             new_op_plus_cstr_str,
             24,
             &|c, seed| setup_plus(c, seed, 0x0031_86d0, true),
@@ -2675,17 +2560,11 @@ mod tests {
     // count in the fixture, `ctor_copy` takes the `AssignCStr` path), high register bits on the
     // pointer lanes or none.
 
-    pair!(
-        old_op_plus_str_str,
-        new_op_plus_str_str,
-        ssx3_ee::s10::f_003185c8__generated,
-        a_bx_string_op_plus_str_str
-    );
+    pair!(new_op_plus_str_str, a_bx_string_op_plus_str_str);
 
     #[test]
     fn bx_string_op_plus_str_str_boundary() {
         fakes::boundary_mapped(
-            old_op_plus_str_str,
             new_op_plus_str_str,
             36,
             &|c, seed| {
@@ -2709,17 +2588,11 @@ mod tests {
     // OpPlusStrChar / OpPlusCharStr. Branches: text length 0, 2 or 5; the character's low byte
     // with garbage above it (the byte is what is copied); high bits on the pointer lanes.
 
-    pair!(
-        old_op_plus_str_char,
-        new_op_plus_str_char,
-        ssx3_ee::s10::f_00318760__generated,
-        a_bx_string_op_plus_str_char
-    );
+    pair!(new_op_plus_str_char, a_bx_string_op_plus_str_char);
 
     #[test]
     fn bx_string_op_plus_str_char_boundary() {
         fakes::boundary_mapped(
-            old_op_plus_str_char,
             new_op_plus_str_char,
             24,
             &|c, seed| {
@@ -2736,17 +2609,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_op_plus_char_str,
-        new_op_plus_char_str,
-        ssx3_ee::s10::f_003187c8__generated,
-        a_bx_string_op_plus_char_str
-    );
+    pair!(new_op_plus_char_str, a_bx_string_op_plus_char_str);
 
     #[test]
     fn bx_string_op_plus_char_str_boundary() {
         fakes::boundary_mapped(
-            old_op_plus_char_str,
             new_op_plus_char_str,
             24,
             &|c, seed| {
@@ -2782,17 +2649,11 @@ mod tests {
         ][(seed / 3) as usize % 10]
     }
 
-    pair!(
-        old_left,
-        new_left,
-        ssx3_ee::s10::f_003190a8__generated,
-        a_bx_string_left
-    );
+    pair!(new_left, a_bx_string_left);
 
     #[test]
     fn bx_string_left_boundary() {
         fakes::boundary_mapped(
-            old_left,
             new_left,
             60,
             &|c, seed| {
@@ -2807,17 +2668,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_right,
-        new_right,
-        ssx3_ee::s10::f_00319028__generated,
-        a_bx_string_right
-    );
+    pair!(new_right, a_bx_string_right);
 
     #[test]
     fn bx_string_right_boundary() {
         fakes::boundary_mapped(
-            old_right,
             new_right,
             60,
             &|c, seed| {
@@ -2835,17 +2690,11 @@ mod tests {
     // Mid. Branches: start and count negative / zero / inside / past the end (clamped end, start
     // past the length gives count 0), with 32-bit wrap of the end and high word garbage.
 
-    pair!(
-        old_mid,
-        new_mid,
-        ssx3_ee::s10::f_00318f90__generated,
-        a_bx_string_mid
-    );
+    pair!(new_mid, a_bx_string_mid);
 
     #[test]
     fn bx_string_mid_boundary() {
         fakes::boundary_mapped(
-            old_mid,
             new_mid,
             120,
             &|c, seed| {
@@ -2868,17 +2717,11 @@ mod tests {
     // empty string (negative count: `ctor_copy` takes `AssignCStr`), size 0 / smaller / larger
     // than the length, whole 64-bit size lane.
 
-    pair!(
-        old_get_buffer,
-        new_get_buffer,
-        ssx3_ee::s10::f_003189d0__generated,
-        a_bx_string_get_buffer
-    );
+    pair!(new_get_buffer, a_bx_string_get_buffer);
 
     #[test]
     fn bx_string_get_buffer_boundary() {
         fakes::boundary_mapped(
-            old_get_buffer,
             new_get_buffer,
             96,
             &|c, seed| {
@@ -2903,17 +2746,11 @@ mod tests {
     // 2), private buffer without room, the shared empty string with nothing to append (in place)
     // and with something (rebuild through `AssignCStr`), appended length 0 / 1 / 3.
 
-    pair_void!(
-        old_concat_in_place,
-        new_concat_in_place,
-        ssx3_ee::s10::f_00318830__generated,
-        a_bx_string_concat_in_place_t
-    );
+    pair_void!(new_concat_in_place, a_bx_string_concat_in_place_t);
 
     #[test]
     fn bx_string_concat_in_place_boundary() {
         fakes::boundary_mapped(
-            old_concat_in_place,
             new_concat_in_place,
             72,
             &|c, seed| {
@@ -2938,17 +2775,11 @@ mod tests {
     // buffer (rebuild), spare capacity on a shared buffer (rebuild, the old text outlives
     // `Release`), the shared empty string (equal, nothing).
 
-    pair_void!(
-        old_free_extra,
-        new_free_extra,
-        ssx3_ee::s10::f_00318b40__generated,
-        a_bx_string_free_extra_t
-    );
+    pair_void!(new_free_extra, a_bx_string_free_extra_t);
 
     #[test]
     fn bx_string_free_extra_boundary() {
         fakes::boundary_mapped(
-            old_free_extra,
             new_free_extra,
             24,
             &|c, seed| {
@@ -3056,7 +2887,6 @@ mod tests {
     #[test]
     fn bx_string_assign_cstr_value_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_003184e8__generated,
             new_assign_cstr_value,
             72,
             &|c, seed| {
@@ -3083,7 +2913,6 @@ mod tests {
     #[test]
     fn bx_string_concat_in_place_value_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_00318830__generated,
             new_concat_in_place_value,
             72,
             &|c, seed| {
@@ -3106,7 +2935,6 @@ mod tests {
     #[test]
     fn bx_string_append_str_value_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_003189a0__generated,
             new_append_str_value,
             72,
             &|c, seed| {
@@ -3130,7 +2958,6 @@ mod tests {
     #[test]
     fn bx_string_append_cstr_value_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_00318910__generated,
             new_append_cstr_value,
             72,
             &|c, seed| {

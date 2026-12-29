@@ -885,7 +885,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::script_engine::{ScriptObjCamMgr, ScriptObjCamera};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 300;
@@ -994,14 +993,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1066,7 +1059,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_for(c, $addr);
                 }
@@ -1074,7 +1067,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(TRACE_N, 0);
                 c.bus.write32(ANS_CAM0, 0);
@@ -1085,25 +1078,25 @@ mod tests {
     }
 
     gate_fakes! {
-        (fk_read_fields, PV_READ_FIELDS, VIEW_READ_FIELDS, ssx3_ee::s07::OVERRIDE_0027C8E0, ssx3_ee::s07::f_0027c8e0__generated),
-        (fk_get_params, PV_GET_PARAMS, VIEW_GET_PARAMS, ssx3_ee::s07::OVERRIDE_0027C888, ssx3_ee::s07::f_0027c888__generated),
-        (fk_audio_instance, PV_AUDIO_INSTANCE, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_ee::s07::f_0028b180__generated),
-        (fk_music_event, PV_MUSIC_EVENT, AUDIO_HANDLE_MUSIC_EVENT, ssx3_ee::s07::OVERRIDE_0028E8C0, ssx3_ee::s07::f_0028e8c0__generated),
-        (fk_next_beat, PV_NEXT_BEAT, TIME_TO_NEXT_BEAT, ssx3_ee::s08::OVERRIDE_002B4920, ssx3_ee::s08::f_002b4920__generated),
-        (fk_cut_to_shot, PV_CUT_TO_SHOT, CUT_TO_SHOT, ssx3_ee::s07::OVERRIDE_00281C68, ssx3_ee::s07::f_00281c68__generated),
-        (fk_get_slot_cam, PV_GET_SLOT_CAM, GET_SLOT_CAM, ssx3_ee::s07::OVERRIDE_00281C40, ssx3_ee::s07::f_00281c40__generated),
-        (fk_set_weight, PV_SET_WEIGHT, CAM_SET_WEIGHT, ssx3_ee::s07::OVERRIDE_0027D788, ssx3_ee::s07::f_0027d788__generated),
-        (fk_set_entity, PV_SET_ENTITY, CAM_SET_ENTITY, ssx3_ee::s07::OVERRIDE_0027D688, ssx3_ee::s07::f_0027d688__generated),
-        (fk_set_manager, PV_SET_MANAGER, CAM_SET_MANAGER, ssx3_ee::s07::OVERRIDE_0027D680, ssx3_ee::s07::f_0027d680__generated),
-        (fk_advance_timer, PV_ADVANCE_TIMER, TRANSITION_ADVANCE_TIMER, ssx3_ee::s07::OVERRIDE_00282D30, ssx3_ee::s07::f_00282d30__generated),
-        (fk_obj_dtor, PV_OBJ_DTOR, SCRIPT_OBJ_DTOR, ssx3_ee::s07::OVERRIDE_00283228, ssx3_ee::s07::f_00283228__generated),
-        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
-        (fk_static_init, PV_STATIC_INIT, STATIC_INIT, ssx3_ee::s07::OVERRIDE_00283E60, ssx3_ee::s07::f_00283e60__generated),
-        (fk_str_hash, PV_STR_HASH, STR_HASH, ssx3_ee::s10::OVERRIDE_00317670, ssx3_ee::s10::f_00317670__generated),
-        (fk_rider_identity, PV_RIDER_IDENTITY, RIDER_IDENTITY, ssx3_ee::s00::OVERRIDE_00123128, ssx3_ee::s00::f_00123128__generated),
-        (fk_list_add_choice, PV_LIST_ADD_CHOICE, LIST_ADD_CHOICE, ssx3_ee::s07::OVERRIDE_00278E50, ssx3_ee::s07::f_00278e50__generated),
-        (fk_list_prepare, PV_LIST_PREPARE, LIST_PREPARE, ssx3_ee::s07::OVERRIDE_00278F38, ssx3_ee::s07::f_00278f38__generated),
-        (fk_list_start, PV_LIST_START, LIST_START, ssx3_ee::s07::OVERRIDE_00278F68, ssx3_ee::s07::f_00278f68__generated),
+        (fk_read_fields, PV_READ_FIELDS, VIEW_READ_FIELDS, ssx3_ee::s07::OVERRIDE_0027C8E0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_params, PV_GET_PARAMS, VIEW_GET_PARAMS, ssx3_ee::s07::OVERRIDE_0027C888, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_audio_instance, PV_AUDIO_INSTANCE, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_music_event, PV_MUSIC_EVENT, AUDIO_HANDLE_MUSIC_EVENT, ssx3_ee::s07::OVERRIDE_0028E8C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_next_beat, PV_NEXT_BEAT, TIME_TO_NEXT_BEAT, ssx3_ee::s08::OVERRIDE_002B4920, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_cut_to_shot, PV_CUT_TO_SHOT, CUT_TO_SHOT, ssx3_ee::s07::OVERRIDE_00281C68, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_slot_cam, PV_GET_SLOT_CAM, GET_SLOT_CAM, ssx3_ee::s07::OVERRIDE_00281C40, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_weight, PV_SET_WEIGHT, CAM_SET_WEIGHT, ssx3_ee::s07::OVERRIDE_0027D788, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_entity, PV_SET_ENTITY, CAM_SET_ENTITY, ssx3_ee::s07::OVERRIDE_0027D688, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_manager, PV_SET_MANAGER, CAM_SET_MANAGER, ssx3_ee::s07::OVERRIDE_0027D680, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_advance_timer, PV_ADVANCE_TIMER, TRANSITION_ADVANCE_TIMER, ssx3_ee::s07::OVERRIDE_00282D30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_obj_dtor, PV_OBJ_DTOR, SCRIPT_OBJ_DTOR, ssx3_ee::s07::OVERRIDE_00283228, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_static_init, PV_STATIC_INIT, STATIC_INIT, ssx3_ee::s07::OVERRIDE_00283E60, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_str_hash, PV_STR_HASH, STR_HASH, ssx3_ee::s10::OVERRIDE_00317670, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_rider_identity, PV_RIDER_IDENTITY, RIDER_IDENTITY, ssx3_ee::s00::OVERRIDE_00123128, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_add_choice, PV_LIST_ADD_CHOICE, LIST_ADD_CHOICE, ssx3_ee::s07::OVERRIDE_00278E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_prepare, PV_LIST_PREPARE, LIST_PREPARE, ssx3_ee::s07::OVERRIDE_00278F38, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_start, PV_LIST_START, LIST_START, ssx3_ee::s07::OVERRIDE_00278F68, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------
@@ -1158,9 +1151,8 @@ mod tests {
     /// neither, in either position.
     #[test]
     fn remove_cam_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002811e8__generated);
         store_v0!(t, a_remove_cam);
-        run(o, t, 0x0028_11e8, &|c, r, _| {
+        run(t, 0x0028_11e8, &|c, r, _| {
             clear_stack(c);
             arm(c);
             let id = pick(r, &[1, 2, 3]);
@@ -1189,21 +1181,16 @@ mod tests {
     /// body leaves alone stays, every word it sets is the typed one.
     #[test]
     fn static_init_destroy_boundary() {
-        run(
-            ssx3_ee::s07::f_00283e60__generated,
-            a_static_init_destroy,
-            0x0028_3e60,
-            &|c, r, _| {
-                elf_image(c);
-                crate::difftest::colour_pool(c, 0x0049_e97c, |k| COLOURS[k / 4].1[k % 4]);
-                clear_stack(c);
-                arm(c);
-                noise(c, r, COLOUR_AREA, 56 * 4);
-                noise(c, r, GAME_GP + 0x20e0, 0x30);
-                let (init, prio) = pick2(r);
-                args(c, &[init, prio]);
-            },
-        );
+        run(a_static_init_destroy, 0x0028_3e60, &|c, r, _| {
+            elf_image(c);
+            crate::difftest::colour_pool(c, 0x0049_e97c, |k| COLOURS[k / 4].1[k % 4]);
+            clear_stack(c);
+            arm(c);
+            noise(c, r, COLOUR_AREA, 56 * 4);
+            noise(c, r, GAME_GP + 0x20e0, 0x30);
+            let (init, prio) = pick2(r);
+            args(c, &[init, prio]);
+        });
     }
 
     fn pick2(r: &mut Rng) -> (u32, u32) {
@@ -1230,72 +1217,42 @@ mod tests {
 
     #[test]
     fn view_obj_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_002848a0__generated,
-            a_view_dtor,
-            0x0028_48a0,
-            &|c, r, _| {
-                dtor_fixture(c, r);
-                maybe_stale::<ScriptObjCamMgr>(c, r, OBJ);
-            },
-        );
+        run(a_view_dtor, 0x0028_48a0, &|c, r, _| {
+            dtor_fixture(c, r);
+            maybe_stale::<ScriptObjCamMgr>(c, r, OBJ);
+        });
     }
 
     #[test]
     fn dummy_obj_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_002848d8__generated,
-            a_dummy_dtor,
-            0x0028_48d8,
-            &|c, r, _| dtor_fixture(c, r),
-        );
+        run(a_dummy_dtor, 0x0028_48d8, &|c, r, _| dtor_fixture(c, r));
     }
 
     #[test]
     fn audio_obj_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00284950__generated,
-            a_audio_dtor,
-            0x0028_4950,
-            &|c, r, _| dtor_fixture(c, r),
-        );
+        run(a_audio_dtor, 0x0028_4950, &|c, r, _| dtor_fixture(c, r));
     }
 
     #[test]
     fn obj_cam_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00284a28__generated,
-            a_cam_dtor,
-            0x0028_4a28,
-            &|c, r, _| {
-                dtor_fixture(c, r);
-                maybe_stale::<ScriptObjCamera>(c, r, OBJ);
-            },
-        );
+        run(a_cam_dtor, 0x0028_4a28, &|c, r, _| {
+            dtor_fixture(c, r);
+            maybe_stale::<ScriptObjCamera>(c, r, OBJ);
+        });
     }
 
     #[test]
     fn rider_obj_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00284ae8__generated,
-            a_rider_dtor,
-            0x0028_4ae8,
-            &|c, r, _| dtor_fixture(c, r),
-        );
+        run(a_rider_dtor, 0x0028_4ae8, &|c, r, _| dtor_fixture(c, r));
     }
 
     /// One call, `StaticInitDestroy(1, 0xffff)`.
     #[test]
     fn global_ctors_boundary() {
-        run(
-            ssx3_ee::s07::f_00284b80__generated,
-            a_global_ctors,
-            0x0028_4b80,
-            &|c, _, _| {
-                clear_stack(c);
-                arm(c);
-            },
-        );
+        run(a_global_ctors, 0x0028_4b80, &|c, _, _| {
+            clear_stack(c);
+            arm(c);
+        });
     }
 
     /// The rider set with random counts (negative, zero, up to the group sizes), the groups of
@@ -1303,75 +1260,65 @@ mod tests {
     /// one past the six players. The jump table and the character table come from the image.
     #[test]
     fn eval_choice_params_boundary() {
-        run(
-            ssx3_ee::s07::f_0027bdb8__generated,
-            a_eval_choice_params,
-            0x0027_bdb8,
-            &|c, r, seed| {
-                elf_image(c);
-                clear_stack(c);
-                arm(c);
-                world(c);
-                noise(c, r, SET, 0x24);
+        run(a_eval_choice_params, 0x0027_bdb8, &|c, r, seed| {
+            elf_image(c);
+            clear_stack(c);
+            arm(c);
+            world(c);
+            noise(c, r, SET, 0x24);
+            for k in 0..12 {
+                noise(c, r, GROUPS + 0x20 * k, 8);
+            }
+            for k in 0..2 {
+                put32(c, SET + SET_GROUP_A + 4 * k, GROUPS + 0x20 * k);
+            }
+            for k in 0..5 {
+                put32(c, SET + SET_GROUP_B + 4 * k, GROUPS + 0x20 * (2 + k));
+                put32(c, SET + SET_GROUP_C + 4 * k, GROUPS + 0x20 * (7 + k));
+            }
+            let n = pick(r, &[u32::MAX, 0, 1, 2]);
+            put32(c, SET + SET_NUM_A, n);
+            let n = pick(r, &[u32::MAX, 0, 2, 5]);
+            put32(c, SET + SET_NUM_B, n);
+            let n = pick(r, &[u32::MAX, 0, 3, 5]);
+            put32(c, SET + SET_NUM_C, n);
+            let n = pick(r, &[u32::MAX, 0, 3, 6]);
+            put32(c, SET + SET_NUM_PLAYERS, n);
+            noise(c, r, FLAGS, SUBJECTS);
+            let ai = [u32::MAX, 0, 1, 5, 6, 3];
+            let main = pick(r, &ai);
+            let support0 = pick(r, &ai);
+            let support1 = pick(r, &ai);
+            args(c, &[0x1234, FLAGS, main, support0, support1]);
+            // Odd seeds: the player objects' `_vb$6cRider` words typed, their blocks wrong.
+            if seed % 2 == 1 {
                 for k in 0..12 {
-                    noise(c, r, GROUPS + 0x20 * k, 8);
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                        c,
+                        GROUPS + 0x20 * k + OBJ_RIDER,
+                    );
                 }
-                for k in 0..2 {
-                    put32(c, SET + SET_GROUP_A + 4 * k, GROUPS + 0x20 * k);
-                }
-                for k in 0..5 {
-                    put32(c, SET + SET_GROUP_B + 4 * k, GROUPS + 0x20 * (2 + k));
-                    put32(c, SET + SET_GROUP_C + 4 * k, GROUPS + 0x20 * (7 + k));
-                }
-                let n = pick(r, &[u32::MAX, 0, 1, 2]);
-                put32(c, SET + SET_NUM_A, n);
-                let n = pick(r, &[u32::MAX, 0, 2, 5]);
-                put32(c, SET + SET_NUM_B, n);
-                let n = pick(r, &[u32::MAX, 0, 3, 5]);
-                put32(c, SET + SET_NUM_C, n);
-                let n = pick(r, &[u32::MAX, 0, 3, 6]);
-                put32(c, SET + SET_NUM_PLAYERS, n);
-                noise(c, r, FLAGS, SUBJECTS);
-                let ai = [u32::MAX, 0, 1, 5, 6, 3];
-                let main = pick(r, &ai);
-                let support0 = pick(r, &ai);
-                let support1 = pick(r, &ai);
-                args(c, &[0x1234, FLAGS, main, support0, support1]);
-                // Odd seeds: the player objects' `_vb$6cRider` words typed, their blocks wrong.
-                if seed % 2 == 1 {
-                    for k in 0..12 {
-                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
-                            c,
-                            GROUPS + 0x20 * k + OBJ_RIDER,
-                        );
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 
     /// Online and offline, with and without the intro, the world mode 1 or not; the music
     /// timer and the list calls logged, the fifth to eighth arguments of the choices traced.
     #[test]
     fn queue_finish_scripts_boundary() {
-        run(
-            ssx3_ee::s07::f_0027a860__generated,
-            a_queue_finish_scripts,
-            0x0027_a860,
-            &|c, r, _| {
-                clear_stack(c);
-                arm(c);
-                world(c);
-                noise(c, r, SET, 0x24);
-                let mode = pick(r, &[0, 1, 2]);
-                put32(c, SET + SET_WORLD_MODE, mode);
-                put32(c, GAME_GP - GP_FLAGS_OWNER, OWNER);
-                noise(c, r, OWNER + OWNER_SKIP_FLIP, 1);
-                let online = pick(r, &[0, 1, 0xffff_ffff]);
-                let intro = pick(r, &[0, 1, 3]);
-                args(c, &[VIEW, online, intro]);
-            },
-        );
+        run(a_queue_finish_scripts, 0x0027_a860, &|c, r, _| {
+            clear_stack(c);
+            arm(c);
+            world(c);
+            noise(c, r, SET, 0x24);
+            let mode = pick(r, &[0, 1, 2]);
+            put32(c, SET + SET_WORLD_MODE, mode);
+            put32(c, GAME_GP - GP_FLAGS_OWNER, OWNER);
+            noise(c, r, OWNER + OWNER_SKIP_FLIP, 1);
+            let online = pick(r, &[0, 1, 0xffff_ffff]);
+            let intro = pick(r, &[0, 1, 3]);
+            args(c, &[VIEW, online, intro]);
+        });
     }
 
     /// The view tick: the parameters with the music sync on or off (a nonzero upper byte only),
@@ -1381,62 +1328,57 @@ mod tests {
     /// out of range; cameras present or missing per track; the transition object in use or not.
     #[test]
     fn view_obj_tick_boundary() {
-        run(
-            ssx3_ee::s07::f_002816a0__generated,
-            a_view_tick,
-            0x0028_16a0,
-            &|c, r, _| {
-                elf_image(c);
-                clear_stack(c);
-                arm(c);
-                noise(c, r, VIEW, 0x40);
-                put32(c, VIEW + V_TRANSITION, TRANS);
-                noise(c, r, TRANS, 8);
-                let in_use = pick(r, &[0, 1, 3, 0xffff_ffff]);
-                put32(c, TRANS + TR_IN_USE, in_use);
-                let running = pick(r, &[0, 1, 1, 1]);
-                put32(c, VIEW + V_IN_TRANSITION, running);
-                let cut = pick(r, &[0, 1]);
-                put32(c, VIEW + V_CUT_ON_BEAT, cut);
-                let last = pick(r, &FLOATS);
-                put32(c, VIEW + V_LAST_BEAT, last);
-                let now = pick(r, &FLOATS);
-                put32(c, ANS_BEAT, now);
-                noise(c, r, AUDIO + AUDIO_SONG_PLAYING, 1);
-                let song = pick(r, &[0, 1]);
-                put32(c, AUDIO + AUDIO_SONG_PLAYING, song);
-                let sync = pick(r, &[0, 1, 0x0100, 0xffff_ff00]);
-                put32(c, PARAMS, sync);
-                let count = pick(r, &[0, 1, 2, 1]);
-                put32(c, FRAME_SRC, count);
-                put32(c, FRAME_SRC + 4, NODE);
-                noise(c, r, FRAME_SRC + 8, 2);
-                noise(c, r, NODE, 8);
-                let track = pick(r, &[0, 1, 2, 0xffff_ffff]);
-                put32(c, NODE + N_TRACK, track);
-                let start = pick(r, &FRAMES);
-                put32(c, NODE + N_START_FRAME, start);
-                let overlap = pick(r, &FRAMES);
-                put32(c, NODE + N_OVERLAP, overlap);
-                put32(c, NODE + N_CUSTOM, CUSTOM);
-                let kind = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x80, 0xff, 0, 1, 7, 6]);
-                let junk = r.next_u32() & !0xff;
-                put32(c, CUSTOM, junk | kind);
-                let cam = pick(r, &[0, CAM_A]);
-                put32(c, ANS_CAM0, cam);
-                let cam = pick(r, &[0, CAM_B]);
-                put32(c, ANS_CAM1, cam);
-                args(c, &[VIEW, OBJ]);
-                c.f[12] = pick(r, &FLOATS);
-                c.f[13] = pick(r, &FLOATS);
-                maybe_stale::<ScriptObjCamMgr>(c, r, VIEW);
-            },
-        );
+        run(a_view_tick, 0x0028_16a0, &|c, r, _| {
+            elf_image(c);
+            clear_stack(c);
+            arm(c);
+            noise(c, r, VIEW, 0x40);
+            put32(c, VIEW + V_TRANSITION, TRANS);
+            noise(c, r, TRANS, 8);
+            let in_use = pick(r, &[0, 1, 3, 0xffff_ffff]);
+            put32(c, TRANS + TR_IN_USE, in_use);
+            let running = pick(r, &[0, 1, 1, 1]);
+            put32(c, VIEW + V_IN_TRANSITION, running);
+            let cut = pick(r, &[0, 1]);
+            put32(c, VIEW + V_CUT_ON_BEAT, cut);
+            let last = pick(r, &FLOATS);
+            put32(c, VIEW + V_LAST_BEAT, last);
+            let now = pick(r, &FLOATS);
+            put32(c, ANS_BEAT, now);
+            noise(c, r, AUDIO + AUDIO_SONG_PLAYING, 1);
+            let song = pick(r, &[0, 1]);
+            put32(c, AUDIO + AUDIO_SONG_PLAYING, song);
+            let sync = pick(r, &[0, 1, 0x0100, 0xffff_ff00]);
+            put32(c, PARAMS, sync);
+            let count = pick(r, &[0, 1, 2, 1]);
+            put32(c, FRAME_SRC, count);
+            put32(c, FRAME_SRC + 4, NODE);
+            noise(c, r, FRAME_SRC + 8, 2);
+            noise(c, r, NODE, 8);
+            let track = pick(r, &[0, 1, 2, 0xffff_ffff]);
+            put32(c, NODE + N_TRACK, track);
+            let start = pick(r, &FRAMES);
+            put32(c, NODE + N_START_FRAME, start);
+            let overlap = pick(r, &FRAMES);
+            put32(c, NODE + N_OVERLAP, overlap);
+            put32(c, NODE + N_CUSTOM, CUSTOM);
+            let kind = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x80, 0xff, 0, 1, 7, 6]);
+            let junk = r.next_u32() & !0xff;
+            put32(c, CUSTOM, junk | kind);
+            let cam = pick(r, &[0, CAM_A]);
+            put32(c, ANS_CAM0, cam);
+            let cam = pick(r, &[0, CAM_B]);
+            put32(c, ANS_CAM1, cam);
+            args(c, &[VIEW, OBJ]);
+            c.f[12] = pick(r, &FLOATS);
+            c.f[13] = pick(r, &FLOATS);
+            maybe_stale::<ScriptObjCamMgr>(c, r, VIEW);
+        });
     }
 
     /// The leaf slots: no calls, the answers 10, 1, 1 and 0 and the void ones.
-    fn leaf_run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
-        run(old, typed, entry, &|c, r, _| {
+    fn leaf_run(typed: fn(&mut Cpu), entry: u32) {
+        run(typed, entry, &|c, r, _| {
             clear_stack(c);
             arm(c);
             let a = r.next_u32();
@@ -1446,54 +1388,50 @@ mod tests {
 
     #[test]
     fn view_obj_get_binding_count_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00281168__generated);
         store_v0!(t, a_binding_count);
-        leaf_run(o, t, 0x0028_1168);
+        leaf_run(t, 0x0028_1168);
     }
 
     #[test]
     fn seq_listener_on_advance_boundary() {
-        leaf_run(ssx3_ee::s07::f_002847e8__generated, a_nothing, 0x0028_47e8);
+        leaf_run(a_nothing, 0x0028_47e8);
     }
 
     #[test]
     fn seq_listener_on_end_boundary() {
-        leaf_run(ssx3_ee::s07::f_002847f0__generated, a_nothing, 0x0028_47f0);
+        leaf_run(a_nothing, 0x0028_47f0);
     }
 
     #[test]
     fn seq_listener_v05_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002847f8__generated);
         store_v0!(t, a_yes);
-        leaf_run(o, t, 0x0028_47f8);
+        leaf_run(t, 0x0028_47f8);
     }
 
     #[test]
     fn seq_listener_v07_boundary() {
-        leaf_run(ssx3_ee::s07::f_00284800__generated, a_nothing, 0x0028_4800);
+        leaf_run(a_nothing, 0x0028_4800);
     }
 
     #[test]
     fn seq_listener_v08_boundary() {
-        leaf_run(ssx3_ee::s07::f_00284808__generated, a_nothing, 0x0028_4808);
+        leaf_run(a_nothing, 0x0028_4808);
     }
 
     #[test]
     fn seq_listener_v11_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00284810__generated);
         store_v0!(t, a_yes);
-        leaf_run(o, t, 0x0028_4810);
+        leaf_run(t, 0x0028_4810);
     }
 
     #[test]
     fn script_db_load_bank_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00284820__generated);
         store_v0!(t, a_load_bank);
-        leaf_run(o, t, 0x0028_4820);
+        leaf_run(t, 0x0028_4820);
     }
 
     #[test]
     fn script_db_cancel_bank_boundary() {
-        leaf_run(ssx3_ee::s07::f_00284828__generated, a_nothing, 0x0028_4828);
+        leaf_run(a_nothing, 0x0028_4828);
     }
 }

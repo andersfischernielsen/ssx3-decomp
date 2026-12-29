@@ -50,10 +50,8 @@ mod tests {
     /// path in `paths`, named by its cycle cost.
     fn compare(
         entry: u32,
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         seeds: u32,
-        paths: &[u64],
         fixture: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         let setup = |c: &mut Cpu, seed: u32| {
@@ -61,8 +59,8 @@ mod tests {
             c.pc = entry;
             fixture(c, &mut r, seed);
         };
-        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
-        require_paths(old, seeds, paths, &setup);
+        fakes::boundary_mapped(typed, seeds, &setup, fakes::kernel_map, &[]);
+        require_paths(seeds, &setup);
     }
 
     #[test]
@@ -70,15 +68,10 @@ mod tests {
         compare(
             0x002c_c098,
             |c| {
-                ssx3_ee::s09::f_002cc098__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_menu_is_active(c);
                 journal(c)
             },
             16,
-            &[5, 7],
             &|c, r, seed| {
                 c.g[A0][0] = (r.next_u32() as u64) << 32 | DATA as u64;
                 c.bus.write32(DATA, WORDS[seed as usize % 4]);
@@ -92,15 +85,10 @@ mod tests {
         compare(
             0x002d_1bd8,
             |c| {
-                ssx3_ee::s09::f_002d1bd8__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_world_instance(c);
                 journal(c)
             },
             8,
-            &[2],
             &|c, r, seed| {
                 let gp = [GAME_GP, DATA][seed as usize / 4];
                 c.g[GP][0] = (r.next_u32() as u64) << 32 | gp as u64;

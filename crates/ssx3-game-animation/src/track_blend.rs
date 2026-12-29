@@ -292,12 +292,8 @@ mod tests {
     }
 
     macro_rules! boundary {
-        ($twin:ident, $typed:ident, $journal:ident, $seeds:expr, $setup:expr) => {
+        ($typed:ident, $journal:ident, $seeds:expr, $setup:expr) => {
             fakes::boundary_mapped(
-                |c| {
-                    ssx3_ee::s10::$twin(c);
-                    $journal(c)
-                },
                 |c| {
                     $typed(c);
                     $journal(c)
@@ -310,11 +306,11 @@ mod tests {
         };
     }
 
-    /// The machine as the generated body leaves it.
-    fn after(twin: GuestFn, setup: &dyn Fn(&mut Cpu, u32), seed: u32) -> Box<Cpu> {
+    /// The machine as the typed adapter leaves it.
+    fn after(typed: GuestFn, setup: &dyn Fn(&mut Cpu, u32), seed: u32) -> Box<Cpu> {
         let mut c = fresh();
         setup(&mut c, seed);
-        twin(&mut c);
+        typed(&mut c);
         c
     }
 
@@ -333,15 +329,9 @@ mod tests {
             let at = SEQUENCE.wrapping_add(layer.wrapping_mul(4));
             c.bus.write32(at, IDS[seed as usize % 3]);
         };
-        boundary!(
-            f_00312aa0__generated,
-            get_layer_anim_id,
-            journal,
-            15,
-            &setup
-        );
+        boundary!(get_layer_anim_id, journal, 15, &setup);
         let ids: BTreeSet<u64> = (0..15)
-            .map(|seed| after(ssx3_ee::s10::f_00312aa0__generated, &setup, seed).g[V0][0])
+            .map(|seed| after(get_layer_anim_id, &setup, seed).g[V0][0])
             .collect();
         assert_eq!(ids, BTreeSet::from([0, 0x1234_5678, 0xffff_ffff_8000_0001]));
     }
@@ -387,21 +377,15 @@ mod tests {
                 REMOVE[(seed / STEPS % 3) as usize],
             );
         };
-        boundary!(
-            f_00313800__generated,
-            update_weight_fade,
-            journal,
-            SEEDS,
-            &setup
-        );
+        boundary!(update_weight_fade, journal, SEEDS, &setup);
         // No fade, the end of one and a step of one.
-        let twin = ssx3_ee::s10::f_00313800__generated;
-        require_paths(twin, SEEDS, &[7, 16, 19], &setup);
+        require_paths(SEEDS, &setup);
         // Times of 0.25: an equal step ends the fade and a smaller one does not.
         let quarter = 4 * STEPS * 3;
-        assert_eq!(after(twin, &setup, quarter + STEPS + 1).g[V0][0], 1);
-        assert_eq!(after(twin, &setup, quarter + 1).g[V0][0], 0);
-        assert_eq!(after(twin, &setup, quarter + STEPS).g[V0][0], 0);
+        let typed = update_weight_fade;
+        assert_eq!(after(typed, &setup, quarter + STEPS + 1).g[V0][0], 1);
+        assert_eq!(after(typed, &setup, quarter + 1).g[V0][0], 0);
+        assert_eq!(after(typed, &setup, quarter + STEPS).g[V0][0], 0);
     }
 
     #[test]
@@ -415,8 +399,8 @@ mod tests {
                 c.f[13] = r.edge_f32();
             }
         };
-        boundary!(f_00313a10__generated, set_weight_fade, journal, 24, &setup);
-        let mut c = after(ssx3_ee::s10::f_00313a10__generated, &setup, 0);
+        boundary!(set_weight_fade, journal, 24, &setup);
+        let mut c = after(set_weight_fade, &setup, 0);
         assert_eq!(c.bus.read32(SEQUENCE + REMOVE_WHEN_FADED), 0);
     }
 
@@ -447,14 +431,9 @@ mod tests {
             );
             c.bus.write32(SEQUENCE + FADE_TIME, left);
         };
-        boundary!(f_00313a20__generated, fade_out, journal, SEEDS, &setup);
+        boundary!(fade_out, journal, SEEDS, &setup);
         // Another target, no fade, a longer time and a shorter one.
-        require_paths(
-            ssx3_ee::s10::f_00313a20__generated,
-            SEEDS,
-            &[10, 15, 18, 20],
-            &setup,
-        );
+        require_paths(SEEDS, &setup);
     }
 
     const BANKS: u32 = DATA + 0x2_0000;
@@ -572,16 +551,9 @@ mod tests {
             set_low(c, A2, case.id);
         };
         let seeds = cases.len() as u32;
-        boundary!(
-            f_00313c50__generated,
-            set_track_anim,
-            journal,
-            seeds,
-            &setup
-        );
-        let twin = ssx3_ee::s10::f_00313c50__generated;
+        boundary!(set_track_anim, journal, seeds, &setup);
         // A track that was active and one that starts.
-        require_paths(twin, seeds, &[30, 40], &setup);
+        require_paths(seeds, &setup);
         let expected = [
             length(POINTED_FRAMES as i32),
             length(POINTED_FRAMES as i32),
@@ -591,13 +563,13 @@ mod tests {
         ];
         for (seed, expected) in expected.into_iter().enumerate() {
             let track = track_at(cases[seed].sequence, cases[seed].index);
-            let mut c = after(twin, &setup, seed as u32);
+            let mut c = after(set_track_anim, &setup, seed as u32);
             assert_eq!(c.bus.read32(track + TRACK_LENGTH), expected, "case {seed}");
         }
         // Seventh track, inactive: the loop word is cleared before the flag is set.
         let seventh = 5 + 3 * 3;
         assert_eq!(cases[seventh].index, 6);
-        let mut c = after(twin, &setup, seventh as u32);
+        let mut c = after(set_track_anim, &setup, seventh as u32);
         assert_eq!(c.bus.read32(SEQUENCE + TRACKS_CHANGED), 1);
     }
 
@@ -659,19 +631,8 @@ mod tests {
             set_low(c, A0, SEQUENCE);
             set_low(c, A1, index);
         };
-        boundary!(
-            f_00313d70__generated,
-            get_track_blend_weight,
-            journal_f0,
-            SEEDS,
-            &setup
-        );
+        boundary!(get_track_blend_weight, journal_f0, SEEDS, &setup);
         // Neither ramp, one of them and both.
-        require_paths(
-            ssx3_ee::s10::f_00313d70__generated,
-            SEEDS,
-            &[20, 22, 24],
-            &setup,
-        );
+        require_paths(SEEDS, &setup);
     }
 }

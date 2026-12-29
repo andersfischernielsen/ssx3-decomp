@@ -895,10 +895,8 @@ mod tests {
     const RLI_FIXED_INDEX: u32 = 0x870;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
-    use crate::ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     // Gate word and magic (`target/gate/native/n20/gates.tsv` row `ssxaudio_3`).
     const GATE: u32 = DATA + 0x2550;
@@ -1004,7 +1002,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     if c.bus.read32(UNWIND_BASE + 4 * $idx) != 0 {
                         c.pc = 0xdead_0000;
@@ -1017,7 +1015,7 @@ mod tests {
                 }
             )*
             fn arm_whole_fakes() {
-                $( hook(addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
             }
         };
     }
@@ -1027,7 +1025,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     if c.bus.read32(UNWIND_BASE + 4 * $idx) != 0 {
                         c.pc = 0xdead_0000;
@@ -1038,7 +1036,7 @@ mod tests {
                 }
             )*
             fn arm_void_fakes() {
-                $( hook(addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
             }
         };
     }
@@ -1066,11 +1064,7 @@ mod tests {
 
     fn fake_stream_queue(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_stream_queue),
-                ee::s08::f_002aad78__generated,
-            );
+            return fall_back(c, prev_cell(fake_stream_queue));
         }
         if c.bus.read32(UNWIND_BASE + 4 * I_QUEUE) != 0 {
             c.pc = 0xdead_0000;
@@ -1085,7 +1079,7 @@ mod tests {
 
     fn fake_view_pos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_view_pos), ee::s07::f_00288ac0__generated);
+            return fall_back(c, prev_cell(fake_view_pos));
         }
         if c.bus.read32(UNWIND_BASE + 4 * U_VIEW_POS) != 0 {
             c.pc = 0xdead_0000;
@@ -1098,7 +1092,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset), ee::s15::f_00416210__generated);
+            return fall_back(c, prev_cell(fake_memset));
         }
         if c.bus.read32(UNWIND_BASE + 4 * U_MEMSET) != 0 {
             c.pc = 0xdead_0000;
@@ -1117,21 +1111,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         arm_whole_fakes();
         arm_void_fakes();
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002AAD78),
-            fake_stream_queue,
-            prev_cell(fake_stream_queue),
-        );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_00288AC0),
-            fake_view_pos,
-            prev_cell(fake_view_pos),
-        );
-        hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
+        hook(0x002a_ad78, fake_stream_queue, prev_cell(fake_stream_queue));
+        hook(0x0028_8ac0, fake_view_pos, prev_cell(fake_view_pos));
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1157,12 +1139,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $shard:ident, $gen:ident, $adapter:ident, $finish:ident) => {
-            fn $old(c: &mut Cpu) {
-                let r = c.g[RA][0] as u32;
-                ee::$shard::$gen(c);
-                $finish(c, r);
-            }
+        ($new:ident, $adapter:ident, $finish:ident) => {
             fn $new(c: &mut Cpu) {
                 let r = c.g[RA][0] as u32;
                 $adapter(c);
@@ -1172,77 +1149,38 @@ mod tests {
     }
 
     pair!(
-        old_update_speech_ducking,
         new_update_speech_ducking,
-        s07,
-        f_00289688__generated,
         a_ssx_audio_system_update_speech_ducking,
         finish_void
     );
     pair!(
-        old_update_mix_ramp,
         new_update_mix_ramp,
-        s07,
-        f_002887f8__generated,
         a_ssx_audio_system_update_mix_ramp,
         finish_void
     );
     pair!(
-        old_rating_tier,
         new_rating_tier,
-        s07,
-        f_00289c18__generated,
         a_ssx_audio_system_get_rider_rating_tier,
         finish_v0
     );
     pair!(
-        old_listener_index,
         new_listener_index,
-        s07,
-        f_00288a20__generated,
         a_ssx_audio_system_get_rider_listener_index,
         finish_v0
     );
+    pair!(new_find_view, a_ssx_audio_find_view_in_range, finish_v0);
+    pair!(new_view_pos, a_ssx_audio_get_view_pos, finish_v0);
     pair!(
-        old_find_view,
-        new_find_view,
-        s07,
-        f_00288b40__generated,
-        a_ssx_audio_find_view_in_range,
-        finish_v0
-    );
-    pair!(
-        old_view_pos,
-        new_view_pos,
-        s07,
-        f_00288ac0__generated,
-        a_ssx_audio_get_view_pos,
-        finish_v0
-    );
-    pair!(
-        old_any_view,
         new_any_view,
-        s07,
-        f_00288c08__generated,
         a_ssx_audio_system_is_any_view_in_range,
         finish_v0
     );
     pair!(
-        old_stop_by_callback,
         new_stop_by_callback,
-        s07,
-        f_00285f80__generated,
         a_ssx_audio_system_stop_by_callback,
         finish_void
     );
-    pair!(
-        old_play_stream,
-        new_play_stream,
-        s07,
-        f_002854f8__generated,
-        a_ssx_audio_system_play_stream,
-        finish_v0
-    );
+    pair!(new_play_stream, a_ssx_audio_system_play_stream, finish_v0);
 
     // --- UpdateSpeechDucking. -----------------------------------------------------------------
 
@@ -1253,7 +1191,6 @@ mod tests {
         // <= 0; level across the thresholds of modes 2 and others (whole-64 mode compare);
         // ramp states -1/0/1 and edge floats; unwinds at GetSpeechMode and SetDuckGain.
         fakes::boundary_mapped(
-            old_update_speech_ducking,
             new_update_speech_ducking,
             300,
             &|c, seed| {
@@ -1347,7 +1284,6 @@ mod tests {
         // including -0/denormal), rising or falling arriving (clamped, delta cleared) and not
         // arriving (dirty set), edge floats in the compares/multiply; the ten master outputs.
         fakes::boundary_mapped(
-            old_update_mix_ramp,
             new_update_mix_ramp,
             300,
             &|c, seed| {
@@ -1420,7 +1356,6 @@ mod tests {
         // values), noncanonical instance/interface/method results, vtable delta, unwinds at
         // GetInstance, GetInterface and GetOverallRating.
         fakes::boundary_mapped(
-            old_rating_tier,
             new_rating_tier,
             300,
             &|c, seed| {
@@ -1478,7 +1413,6 @@ mod tests {
         // fixed index returned; one listener (0); two listeners with the position method
         // (vtable delta, noncanonical result) and IsCloserToSecondView; unwinds at each call.
         fakes::boundary_mapped(
-            old_listener_index,
             new_listener_index,
             300,
             &|c, seed| {
@@ -1656,7 +1590,6 @@ mod tests {
         // 4D (including w), first/middle/none in range; radius zero/negative/positive/edge;
         // unwinds at GetListenerCount and GetViewPos.
         fakes::boundary_mapped(
-            old_find_view,
             new_find_view,
             300,
             &|c, seed| {
@@ -1688,7 +1621,6 @@ mod tests {
         // Branches: no views / signed-negative count; near and ahead (true), near behind, far,
         // radius zero/negative/positive/edge; unwinds at GetListenerCount and GetViewPos.
         fakes::boundary_mapped(
-            old_any_view,
             new_any_view,
             300,
             &|c, seed| {
@@ -1722,7 +1654,6 @@ mod tests {
         // Whole-64 index forwarded as both a0 and a1; GetView's answer low word sign-extended
         // with +0x20; noncanonical answers; unwind at GetView.
         fakes::boundary_mapped(
-            old_view_pos,
             new_view_pos,
             100,
             &|c, seed| {
@@ -1758,7 +1689,6 @@ mod tests {
         // The monitor chain (this+0x118 -> holder word -> object +0x1d8) and a whole-64 pair,
         // including zero and noncanonical halves; unwind at StopByCallback.
         fakes::boundary_mapped(
-            old_stop_by_callback,
             new_stop_by_callback,
             100,
             &|c, seed| {
@@ -1799,7 +1729,6 @@ mod tests {
         // checks (mirror pan/side from a6/a8); AddInstance zero / nonzero (GetStream, SetStream);
         // unwinds at queue, memset, SetRadiusVanish, AddInstance and SetStream.
         fakes::boundary_mapped(
-            old_play_stream,
             new_play_stream,
             300,
             &|c, seed| {

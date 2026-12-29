@@ -803,7 +803,6 @@ mod tests {
     const RIDER_RAIL: u32 = 0xafc;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::rider_handler::BoardTrailFx;
@@ -898,11 +897,7 @@ mod tests {
 
     fn fake_base_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_base_ctor),
-                ssx3_ee::s00::f_0011b698__generated,
-            );
+            return fall_back(c, prev_cell(fake_base_ctor));
         }
         let ret = c.bus.read64(CFG_RET0);
         finish(c, ret, UNWIND_BASE_CTOR);
@@ -910,11 +905,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_dtor),
-                ssx3_ee::s00::f_0011b978__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_dtor));
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -923,11 +914,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let ret = c.bus.read64(CFG_ALLOC);
         finish(c, ret, UNWIND_OP_NEW);
@@ -935,11 +922,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let ret = c.bus.read64(CFG_RET1);
         finish(c, ret, UNWIND_MEMSET);
@@ -947,11 +930,7 @@ mod tests {
 
     fn fake_board_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_board_reset),
-                ssx3_ee::s09::f_002e8560__generated,
-            );
+            return fall_back(c, prev_cell(fake_board_reset));
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -960,11 +939,7 @@ mod tests {
 
     fn fake_rider_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_reset),
-                ssx3_ee::s09::f_002eadc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_reset));
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -973,11 +948,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -986,11 +957,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         journal_stack(c);
         let ret = c.bus.read64(CFG_RET0);
@@ -999,11 +966,7 @@ mod tests {
 
     fn fake_getter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_getter),
-                ssx3_ee::s09::f_002e4d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_getter));
         }
         let ret = c.bus.read64(CFG_RET0);
         finish(c, ret, UNWIND_GETTER);
@@ -1011,7 +974,7 @@ mod tests {
 
     fn fake_fade(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_fade), ssx3_ee::s09::f_002e4d88__generated);
+            return fall_back(c, prev_cell(fake_fade));
         }
         journal_bytes(c, c.g[A1][0] as u32, 20);
         let ret = c.bus.read64(CFG_RET1);
@@ -1020,11 +983,7 @@ mod tests {
 
     fn fake_draw_rect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_rect),
-                ssx3_ee::s09::f_002e4d30__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_rect));
         }
         journal_bytes(c, c.g[A2][0] as u32, RECT_VERTS);
         let ret = c.bus.read64(CFG_RET0);
@@ -1033,11 +992,7 @@ mod tests {
 
     fn fake_render_draw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_render_draw),
-                ssx3_ee::s09::f_002e4f10__generated,
-            );
+            return fall_back(c, prev_cell(fake_render_draw));
         }
         // Per strip: the six vertex-buffer pointers its points word leads to (the trail's own
         // `BufVerts` on the old side, the batch's copy on the typed side), then its start,
@@ -1064,67 +1019,18 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_base_ctor,
-                prev_cell(fake_base_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B978),
-                fake_rider_dtor,
-                prev_cell(fake_rider_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E8560),
-                fake_board_reset,
-                prev_cell(fake_board_reset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EADC0),
-                fake_rider_reset,
-                prev_cell(fake_rider_reset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4D70),
-                fake_getter,
-                prev_cell(fake_getter),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4D88),
-                fake_fade,
-                prev_cell(fake_fade),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4D30),
-                fake_draw_rect,
-                prev_cell(fake_draw_rect),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4F10),
-                fake_render_draw,
-                prev_cell(fake_render_draw),
-            );
+            hook(0x0011_b698, fake_base_ctor, prev_cell(fake_base_ctor));
+            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+            hook(0x002e_8560, fake_board_reset, prev_cell(fake_board_reset));
+            hook(0x002e_adc0, fake_rider_reset, prev_cell(fake_rider_reset));
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x002e_4d70, fake_getter, prev_cell(fake_getter));
+            hook(0x002e_4d88, fake_fade, prev_cell(fake_fade));
+            hook(0x002e_4d30, fake_draw_rect, prev_cell(fake_draw_rect));
+            hook(0x002e_4f10, fake_render_draw, prev_cell(fake_render_draw));
         });
     }
 
@@ -1144,11 +1050,7 @@ mod tests {
     }
 
     macro_rules! pair_u32 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1157,10 +1059,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1174,17 +1073,11 @@ mod tests {
     // turn cosine below/equal/above the gp-0x39d0 threshold; noncanonical upper bits of `self`;
     // half the seeds with a typed `_vb$6cRider` word.
 
-    pair_u32!(
-        old_should_emit,
-        new_should_emit,
-        ssx3_ee::s09::f_002e86f0__generated,
-        a_c_board_trail_fx_should_emit
-    );
+    pair_u32!(new_should_emit, a_c_board_trail_fx_should_emit);
 
     #[test]
     fn c_board_trail_fx_should_emit_boundary() {
         fakes::boundary_mapped(
-            old_should_emit,
             new_should_emit,
             96,
             &|c, seed| {
@@ -1262,16 +1155,11 @@ mod tests {
     // vertex-buffer pointers behind each points word, then start/count/zero/scale) and the draw
     // call arguments journalled; unwinds at the draw virtual call; odd seeds with typed trails.
 
-    pair_u32!(
-        old_render_batch,
-        new_render_batch,
-        ssx3_ee::s09::f_002ea538__generated,
-        a_cboard_trail_fx_render_batch
-    );
+    pair_u32!(new_render_batch, a_cboard_trail_fx_render_batch);
 
     #[test]
     fn cboard_trail_fx_render_batch_boundary() {
-        fakes::boundary(old_render_batch, new_render_batch, 64, &|c, seed| {
+        fakes::boundary(new_render_batch, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002e_a538);
             c.bus.write32(GAME_GP.wrapping_sub(GP_RENDER_CTX), CTX);
             let top = TOP + 4 * (seed % 4);
@@ -1367,16 +1255,11 @@ mod tests {
     // fake renderer slot with the from/to colour pointers; clock rate 60/120/30/1/0; whole 64-bit
     // incoming self forwarded on the ForceOff/On calls; unwind at the fade virtual call.
 
-    pair_void!(
-        old_update,
-        new_update,
-        ssx3_ee::s09::f_002ea900__generated,
-        a_ccut_scene_transition_man_update
-    );
+    pair_void!(new_update, a_ccut_scene_transition_man_update);
 
     #[test]
     fn ccut_scene_transition_man_update_boundary() {
-        fakes::boundary(old_update, new_update, 64, &|c, seed| {
+        fakes::boundary(new_update, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002e_a900);
             fill(c, &mut r, THIS, 0x60 / 4);
             c.bus
@@ -1438,62 +1321,55 @@ mod tests {
     // incoming a2/a3 stale lanes ignored by the typed call but compared only up to its a0.
 
     pair_void!(
-        old_update_screen_rect,
         new_update_screen_rect,
-        ssx3_ee::s09::f_002eb8f0__generated,
         a_transition_effect_update_screen_rect
     );
 
     #[test]
     fn transition_effect_update_screen_rect_boundary() {
-        fakes::boundary(
-            old_update_screen_rect,
-            new_update_screen_rect,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002e_b8f0);
-                let world = AUX;
-                let rect = AUX + 0x100;
-                c.bus.write32(GAME_GP + GP_WORLD, world);
-                c.bus.write32(world + WORLD_VTABLE, VT);
-                let delta: u16 = match seed % 5 {
-                    0 => 0,
-                    1 => 8,
-                    2 => (-8i16) as u16,
-                    3 => 0x7fff,
-                    _ => 0x8000,
-                };
-                c.bus.write16(VT + VT_SCREEN_RECT, delta);
-                c.bus.write32(VT + VT_SCREEN_RECT + 4, FAKE_GETTER);
-                let left = match seed % 4 {
-                    0 => r.edge_f32(),
-                    1 => 640.0f32.to_bits(),
-                    2 => 0,
-                    _ => r.next_u32(),
-                };
-                let width = match (seed / 4) % 4 {
-                    0 => r.edge_f32(),
-                    1 => 320.0f32.to_bits(),
-                    2 => 0,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(rect + RECT_LEFT, left);
-                c.bus.write32(rect + RECT_WIDTH, width);
-                c.bus
-                    .write64(CFG_RET0, high_bits(&mut r, seed) | rect as u64);
-                c.bus
-                    .write32(CFG_UNWIND, if seed % 7 == 0 { UNWIND_GETTER } else { 0 });
-                c.bus.write32(GAME_GP + GP_LEFT, r.next_u32());
-                c.bus.write32(GAME_GP + GP_RIGHT, r.next_u32());
-                c.bus.write32(GAME_GP + GP_WIDTH, r.next_u32());
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_update_screen_rect, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002e_b8f0);
+            let world = AUX;
+            let rect = AUX + 0x100;
+            c.bus.write32(GAME_GP + GP_WORLD, world);
+            c.bus.write32(world + WORLD_VTABLE, VT);
+            let delta: u16 = match seed % 5 {
+                0 => 0,
+                1 => 8,
+                2 => (-8i16) as u16,
+                3 => 0x7fff,
+                _ => 0x8000,
+            };
+            c.bus.write16(VT + VT_SCREEN_RECT, delta);
+            c.bus.write32(VT + VT_SCREEN_RECT + 4, FAKE_GETTER);
+            let left = match seed % 4 {
+                0 => r.edge_f32(),
+                1 => 640.0f32.to_bits(),
+                2 => 0,
+                _ => r.next_u32(),
+            };
+            let width = match (seed / 4) % 4 {
+                0 => r.edge_f32(),
+                1 => 320.0f32.to_bits(),
+                2 => 0,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(rect + RECT_LEFT, left);
+            c.bus.write32(rect + RECT_WIDTH, width);
+            c.bus
+                .write64(CFG_RET0, high_bits(&mut r, seed) | rect as u64);
+            c.bus
+                .write32(CFG_UNWIND, if seed % 7 == 0 { UNWIND_GETTER } else { 0 });
+            c.bus.write32(GAME_GP + GP_LEFT, r.next_u32());
+            c.bus.write32(GAME_GP + GP_RIGHT, r.next_u32());
+            c.bus.write32(GAME_GP + GP_WIDTH, r.next_u32());
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- TransitionEffect_DrawRect. ------------------------------------------------------------
@@ -1502,16 +1378,11 @@ mod tests {
     // by the draw fake including its stale word copies and saved ra; deltas 0/8/-8/0x7fff/0x8000;
     // noncanonical upper words of the three pointers; unwind at the draw call.
 
-    pair_void!(
-        old_draw_rect,
-        new_draw_rect,
-        ssx3_ee::s09::f_002eb938__generated,
-        a_transition_effect_draw_rect
-    );
+    pair_void!(new_draw_rect, a_transition_effect_draw_rect);
 
     #[test]
     fn transition_effect_draw_rect_boundary() {
-        fakes::boundary(old_draw_rect, new_draw_rect, 64, &|c, seed| {
+        fakes::boundary(new_draw_rect, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002e_b938);
             let pos = AUX;
             let rect = AUX + 0x100;
@@ -1567,16 +1438,11 @@ mod tests {
     // EA_MemSet and Reset calls with their arguments; unwind at each of the four callees; half
     // the seeds with a typed `_vb$6cRider` word.
 
-    pair_u32!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s09::f_002e81e8__generated,
-        a_cboard_trail_fx_ctor
-    );
+    pair_u32!(new_ctor, a_cboard_trail_fx_ctor);
 
     #[test]
     fn cboard_trail_fx_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
+        fakes::boundary(new_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002e_81e8);
             fill(c, &mut r, BOARD_TABLE_1, 0x48 / 4);
             fill(c, &mut r, BOARD_TABLE_2, 0xb0 / 4);
@@ -1630,16 +1496,11 @@ mod tests {
     // whole incoming self; unwind at the base constructor and at Reset; half the seeds with a
     // typed `_vb$6cRider` word.
 
-    pair_u32!(
-        old_rider_ctor,
-        new_rider_ctor,
-        ssx3_ee::s09::f_002eaae0__generated,
-        a_rider_base_ctor_power_up_trail
-    );
+    pair_u32!(new_rider_ctor, a_rider_base_ctor_power_up_trail);
 
     #[test]
     fn rider_base_ctor_power_up_trail_boundary() {
-        fakes::boundary(old_rider_ctor, new_rider_ctor, 64, &|c, seed| {
+        fakes::boundary(new_rider_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002e_aae0);
             fill(c, &mut r, POWER_TABLE_1, 0x48 / 4);
             fill(c, &mut r, POWER_TABLE_2, 0xb0 / 4);
@@ -1686,16 +1547,11 @@ mod tests {
     // pointer varied so the delta patches are nonzero/negative; unwind at each of the three
     // callees; half the seeds with a typed `_vb$6cRider` word.
 
-    pair_void!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s09::f_002e83f0__generated,
-        a_c_board_trail_fx_dtor
-    );
+    pair_void!(new_dtor, a_c_board_trail_fx_dtor);
 
     #[test]
     fn c_board_trail_fx_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 64, &|c, seed| {
+        fakes::boundary(new_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002e_83f0);
             fill(c, &mut r, BOARD_TABLE_1, 0x48 / 4);
             fill(c, &mut r, BOARD_TABLE_2, 0xb0 / 4);

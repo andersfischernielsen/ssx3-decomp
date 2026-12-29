@@ -621,8 +621,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::driver_fakes::{self, OBJECT, OTHER, Returns, Row, Script, VIRTUAL_A, VIRTUAL_B};
-    use crate::ssx3_ee as ee;
+    use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script, VIRTUAL_A, VIRTUAL_B};
 
     /// The gate word of this module's fakes (the old bodies run when it is off) and magic.
     const GATE: u32 = DATA + 0x2110;
@@ -643,7 +642,7 @@ mod tests {
         ($name:ident, $shard:ident :: $slot:ident / $gen:ident, $addr:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC as u32 {
-                    return fall_back(c, prev_cell($name), ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 fakes::fake_call(c, $addr);
             }
@@ -680,11 +679,7 @@ mod tests {
     /// word (the old loop would otherwise spin on a fake that never clears it).
     fn fake_finish_current(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC as u32 {
-            return fall_back(
-                c,
-                prev_cell(fake_finish_current),
-                ee::s07::f_00289df0__generated,
-            );
+            return fall_back(c, prev_cell(fake_finish_current));
         }
         if c.bus.read32(CFG_FINISH_DECREMENT) != 0 {
             let this = c.g[A0][0] as u32;
@@ -699,7 +694,11 @@ mod tests {
     fn install() {
         macro_rules! hook_fake {
             ($slot:path, $fake:ident) => {
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    prev_cell($fake),
+                );
             };
         }
         hook_fake!(ee::s07::OVERRIDE_00289DF0, fake_finish_current);
@@ -813,7 +812,6 @@ mod tests {
     fn snd_load_queue_cancel_bank_boundary() {
         install();
         fakes::boundary_mapped(
-            ee::s07::f_0028a728__generated,
             a_snd_load_queue_cancel_bank,
             300,
             &cancel_setup,
@@ -884,21 +882,12 @@ mod tests {
     /// The virtual-base word of the fixture's sound manager.
     const BANK_LOAD_VBASE: u32 = OTHER + MANAGER_OBJECT;
 
-    /// The generated body, with the adopted word written back first (the harness's unwinding runs
-    /// do not release it).
-    fn old_bank_load(c: &mut Cpu) {
-        c.release_object(BANK_LOAD_VBASE);
-        ee::s07::f_0028b320__generated(c);
-    }
-
     #[test]
     fn snd_bank_load_boundary() {
         const LOAD: u32 = driver_fakes::CALL_WITH_PRIORITY;
         driver_fakes::check(Row {
             entry: 0x0028_b320,
-            old: old_bank_load,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 960,
             unwind_seeds: 240,
             fixture: bank_load_fixture,
@@ -1001,9 +990,7 @@ mod tests {
     fn snd_bank_load_own_buffer() {
         driver_fakes::check(Row {
             entry: 0x0028_b320,
-            old: old_bank_load,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 240,
             unwind_seeds: 80,
             fixture: own_buffer_fixture,
@@ -1076,7 +1063,6 @@ mod tests {
     fn snd_load_queue_alloc_async_buffer_boundary() {
         install();
         fakes::boundary_mapped(
-            ee::s07::f_0028a1e8__generated,
             a_snd_load_queue_alloc_async_buffer,
             120,
             &alloc_setup,
@@ -1139,7 +1125,6 @@ mod tests {
     fn snd_load_queue_push_boundary() {
         install();
         fakes::boundary_mapped(
-            ee::s07::f_0028a558__generated,
             a_snd_load_queue_push,
             240,
             &push_setup,
@@ -1212,7 +1197,6 @@ mod tests {
     fn snd_bank_man_notify_queue_heads_boundary() {
         install();
         fakes::boundary_mapped(
-            ee::s07::f_0028b0f0__generated,
             a_snd_bank_man_notify_queue_heads,
             120,
             &notify_setup,
@@ -1247,7 +1231,6 @@ mod tests {
     fn snd_load_queue_flush_boundary() {
         install();
         fakes::boundary_mapped(
-            ee::s07::f_0028a230__generated,
             a_snd_load_queue_flush,
             64,
             &flush_setup,
@@ -1273,7 +1256,6 @@ mod tests {
     fn snd_load_queue_finish_current_ok_boundary() {
         install();
         fakes::boundary_mapped(
-            ee::s08::f_002b9e70__generated,
             a_snd_load_queue_finish_current_ok,
             24,
             &|c, seed| finish_setup(c, seed, 0x002b_9e70),
@@ -1288,7 +1270,6 @@ mod tests {
     fn snd_load_queue_finish_current_fail_boundary() {
         install();
         fakes::boundary_mapped(
-            ee::s08::f_002b9e90__generated,
             a_snd_load_queue_finish_current_fail,
             24,
             &|c, seed| finish_setup(c, seed, 0x002b_9e90),

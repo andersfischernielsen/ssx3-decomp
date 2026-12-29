@@ -38,7 +38,7 @@
 
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
-use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
+use ssx3_ee_rt::funcs::call_indirect;
 
 use crate::guest::Addr;
 
@@ -56,22 +56,20 @@ pub fn guest(c: &mut Cpu, body: impl FnOnce(&mut Cpu) -> Flow) {
     let _ = body(c);
 }
 
-/// A direct-call target: guest address and the generated function
-/// (`ssx3_ee::sNN::f_X` or its readable alias, which dispatches through its
-/// override slot).
+/// A direct-call target: the guest address of a function, called through its slot.
 #[derive(Clone, Copy)]
 pub struct Callee {
     pub addr: u32,
-    pub f: GuestFn,
 }
 
 impl Callee {
-    /// `jal addr` returning to `ret`.
+    /// `jal addr` returning to `ret`: the game's function at `addr`, whatever table is
+    /// registered.
     #[inline]
     pub fn call(self, c: &mut Cpu, ret: u32) -> Flow {
         c.g[RA][0] = sx(ret);
         c.pc = self.addr;
-        (self.f)(c);
+        ssx3_ee_rt::funcs::call_function(c, self.addr);
         returned(c, ret)
     }
 }

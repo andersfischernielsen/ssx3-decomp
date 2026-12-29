@@ -381,7 +381,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -442,11 +441,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -461,11 +456,7 @@ mod tests {
 
     fn fake_list_clear(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_clear),
-                ssx3_ee::s04::f_001db718__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_clear));
         }
         if c.bus.read32(CFG + CFG_CLEAR_MUTATE) != 0 {
             let addr = c.bus.read32(CFG + CFG_CLEAR_MUTATE_ADDR);
@@ -480,7 +471,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read64(CFG + CFG_VOID_ANS);
                 clobber(c, v);
@@ -498,65 +489,32 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0031_82d8, fake_ctor_cstr, prev_cell(fake_ctor_cstr));
+            hook(0x0031_8260, fake_string_dtor, prev_cell(fake_string_dtor));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003182D8),
-                fake_ctor_cstr,
-                prev_cell(fake_ctor_cstr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
-                fake_string_dtor,
-                prev_cell(fake_string_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00268890),
+                0x0026_8890,
                 fake_init_string_fields,
                 prev_cell(fake_init_string_fields),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00260F10),
+                0x0026_0f10,
                 fake_reset_account_info,
                 prev_cell(fake_reset_account_info),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025B800),
-                fake_disconnect,
-                prev_cell(fake_disconnect),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s04::OVERRIDE_001DB718),
-                fake_list_clear,
-                prev_cell(fake_list_clear),
-            );
+            hook(0x0025_b800, fake_disconnect, prev_cell(fake_disconnect));
+            hook(0x001d_b718, fake_list_clear, prev_cell(fake_list_clear));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s06::f_002594d0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ctor(c: &mut Cpu) {
         a_lobby_man_ctor(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s06::f_00259628__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -567,20 +525,8 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_room_changed(c: &mut Cpu) {
-        ssx3_ee::s06::f_002599b0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_room_changed(c: &mut Cpu) {
         a_lobby_man_on_room_list_changed(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_rank_changed(c: &mut Cpu) {
-        ssx3_ee::s06::f_00259a60__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -627,7 +573,7 @@ mod tests {
     #[test]
     fn lobby_man_ctor_boundary() {
         const ENTRY: u32 = 0x0025_94d0;
-        fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
+        fakes::boundary(new_ctor, 64, &|c, seed| {
             let mut r = base(c, seed, ENTRY);
             fill(c, &mut r, SELF, 0x340);
             fill(c, &mut r, HEAP, 0x500);
@@ -666,7 +612,7 @@ mod tests {
     #[test]
     fn lobby_man_dtor_boundary() {
         const ENTRY: u32 = 0x0025_9628;
-        fakes::boundary(old_dtor, new_dtor, 64, &|c, seed| {
+        fakes::boundary(new_dtor, 64, &|c, seed| {
             let mut r = base(c, seed, ENTRY);
             fill(c, &mut r, SELF, 0x340);
             fill(c, &mut r, HEAP, 0x500);
@@ -759,7 +705,7 @@ mod tests {
     #[test]
     fn lobby_man_on_room_list_changed_boundary() {
         const ENTRY: u32 = 0x0025_99b0;
-        fakes::boundary(old_room_changed, new_room_changed, 48, &|c, seed| {
+        fakes::boundary(new_room_changed, 48, &|c, seed| {
             let _ = setup_list_changed(c, seed, ENTRY);
         });
     }
@@ -770,7 +716,7 @@ mod tests {
     #[test]
     fn lobby_man_on_rank_list_changed_boundary() {
         const ENTRY: u32 = 0x0025_9a60;
-        fakes::boundary(old_rank_changed, new_rank_changed, 48, &|c, seed| {
+        fakes::boundary(new_rank_changed, 48, &|c, seed| {
             let _ = setup_list_changed(c, seed, ENTRY);
         });
     }

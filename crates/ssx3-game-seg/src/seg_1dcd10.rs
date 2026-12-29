@@ -425,7 +425,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::fog::FogParticleMan;
@@ -461,13 +460,7 @@ mod tests {
     const ENTRY_FOG: u32 = ENTRY_FOG_PARTICLE_MAN_DRAW_PARTICLES;
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let pc = c.pc;
-                c.bus.write64(RESULT, c.g[V0][0]);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let pc = c.pc;
@@ -477,12 +470,7 @@ mod tests {
         };
     }
 
-    pair!(
-        old_desc_key4_sort_compare,
-        new_desc_key4_sort_compare,
-        ssx3_ee::s09::f_002dc168__generated,
-        a_desc_key4_sort_compare
-    );
+    pair!(new_desc_key4_sort_compare, a_desc_key4_sort_compare);
 
     fn desc_setup(c: &mut Cpu, seed: u32) {
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_DESC as u64, 0);
@@ -533,7 +521,6 @@ mod tests {
         // lhsZ < rhsZ (1), lhsZ > rhsZ (-1), equal (0), with signed edge words (min/max, +-1)
         // and random words; pointers carry high word garbage and neighbours at +0/+8.
         fakes::boundary_mapped(
-            old_desc_key4_sort_compare,
             new_desc_key4_sort_compare,
             64,
             &|c, seed| desc_setup(c, seed),
@@ -546,11 +533,7 @@ mod tests {
 
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin_block),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin_block));
         }
         let n = c.bus.read32(BEGIN_COUNT);
         c.bus.write32(BEGIN_COUNT, n.wrapping_add(1));
@@ -563,11 +546,7 @@ mod tests {
 
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_end_block_aligned),
-                ssx3_ee::s12::f_0038f668__generated,
-            );
+            return fall_back(c, prev_cell(fake_end_block_aligned));
         }
         let n = c.bus.read32(END_COUNT);
         c.bus.write32(END_COUNT, n.wrapping_add(1));
@@ -579,14 +558,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
-            fake_begin_block,
-            prev_cell(fake_begin_block),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
+            0x0038_f668,
             fake_end_block_aligned,
             prev_cell(fake_end_block_aligned),
         );
@@ -713,11 +687,6 @@ mod tests {
         c.g[A3][0] = r.next_u32() as u64;
     }
 
-    fn old_fog_particle_man_draw_particles(c: &mut Cpu) {
-        ssx3_ee::s09::f_002dc7b0__generated(c);
-        c.bus.write64(RESULT_PC, c.pc as u64);
-    }
-
     fn new_fog_particle_man_draw_particles(c: &mut Cpu) {
         a_fog_particle_man_draw_particles(c);
         c.bus.write64(RESULT_PC, c.pc as u64);
@@ -733,12 +702,9 @@ mod tests {
         // unwinding (UNWIND_CFG 1/2) and normal return; curState record aligned mod 8 = 0 and 4;
         // all 32 sprite slots with edge/random FPU bits, col sign extensions and high pointer
         // bits. The event-due back edges (cycles) and max <= 0 halt are not reached at 60 Hz.
-        fakes::boundary(
-            old_fog_particle_man_draw_particles,
-            new_fog_particle_man_draw_particles,
-            120,
-            &|c, seed| fog_setup(c, seed),
-        );
+        fakes::boundary(new_fog_particle_man_draw_particles, 120, &|c, seed| {
+            fog_setup(c, seed)
+        });
     }
 
     thread_local! {

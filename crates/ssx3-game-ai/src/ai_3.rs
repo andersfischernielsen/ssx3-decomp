@@ -1080,7 +1080,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -1091,7 +1091,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1127,15 +1127,8 @@ mod tests {
     /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed
     /// with a script of results, the stack window zeroed (the old body reads stack words it
     /// never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1179,13 +1172,7 @@ mod tests {
         ($test:ident, $addr:expr, $shard:ident, $gen:ident, $adapter:ident, |$c:ident, $r:ident, $s:tt| $fix:expr) => {
             #[test]
             fn $test() {
-                run(
-                    ssx3_ee::$shard::$gen,
-                    $adapter,
-                    $addr,
-                    SEEDS,
-                    &|$c, $r, $s| $fix,
-                );
+                run($adapter, $addr, SEEDS, &|$c, $r, $s| $fix);
             }
         };
     }
@@ -1288,17 +1275,11 @@ mod tests {
         args(c, &[SELF, IFACE]);
     }
 
-    wrapped_v0!(old_wipeout_load_state, ssx3_ee::s00::f_0012e740__generated);
     wrapped_v0!(new_wipeout_load_state, a_rider_wipeout_sub_load_state);
-    wrapped_v0!(old_reset_load_state, ssx3_ee::s00::f_0012f5e8__generated);
     wrapped_v0!(new_reset_load_state, a_rider_reset_sub_load_state);
-    wrapped_v0!(old_air_load_state, ssx3_ee::s00::f_0012fc28__generated);
     wrapped_v0!(new_air_load_state, a_rider_natural_air_sub_load_state);
-    wrapped_v0!(old_press_load_state, ssx3_ee::s00::f_001315d0__generated);
     wrapped_v0!(new_press_load_state, a_rider_board_press_sub_load_state);
-    wrapped_v0!(old_rail_load_state, ssx3_ee::s01::f_00132878__generated);
     wrapped_v0!(new_rail_load_state, a_rider_railslide_sub_load_state);
-    wrapped_v0!(old_hand_load_state, ssx3_ee::s01::f_001330f0__generated);
     wrapped_v0!(new_hand_load_state, a_rider_handplant_sub_load_state);
 
     // The `LoadState` thunks: the vtable call with `this = iface + delta`, `self`, the size and
@@ -1307,7 +1288,7 @@ mod tests {
         ($test:ident, $addr:expr, $old:ident, $new:ident, $state:ident) => {
             #[test]
             fn $test() {
-                run($old, $new, $addr, SEEDS, &|c, r, _| {
+                run($new, $addr, SEEDS, &|c, r, _| {
                     fill(c, r, SELF, $state::SIZE / 4);
                     load_state_fixture(c, r);
                     hold_live::<$state>(c, SELF);
@@ -1364,16 +1345,10 @@ mod tests {
     // The empty exit: no calls, no writes.
     #[test]
     fn rider_prewind_sub_exit_boundary() {
-        run(
-            ssx3_ee::s00::f_0012e9b0__generated,
-            a_rider_prewind_sub_exit,
-            0x0012_e9b0,
-            SEEDS,
-            &|c, r, _| {
-                world(c, r, 0);
-                args(c, &[SELF]);
-            },
-        );
+        run(a_rider_prewind_sub_exit, 0x0012_e9b0, SEEDS, &|c, r, _| {
+            world(c, r, 0);
+            args(c, &[SELF]);
+        });
     }
 
     // --- Reset. --------------------------------------------------------------------------------
@@ -1400,30 +1375,23 @@ mod tests {
         }
     );
 
-    wrapped_v0!(old_is_local, ssx3_ee::s00::f_0012f588__generated);
     wrapped_v0!(new_is_local, a_rider_reset_sub_is_local_player);
 
     // Branches: no player record (0), a record with a negative player id (0) and a
     // non-negative one (1).
     #[test]
     fn rider_reset_sub_is_local_player_boundary() {
-        run(
-            old_is_local,
-            new_is_local,
-            0x0012_f588,
-            SEEDS,
-            &|c, r, _| {
-                world(c, r, RESET_RIDER);
-                put32(c, RIDER + RIDER_PLAYER_RECORD, pick(r, &[0, 1, 5]));
-                put32(
-                    c,
-                    RIDER + RIDER_PLAYER_ID,
-                    pick(r, &[0, 5, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff]),
-                );
-                stale_vbase(c, r, SELF + RESET_RIDER);
-                args(c, &[SELF]);
-            },
-        );
+        run(new_is_local, 0x0012_f588, SEEDS, &|c, r, _| {
+            world(c, r, RESET_RIDER);
+            put32(c, RIDER + RIDER_PLAYER_RECORD, pick(r, &[0, 1, 5]));
+            put32(
+                c,
+                RIDER + RIDER_PLAYER_ID,
+                pick(r, &[0, 5, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff]),
+            );
+            stale_vbase(c, r, SELF + RESET_RIDER);
+            args(c, &[SELF]);
+        });
     }
 
     // --- Board press. --------------------------------------------------------------------------
@@ -1481,7 +1449,6 @@ mod tests {
         }
     );
 
-    wrapped_v0!(old_check_release, ssx3_ee::s00::f_00131200__generated);
     wrapped_v0!(new_check_release, a_rider_board_press_sub_check_release);
 
     // Branches (the fields and constants are drawn so that each combination turns up over the
@@ -1491,50 +1458,44 @@ mod tests {
     // final timer-is-zero answer.
     #[test]
     fn rider_board_press_sub_check_release_boundary() {
-        run(
-            old_check_release,
-            new_check_release,
-            0x0013_1200,
-            SEEDS,
-            &|c, r, _| {
-                world(c, r, PRESS_RIDER);
-                let field = |r: &mut Rng| match r.next_u32() % 4 {
-                    0 => 0,
-                    _ => r.next_u32() & 0x3f,
-                };
-                let lo = field(r);
-                let hi = field(r);
-                let noise = r.next_u32() & 0xf_ffff;
-                put32(c, STATE + 4, lo | hi << 6 | noise << 12);
-                let scale = [0.03125f32, 0.0078125, 1.0, 0.5, 0.0];
-                let signed = [0.4f32, -0.4, 0.0, 0.1, -0.1, 2.0, -2.0];
-                let lits = [
-                    (LIT_RELEASE_SCALE, fpick(r, &scale)),
-                    (LIT_RELEASE_STEP, fpick(r, &[0.5, -0.25, 1.0])),
-                    (LIT_RELEASE_FWD, fpick(r, &signed)),
-                    (LIT_RELEASE_BACK, fpick(r, &signed)),
-                    (LIT_RELEASE_BOOST, fpick(r, &[0.0166667, 2.0, -1.0])),
-                ];
-                for (off, v) in lits {
-                    put32(c, GAME_GP.wrapping_add(off as u32), v);
-                }
-                let slews = [0.0f32, 0.4, 0.6, -0.7, 5.0];
-                put32(c, SELF + PRESS_SLEW, fpick(r, &slews));
-                put32(
-                    c,
-                    RIDER + RIDER_PRESS_SPEED,
-                    fpick(r, &[1.0, 12.5, -3.0, 0.0]),
-                );
-                put32(c, RIDER + RIDER_PRESS_PHASE, pick(r, &[0, 1, 2, 2, 1, 3]));
-                put32(
-                    c,
-                    RIDER + RIDER_PRESS_TIMER,
-                    fpick(r, &[0.0, 0.3, 0.7, -0.2, 1.5]),
-                );
-                stale_vbase(c, r, SELF + PRESS_RIDER);
-                args(c, &[SELF, STATE]);
-            },
-        );
+        run(new_check_release, 0x0013_1200, SEEDS, &|c, r, _| {
+            world(c, r, PRESS_RIDER);
+            let field = |r: &mut Rng| match r.next_u32() % 4 {
+                0 => 0,
+                _ => r.next_u32() & 0x3f,
+            };
+            let lo = field(r);
+            let hi = field(r);
+            let noise = r.next_u32() & 0xf_ffff;
+            put32(c, STATE + 4, lo | hi << 6 | noise << 12);
+            let scale = [0.03125f32, 0.0078125, 1.0, 0.5, 0.0];
+            let signed = [0.4f32, -0.4, 0.0, 0.1, -0.1, 2.0, -2.0];
+            let lits = [
+                (LIT_RELEASE_SCALE, fpick(r, &scale)),
+                (LIT_RELEASE_STEP, fpick(r, &[0.5, -0.25, 1.0])),
+                (LIT_RELEASE_FWD, fpick(r, &signed)),
+                (LIT_RELEASE_BACK, fpick(r, &signed)),
+                (LIT_RELEASE_BOOST, fpick(r, &[0.0166667, 2.0, -1.0])),
+            ];
+            for (off, v) in lits {
+                put32(c, GAME_GP.wrapping_add(off as u32), v);
+            }
+            let slews = [0.0f32, 0.4, 0.6, -0.7, 5.0];
+            put32(c, SELF + PRESS_SLEW, fpick(r, &slews));
+            put32(
+                c,
+                RIDER + RIDER_PRESS_SPEED,
+                fpick(r, &[1.0, 12.5, -3.0, 0.0]),
+            );
+            put32(c, RIDER + RIDER_PRESS_PHASE, pick(r, &[0, 1, 2, 2, 1, 3]));
+            put32(
+                c,
+                RIDER + RIDER_PRESS_TIMER,
+                fpick(r, &[0.0, 0.3, 0.7, -0.2, 1.5]),
+            );
+            stale_vbase(c, r, SELF + PRESS_RIDER);
+            args(c, &[SELF, STATE]);
+        });
     }
 
     // Branches: the phase 1, 2 and others (the metric and boost only for 1 and 2, with `f12`
@@ -1638,7 +1599,6 @@ mod tests {
         }
     );
 
-    wrapped_v0!(old_set_rail, ssx3_ee::s01::f_00132620__generated);
     wrapped_v0!(new_set_rail, a_rider_railslide_sub_set_rail);
 
     // Branches: the rail -1 (store only); the rider's speed positive with bit 1 of the flags
@@ -1646,32 +1606,26 @@ mod tests {
     // (instance and sound calls).
     #[test]
     fn rider_railslide_sub_set_rail_boundary() {
-        run(
-            old_set_rail,
-            new_set_rail,
-            0x0013_2620,
-            SEEDS,
-            &|c, r, _| {
-                world(c, r, RAIL_RIDER);
-                let current = pick(r, &[0, 3, 0xffff_ffff, 7]);
-                put32(c, SELF + RAIL_CURRENT, current);
-                let rail = pick(r, &[0xffff_ffff, current, 0, 3, 9, current]);
-                put32(
-                    c,
-                    RIDER + RIDER_RAIL_SPEED,
-                    fpick(r, &[0.0, 1.0, -1.0, 0.5, 100.0]),
-                );
-                put32(
-                    c,
-                    RIDER + RIDER_RAIL_FLAGS,
-                    pick(r, &[0, 2, 3, 1, 0xfff0_0002, 4]),
-                );
-                hold_live::<Rider>(c, RIDER);
-                hold_live::<UberGrindControl>(c, RECORD + UBER_GRIND_CONTROL);
-                stale_vbase(c, r, SELF + RAIL_RIDER);
-                args(c, &[SELF, rail]);
-            },
-        );
+        run(new_set_rail, 0x0013_2620, SEEDS, &|c, r, _| {
+            world(c, r, RAIL_RIDER);
+            let current = pick(r, &[0, 3, 0xffff_ffff, 7]);
+            put32(c, SELF + RAIL_CURRENT, current);
+            let rail = pick(r, &[0xffff_ffff, current, 0, 3, 9, current]);
+            put32(
+                c,
+                RIDER + RIDER_RAIL_SPEED,
+                fpick(r, &[0.0, 1.0, -1.0, 0.5, 100.0]),
+            );
+            put32(
+                c,
+                RIDER + RIDER_RAIL_FLAGS,
+                pick(r, &[0, 2, 3, 1, 0xfff0_0002, 4]),
+            );
+            hold_live::<Rider>(c, RIDER);
+            hold_live::<UberGrindControl>(c, RECORD + UBER_GRIND_CONTROL);
+            stale_vbase(c, r, SELF + RAIL_RIDER);
+            args(c, &[SELF, rail]);
+        });
     }
 
     // --- Handplant. ----------------------------------------------------------------------------
@@ -1696,9 +1650,7 @@ mod tests {
 
     // --- Spin. ---------------------------------------------------------------------------------
 
-    wrapped_v0!(old_trick12, ssx3_ee::s01::f_00135eb0__generated);
     wrapped_v0!(new_trick12, a_rider_spin_sub_is_trick_anim12);
-    wrapped_v0!(old_trick13, ssx3_ee::s01::f_00135ef0__generated);
     wrapped_v0!(new_trick13, a_rider_spin_sub_is_trick_anim13);
 
     /// A spin fixture: the phase and the animation entry the query answers around the two
@@ -1721,7 +1673,7 @@ mod tests {
     // Branches: the phase 2 (query, answer 1 for entry 0x12) or not (0).
     #[test]
     fn rider_spin_sub_is_trick_anim12_boundary() {
-        run(old_trick12, new_trick12, 0x0013_5eb0, SEEDS, &|c, r, _| {
+        run(new_trick12, 0x0013_5eb0, SEEDS, &|c, r, _| {
             spin_fixture(c, r)
         });
     }
@@ -1729,7 +1681,7 @@ mod tests {
     // Branches: the phase 4 (query, answer 1 for entry 0x13) or not (0).
     #[test]
     fn rider_spin_sub_is_trick_anim13_boundary() {
-        run(old_trick13, new_trick13, 0x0013_5ef0, SEEDS, &|c, r, _| {
+        run(new_trick13, 0x0013_5ef0, SEEDS, &|c, r, _| {
             spin_fixture(c, r)
         });
     }

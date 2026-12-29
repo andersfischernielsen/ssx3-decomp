@@ -595,11 +595,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload_6`).
     const GATE: u32 = DATA + 0x34d0;
@@ -744,7 +742,7 @@ mod tests {
         ($name:ident, $gen:path, $slot:expr, [$($reg:ident),* $(,)?]) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let lanes: &[u64] = &[$(c.g[$reg][0]),*];
                 journal(c, $slot, lanes);
@@ -758,7 +756,7 @@ mod tests {
         ($name:ident, $gen:path, $slot:expr, [$($reg:ident),* $(,)?], $off:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let lanes: &[u64] = &[$(c.g[$reg][0]),*];
                 journal(c, $slot, lanes);
@@ -772,118 +770,118 @@ mod tests {
 
     gated_zero!(
         fake_playback_man_reset,
-        ssx3_ee::s07::f_0026ca90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0,
         [A0]
     );
     gated_zero!(
         fake_wscript_man_restart,
-        ssx3_ee::s10::f_00309030__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         [A0]
     );
     gated_zero!(
         fake_process_list_merge_pending,
-        ssx3_ee::s11::f_00354c98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2,
         [A0, A1]
     );
     gated_zero!(
         fake_process_list_delete_priority,
-        ssx3_ee::s11::f_00355118__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         3,
         [A0, A1]
     );
     gated_zero!(
         fake_avalanche_destroy_all,
-        ssx3_ee::s09::f_002d9b40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         4,
         []
     );
     gated_zero!(
         fake_game_view_man_reset_cameras,
-        ssx3_ee::s05::f_0022e7c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         5,
         [A0]
     );
     gated_zero!(
         fake_world_reset_sections,
-        ssx3_ee::s13::f_003a6800__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         6,
         [A0]
     );
     gated_zero!(
         fake_replay_reset,
-        ssx3_ee::s07::f_0026f228__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         7,
         [A0]
     );
     gated_zero!(
         fake_script_engine_stop_lists,
-        ssx3_ee::s07::f_002789e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         8,
         [A0]
     );
     gated_zero!(
         fake_game_camera_reset_all,
-        ssx3_ee::s01::f_0015db58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         9,
         []
     );
     gated_zero!(
         fake_crowd_man2d_clear,
-        ssx3_ee::s05::f_00229498__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         10,
         [A0]
     );
     gated_zero!(
         fake_crowd_man3d_reset,
-        ssx3_ee::s11::f_00343bc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         11,
         [A0]
     );
     gated_zero!(
         fake_multi_particle_man_clear,
-        ssx3_ee::s11::f_00357b38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         12,
         [A0]
     );
     gated_ret64!(
         fake_str_hash,
-        ssx3_ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         13,
         [A0],
         CFG_HASH_RET
     );
     gated_ret64!(
         fake_ui_state_mgr_find_state,
-        ssx3_ee::s13::f_0039f9d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         14,
         [A0, A1],
         CFG_FIND_RET
     );
     gated_zero!(
         fake_wscript_man_shutdown,
-        ssx3_ee::s10::f_00309f18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         15,
         [A0]
     );
     gated_zero!(
         fake_wscript_man_spawn_missions,
-        ssx3_ee::s10::f_00308c60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         16,
         [A0]
     );
     gated_ret64!(
         fake_ssx_audio_get_instance,
-        ssx3_ee::s07::f_0028b180__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         17,
         [],
         CFG_AUDIO_RET
     );
     gated_zero!(
         fake_ssx_audio_on_reset_race,
-        ssx3_ee::s07::f_00287108__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         18,
         [A0]
     );
@@ -892,49 +890,45 @@ mod tests {
 
     gated_zero!(
         fake_replay_finish,
-        ssx3_ee::s07::f_002706f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         20,
         [A0]
     );
     gated_zero!(
         fake_game_module_request_state,
-        ssx3_ee::s06::f_00231250__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         21,
         [A0, A1, A2, A3]
     );
     gated_zero!(
         fake_game_comm_quit_race,
-        ssx3_ee::s06::f_00258ae0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         22,
         [A0]
     );
     gated_zero!(
         fake_c_voip_man_stop,
-        ssx3_ee::s07::f_00266df8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         23,
         [A0]
     );
     gated_ret64!(
         fake_ea_mem_alloc_named,
-        ssx3_ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         24,
         [A0, A1, A2, A3],
         CFG_ALLOC_RET
     );
     gated_zero!(
         fake_app_set_next_state,
-        ssx3_ee::s10::f_00316ef8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         27,
         [A0, A1]
     );
 
     fn fake_pre_game_load_screen_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pre_game_load_screen_ctor),
-                ssx3_ee::s06::f_00232720__generated,
-            );
+            return fall_back(c, prev_cell(fake_pre_game_load_screen_ctor));
         }
         let a0 = c.g[A0][0];
         journal(c, 25, &[a0]);
@@ -948,11 +942,7 @@ mod tests {
 
     fn fake_pre_fe_load_screen_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pre_fe_load_screen_ctor),
-                ssx3_ee::s06::f_00232738__generated,
-            );
+            return fall_back(c, prev_cell(fake_pre_fe_load_screen_ctor));
         }
         let a0 = c.g[A0][0];
         journal(c, 26, &[a0]);
@@ -968,19 +958,19 @@ mod tests {
 
     gated_zero!(
         fake_replay_begin_playback,
-        ssx3_ee::s07::f_0026f8a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         28,
         [A0, A1, A2, A3]
     );
     gated_zero!(
         fake_menu_sys_set_active,
-        ssx3_ee::s09::f_002cc0b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         29,
         [A0, A1]
     );
     gated_ret64!(
         fake_script_engine_is_active_list_skippable,
-        ssx3_ee::s07::f_00278da0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         30,
         [A0],
         CFG_QUERY_RET
@@ -990,91 +980,91 @@ mod tests {
 
     gated_zero!(
         fake_game_state_prerace_load,
-        ssx3_ee::s06::f_00234a30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         31,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_prerace_menu,
-        ssx3_ee::s06::f_00236d80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         32,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_countdown,
-        ssx3_ee::s06::f_00234e00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         33,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_race,
-        ssx3_ee::s06::f_00234ed8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         34,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_finish,
-        ssx3_ee::s06::f_00234120__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         35,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_quit,
-        ssx3_ee::s06::f_00233bb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         36,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_results,
-        ssx3_ee::s06::f_00236ee8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         37,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_idle,
-        ssx3_ee::s06::f_00233bf0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         38,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_reset_ai,
-        ssx3_ee::s06::f_00236b90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         39,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_reset,
-        ssx3_ee::s06::f_00235a18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         40,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_event_switch_load,
-        ssx3_ee::s06::f_00236b18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         41,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_finish_cinematic,
-        ssx3_ee::s06::f_00236fc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         42,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_restart_race,
-        ssx3_ee::s06::f_00235fd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         43,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_event_select,
-        ssx3_ee::s06::f_002367c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         44,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_warp_to_event,
-        ssx3_ee::s06::f_002361e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         45,
         [A0, A1]
     );
@@ -1129,83 +1119,87 @@ mod tests {
         FnEntry {
             start: 0x0023_3bb0,
             end: 0x0023_3bb4,
-            f: ssx3_ee::s06::f_00233bb0,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_3bb0)),
         },
         FnEntry {
             start: 0x0023_3bf0,
             end: 0x0023_3bf4,
-            f: ssx3_ee::s06::f_00233bf0,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_3bf0)),
         },
         FnEntry {
             start: 0x0023_4120,
             end: 0x0023_4124,
-            f: ssx3_ee::s06::f_00234120,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_4120)),
         },
         FnEntry {
             start: 0x0023_4a30,
             end: 0x0023_4a34,
-            f: ssx3_ee::s06::f_00234a30,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_4a30)),
         },
         FnEntry {
             start: 0x0023_4e00,
             end: 0x0023_4e04,
-            f: ssx3_ee::s06::f_00234e00,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_4e00)),
         },
         FnEntry {
             start: 0x0023_4ed8,
             end: 0x0023_4edc,
-            f: ssx3_ee::s06::f_00234ed8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_4ed8)),
         },
         FnEntry {
             start: 0x0023_5a18,
             end: 0x0023_5a1c,
-            f: ssx3_ee::s06::f_00235a18,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_5a18)),
         },
         FnEntry {
             start: 0x0023_5fd0,
             end: 0x0023_5fd4,
-            f: ssx3_ee::s06::f_00235fd0,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_5fd0)),
         },
         FnEntry {
             start: 0x0023_61e8,
             end: 0x0023_61ec,
-            f: ssx3_ee::s06::f_002361e8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_61e8)),
         },
         FnEntry {
             start: 0x0023_67c8,
             end: 0x0023_67cc,
-            f: ssx3_ee::s06::f_002367c8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_67c8)),
         },
         FnEntry {
             start: 0x0023_6b18,
             end: 0x0023_6b1c,
-            f: ssx3_ee::s06::f_00236b18,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_6b18)),
         },
         FnEntry {
             start: 0x0023_6b90,
             end: 0x0023_6b94,
-            f: ssx3_ee::s06::f_00236b90,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_6b90)),
         },
         FnEntry {
             start: 0x0023_6d80,
             end: 0x0023_6d84,
-            f: ssx3_ee::s06::f_00236d80,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_6d80)),
         },
         FnEntry {
             start: 0x0023_6ee8,
             end: 0x0023_6eec,
-            f: ssx3_ee::s06::f_00236ee8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_6ee8)),
         },
         FnEntry {
             start: 0x0023_6fc8,
             end: 0x0023_6fcc,
-            f: ssx3_ee::s06::f_00236fc8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_6fc8)),
         },
     ];
 
     macro_rules! hook_fake {
         ($fake:ident, $ov:path) => {
-            hook(addr_of_mut!($ov), $fake, prev_cell($fake));
+            hook(
+                ssx3_game_base::ports::named(stringify!($ov)),
+                $fake,
+                prev_cell($fake),
+            );
         };
     }
 
@@ -1535,12 +1529,7 @@ mod tests {
     }
 
     macro_rules! pair_bool {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1549,12 +1538,7 @@ mod tests {
         };
     }
 
-    pair_bool!(
-        old_can_restart,
-        new_can_restart,
-        ssx3_ee::s06::f_00231ab8__generated,
-        a_game_module_can_restart_from_pause
-    );
+    pair_bool!(new_can_restart, a_game_module_can_restart_from_pause);
 
     /// `cLoadScreen_drawSplash`: fixed four-vertex build, the texture-id halfword store into
     /// `gfx->curState+0x10`, and the slot-71 draw call with `a1 = 4`, the scratch frame pointer
@@ -1563,12 +1547,9 @@ mod tests {
     /// branch in the old body is unreached (only its event checks and fixed loop counters).
     #[test]
     fn c_load_screen_draw_splash_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00231b50__generated,
-            a_load_screen_draw_splash,
-            24,
-            &|c, seed| setup_draw_splash(c, seed),
-        );
+        fakes::boundary(a_load_screen_draw_splash, 24, &|c, seed| {
+            setup_draw_splash(c, seed)
+        });
     }
 
     /// `GameModule_ResetRace`: all calls in old order, with the HUD/state lookup result zero
@@ -1579,12 +1560,9 @@ mod tests {
     /// scrambled incoming registers.
     #[test]
     fn game_module_reset_race_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00230180__generated,
-            a_game_module_reset_race,
-            32,
-            &|c, seed| setup_reset_race(c, seed),
-        );
+        fakes::boundary(a_game_module_reset_race, 32, &|c, seed| {
+            setup_reset_race(c, seed)
+        });
     }
 
     /// `GameModule_QuitToLoadScreen`: comm present/absent, voip present/absent, toFrontEnd zero
@@ -1593,12 +1571,9 @@ mod tests {
     /// and the constructor changing `gp - 0x848` so the app pointer is read after the call.
     #[test]
     fn game_module_quit_to_load_screen_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00230488__generated,
-            a_game_module_quit_to_load_screen,
-            64,
-            &|c, seed| setup_quit_to_load_screen(c, seed),
-        );
+        fakes::boundary(a_game_module_quit_to_load_screen, 64, &|c, seed| {
+            setup_quit_to_load_screen(c, seed)
+        });
     }
 
     /// `GameModule_BeginReplayPlayback`: pause-stack index 0, 1, 2, 3 and `0xffff_ffff` (the
@@ -1606,12 +1581,9 @@ mod tests {
     /// arguments.
     #[test]
     fn game_module_begin_replay_playback_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00230558__generated,
-            a_game_module_begin_replay_playback,
-            20,
-            &|c, seed| setup_begin_replay(c, seed),
-        );
+        fakes::boundary(a_game_module_begin_replay_playback, 20, &|c, seed| {
+            setup_begin_replay(c, seed)
+        });
     }
 
     /// `GameModule_CanRestartFromPause`: pending state 0 (query), 5/14/1/10 (early false, no
@@ -1620,9 +1592,7 @@ mod tests {
     /// (excluded and allowed), return value stored in RESULT and compared.
     #[test]
     fn game_module_can_restart_from_pause_boundary() {
-        fakes::boundary(old_can_restart, new_can_restart, 120, &|c, seed| {
-            setup_can_restart(c, seed)
-        });
+        fakes::boundary(new_can_restart, 120, &|c, seed| setup_can_restart(c, seed));
     }
 
     /// `GameModule_LoadState` (child process, because the saved-state virtual stubs need a
@@ -1638,12 +1608,9 @@ mod tests {
     fn game_module_load_state_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_6_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
-            fakes::boundary(
-                ssx3_ee::s06::f_002314d0__generated,
-                a_game_module_load_state,
-                80,
-                &|c, seed| setup_load_state(c, seed),
-            );
+            fakes::boundary(a_game_module_load_state, 80, &|c, seed| {
+                setup_load_state(c, seed)
+            });
             return;
         }
         let name = format!(
@@ -1666,12 +1633,28 @@ mod tests {
         );
     }
 
+    /// The old and the typed leaf from the same machine, compared in full (every register and
+    /// `pc`). A replay has no old body: the typed side's registers and `pc` are its outcome.
+    fn leaf_registers(typed: fn(&mut Cpu), entry: u32) {
+        use crate::difftest::vectors;
+        for seed in 0..4 {
+            let mut b = crate::difftest::fresh();
+            setup_leaf(&mut b, seed, entry);
+            typed(&mut b);
+            let mut d = vectors::Digest::default();
+            d.u64(b.pc as u64);
+            for &v in b.g.iter().flatten() {
+                d.u64(v);
+            }
+            vectors::check_outcome(seed, &d);
+        }
+    }
+
     /// `AppModule_Unload` (0x001dc930): no calls and no writes; the adapter returns to the full
     /// incoming `ra` low word.
     #[test]
     fn app_module_unload_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s04::f_001dc930__generated,
             a_app_module_unload,
             8,
             &|c, seed| {
@@ -1681,16 +1664,7 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-        for seed in 0..4 {
-            let mut a = crate::difftest::fresh();
-            let mut b = crate::difftest::fresh();
-            setup_leaf(&mut a, seed, 0x001d_c930);
-            setup_leaf(&mut b, seed, 0x001d_c930);
-            ssx3_ee::s04::f_001dc930__generated(&mut a);
-            a_app_module_unload(&mut b);
-            assert_eq!(a.pc, b.pc, "seed {seed}");
-            assert_eq!(a.g, b.g, "seed {seed}");
-        }
+        leaf_registers(a_app_module_unload, 0x001d_c930);
     }
 
     /// `AppModule_Enter` (0x001dc938): no calls and no writes; the adapter returns to the full
@@ -1698,7 +1672,6 @@ mod tests {
     #[test]
     fn app_module_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s04::f_001dc938__generated,
             a_app_module_enter,
             8,
             &|c, seed| {
@@ -1708,15 +1681,6 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-        for seed in 0..4 {
-            let mut a = crate::difftest::fresh();
-            let mut b = crate::difftest::fresh();
-            setup_leaf(&mut a, seed, 0x001d_c938);
-            setup_leaf(&mut b, seed, 0x001d_c938);
-            ssx3_ee::s04::f_001dc938__generated(&mut a);
-            a_app_module_enter(&mut b);
-            assert_eq!(a.pc, b.pc, "seed {seed}");
-            assert_eq!(a.g, b.g, "seed {seed}");
-        }
+        leaf_registers(a_app_module_enter, 0x001d_c938);
     }
 }

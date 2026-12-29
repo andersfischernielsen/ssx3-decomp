@@ -47,16 +47,15 @@ fn cargo() -> Command {
     c
 }
 
-/// One-time setup of a fresh checkout: `orig/`, then the translation of the
-/// game into `generated/` (not in git: it is made from your own copy).
-pub fn setup(iso: &Path, recomp_args: &[String]) -> Res {
+/// One-time setup of a fresh checkout: `orig/`, then the translated VU microcode and IOP
+/// modules in `generated/` (not in git: they are made from your own copy).
+pub fn setup(iso: &Path) -> Res {
     disc::extract(iso)?;
     let vu = root().join("generated/vu/mod.rs");
     if !vu.is_file() {
         run(cargo().args(["run", "--release", "-p", "ssx3-ps2", "--bin", "vu_recomp"]))?;
         touch(&root().join("crates/ssx3-vu/build.rs"));
     }
-    // recomp-ee reads the disc image for its IOP modules from SSX3_ISO.
     let abs = std::path::absolute(iso).map_err(|e| e.to_string())?;
     run(cargo()
         .args([
@@ -65,11 +64,10 @@ pub fn setup(iso: &Path, recomp_args: &[String]) -> Res {
             "-p",
             "ssx3-recomp",
             "--bin",
-            "recomp-ee",
+            "recomp-iop",
             "--",
         ])
-        .args(recomp_args)
-        .env("SSX3_ISO", abs))?;
+        .arg(abs))?;
     touch(&root().join("crates/ssx3-iop-gen/build.rs"));
     Ok(())
 }

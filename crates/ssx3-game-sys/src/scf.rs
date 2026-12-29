@@ -600,7 +600,7 @@ mod tests {
         ($name:ident, $gen:ident, $v0:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v0: u32 = $v0(c);
                 c.g[V0][0] = sx(v0);
@@ -616,58 +616,31 @@ mod tests {
     fake_file!(fake_close, f_00427fe8__generated, |_c: &mut Cpu| 0);
 
     fn install_file_fakes() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 3] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00427D60),
-                fake_open,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004283A0),
-                fake_read,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00427FE8),
-                fake_close,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
+            (0x0042_7d60, fake_open, prev_cell(fake_open)),
+            (0x0042_83a0, fake_read, prev_cell(fake_read)),
+            (0x0042_7fe8, fake_close, prev_cell(fake_close)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
-    store_v0!(o_read_rom_ver, ssx3_ee::s15::f_0040b938__generated);
     store_v0!(t_read_rom_ver, a_read_rom_ver);
-    store_v0!(o_is_t10k, ssx3_ee::s15::f_0040b9a8__generated);
     store_v0!(t_is_t10k, a_is_t10k);
-    store_v0!(o_get_language, ssx3_ee::s15::f_0040b9e8__generated);
     store_v0!(t_get_language, a_get_language);
-    store_v0!(o_get_aspect, ssx3_ee::s15::f_0040ba68__generated);
     store_v0!(t_get_aspect, a_get_aspect);
-    store_v0!(o_get_spdif, ssx3_ee::s15::f_0040baa8__generated);
     store_v0!(t_get_spdif, a_get_spdif);
-    store_v0!(o_get_time_zone, ssx3_ee::s15::f_0040bae8__generated);
     store_v0!(t_get_time_zone, a_get_time_zone);
-    store_v0!(o_get_date_format, ssx3_ee::s15::f_0040bb38__generated);
     store_v0!(t_get_date_format, a_get_date_format);
-    store_v0!(o_get_summer_time, ssx3_ee::s15::f_0040bba0__generated);
     store_v0!(t_get_summer_time, a_get_summer_time);
-    store_v0!(o_get_time_notation, ssx3_ee::s15::f_0040bc08__generated);
     store_v0!(t_get_time_notation, a_get_time_notation);
-    store_v0!(o_bin_to_bcd, ssx3_ee::s15::f_0040bc70__generated);
     store_v0!(t_bin_to_bcd, a_bin_to_bcd);
-    store_v0!(o_bcd_to_bin, ssx3_ee::s15::f_0040bca0__generated);
     store_v0!(t_bcd_to_bin, a_bcd_to_bin);
 
     /// Boundary run: a scrambled machine at `entry` (the generated twin needs `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -751,7 +724,7 @@ mod tests {
         ($test:ident, $old:ident, $typed:ident, $entry:literal) => {
             #[test]
             fn $test() {
-                run($old, $typed, $entry, SEEDS, &|c, r, seed| {
+                run($typed, $entry, SEEDS, &|c, r, seed| {
                     let w = config_word(r, seed);
                     getter_fixture(c, r, seed, w);
                 });
@@ -809,7 +782,7 @@ mod tests {
     /// byte 'T', one past it or any other. Reached: warm, cold, 'T', not 'T'.
     #[test]
     fn is_t10k_boundary() {
-        run(o_is_t10k, t_is_t10k, 0x0040_b9a8, SEEDS, &|c, r, seed| {
+        run(t_is_t10k, 0x0040_b9a8, SEEDS, &|c, r, seed| {
             c.bus
                 .write8(ROMVER_CACHED, [1, 2, 0x20, 0xff, 0][seed as usize % 5]);
             open_fails(c, r);
@@ -827,17 +800,11 @@ mod tests {
     /// Warm cache (no calls) and a cold cache with the real `sceOpen` failing before its RPC.
     #[test]
     fn read_rom_ver_boundary() {
-        run(
-            o_read_rom_ver,
-            t_read_rom_ver,
-            0x0040_b938,
-            SEEDS,
-            &|c, r, seed| {
-                c.bus
-                    .write8(ROMVER_CACHED, [1, 2, 0x20, 0xff, 0][seed as usize % 5]);
-                open_fails(c, r);
-            },
-        );
+        run(t_read_rom_ver, 0x0040_b938, SEEDS, &|c, r, seed| {
+            c.bus
+                .write8(ROMVER_CACHED, [1, 2, 0x20, 0xff, 0][seed as usize % 5]);
+            open_fails(c, r);
+        });
     }
 
     /// Cold cache with the file layer faked: `sceOpen` answers a descriptor (0, 3) or an error
@@ -845,184 +812,132 @@ mod tests {
     #[test]
     fn read_rom_ver_opened_boundary() {
         install_file_fakes();
-        run(
-            o_read_rom_ver,
-            t_read_rom_ver,
-            0x0040_b938,
-            16,
-            &|c, _r, seed| {
-                c.bus.write8(ROMVER_CACHED, 0);
-                c.bus.write32(GATE, MAGIC);
-                c.bus
-                    .write32(FD, [0, 3, 0xffff_ffff, 0xffff_ffed][seed as usize % 4]);
-            },
-        );
+        run(t_read_rom_ver, 0x0040_b938, 16, &|c, _r, seed| {
+            c.bus.write8(ROMVER_CACHED, 0);
+            c.bus.write32(GATE, MAGIC);
+            c.bus
+                .write32(FD, [0, 3, 0xffff_ffff, 0xffff_ffed][seed as usize % 4]);
+        });
     }
 
     /// Valid BCD, out-of-range nibbles, 0xff and random words (the high bits are ignored).
     #[test]
     fn bcd_to_bin_boundary() {
-        run(
-            o_bcd_to_bin,
-            t_bcd_to_bin,
-            0x0040_bca0,
-            256,
-            &|c, r, seed| {
-                c.g[A0][0] = match seed % 8 {
-                    0 => 0,
-                    1 => 0x59,
-                    2 => 0x99,
-                    3 => 0x23,
-                    4 => 0xff,
-                    5 => 0xa0,
-                    6 => seed as u64,
-                    _ => r.next_u32() as u64,
-                };
-            },
-        );
+        run(t_bcd_to_bin, 0x0040_bca0, 256, &|c, r, seed| {
+            c.g[A0][0] = match seed % 8 {
+                0 => 0,
+                1 => 0x59,
+                2 => 0x99,
+                3 => 0x23,
+                4 => 0xff,
+                5 => 0xa0,
+                6 => seed as u64,
+                _ => r.next_u32() as u64,
+            };
+        });
     }
 
     /// 0, 9, 10, 59, 99, 100, 255, every byte (seed % 8 == 6) and random words.
     #[test]
     fn bin_to_bcd_boundary() {
-        run(
-            o_bin_to_bcd,
-            t_bin_to_bcd,
-            0x0040_bc70,
-            256,
-            &|c, r, seed| {
-                c.g[A0][0] = match seed % 8 {
-                    0 => 0,
-                    1 => 9,
-                    2 => 10,
-                    3 => 59,
-                    4 => 99,
-                    5 => 100,
-                    6 => seed as u64,
-                    _ => r.next_u32() as u64,
-                };
-            },
-        );
+        run(t_bin_to_bcd, 0x0040_bc70, 256, &|c, r, seed| {
+            c.g[A0][0] = match seed % 8 {
+                0 => 0,
+                1 => 9,
+                2 => 10,
+                3 => 59,
+                4 => 99,
+                5 => 100,
+                6 => seed as u64,
+                _ => r.next_u32() as u64,
+            };
+        });
     }
 
     /// Six valid BCD bytes decoded in place.
     #[test]
     fn clock_bcd_to_bin_boundary() {
-        run(
-            ssx3_ee::s15::f_0040bcc0__generated,
-            a_clock_bcd_to_bin,
-            0x0040_bcc0,
-            SEEDS,
-            &|c, r, _seed| random_bcd_clock(c, r),
-        );
+        run(a_clock_bcd_to_bin, 0x0040_bcc0, SEEDS, &|c, r, _seed| {
+            random_bcd_clock(c, r)
+        });
     }
 
     /// Six binary bytes encoded in place.
     #[test]
     fn clock_bin_to_bcd_boundary() {
-        run(
-            ssx3_ee::s15::f_0040bd28__generated,
-            a_clock_bin_to_bcd,
-            0x0040_bd28,
-            SEEDS,
-            &|c, r, _seed| {
-                clock(
-                    c,
-                    r.next_u32() % 60,
-                    r.next_u32() % 24,
-                    1 + r.next_u32() % 31,
-                    1 + r.next_u32() % 12,
-                    r.next_u32() % 100,
-                );
-            },
-        );
+        run(a_clock_bin_to_bcd, 0x0040_bd28, SEEDS, &|c, r, _seed| {
+            clock(
+                c,
+                r.next_u32() % 60,
+                r.next_u32() % 24,
+                1 + r.next_u32() % 31,
+                1 + r.next_u32() % 12,
+                r.next_u32() % 100,
+            );
+        });
     }
 
     /// The day plus one: inside the month, past its end (every month), December into the next
     /// year (including 99 to 0), February in leap and common years (29 and 28 days).
     #[test]
     fn clock_inc_day_boundary() {
-        run(
-            ssx3_ee::s15::f_0040bd90__generated,
-            a_clock_inc_day,
-            0x0040_bd90,
-            SEEDS,
-            &|c, _r, seed| {
-                month_table(c);
-                let year = [0, 1, 2, 4, 5, 96, 99, 7][seed as usize % 8];
-                let month = if seed % 4 == 0 {
-                    12
-                } else if seed % 7 == 6 {
-                    2
-                } else {
-                    1 + seed % 12
-                };
-                let day = [28, 29, 30, 31, 15, 1][seed as usize / 8 % 6];
-                clock(c, 0, 12, day, month, year);
-            },
-        );
+        run(a_clock_inc_day, 0x0040_bd90, SEEDS, &|c, _r, seed| {
+            month_table(c);
+            let year = [0, 1, 2, 4, 5, 96, 99, 7][seed as usize % 8];
+            let month = if seed % 4 == 0 {
+                12
+            } else if seed % 7 == 6 {
+                2
+            } else {
+                1 + seed % 12
+            };
+            let day = [28, 29, 30, 31, 15, 1][seed as usize / 8 % 6];
+            clock(c, 0, 12, day, month, year);
+        });
     }
 
     /// The day minus one: inside the month, borrow from every month, January into December of
     /// the year before (including 0 to 99), March into a leap or common February.
     #[test]
     fn clock_dec_day_boundary() {
-        run(
-            ssx3_ee::s15::f_0040be48__generated,
-            a_clock_dec_day,
-            0x0040_be48,
-            SEEDS,
-            &|c, _r, seed| {
-                month_table(c);
-                let year = [0, 1, 2, 4, 5, 96, 99, 7][seed as usize % 8];
-                let month = if seed % 4 == 0 {
-                    1
-                } else if seed % 7 == 6 {
-                    3
-                } else {
-                    1 + seed % 12
-                };
-                let day = [1, 1, 2, 15, 28, 30][seed as usize / 8 % 6];
-                clock(c, 0, 12, day, month, year);
-            },
-        );
+        run(a_clock_dec_day, 0x0040_be48, SEEDS, &|c, _r, seed| {
+            month_table(c);
+            let year = [0, 1, 2, 4, 5, 96, 99, 7][seed as usize % 8];
+            let month = if seed % 4 == 0 {
+                1
+            } else if seed % 7 == 6 {
+                3
+            } else {
+                1 + seed % 12
+            };
+            let day = [1, 1, 2, 15, 28, 30][seed as usize / 8 % 6];
+            clock(c, 0, 12, day, month, year);
+        });
     }
 
     /// The hour plus one: plain and 23 -> 0 (day carry through the real `ClockIncDay`, at month
     /// and year edges).
     #[test]
     fn clock_inc_hour_boundary() {
-        run(
-            ssx3_ee::s15::f_0040bef0__generated,
-            a_clock_inc_hour,
-            0x0040_bef0,
-            SEEDS,
-            &|c, _r, seed| {
-                month_table(c);
-                let hour = if seed % 2 == 0 { 23 } else { seed % 23 };
-                let month = if seed % 5 == 0 { 12 } else { 1 + seed % 12 };
-                let day = if seed % 3 == 0 { 31 } else { 28 + seed % 3 };
-                clock(c, 0, hour, day, month, [99, 4, 7, 0][seed as usize % 4]);
-            },
-        );
+        run(a_clock_inc_hour, 0x0040_bef0, SEEDS, &|c, _r, seed| {
+            month_table(c);
+            let hour = if seed % 2 == 0 { 23 } else { seed % 23 };
+            let month = if seed % 5 == 0 { 12 } else { 1 + seed % 12 };
+            let day = if seed % 3 == 0 { 31 } else { 28 + seed % 3 };
+            clock(c, 0, hour, day, month, [99, 4, 7, 0][seed as usize % 4]);
+        });
     }
 
     /// The hour minus one: plain and 0 -> 23 with the day borrow (real `ClockDecDay`).
     #[test]
     fn clock_dec_hour_boundary() {
-        run(
-            ssx3_ee::s15::f_0040bf20__generated,
-            a_clock_dec_hour,
-            0x0040_bf20,
-            SEEDS,
-            &|c, _r, seed| {
-                month_table(c);
-                let hour = if seed % 2 == 0 { 0 } else { 1 + seed % 23 };
-                let month = if seed % 5 == 0 { 1 } else { 1 + seed % 12 };
-                let day = if seed % 3 == 0 { 1 } else { 1 + seed % 3 };
-                clock(c, 0, hour, day, month, [0, 4, 7, 99][seed as usize % 4]);
-            },
-        );
+        run(a_clock_dec_hour, 0x0040_bf20, SEEDS, &|c, _r, seed| {
+            month_table(c);
+            let hour = if seed % 2 == 0 { 0 } else { 1 + seed % 23 };
+            let month = if seed % 5 == 0 { 1 } else { 1 + seed % 12 };
+            let day = if seed % 3 == 0 { 1 } else { 1 + seed % 3 };
+            clock(c, 0, hour, day, month, [0, 4, 7, 99][seed as usize % 4]);
+        });
     }
 
     /// Small and large positive deltas (direct store, hour carry loop), negatives (day borrow
@@ -1032,7 +947,6 @@ mod tests {
     fn clock_add_minutes_boundary() {
         const DELTAS: [i32; 8] = [0, 1, 5, 61, 150, 1439, -1, -540];
         run(
-            ssx3_ee::s15::f_0040bf48__generated,
             a_clock_add_minutes,
             0x0040_bf48,
             SEEDS + 24,
@@ -1059,16 +973,10 @@ mod tests {
     /// The clock minus 540 minutes (one call of `ClockAddMinutes`).
     #[test]
     fn get_gmt_from_rtc_boundary() {
-        run(
-            ssx3_ee::s15::f_0040bfd8__generated,
-            a_get_gmt_from_rtc,
-            0x0040_bfd8,
-            SEEDS,
-            &|c, r, _seed| {
-                month_table(c);
-                random_bcd_clock(c, r);
-            },
-        );
+        run(a_get_gmt_from_rtc, 0x0040_bfd8, SEEDS, &|c, r, _seed| {
+            month_table(c);
+            random_bcd_clock(c, r);
+        });
     }
 
     /// Time zone and daylight saving from the T10K bytes (even seeds) or the OSD words (odd
@@ -1076,7 +984,6 @@ mod tests {
     #[test]
     fn get_local_time_from_rtc_boundary() {
         run(
-            ssx3_ee::s15::f_0040bfe0__generated,
             a_get_local_time_from_rtc,
             0x0040_bfe0,
             SEEDS,

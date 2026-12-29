@@ -493,10 +493,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
     /// `worldpainterman_2`).
@@ -514,11 +512,7 @@ mod tests {
     /// hash of `(a0, a1)`, and optionally unwinds the caller through the `CTRL` word.
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_static_init),
-                ssx3_ee::s08::f_002bbc38__generated,
-            );
+            return fall_back(c, prev_cell(fake_static_init));
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(19) ^ 0x33);
         c.g[V0][0] = h;
@@ -535,11 +529,7 @@ mod tests {
 
     fn base(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BBC38),
-            fake_static_init,
-            prev_cell(fake_static_init),
-        );
+        hook(0x002b_bc38, fake_static_init, prev_cell(fake_static_init));
         c.pc = entry;
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
         c.bus.write32(GATE, MAGIC);
@@ -548,12 +538,6 @@ mod tests {
     }
 
     // --- cWorldPainterMan_StaticInitDestroy. --------------------------------------------------
-
-    fn old_static_init(c: &mut Cpu) {
-        ssx3_ee::s08::f_002bbc38__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_static_init(c: &mut Cpu) {
         a_c_world_painter_man_static_init_destroy(c);
@@ -571,7 +555,6 @@ mod tests {
     #[test]
     fn c_world_painter_man_static_init_destroy_boundary() {
         fakes::boundary_mapped(
-            old_static_init,
             new_static_init,
             48,
             &|c, seed| {
@@ -631,12 +614,6 @@ mod tests {
 
     // --- cWorldPainterMan_GlobalCtors. --------------------------------------------------------
 
-    fn old_global_ctors(c: &mut Cpu) {
-        ssx3_ee::s08::f_002bc4e0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_global_ctors(c: &mut Cpu) {
         a_wp_man_global_ctors(c);
         let v = c.g[V0][0];
@@ -650,7 +627,7 @@ mod tests {
     /// prove the wrapper overwrites `a0`/`a1`.
     #[test]
     fn wp_man_global_ctors_boundary() {
-        fakes::boundary(old_global_ctors, new_global_ctors, 40, &|c, seed| {
+        fakes::boundary(new_global_ctors, 40, &|c, seed| {
             let mut r = base(c, seed, 0x002b_c4e0);
             c.bus
                 .write32(CTRL_UNWIND_STATIC_INIT, (seed % 5 == 4) as u32);

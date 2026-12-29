@@ -278,7 +278,7 @@ mod tests {
         if gated(c, GATE) && RUNS_TYPED_NEXT.get() {
             a_next(c);
         } else {
-            fall_back(c, prev_cell(next), ssx3_ee::s11::f_00354ef8__generated);
+            fall_back(c, prev_cell(next));
         }
         after_real(c, GATE);
     }
@@ -304,7 +304,7 @@ mod tests {
     fn arm_next() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            let slot = std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354EF8);
+            let slot = 0x0035_4ef8;
             hook(slot, next, prev_cell(next));
         });
     }
@@ -380,18 +380,8 @@ mod tests {
         journal(c, Answer::V0);
     }
 
-    fn old_next(c: &mut Cpu) {
-        ssx3_ee::s11::f_00354ef8__generated(c);
-        journal_getter(c);
-    }
-
     fn new_next(c: &mut Cpu) {
         a_next(c);
-        journal_getter(c);
-    }
-
-    fn old_pending_first(c: &mut Cpu) {
-        ssx3_ee::s11::f_00354f48__generated(c);
         journal_getter(c);
     }
 
@@ -432,7 +422,7 @@ mod tests {
     /// Inner and last process, and links with the top bit set; the second half typed.
     #[test]
     fn process_list_next_boundary() {
-        compare(old_next, new_next, 72, (0, 0), &[], &|c, seed| {
+        compare(new_next, 72, (0, 0), &[], &|c, seed| {
             machine(c, GATE, seed, 0x0035_4ef8, 0);
             let (typed, seed) = (seed >= 36, seed % 36);
             let priority = seed / 6;
@@ -452,26 +442,19 @@ mod tests {
     /// None, one or two waiting, and a link with the top bit set; the second half typed.
     #[test]
     fn process_list_pending_first_boundary() {
-        compare(
-            old_pending_first,
-            new_pending_first,
-            36,
-            (0, 0),
-            &[],
-            &|c, seed| {
-                machine(c, GATE, seed, 0x0035_4f48, 0);
-                let (typed, seed) = (seed >= 18, seed % 18);
-                let priority = seed / 3;
-                lists(c, priority, 1, seed % 3);
-                if seed % 3 == 2 {
-                    let first = ARRAY + BUCKET_SIZE * priority + BUCKET_ADD_HEAD + NEXT;
-                    put(c, first, 0x8000_0010);
-                }
-                if typed {
-                    adopt_lists(c);
-                }
-            },
-        );
+        compare(new_pending_first, 36, (0, 0), &[], &|c, seed| {
+            machine(c, GATE, seed, 0x0035_4f48, 0);
+            let (typed, seed) = (seed >= 18, seed % 18);
+            let priority = seed / 3;
+            lists(c, priority, 1, seed % 3);
+            if seed % 3 == 2 {
+                let first = ARRAY + BUCKET_SIZE * priority + BUCKET_ADD_HEAD + NEXT;
+                put(c, first, 0x8000_0010);
+            }
+            if typed {
+                adopt_lists(c);
+            }
+        });
     }
 
     /// Zero to three processes. A method can remove its successor, change the successor's table
@@ -519,7 +502,6 @@ mod tests {
     #[test]
     fn process_list_update_boundary() {
         compare(
-            old_update,
             new_update,
             PASS_SEEDS,
             (3, 5),
@@ -531,7 +513,6 @@ mod tests {
     #[test]
     fn process_list_post_update_boundary() {
         compare(
-            old_post_update,
             new_post_update,
             PASS_SEEDS,
             (3, 5),
@@ -543,7 +524,6 @@ mod tests {
     #[test]
     fn process_list_render_boundary() {
         compare(
-            old_render,
             new_render,
             PASS_SEEDS,
             (3, 5),
@@ -594,7 +574,7 @@ mod tests {
             lists(c, seed % 6, 3, 0);
             c.hooks.miss = frees_itself;
         };
-        compare(old_update, new_update, 3, (0, 0), &[], &setup);
+        compare(new_update, 3, (0, 0), &[], &setup);
         let mut c = fresh();
         setup(&mut c, 0);
         a_update(&mut c);
@@ -668,7 +648,6 @@ mod tests {
             }
         };
         compare(
-            old_merge,
             new_merge,
             8 * 512,
             (5, 7),

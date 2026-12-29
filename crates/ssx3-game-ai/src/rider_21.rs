@@ -712,7 +712,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -721,7 +721,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -841,12 +841,6 @@ mod tests {
 
     // --- Rider_GetEquippedBolts ---
 
-    fn old_geb(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011bbe8__generated(c);
-        let v = c.g[V0][0] as u32;
-        c.bus.write32(RET, v);
-    }
-
     fn new_geb(c: &mut Cpu) {
         a_rider_get_equipped_bolts(c);
         let v = c.g[V0][0] as u32;
@@ -929,14 +923,10 @@ mod tests {
     /// covered by the machine's unwind index).
     #[test]
     fn rider_get_equipped_bolts_boundary() {
-        fakes::boundary_mapped(old_geb, new_geb, 700, &setup_geb, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(new_geb, 700, &setup_geb, fakes::kernel_map, &[]);
     }
 
     // --- Rider_LoadBoltModels ---
-
-    fn old_lbm(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011c138__generated(c);
-    }
 
     fn new_lbm(c: &mut Cpu) {
         a_rider_load_bolt_models(c);
@@ -978,14 +968,10 @@ mod tests {
     /// misplaced list shows in the names looked up. Not reachable: none.
     #[test]
     fn rider_load_bolt_models_boundary() {
-        fakes::boundary_mapped(old_lbm, new_lbm, 600, &setup_lbm, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(new_lbm, 600, &setup_lbm, fakes::kernel_map, &[]);
     }
 
     // --- Rider_UpdateScriptSounds ---
-
-    fn old_uss(c: &mut Cpu) {
-        ssx3_ee::s00::f_00125448__generated(c);
-    }
 
     fn new_uss(c: &mut Cpu) {
         a_rider_update_script_sounds(c);
@@ -1120,6 +1106,6 @@ mod tests {
     /// on its stack).
     #[test]
     fn rider_update_script_sounds_boundary() {
-        fakes::boundary_mapped(old_uss, new_uss, 1300, &setup_uss, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(new_uss, 1300, &setup_uss, fakes::kernel_map, &[]);
     }
 }

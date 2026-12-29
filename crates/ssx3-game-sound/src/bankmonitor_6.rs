@@ -120,9 +120,10 @@ fn queue_node_event(c: &mut Cpu, node: u32) -> R<bool> {
     if rd32(c, node.wrapping_add(8)) & NODE_EVENT == 0 {
         return Ok(false);
     }
-    // The event and the queue header: `PATH_QueueAppend` and `PATHI_copyevent` get their
-    // addresses.
-    lend(c, 0x20, |c, event| {
+    // The event, the queue header and the queue's first slot, as in the game's frame:
+    // `PATH_QueueAppend` and `PATHI_copyevent` get their addresses, and the append writes the
+    // event into the slot after the header.
+    lend(c, 0x30, |c, event| {
         let queue = event.wrapping_add(0x10);
         gcall(c, MEMSET, [queue, 0, 0x10])?;
         gcall(c, MEMSET, [event, 0, 0x10])?;
@@ -344,9 +345,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{Rng, fill};
-    use crate::driver_fakes::{self, BASE, Returns, Row, Script, VIRTUAL_A, pick, rand64};
+    use crate::driver_fakes::{self, BASE, Row, Script, VIRTUAL_A, pick, rand64};
     use crate::path_fakes::{self, MAP, NODE_COUNT, node_at};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
 
     const EVENTS: u32 = BASE + 0x8000;
@@ -439,9 +439,7 @@ mod tests {
     fn path_track_queue_node_boundary() {
         driver_fakes::check(Row {
             entry: 0x003d_3900,
-            old: ssx3_ee::s14::f_003d3900__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 1800,
             unwind_seeds: 60,
             fixture: queue_node_fixture,
@@ -532,9 +530,7 @@ mod tests {
     fn path_track_advance_boundary() {
         driver_fakes::check(Row {
             entry: 0x003d_3d20,
-            old: ssx3_ee::s14::f_003d3d20__generated,
             table: TYPED,
-            returns: Returns::Nothing,
             seeds: 2400,
             unwind_seeds: 60,
             fixture: advance_fixture,

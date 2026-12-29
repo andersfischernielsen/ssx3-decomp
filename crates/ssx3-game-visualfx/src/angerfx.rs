@@ -484,11 +484,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `angerfx`).
     const GATE: u32 = DATA + 0x3c90;
@@ -540,11 +538,7 @@ mod tests {
 
     fn fake_rider_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_ctor),
-                ssx3_ee::s00::f_0011b698__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_ctor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -552,11 +546,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_dtor),
-                ssx3_ee::s00::f_0011b978__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_dtor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -564,11 +554,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         c.pc = c.g[RA][0] as u32;
@@ -576,11 +562,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -588,11 +570,7 @@ mod tests {
 
     fn fake_mem_man_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_man_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_man_free));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -600,11 +578,7 @@ mod tests {
 
     fn fake_dyn_emitter_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dyn_emitter_free),
-                ssx3_ee::s12::f_00370cf8__generated,
-            );
+            return fall_back(c, prev_cell(fake_dyn_emitter_free));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -612,11 +586,7 @@ mod tests {
 
     fn fake_m_emitter_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_m_emitter_dtor),
-                ssx3_ee::s12::f_003714f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_m_emitter_dtor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -624,11 +594,7 @@ mod tests {
 
     fn fake_m_emitter_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_m_emitter_free),
-                ssx3_ee::s12::f_003715b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_m_emitter_free));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -636,11 +602,7 @@ mod tests {
 
     fn fake_anger_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_anger_reset),
-                ssx3_ee::s09::f_002d4be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_anger_reset));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -649,51 +611,31 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
+            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_rider_ctor,
-                prev_cell(fake_rider_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B978),
-                fake_rider_dtor,
-                prev_cell(fake_rider_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
+            hook(0x0031_7e98, fake_mem_man_free, prev_cell(fake_mem_man_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_man_free,
-                prev_cell(fake_mem_man_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370CF8),
+                0x0037_0cf8,
                 fake_dyn_emitter_free,
                 prev_cell(fake_dyn_emitter_free),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003714F8),
+                0x0037_14f8,
                 fake_m_emitter_dtor,
                 prev_cell(fake_m_emitter_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003715B0),
+                0x0037_15b0,
                 fake_m_emitter_free,
                 prev_cell(fake_m_emitter_free),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D4BE0),
-                fake_anger_reset,
-                prev_cell(fake_anger_reset),
-            );
+            hook(0x002d_4be0, fake_anger_reset, prev_cell(fake_anger_reset));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -709,12 +651,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -724,10 +661,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -738,17 +672,11 @@ mod tests {
     // Leaf. Branches: none; 48 seeds cover positive, negative, fractional, huge and zero edge
     // floats truncated to bytes at dst[0..3], with high register bits on a0 and scrambled f0..f15.
 
-    pair_void!(
-        old_pack_bytes3,
-        new_pack_bytes3,
-        ssx3_ee::s09::f_002d5598__generated,
-        a_avalanche_pack_bytes3
-    );
+    pair_void!(new_pack_bytes3, a_avalanche_pack_bytes3);
 
     #[test]
     fn avalanche_pack_bytes3_boundary() {
         fakes::boundary_mapped(
-            old_pack_bytes3,
             new_pack_bytes3,
             48,
             &|c, seed| {
@@ -771,17 +699,11 @@ mod tests {
     // Leaf. Branches: per channel x < 0 (clamped to 0, skipped min), 0 <= x <= 1 and x > 1
     // (min with 1.0); the scale at gp+0x948 is 1, 255, 0.5, negative and edge floats.
 
-    pair_void!(
-        old_pack_clamped255x3,
-        new_pack_clamped255x3,
-        ssx3_ee::s09::f_002d55c0__generated,
-        a_avalanche_pack_clamped255x3
-    );
+    pair_void!(new_pack_clamped255x3, a_avalanche_pack_clamped255x3);
 
     #[test]
     fn avalanche_pack_clamped255x3_boundary() {
         fakes::boundary_mapped(
-            old_pack_clamped255x3,
             new_pack_clamped255x3,
             80,
             &|c, seed| {
@@ -823,17 +745,11 @@ mod tests {
     // Leaf. Branches: none; 48 seeds cover positive, negative, fractional, huge and zero edge
     // floats in f12..f15 stored at out+6..9.
 
-    pair_void!(
-        old_pack_snorm3_alpha,
-        new_pack_snorm3_alpha,
-        ssx3_ee::s09::f_002d5658__generated,
-        a_avalanche_pack_snorm3_alpha
-    );
+    pair_void!(new_pack_snorm3_alpha, a_avalanche_pack_snorm3_alpha);
 
     #[test]
     fn avalanche_pack_snorm3_alpha_boundary() {
         fakes::boundary_mapped(
-            old_pack_snorm3_alpha,
             new_pack_snorm3_alpha,
             48,
             &|c, seed| {
@@ -857,16 +773,11 @@ mod tests {
     // flags with high bits; whole 64-bit self forwarded to delete and the sign-extended holder
     // pointer `self+0xd0` passed to both emitter teardown calls.
 
-    pair_void!(
-        old_holder_dtor,
-        new_holder_dtor,
-        ssx3_ee::s09::f_002d56b0__generated,
-        a_visual_effects_man_emitter_holder_dtor
-    );
+    pair_void!(new_holder_dtor, a_visual_effects_man_emitter_holder_dtor);
 
     #[test]
     fn visual_effects_man_emitter_holder_dtor_boundary() {
-        fakes::boundary(old_holder_dtor, new_holder_dtor, 16, &|c, seed| {
+        fakes::boundary(new_holder_dtor, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_56b0);
             fill(c, &mut r, THIS + 0x2000, 0x200 / 4);
             let flags = match seed % 6 {
@@ -888,17 +799,11 @@ mod tests {
     // Leaf. Branches: x < y (-1), y < x (1), equal (0), including ±0/denormal equality and the
     // PS2 NaN-like patterns, with high bits on the two pointers.
 
-    pair!(
-        old_compare_float,
-        new_compare_float,
-        ssx3_ee::s09::f_002d5718__generated,
-        a_avalanche_compare_float
-    );
+    pair!(new_compare_float, a_avalanche_compare_float);
 
     #[test]
     fn avalanche_compare_float_boundary() {
         fakes::boundary_mapped(
-            old_compare_float,
             new_compare_float,
             48,
             &|c, seed| {
@@ -931,17 +836,11 @@ mod tests {
     // --- Avalanche_CompareU16 (0x2d5750). ------------------------------------------------------
     // Leaf. Branches: x < y (-1), x > y (1), equal (0), with high bits on the pointers.
 
-    pair!(
-        old_compare_u16,
-        new_compare_u16,
-        ssx3_ee::s09::f_002d5750__generated,
-        a_avalanche_compare_u16
-    );
+    pair!(new_compare_u16, a_avalanche_compare_u16);
 
     #[test]
     fn avalanche_compare_u16_boundary() {
         fakes::boundary_mapped(
-            old_compare_u16,
             new_compare_u16,
             48,
             &|c, seed| {
@@ -974,16 +873,11 @@ mod tests {
     // sign-extended pointer, then clear +0x204), followed by DynamicEmitter_FreeData with the
     // whole incoming self and flags.
 
-    pair_void!(
-        old_memitter_free,
-        new_memitter_free,
-        ssx3_ee::s12::f_003715b0__generated,
-        a_memitter_free_data
-    );
+    pair_void!(new_memitter_free, a_memitter_free_data);
 
     #[test]
     fn memitter_free_data_boundary() {
-        fakes::boundary(old_memitter_free, new_memitter_free, 24, &|c, seed| {
+        fakes::boundary(new_memitter_free, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_15b0);
             fill(c, &mut r, OBJ, 0x400 / 4);
             let owned = match seed % 4 {
@@ -1009,16 +903,11 @@ mod tests {
     // the real 0x488ac0/0x488b08 addresses. Callee unwind is not reached (the fakes do not
     // unwind).
 
-    pair!(
-        old_anger_ctor,
-        new_anger_ctor,
-        ssx3_ee::s09::f_002d48f0__generated,
-        a_c_anger_fx_ctor
-    );
+    pair!(new_anger_ctor, a_c_anger_fx_ctor);
 
     #[test]
     fn c_anger_fx_ctor_boundary() {
-        fakes::boundary(old_anger_ctor, new_anger_ctor, 64, &|c, seed| {
+        fakes::boundary(new_anger_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_48f0);
             fill(c, &mut r, THIS, 0x1000 / 4);
             fill(c, &mut r, OWNER, 0x1000 / 4);
@@ -1048,16 +937,11 @@ mod tests {
     // the sign-extended pointer); flag bit 1 (rider dtor with the owner pointer), bit 0
     // (operator_delete with whole self), both and neither.
 
-    pair_void!(
-        old_anger_dtor,
-        new_anger_dtor,
-        ssx3_ee::s09::f_002d4a70__generated,
-        a_anger_fx_dtor
-    );
+    pair_void!(new_anger_dtor, a_anger_fx_dtor);
 
     #[test]
     fn anger_fx_dtor_boundary() {
-        fakes::boundary(old_anger_dtor, new_anger_dtor, 64, &|c, seed| {
+        fakes::boundary(new_anger_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_4a70);
             fill(c, &mut r, THIS, 0x1000 / 4);
             fill(c, &mut r, OWNER, 0x1000 / 4);

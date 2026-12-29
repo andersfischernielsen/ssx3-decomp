@@ -147,12 +147,6 @@ mod tests {
         maybe_stale::<RiderCameraTarget>(c, &mut r, TARGET);
     }
 
-    fn old_reset(c: &mut Cpu) {
-        ssx3_ee::s02::f_001747a0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_reset(c: &mut Cpu) {
         a_bounded_camera_algorithm_reset(c);
         let v = c.g[V0][0];
@@ -168,7 +162,7 @@ mod tests {
     /// the target's rider from a live typed object.
     #[test]
     fn bounded_camera_algorithm_reset_boundary() {
-        fakes::boundary(old_reset, new_reset, SEEDS, &|c, seed| {
+        fakes::boundary(new_reset, SEEDS, &|c, seed| {
             prepare(c, seed);
         });
     }

@@ -241,11 +241,7 @@ mod tests {
     // return, or unwind when this is the call the fixture picked.
     fn fake_read_object_ref(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_read_object_ref),
-                ssx3_ee::s07::f_0026eb48__generated,
-            );
+            return fall_back(c, prev_cell(fake_read_object_ref));
         }
         let a0 = c.g[A0][0];
         let ra = c.g[RA][0] as u32;
@@ -281,7 +277,7 @@ mod tests {
     // machine.
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026EB48),
+            0x0026_eb48,
             fake_read_object_ref,
             prev_cell(fake_read_object_ref),
         );
@@ -320,15 +316,8 @@ mod tests {
 
     // A scrambled machine at the entry, the fake armed (the game's image loaded for the real
     // v-tables), the world set up, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        image: bool,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), seeds: u32, image: bool, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -360,12 +349,6 @@ mod tests {
             put64(c, RESULT + 0x18, ra_now);
             put64(c, RESULT, v0);
         }
-    }
-
-    fn old_ctor(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s11::f_003457c8__generated(c);
-        outcome(c, ra);
     }
 
     fn typed_ctor(c: &mut Cpu) {
@@ -418,14 +401,18 @@ mod tests {
 
     #[test]
     fn particle_modifier_base_ctor_2_boundary() {
-        run(old_ctor, typed_ctor, SEEDS, false, &synthetic);
+        run(typed_ctor, SEEDS, false, &synthetic);
     }
 
-    // The same with the game's own stream v-tables (slot 3 = `{0, 0x26eb48}` in both), read from
-    // the image.
+    // The same with the game's own stream v-tables at their addresses (slot 3 = `{0, 0x26eb48}`
+    // in both): the synthetic image holds hash words there, so the fixture writes their slot 3.
     #[test]
     fn particle_modifier_base_ctor_2_real_stream_vtables() {
-        run(old_ctor, typed_ctor, 40, true, &|c, r, seed| {
+        run(typed_ctor, 40, true, &|c, r, seed| {
+            for vt in REAL_STREAM_VTS {
+                put32(c, at(vt, STREAM_READ_OBJECT_REF), 0);
+                put32(c, at(vt, STREAM_READ_OBJECT_REF + 4), READ_OBJECT_REF);
+            }
             let vt = REAL_STREAM_VTS[(seed % 2) as usize];
             assert_eq!(c.bus.read16(at(vt, STREAM_READ_OBJECT_REF)), 0);
             assert_eq!(

@@ -573,7 +573,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let n = journal(c, $tag, &[$($reg),*], &[$($freg),*]);
                     let effect: fn(&mut Cpu, u32) = $effect;
@@ -585,7 +585,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -616,15 +616,8 @@ mod tests {
     }
 
     // A scrambled machine at `entry`, the fakes armed, the world set up, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        calls: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, calls: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -639,27 +632,20 @@ mod tests {
         );
     }
 
-    // The same with the real callees: the gate stays off (the fakes fall back to the generated
-    // bodies) and the game's image supplies the constants they read.
-    fn run_real(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_real_mapped(old, typed, entry, fix, fakes::kernel_map);
+    // The same with the real callees: the gate stays off (the fakes fall back to the ports) and
+    // the synthetic image supplies the constants they read.
+    fn run_real(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_real_mapped(typed, entry, fix, fakes::kernel_map);
     }
 
     // [`run_real`] with the calls mapped by `map`.
     fn run_real_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
         map: MapFn,
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -674,7 +660,7 @@ mod tests {
         );
     }
 
-    // Store the outcome the oracle compares (it compares RAM, not registers): where the function
+    // Store the outcome the digest covers (it covers RAM, not registers): where the function
     // went and, once it returned, the stack and return registers.
     fn outcome(c: &mut Cpu, ra: u32) {
         let (pc, sp, ra_now) = (c.pc, c.g[SP][0], c.g[RA][0]);
@@ -697,7 +683,6 @@ mod tests {
 
     // --- SplineModifier_v05. ---------------------------------------------------------------------
 
-    wrapped!(old_spline, ssx3_ee::s11::f_00359eb8__generated);
     wrapped!(typed_spline, a_spline_signal);
 
     // The modifier: random words, and a velocity that is an edge-case float half of the time
@@ -713,8 +698,7 @@ mod tests {
         maybe_stale::<SplineModifier>(c, r, SPLINE);
     }
 
-    // The old body calls `SetSpeed` by address (dropped from its log: the real one runs), the
-    // typed body directly.
+    // `SetSpeed` is dropped from the call log: the real one runs.
     fn spline_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
         match r[0] as u32 {
             SPLINE_SET_SPEED => Map::Drop(0),
@@ -731,7 +715,6 @@ mod tests {
     #[test]
     fn spline_modifier_signal_boundary() {
         run_real_mapped(
-            old_spline,
             typed_spline,
             0x0035_9eb8,
             &|c, r, seed| spline_fixture(c, r, seed, &SPLINE_IDS),
@@ -741,7 +724,6 @@ mod tests {
 
     // --- TexFlipModifier_HandleEvent. ------------------------------------------------------------
 
-    wrapped!(old_tex_flip, ssx3_ee::s12::f_0035f598__generated);
     wrapped!(typed_tex_flip, a_tex_flip_signal);
 
     // The flipper: random words, the index and the count from the edge lists (the pair
@@ -766,15 +748,9 @@ mod tests {
     // match as whole registers; `a2`, `a3` and the rest are not passed.
     #[test]
     fn tex_flip_modifier_signal_boundary() {
-        run(
-            old_tex_flip,
-            typed_tex_flip,
-            0x0035_f598,
-            1,
-            &|c, r, seed| {
-                tex_flip_fixture(c, r, seed, &TEX_IDS);
-            },
-        );
+        run(typed_tex_flip, 0x0035_f598, 1, &|c, r, seed| {
+            tex_flip_fixture(c, r, seed, &TEX_IDS);
+        });
     }
 
     // The same with the real `SetFrame` and `ApplyFrame`: the index clamped against the count,
@@ -783,7 +759,7 @@ mod tests {
     // into the flipper.
     #[test]
     fn tex_flip_modifier_signal_real_set_frame_boundary() {
-        run_real(old_tex_flip, typed_tex_flip, 0x0035_f598, &|c, r, seed| {
+        run_real(typed_tex_flip, 0x0035_f598, &|c, r, seed| {
             tex_flip_fixture(c, r, seed, &TEX_REAL_IDS);
             // The counts and indices stay small, so the frame lists read stay in the fixture.
             let k = (seed / TEX_REAL_IDS.len() as u32) as usize;
@@ -846,11 +822,6 @@ mod tests {
 
     // --- UVScrollModifier_SetParam. --------------------------------------------------------------
 
-    fn old_uv_released(c: &mut Cpu) {
-        c.release_object(UV);
-        ssx3_ee::s12::f_0035fb30__generated(c);
-    }
-    wrapped!(old_uv, old_uv_released);
     wrapped!(typed_uv, a_uv_scroll_set_param);
 
     // The scroller: random words (every word a value can land in); half of the time a live
@@ -875,7 +846,7 @@ mod tests {
     // is (the bits of the float register).
     #[test]
     fn uv_scroll_modifier_set_param_boundary() {
-        run(old_uv, typed_uv, 0x0035_fb30, 0, &|c, r, seed| {
+        run(typed_uv, 0x0035_fb30, 0, &|c, r, seed| {
             uv_fixture(c, r, seed);
         });
     }
@@ -883,13 +854,12 @@ mod tests {
     // --- The three default methods. --------------------------------------------------------------
 
     macro_rules! hook_tests {
-        ($($test:ident $entry:literal $twin:expr;)*) => {
+        ($($test:ident $entry:literal;)*) => {
             $(
                 #[test]
                 fn $test() {
-                    wrapped!(old_default, $twin);
                     wrapped!(typed_default, a_default_signal);
-                    run(old_default, typed_default, $entry, 0, &|c, r, _| {
+                    run( typed_default, $entry, 0, &|c, r, _| {
                         fill(c, r, UV, 0x20);
                     });
                 }
@@ -900,8 +870,8 @@ mod tests {
     // Branches: none; the defaults make no call, touch no memory and return to `ra`, whatever
     // the scrambled registers hold.
     hook_tests! {
-        transform_modifier_handle_event_boundary 0x0036_0b48 ssx3_ee::s12::f_00360b48__generated;
-        boost_modifier_base_handle_event_boundary 0x0036_0c60 ssx3_ee::s12::f_00360c60__generated;
-        particle_modifier_base_handle_event_boundary 0x0036_0d10 ssx3_ee::s12::f_00360d10__generated;
+        transform_modifier_handle_event_boundary 0x0036_0b48;
+        boost_modifier_base_handle_event_boundary 0x0036_0c60;
+        particle_modifier_base_handle_event_boundary 0x0036_0d10;
     }
 }

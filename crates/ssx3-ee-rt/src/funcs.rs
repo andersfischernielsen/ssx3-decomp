@@ -63,11 +63,16 @@ impl Table {
         }
     }
 
-    fn lookup(&self, pc: u32) -> Option<GuestFn> {
+    /// The number of the function that contains `pc`.
+    fn index(&self, pc: u32) -> Option<usize> {
         // Below `base` the subtraction wraps to a word past the end.
         let word = pc.wrapping_sub(self.base) / 4;
         let i = *self.by_word.get(word as usize)?;
-        self.funcs.get(usize::from(i)).map(|e| e.f)
+        (i != NO_FUNCTION).then_some(usize::from(i))
+    }
+
+    fn lookup(&self, pc: u32) -> Option<&'static FnEntry> {
+        self.funcs.get(self.index(pc)?)
     }
 }
 
@@ -100,7 +105,7 @@ pub fn funcs() -> &'static [FnEntry] {
 }
 
 /// The function that contains `pc`.
-pub fn lookup(pc: u32) -> Option<GuestFn> {
+pub fn lookup(pc: u32) -> Option<&'static FnEntry> {
     table()?.lookup(pc)
 }
 
@@ -131,9 +136,130 @@ pub fn call_indirect(c: &mut Cpu, target: u32) {
         }
     }
     match lookup(target) {
-        Some(f) => f(c),
+        Some(e) => {
+            c.entered = e.start;
+            (e.f)(c)
+        }
         None => (c.hooks.miss)(c, target),
     }
+}
+
+/// The game's functions and their port slots, from `generated/ee-symbols.tsv` (shard, start,
+/// end, flags, aliases; flag `o`: the function has a slot).
+mod game {
+    use super::{FnEntry, GuestFn, Table};
+    use crate::cpu::Cpu;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const SYMBOLS: &str = include_str!("../../../generated/ee-symbols.tsv");
+
+    pub(super) struct Game {
+        pub(super) table: Table,
+        /// Per function: `None` without a slot, else the port in it (0: none yet).
+        slots: Box<[Option<AtomicUsize>]>,
+    }
+
+    pub(super) fn game() -> &'static Game {
+        static GAME: OnceLock<Game> = OnceLock::new();
+        GAME.get_or_init(|| {
+            let mut entries = Vec::new();
+            let mut slots = Vec::new();
+            for line in SYMBOLS
+                .lines()
+                .filter(|l| !l.starts_with('#') && !l.is_empty())
+            {
+                let col: Vec<&str> = line.split('\t').collect();
+                let word = |i: usize| u32::from_str_radix(col[i], 16).expect("ee-symbols.tsv");
+                let slot = col[3].contains('o');
+                entries.push(FnEntry {
+                    start: word(1),
+                    end: word(2),
+                    f: if slot { entry } else { absent },
+                });
+                slots.push(slot.then(|| AtomicUsize::new(0)));
+            }
+            Game {
+                table: Table::new(Box::leak(entries.into_boxed_slice())),
+                slots: slots.into_boxed_slice(),
+            }
+        })
+    }
+
+    impl Game {
+        /// The slot of the function that starts at `addr`.
+        fn slot(&self, addr: u32) -> Option<&AtomicUsize> {
+            let i = self.table.index(addr)?;
+            (self.table.funcs[i].start == addr).then_some(())?;
+            self.slots[i].as_ref()
+        }
+
+        pub(super) fn set(&self, addr: u32, port: GuestFn) -> bool {
+            self.slot(addr)
+                .map(|s| s.store(port as usize, Ordering::Relaxed))
+                .is_some()
+        }
+
+        pub(super) fn get(&self, addr: u32) -> Option<GuestFn> {
+            let p = self.slot(addr)?.load(Ordering::Relaxed);
+            // SAFETY: only `set` writes a slot, and it writes a `GuestFn`.
+            Some(if p == 0 {
+                no_port
+            } else {
+                unsafe { std::mem::transmute::<usize, GuestFn>(p) }
+            })
+        }
+    }
+
+    /// The entry of every function with a slot: records the call, then runs the slot of the
+    /// function the call entered ([`Cpu::entered`]).
+    fn entry(c: &mut Cpu) {
+        let start = c.entered;
+        crate::prof::enter(c, start);
+        crate::census::enter(start);
+        let port = game().get(start).unwrap_or(no_port);
+        port(c);
+        crate::census::exit();
+    }
+
+    #[cold]
+    fn no_port(c: &mut Cpu) {
+        panic!("no port in the slot of {:#x} (pc {:#x})", c.entered, c.pc)
+    }
+
+    #[cold]
+    fn absent(c: &mut Cpu) {
+        panic!("no port for the function at pc {:#x}", c.pc)
+    }
+}
+
+/// The game's function table: every function's `[start, end)` and its entry, which runs the
+/// port in its slot.
+pub fn game_functions() -> &'static [FnEntry] {
+    game::game().table.funcs
+}
+
+/// Put `port` in the slot of the game function at `addr`. False when no function with a slot
+/// starts there.
+pub fn set_port(addr: u32, port: GuestFn) -> bool {
+    game::game().set(addr, port)
+}
+
+/// The port in the slot of the game function at `addr` (a stand-in that panics while the slot is
+/// empty), if a function with a slot starts there.
+pub fn port(addr: u32) -> Option<GuestFn> {
+    game::game().get(addr)
+}
+
+/// Run the game function at `addr` as a guest call to it does: the call recorded, then its slot.
+pub fn call_function(c: &mut Cpu, addr: u32) {
+    let e = game::game()
+        .table
+        .lookup(addr)
+        .filter(|e| e.start == addr)
+        .unwrap_or_else(|| panic!("no function starts at {addr:#x}"));
+    c.entered = addr;
+    (e.f)(c)
 }
 
 #[cfg(test)]
@@ -175,7 +301,7 @@ mod tests {
         for pc in (0..0x200).chain([0x8000_0100, u32::MAX - 3, u32::MAX]) {
             let expect = FUNCS.iter().find(|e| (e.start..e.end).contains(&pc));
             assert_eq!(
-                t.lookup(pc).map(number),
+                t.lookup(pc).map(|e| number(e.f)),
                 expect.map(|e| number(e.f)),
                 "{pc:#x}"
             );
@@ -188,7 +314,7 @@ mod tests {
     #[test]
     fn registering_replaces_the_table() {
         static OTHER: [FnEntry; 1] = [entry(0x104, 0x144, d)];
-        let at = |pc| lookup(pc).map(number);
+        let at = |pc| lookup(pc).map(|e| number(e.f));
         for _ in 0..2 {
             register_functions(&FUNCS);
             assert_eq!(

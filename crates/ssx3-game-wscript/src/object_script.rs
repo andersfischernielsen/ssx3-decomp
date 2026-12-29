@@ -267,7 +267,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $addr);
                 }
@@ -276,28 +276,23 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(std::ptr::addr_of_mut!($slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gates! {
-        (fake_slot, GET_OBJECT_SLOT, ssx3_ee::s13::OVERRIDE_003AD120, ssx3_ee::s13::f_003ad120__generated),
-        (fake_script_func, WORLD_GET_OBJECT_SCRIPT_FUNC, ssx3_ee::s13::OVERRIDE_003A6B78, ssx3_ee::s13::f_003a6b78__generated),
-        (fake_call_func, MAN_CALL_FUNC, ssx3_ee::s10::OVERRIDE_00309C88, ssx3_ee::s10::f_00309c88__generated),
+        (fake_slot, GET_OBJECT_SLOT, ssx3_ee::s13::OVERRIDE_003AD120, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_script_func, WORLD_GET_OBJECT_SCRIPT_FUNC, ssx3_ee::s13::OVERRIDE_003A6B78, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_call_func, MAN_CALL_FUNC, ssx3_ee::s10::OVERRIDE_00309C88, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// armed, the answers (the first from the seed, the rest random) and the unwinding call
     /// index (by seed: every pairing of the two occurs), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, SEEDS, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, SEEDS, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x5e0a_0000 ^ entry as u64, 0);
             c.pc = entry;
             arm(c);
@@ -318,9 +313,8 @@ mod tests {
     /// faked: its answer (the whole register, also unwound) is the result.
     #[test]
     fn world_get_object_script_func_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003a6b78__generated);
         store_v0!(t, a_world_get_object_script_func);
-        run(o, t, 0x003a_6b78, &|c, r, _| {
+        run(t, 0x003a_6b78, &|c, r, _| {
             put32(c, CACHE, r.next_u32());
             put32(c, CACHE + 4, SCRIPTS);
             put32(c, CACHE + 8, r.next_u32());
@@ -377,23 +371,18 @@ mod tests {
     /// Half of the seeds adopt the manager (stale guest bytes under it).
     #[test]
     fn wscript_man_run_obj_script5_boundary() {
-        run(
-            ssx3_ee::s10::f_0030a688__generated,
-            a_wscript_man_run_obj_script5,
-            0x0030_a688,
-            &|c, r, _| {
-                for i in 0..8 {
-                    put32(c, MAN + 0x280 + 4 * i, r.next_u32());
-                }
-                let junk = r.next_u32();
-                let cache = pick(r, &[CACHE, 0, junk]);
-                put32(c, MAN + WM_CACHE, cache);
-                let junk = r.next_u32();
-                let obj = pick(r, &[0, 0xffff_ffff, 0x8000_0000, 1, junk]);
-                c.g[A0][0] = reg(r, MAN);
-                c.g[A1][0] = reg(r, obj);
-                maybe_stale::<WScriptMan>(c, r, MAN);
-            },
-        );
+        run(a_wscript_man_run_obj_script5, 0x0030_a688, &|c, r, _| {
+            for i in 0..8 {
+                put32(c, MAN + 0x280 + 4 * i, r.next_u32());
+            }
+            let junk = r.next_u32();
+            let cache = pick(r, &[CACHE, 0, junk]);
+            put32(c, MAN + WM_CACHE, cache);
+            let junk = r.next_u32();
+            let obj = pick(r, &[0, 0xffff_ffff, 0x8000_0000, 1, junk]);
+            c.g[A0][0] = reg(r, MAN);
+            c.g[A1][0] = reg(r, obj);
+            maybe_stale::<WScriptMan>(c, r, MAN);
+        });
     }
 }

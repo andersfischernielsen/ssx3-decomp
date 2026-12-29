@@ -630,14 +630,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -700,13 +700,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -725,66 +724,59 @@ mod tests {
     // compared); negative and positive stream handles, with the bank-player byte 0 or 1. The
     // alignment branch for a negative offset is not reachable with bounded positive counts.
 
-    wrapped!(old_add_track, ssx3_ee::s08::f_002ae4c0__generated);
     wrapped!(new_add_track, a_path_plat_add_track);
 
     #[test]
     fn path_plat_add_track_boundary() {
-        run_calls(
-            old_add_track,
-            new_add_track,
-            0x002a_e4c0,
-            240,
-            &|c, r, seed| {
-                fill(c, r, NAME_BUF, 0x40 / 4);
-                fill(c, r, DESC_BUF, 0x80 / 4);
-                fill(c, r, PLAYER_MEM, 0x400 / 4);
-                for i in 0..8u32 {
-                    put32(c, PATH_PLAT_PLAYERS + 4 * i, 0);
-                }
-                let free = if seed % 5 == 0 { 0xffff_ffff } else { seed % 4 };
-                put32(c, CFG + CFG_FREE, free);
-                let count_i: i32 = match seed % 9 {
-                    0 => -1,
-                    1 => 0,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    _ => (r.next_u32() % 4) as i32,
-                };
-                let count = sx(count_i as u32);
-                let max_i: i32 = match seed % 7 {
-                    0 => 0,
-                    1 => -1,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    _ => (r.next_u32() % 4) as i32,
-                };
-                let max_chunks = sx(max_i as u32);
-                let desc = if seed % 3 == 0 {
-                    0
-                } else {
-                    DESC_BUF + (r.next_u32() % 8)
-                };
-                let mem = PLAYER_MEM + 4 * (r.next_u32() % 4);
-                let size = 0x200 + (r.next_u32() % 0x200);
-                let handle = if seed % 4 == 0 {
-                    0xffff_fffe
-                } else if seed % 4 == 1 {
-                    0
-                } else {
-                    r.next_u32() | 1
-                };
-                put32(c, CFG + CFG_HANDLE, handle);
-                c.g[A0][0] = sx(NAME_BUF);
-                c.g[A1][0] = sx(desc);
-                c.g[A2][0] = count;
-                c.g[A3][0] = max_chunks;
-                c.g[T0][0] = sx(mem);
-                c.g[T1][0] = sx(size);
-            },
-        );
+        run_calls(new_add_track, 0x002a_e4c0, 240, &|c, r, seed| {
+            fill(c, r, NAME_BUF, 0x40 / 4);
+            fill(c, r, DESC_BUF, 0x80 / 4);
+            fill(c, r, PLAYER_MEM, 0x400 / 4);
+            for i in 0..8u32 {
+                put32(c, PATH_PLAT_PLAYERS + 4 * i, 0);
+            }
+            let free = if seed % 5 == 0 { 0xffff_ffff } else { seed % 4 };
+            put32(c, CFG + CFG_FREE, free);
+            let count_i: i32 = match seed % 9 {
+                0 => -1,
+                1 => 0,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                _ => (r.next_u32() % 4) as i32,
+            };
+            let count = sx(count_i as u32);
+            let max_i: i32 = match seed % 7 {
+                0 => 0,
+                1 => -1,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                _ => (r.next_u32() % 4) as i32,
+            };
+            let max_chunks = sx(max_i as u32);
+            let desc = if seed % 3 == 0 {
+                0
+            } else {
+                DESC_BUF + (r.next_u32() % 8)
+            };
+            let mem = PLAYER_MEM + 4 * (r.next_u32() % 4);
+            let size = 0x200 + (r.next_u32() % 0x200);
+            let handle = if seed % 4 == 0 {
+                0xffff_fffe
+            } else if seed % 4 == 1 {
+                0
+            } else {
+                r.next_u32() | 1
+            };
+            put32(c, CFG + CFG_HANDLE, handle);
+            c.g[A0][0] = sx(NAME_BUF);
+            c.g[A1][0] = sx(desc);
+            c.g[A2][0] = count;
+            c.g[A3][0] = max_chunks;
+            c.g[T0][0] = sx(mem);
+            c.g[T1][0] = sx(size);
+        });
     }
 
     // --- PATH_PlatStopTrack. -------------------------------------------------------------------
@@ -795,57 +787,51 @@ mod tests {
 
     #[test]
     fn path_plat_stop_track_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002ae690__generated,
-            a_path_plat_stop_track,
-            0x002a_e690,
-            240,
-            &|c, r, seed| {
-                let idx = (seed % 24) as u32;
-                for i in 0..24u32 {
-                    put32(c, PATH_PLAT_PLAYERS + 4 * i, 0);
-                }
-                let player = PLAYER_MEM + 0x100 * (seed % 4);
-                fill(c, r, player, 0x80 / 4);
-                put32(c, PATH_PLAT_PLAYERS + 4 * idx, player);
-                let bank = seed % 3 == 0;
-                let bank_byte = match seed % 6 {
-                    0 => 1u8,
-                    3 => 0xff,
-                    _ => 0u8,
+        run_calls(a_path_plat_stop_track, 0x002a_e690, 240, &|c, r, seed| {
+            let idx = (seed % 24) as u32;
+            for i in 0..24u32 {
+                put32(c, PATH_PLAT_PLAYERS + 4 * i, 0);
+            }
+            let player = PLAYER_MEM + 0x100 * (seed % 4);
+            fill(c, r, player, 0x80 / 4);
+            put32(c, PATH_PLAT_PLAYERS + 4 * idx, player);
+            let bank = seed % 3 == 0;
+            let bank_byte = match seed % 6 {
+                0 => 1u8,
+                3 => 0xff,
+                _ => 0u8,
+            };
+            c.bus.write8(player.wrapping_add(0x64), bank_byte);
+            put32(c, player, r.next_u32());
+            // Bank records 0..3.
+            fill(c, r, BANK_RECORDS, 4 * PATH_BANK_SIZE / 4);
+            for id in 0..4u32 {
+                let rec = BANK_RECORDS + id * PATH_BANK_SIZE;
+                let mem = if (seed + id) % 3 == 0 {
+                    0
+                } else {
+                    DATA + 0x17000 + 4 * ((seed + id) % 4)
                 };
-                c.bus.write8(player.wrapping_add(0x64), bank_byte);
-                put32(c, player, r.next_u32());
-                // Bank records 0..3.
-                fill(c, r, BANK_RECORDS, 4 * PATH_BANK_SIZE / 4);
-                for id in 0..4u32 {
-                    let rec = BANK_RECORDS + id * PATH_BANK_SIZE;
-                    let mem = if (seed + id) % 3 == 0 {
-                        0
-                    } else {
-                        DATA + 0x17000 + 4 * ((seed + id) % 4)
-                    };
-                    put32(c, rec + PATH_BANK_MEMORY, mem);
+                put32(c, rec + PATH_BANK_MEMORY, mem);
+            }
+            let hook_ptr = if seed % 5 == 0 { 0 } else { HOOK_TARGET };
+            put32(c, GAME_GP + GP_FREE_HOOK, hook_ptr);
+            for j in 0..4u32 {
+                put32(c, CFG + CFG_SCRIPT + 4 * j, 0xffff_fff8);
+            }
+            if bank && seed % 5 != 0 {
+                let id0 = seed % 4;
+                put32(c, CFG + CFG_SCRIPT, id0);
+                if seed % 2 == 0 {
+                    put32(c, CFG + CFG_SCRIPT + 4, (id0 + 1) % 4);
                 }
-                let hook_ptr = if seed % 5 == 0 { 0 } else { HOOK_TARGET };
-                put32(c, GAME_GP + GP_FREE_HOOK, hook_ptr);
-                for j in 0..4u32 {
-                    put32(c, CFG + CFG_SCRIPT + 4 * j, 0xffff_fff8);
-                }
-                if bank && seed % 5 != 0 {
-                    let id0 = seed % 4;
-                    put32(c, CFG + CFG_SCRIPT, id0);
-                    if seed % 2 == 0 {
-                        put32(c, CFG + CFG_SCRIPT + 4, (id0 + 1) % 4);
-                    }
-                }
-                put32(c, CFG + CFG_COUNTER, 0);
-                c.g[A0][0] = sx(idx);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+            }
+            put32(c, CFG + CFG_COUNTER, 0);
+            c.g[A0][0] = sx(idx);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- SpeechInstance_CancelPending. ---------------------------------------------------------
@@ -853,36 +839,29 @@ mod tests {
     // nonzero (the full 64-bit v0 is tested and returned): the ready word at +0x900 is cleared to
     // zero only in the nonzero cases.
 
-    wrapped!(old_cancel_pending, ssx3_ee::s08::f_002afd10__generated);
     wrapped!(new_cancel_pending, a_speech_instance_cancel_pending);
 
     #[test]
     fn speech_instance_cancel_pending_boundary() {
-        run_calls(
-            old_cancel_pending,
-            new_cancel_pending,
-            0x002a_fd10,
-            120,
-            &|c, r, seed| {
-                fill(c, r, SPEECH_INSTANCE, 0x910 / 4);
-                put32(c, SPEECH_INSTANCE + SPEECH_INSTANCE_READY, 0xdead_beef);
-                let (lo, hi) = match seed % 6 {
-                    0 => (0u32, 0u32),
-                    1 => (1, 0),
-                    2 => (0, 1),
-                    3 => (r.next_u32() | 1, r.next_u32()),
-                    4 => (0xffff_ffff, 0),
-                    _ => (0, 0x8000_0000),
-                };
-                put32(c, CFG + CFG_STATUS_LO, lo);
-                put32(c, CFG + CFG_STATUS_HI, hi);
-                let channel = r.next_u32();
-                c.g[A0][0] = sx(SPEECH_INSTANCE);
-                c.g[A1][0] = sx(channel);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_cancel_pending, 0x002a_fd10, 120, &|c, r, seed| {
+            fill(c, r, SPEECH_INSTANCE, 0x910 / 4);
+            put32(c, SPEECH_INSTANCE + SPEECH_INSTANCE_READY, 0xdead_beef);
+            let (lo, hi) = match seed % 6 {
+                0 => (0u32, 0u32),
+                1 => (1, 0),
+                2 => (0, 1),
+                3 => (r.next_u32() | 1, r.next_u32()),
+                4 => (0xffff_ffff, 0),
+                _ => (0, 0x8000_0000),
+            };
+            put32(c, CFG + CFG_STATUS_LO, lo);
+            put32(c, CFG + CFG_STATUS_HI, hi);
+            let channel = r.next_u32();
+            c.g[A0][0] = sx(SPEECH_INSTANCE);
+            c.g[A1][0] = sx(channel);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- SpeechSystem_ctor. --------------------------------------------------------------------
@@ -892,57 +871,50 @@ mod tests {
     // event due not triggered); operator_new's array pointer; ClearRequests and the five big-file
     // name copies from .rodata. The ctor returns `self`.
 
-    wrapped!(old_speech_ctor, ssx3_ee::s08::f_002b07f8__generated);
     wrapped!(new_speech_ctor, a_speech_system_ctor);
 
     #[test]
     fn speech_system_ctor_boundary() {
-        run_calls(
-            old_speech_ctor,
-            new_speech_ctor,
-            0x002b_07f8,
-            120,
-            &|c, r, seed| {
-                write_speech_rodata(c);
-                fill(c, r, SPEECH_SYSTEM, 0xc9c / 4);
-                fill(c, r, SPEECH_STREAMSYS, 0x40 / 4);
-                fill(c, r, SPEECH_BANKMGR, 0xac0 / 4);
-                fill(c, r, SPEECH_SOUNDSYS, 0x40 / 4);
-                fill(c, r, SPEECH_ARRAY, 0x20 / 4);
-                put32(c, CFG + CFG_ARRAY, SPEECH_ARRAY);
-                let in_charge: u64 = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0xffff_ffff_ffff_ffff,
-                    4 => 0x0000_0001_0000_0000,
-                    _ => 0,
+        run_calls(new_speech_ctor, 0x002b_07f8, 120, &|c, r, seed| {
+            write_speech_rodata(c);
+            fill(c, r, SPEECH_SYSTEM, 0xc9c / 4);
+            fill(c, r, SPEECH_STREAMSYS, 0x40 / 4);
+            fill(c, r, SPEECH_BANKMGR, 0xac0 / 4);
+            fill(c, r, SPEECH_SOUNDSYS, 0x40 / 4);
+            fill(c, r, SPEECH_ARRAY, 0x20 / 4);
+            put32(c, CFG + CFG_ARRAY, SPEECH_ARRAY);
+            let in_charge: u64 = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 0xffff_ffff_ffff_ffff,
+                4 => 0x0000_0001_0000_0000,
+                _ => 0,
+            };
+            if in_charge == 0 {
+                put32(c, SPEECH_SYSTEM, SPEECH_STREAMSYS);
+                put32(c, SPEECH_STREAMSYS, SPEECH_BANKMGR);
+                put32(c, SPEECH_BANKMGR + SOUNDSYS_SOUNDSYS_PTR, SPEECH_SOUNDSYS);
+            }
+            let max_banks = (r.next_u32() % 8) as u32;
+            let max_streams = (r.next_u32() % 8) as u32;
+            let heap = (r.next_u32() % 3) as u32;
+            // About half the seeds: the vbase words the ctor reads are typed objects (the
+            // stream system's word is left a guest word: in this fixture it lies inside the
+            // extent of the speech system's audio view).
+            if seed / 6 % 2 == 1 {
+                let words = if in_charge == 0 {
+                    [SPEECH_SYSTEM, SPEECH_BANKMGR + SOUNDSYS_SOUNDSYS_PTR]
+                } else {
+                    [SPEECH_SYSTEM, SPEECH_SYSTEM + SPEECH_SOUNDSYS_PTR]
                 };
-                if in_charge == 0 {
-                    put32(c, SPEECH_SYSTEM, SPEECH_STREAMSYS);
-                    put32(c, SPEECH_STREAMSYS, SPEECH_BANKMGR);
-                    put32(c, SPEECH_BANKMGR + SOUNDSYS_SOUNDSYS_PTR, SPEECH_SOUNDSYS);
-                }
-                let max_banks = (r.next_u32() % 8) as u32;
-                let max_streams = (r.next_u32() % 8) as u32;
-                let heap = (r.next_u32() % 3) as u32;
-                // About half the seeds: the vbase words the ctor reads are typed objects (the
-                // stream system's word is left a guest word: in this fixture it lies inside the
-                // extent of the speech system's audio view).
-                if seed / 6 % 2 == 1 {
-                    let words = if in_charge == 0 {
-                        [SPEECH_SYSTEM, SPEECH_BANKMGR + SOUNDSYS_SOUNDSYS_PTR]
-                    } else {
-                        [SPEECH_SYSTEM, SPEECH_SYSTEM + SPEECH_SOUNDSYS_PTR]
-                    };
-                    ssx3_game_base::vbase::adopt_vbases(c, 0, &words);
-                }
-                c.g[A0][0] = sx(SPEECH_SYSTEM);
-                c.g[A1][0] = in_charge;
-                c.g[A2][0] = sx(max_banks);
-                c.g[A3][0] = sx(max_streams);
-                c.g[T0][0] = sx(heap);
-            },
-        );
+                ssx3_game_base::vbase::adopt_vbases(c, 0, &words);
+            }
+            c.g[A0][0] = sx(SPEECH_SYSTEM);
+            c.g[A1][0] = in_charge;
+            c.g[A2][0] = sx(max_banks);
+            c.g[A3][0] = sx(max_streams);
+            c.g[T0][0] = sx(heap);
+        });
     }
 }

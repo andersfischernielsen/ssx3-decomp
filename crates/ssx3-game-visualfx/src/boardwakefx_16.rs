@@ -808,7 +808,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -873,7 +872,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -885,81 +884,62 @@ mod tests {
         fake_rider_ctor,
         0x0011_b698,
         ssx3_ee::s00::OVERRIDE_0011B698,
-        ssx3_ee::s00::f_0011b698__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_operator_new_named,
         0x0031_7e30,
         ssx3_ee::s10::OVERRIDE_00317E30,
-        ssx3_ee::s10::f_00317e30__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_emitter_ctor,
         0x0037_14b8,
         ssx3_ee::s12::OVERRIDE_003714B8,
-        ssx3_ee::s12::f_003714b8__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_configure_for_rider,
         0x002e_26b8,
         ssx3_ee::s09::OVERRIDE_002E26B8,
-        ssx3_ee::s09::f_002e26b8__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_setup_emitters,
         0x002d_f448,
         ssx3_ee::s09::OVERRIDE_002DF448,
-        ssx3_ee::s09::f_002df448__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_spray_reset,
         0x002d_f3b0,
         ssx3_ee::s09::OVERRIDE_002DF3B0,
-        ssx3_ee::s09::f_002df3b0__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_rider_ctor,
-                prev_cell(fake_rider_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_named,
                 prev_cell(fake_operator_new_named),
             );
+            hook(0x0037_14b8, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003714B8),
-                fake_emitter_ctor,
-                prev_cell(fake_emitter_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E26B8),
+                0x002e_26b8,
                 fake_configure_for_rider,
                 prev_cell(fake_configure_for_rider),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DF448),
+                0x002d_f448,
                 fake_setup_emitters,
                 prev_cell(fake_setup_emitters),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DF3B0),
-                fake_spray_reset,
-                prev_cell(fake_spray_reset),
-            );
+            hook(0x002d_f3b0, fake_spray_reset, prev_cell(fake_spray_reset));
         });
         c.bus.write32(GATE, MAGIC);
-    }
-
-    fn old_dynamic_spray_fx_ctor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002de4a8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
     }
 
     fn new_dynamic_spray_fx_ctor(c: &mut Cpu) {
@@ -980,7 +960,6 @@ mod tests {
     #[test]
     fn dynamic_spray_fx_ctor_boundary() {
         fakes::boundary_mapped(
-            old_dynamic_spray_fx_ctor,
             new_dynamic_spray_fx_ctor,
             48,
             &|c, seed| {

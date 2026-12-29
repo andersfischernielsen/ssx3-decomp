@@ -884,7 +884,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -980,7 +979,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1081,99 +1080,42 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named));
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc_named,
-                prev_cell(fake_alloc_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
+            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+                0x0014_dc80,
                 fake_library_instance,
                 prev_cell(fake_library_instance),
             );
+            hook(0x0014_e048, fake_data_size, prev_cell(fake_data_size));
+            hook(0x003e_62d0, fake_crc16, prev_cell(fake_crc16));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0041_6ce0, fake_strncpy, prev_cell(fake_strncpy));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014E048),
-                fake_data_size,
-                prev_cell(fake_data_size),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E62D0),
-                fake_crc16,
-                prev_cell(fake_crc16),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416CE0),
-                fake_strncpy,
-                prev_cell(fake_strncpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145970),
+                0x0014_5970,
                 fake_get_new_player,
                 prev_cell(fake_get_new_player),
             );
+            hook(0x0014_7f78, fake_get_char, prev_cell(fake_get_char));
+            hook(0x0014_f900, fake_get_bagt, prev_cell(fake_get_bagt));
+            hook(0x0015_32a0, fake_get_mission, prev_cell(fake_get_mission));
+            hook(0x0015_4948, fake_get_score, prev_cell(fake_get_score));
+            hook(0x0014_f250, fake_get_option, prev_cell(fake_get_option));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147F78),
-                fake_get_char,
-                prev_cell(fake_get_char),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F900),
-                fake_get_bagt,
-                prev_cell(fake_get_bagt),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001532A0),
-                fake_get_mission,
-                prev_cell(fake_get_mission),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00154948),
-                fake_get_score,
-                prev_cell(fake_get_score),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F250),
-                fake_get_option,
-                prev_cell(fake_get_option),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001515B8),
+                0x0015_15b8,
                 fake_restore_equip,
                 prev_cell(fake_restore_equip),
             );
+            hook(0x0015_bb08, fake_discard, prev_cell(fake_discard));
+            hook(0x0022_8a78, fake_init_locale, prev_cell(fake_init_locale));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015BB08),
-                fake_discard,
-                prev_cell(fake_discard),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00228A78),
-                fake_init_locale,
-                prev_cell(fake_init_locale),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00228C08),
+                0x0022_8c08,
                 fake_apply_display,
                 prev_cell(fake_apply_display),
             );
@@ -1236,12 +1178,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                ($oldf)(c);
-                finish_result(c, ra);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 let ra = c.g[RA][0];
                 $adm(c);
@@ -1250,78 +1187,18 @@ mod tests {
         };
     }
 
-    pair!(
-        old_get_instance,
-        new_get_instance,
-        ssx3_ee::s01::f_00152638__generated,
-        a_be_save_int_get_instance
-    );
-    pair!(
-        old_get_save_buffer,
-        new_get_save_buffer,
-        ssx3_ee::s01::f_00152688__generated,
-        a_be_save_int_get_save_buffer
-    );
-    pair!(
-        old_get_buffer_end,
-        new_get_buffer_end,
-        ssx3_ee::s01::f_001526d0__generated,
-        a_besave_int_get_save_buffer_end
-    );
-    pair!(
-        old_free_save_buffer,
-        new_free_save_buffer,
-        ssx3_ee::s01::f_00152700__generated,
-        a_be_save_int_free_save_buffer
-    );
-    pair!(
-        old_release_save_buffer,
-        new_release_save_buffer,
-        ssx3_ee::s01::f_00152728__generated,
-        a_besave_int_release_save_buffer
-    );
-    pair!(
-        old_profile_size,
-        new_profile_size,
-        ssx3_ee::s01::f_00152ba8__generated,
-        a_be_save_int_get_profile_save_size
-    );
-    pair!(
-        old_destroy,
-        new_destroy,
-        ssx3_ee::s01::f_00153050__generated,
-        a_be_save_int_destroy
-    );
-    pair!(
-        old_load_profile,
-        new_load_profile,
-        ssx3_ee::s01::f_00152de0__generated,
-        a_be_save_int_load_profile_save
-    );
-    pair!(
-        old_system_size,
-        new_system_size,
-        ssx3_ee::s01::f_00152948__generated,
-        a_be_save_int_get_system_save_size
-    );
-    pair!(
-        old_build_system,
-        new_build_system,
-        ssx3_ee::s01::f_00152758__generated,
-        a_be_save_int_build_system_save
-    );
-    pair!(
-        old_build_profile,
-        new_build_profile,
-        ssx3_ee::s01::f_00152950__generated,
-        a_be_save_int_build_profile_save
-    );
-    pair!(
-        old_load_system,
-        new_load_system,
-        ssx3_ee::s01::f_00152bb0__generated,
-        a_be_save_int_load_system_save
-    );
+    pair!(new_get_instance, a_be_save_int_get_instance);
+    pair!(new_get_save_buffer, a_be_save_int_get_save_buffer);
+    pair!(new_get_buffer_end, a_besave_int_get_save_buffer_end);
+    pair!(new_free_save_buffer, a_be_save_int_free_save_buffer);
+    pair!(new_release_save_buffer, a_besave_int_release_save_buffer);
+    pair!(new_profile_size, a_be_save_int_get_profile_save_size);
+    pair!(new_destroy, a_be_save_int_destroy);
+    pair!(new_load_profile, a_be_save_int_load_profile_save);
+    pair!(new_system_size, a_be_save_int_get_system_save_size);
+    pair!(new_build_system, a_be_save_int_build_system_save);
+    pair!(new_build_profile, a_be_save_int_build_profile_save);
+    pair!(new_load_system, a_be_save_int_load_system_save);
 
     // --- BESaveInt_GetInstance. ----------------------------------------------------------------
     // Branches reached: cached slot nonzero (skip allocation, varied words including high-bit
@@ -1330,7 +1207,7 @@ mod tests {
 
     #[test]
     fn be_save_int_get_instance_boundary() {
-        fakes::boundary(old_get_instance, new_get_instance, 48, &|c, seed| {
+        fakes::boundary(new_get_instance, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_2638, 0);
             let cached = if seed % 2 == 0 {
                 match seed % 4 {
@@ -1356,7 +1233,7 @@ mod tests {
 
     #[test]
     fn be_save_int_get_save_buffer_boundary() {
-        fakes::boundary(old_get_save_buffer, new_get_save_buffer, 48, &|c, seed| {
+        fakes::boundary(new_get_save_buffer, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_2688, 0);
             let absent = seed % 2 == 1;
             let present = match seed % 4 {
@@ -1387,7 +1264,7 @@ mod tests {
 
     #[test]
     fn besave_int_get_save_buffer_end_boundary() {
-        fakes::boundary(old_get_buffer_end, new_get_buffer_end, 24, &|c, seed| {
+        fakes::boundary(new_get_buffer_end, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_26d0, 0);
             let lib = high_bits(&mut r, seed) | (F + 0x200 + 0x40 * (seed % 4)) as u64;
             put64(c, CFG + CFG_LIB, lib);
@@ -1420,18 +1297,13 @@ mod tests {
 
     #[test]
     fn be_save_int_free_save_buffer_boundary() {
-        fakes::boundary(
-            old_free_save_buffer,
-            new_free_save_buffer,
-            24,
-            &|c, seed| {
-                let _ = prepare(c, seed, 0x0015_2700, 0);
-                let has = seed % 2 == 0;
-                let ptr = F + 0x1_0000 + 0x40 * (seed % 4);
-                put32(c, GAME_GP - SAVE_BLOCK_GP, if has { ptr } else { 0 });
-                put32(c, CFG + CFG_UNWIND, if seed % 4 == 0 { 0 } else { NEVER });
-            },
-        );
+        fakes::boundary(new_free_save_buffer, 24, &|c, seed| {
+            let _ = prepare(c, seed, 0x0015_2700, 0);
+            let has = seed % 2 == 0;
+            let ptr = F + 0x1_0000 + 0x40 * (seed % 4);
+            put32(c, GAME_GP - SAVE_BLOCK_GP, if has { ptr } else { 0 });
+            put32(c, CFG + CFG_UNWIND, if seed % 4 == 0 { 0 } else { NEVER });
+        });
     }
 
     // --- BESaveInt_ReleaseSaveBuffer. ----------------------------------------------------------
@@ -1440,19 +1312,14 @@ mod tests {
 
     #[test]
     fn besave_int_release_save_buffer_boundary() {
-        fakes::boundary(
-            old_release_save_buffer,
-            new_release_save_buffer,
-            24,
-            &|c, seed| {
-                let _ = prepare(c, seed, 0x0015_2728, 0);
-                let has = seed % 2 == 0;
-                let ptr = F + 0x1_0100 + 0x20 * (seed % 4);
-                put32(c, GAME_GP - SAVE_BUFFER_GP, if has { ptr } else { 0 });
-                put32(c, GAME_GP - SAVE_BUFFER_END_GP, 0x1234_5678);
-                put32(c, CFG + CFG_UNWIND, if seed % 4 == 0 { 0 } else { NEVER });
-            },
-        );
+        fakes::boundary(new_release_save_buffer, 24, &|c, seed| {
+            let _ = prepare(c, seed, 0x0015_2728, 0);
+            let has = seed % 2 == 0;
+            let ptr = F + 0x1_0100 + 0x20 * (seed % 4);
+            put32(c, GAME_GP - SAVE_BUFFER_GP, if has { ptr } else { 0 });
+            put32(c, GAME_GP - SAVE_BUFFER_END_GP, 0x1234_5678);
+            put32(c, CFG + CFG_UNWIND, if seed % 4 == 0 { 0 } else { NEVER });
+        });
     }
 
     // --- BESaveInt_GetProfileSaveSize. ---------------------------------------------------------
@@ -1461,7 +1328,6 @@ mod tests {
     #[test]
     fn be_save_int_get_profile_save_size_boundary() {
         fakes::boundary_mapped(
-            old_profile_size,
             new_profile_size,
             16,
             &|c, seed| {
@@ -1481,7 +1347,7 @@ mod tests {
 
     #[test]
     fn be_save_int_destroy_boundary() {
-        fakes::boundary(old_destroy, new_destroy, 48, &|c, seed| {
+        fakes::boundary(new_destroy, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_3050, 0);
             let inst = match seed % 4 {
                 0 => F + 0x3_0000,
@@ -1515,7 +1381,7 @@ mod tests {
 
     #[test]
     fn be_save_int_load_profile_save_boundary() {
-        fakes::boundary(old_load_profile, new_load_profile, 120, &|c, seed| {
+        fakes::boundary(new_load_profile, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_2de0, 0);
             setup_interfaces(c, seed, &mut r);
             fill(c, &mut r, BUF, 0x2700);
@@ -1551,7 +1417,6 @@ mod tests {
     #[test]
     fn be_save_int_get_system_save_size_boundary() {
         fakes::boundary_mapped(
-            old_system_size,
             new_system_size,
             16,
             &|c, seed| {
@@ -1573,7 +1438,7 @@ mod tests {
 
     #[test]
     fn be_save_int_build_system_save_boundary() {
-        fakes::boundary(old_build_system, new_build_system, 64, &|c, seed| {
+        fakes::boundary(new_build_system, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_2758, 0);
             fill(c, &mut r, BUF, 0x340);
             fill(c, &mut r, SAVE_HEADER, 0x200);
@@ -1609,7 +1474,7 @@ mod tests {
 
     #[test]
     fn be_save_int_build_profile_save_boundary() {
-        fakes::boundary(old_build_profile, new_build_profile, 128, &|c, seed| {
+        fakes::boundary(new_build_profile, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_2950, 0);
             setup_interfaces(c, seed, &mut r);
             fill(c, &mut r, BUF, 0x2700);
@@ -1641,7 +1506,7 @@ mod tests {
 
     #[test]
     fn be_save_int_load_system_save_boundary() {
-        fakes::boundary(old_load_system, new_load_system, 96, &|c, seed| {
+        fakes::boundary(new_load_system, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_2bb0, 0);
             setup_interfaces(c, seed, &mut r);
             fill(c, &mut r, BUF, 0x340);

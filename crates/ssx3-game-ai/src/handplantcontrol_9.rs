@@ -645,7 +645,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     record($addr);
                     $body
@@ -655,7 +655,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -743,18 +743,8 @@ mod tests {
         c.bus.write32(RESULT, v);
     }
 
-    fn old_handplant_ctor(c: &mut Cpu) {
-        ssx3_ee::s01::f_00141480__generated(c);
-        store_result(c);
-    }
-
     fn new_handplant_ctor(c: &mut Cpu) {
         a_rider_handplant_state_ctor(c);
-        store_result(c);
-    }
-
-    fn old_wipeout_ctor(c: &mut Cpu) {
-        ssx3_ee::s01::f_00142388__generated(c);
         store_result(c);
     }
 
@@ -769,7 +759,6 @@ mod tests {
     #[test]
     fn rider_handplant_state_ctor_boundary() {
         fakes::boundary_mapped(
-            old_handplant_ctor,
             new_handplant_ctor,
             SEEDS,
             &|c, seed| ctor_setup(c, seed, 0x0014_1480, &HANDPLANT_LAYOUT),
@@ -782,7 +771,6 @@ mod tests {
     #[test]
     fn rider_wipeout_sub_ctor_boundary() {
         fakes::boundary_mapped(
-            old_wipeout_ctor,
             new_wipeout_ctor,
             SEEDS,
             &|c, seed| ctor_setup(c, seed, 0x0014_2388, &WIPEOUT_SUB_LAYOUT),
@@ -792,11 +780,6 @@ mod tests {
     }
 
     // --- RiderAnim_dtor. -------------------------------------------------------------------
-
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s01::f_00144610__generated(c);
-        store_result(c);
-    }
 
     fn new_dtor(c: &mut Cpu) {
         a_rider_anim_dtor(c);
@@ -808,7 +791,6 @@ mod tests {
     #[test]
     fn rider_anim_dtor_boundary() {
         fakes::boundary_mapped(
-            old_dtor,
             new_dtor,
             200,
             &|c, seed| {
@@ -829,10 +811,6 @@ mod tests {
 
     // --- RiderHandplantState_Exit. ---------------------------------------------------------
 
-    fn old_exit(c: &mut Cpu) {
-        ssx3_ee::s01::f_00139178__generated(c);
-    }
-
     fn new_exit(c: &mut Cpu) {
         a_rider_handplant_state_exit(c);
     }
@@ -842,7 +820,6 @@ mod tests {
     #[test]
     fn rider_handplant_state_exit_boundary() {
         fakes::boundary_mapped(
-            old_exit,
             new_exit,
             100,
             &|c, seed| {
@@ -892,8 +869,36 @@ mod tests {
     /// - 4: the orientation is zero with a random `up` and normal (`w = 0`, a big angle: the
     ///   axis from `Math_Sin`, the rotations on).
     fn setup_fixture(c: &mut Cpu, seed: u32) {
+        setup_fixture_with(c, seed, false);
+    }
+
+    /// The constants `Setup` documents, for the typed-side checks that need the game's values
+    /// (the synthetic image holds hash words there, and the axes are zero): 0.001, pi/2 and 1e-5
+    /// (both branches' copies, equal as in the game), `t4vect_XAxis` and the cross operand
+    /// `t4vect_ZAxis`.
+    fn put_setup_constants(c: &mut Cpu) {
+        let gp = c.g[GP][0] as u32;
+        crate::difftest::put_equal_floats(
+            c,
+            &[
+                (gp - LIT_LEN_EPS, 0.001),
+                (gp - LIT_HALF_PI, std::f32::consts::FRAC_PI_2),
+                (gp - LIT_ANGLE_EPS, 1e-5),
+                (gp - LIT_HALF_PI_NEG, std::f32::consts::FRAC_PI_2),
+                (gp - LIT_ANGLE_EPS_NEG, 1e-5),
+            ],
+        );
+        put_vec(c, X_AXIS_CONST, [0x3f80_0000, 0, 0, 0]);
+        put_vec(c, CROSS_AXIS_CONST, [0, 0, 0x3f80_0000, 0]);
+    }
+
+    /// [`setup_fixture`], with the game's constants written first when `constants` is set.
+    fn setup_fixture_with(c: &mut Cpu, seed: u32, constants: bool) {
         let mut r = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ 0x138ba0, 0);
         elf_image(c);
+        if constants {
+            put_setup_constants(c);
+        }
         arm(c);
         c.pc = 0x0013_8ba0;
         fill(c, &mut r, THIS, 0xb0);
@@ -953,10 +958,6 @@ mod tests {
         stale_vbase(c, &mut r, THIS + S_RIDER);
     }
 
-    fn old_setup(c: &mut Cpu) {
-        ssx3_ee::s01::f_00138ba0__generated(c);
-    }
-
     fn new_setup(c: &mut Cpu) {
         a_rider_handplant_state_setup(c);
     }
@@ -973,14 +974,7 @@ mod tests {
     #[test]
     fn rider_handplant_state_setup_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
-        fakes::boundary_mapped(
-            old_setup,
-            new_setup,
-            SEEDS,
-            &setup_fixture,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_setup, SEEDS, &setup_fixture, fakes::kernel_map, &[]);
         if !matches!(
             std::env::var("SSX3_DIFF_SEEDS").as_deref(),
             Err(_) | Ok("all")
@@ -1001,7 +995,7 @@ mod tests {
     fn rider_handplant_state_setup_identity() {
         for seed in [1u32, 7, 13, 2, 8, 3, 9] {
             let mut c = crate::difftest::fresh();
-            setup_fixture(&mut c, seed);
+            setup_fixture_with(&mut c, seed, true);
             a_rider_handplant_state_setup(&mut c);
             let x_axis: Vec<u32> = (0..4).map(|i| c.bus.read32(X_AXIS_CONST + 4 * i)).collect();
             let axis: Vec<u32> = (0..4)

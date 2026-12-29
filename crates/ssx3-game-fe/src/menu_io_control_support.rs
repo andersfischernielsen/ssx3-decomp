@@ -229,8 +229,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f200;
@@ -465,7 +463,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 file_callback(c, $target);
             }
@@ -476,80 +474,80 @@ mod tests {
         fake_strchr,
         PREV_STRCHR,
         STRCHR,
-        ee::s15::f_00416404__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_strcpy,
         PREV_STRCPY,
         STRCPY,
-        ee::s15::f_004166f4__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_open,
         PREV_OPEN,
         PLATFORM_OPEN,
-        ee::s14::f_003e3208__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_size,
         PREV_SIZE,
         PLATFORM_SIZE,
-        ee::s14::f_003e34e8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_close,
         PREV_CLOSE,
         PLATFORM_CLOSE,
-        ee::s14::f_003e32f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_ensure,
         PREV_ENSURE,
         ENSURE_BUDGET,
-        ee::s03::f_0019d578__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_evict,
         PREV_EVICT,
         EVICT_BYTES,
-        ee::s03::f_0019d738__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_allocate,
         PREV_ALLOCATE,
         ALLOCATE,
-        ee::s10::f_00317e30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_mutex_lock,
         PREV_MUTEX_LOCK,
         MUTEX_LOCK,
-        ee::s14::f_003e5700__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_mutex_unlock,
         PREV_MUTEX_UNLOCK,
         MUTEX_UNLOCK,
-        ee::s14::f_003e5760__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_async_load,
         PREV_ASYNC_LOAD,
         ASYNC_LOAD,
-        ee::s14::f_003df748__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_sync_load,
         PREV_SYNC_LOAD,
         SYNC_LOAD,
-        ee::s14::f_003e1bb8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     static PREV_FILE_SIZE: AtomicUsize = AtomicUsize::new(0);
 
     fn composed_file_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_FILE_SIZE, ee::s10::f_00317f60__generated);
+            return fakes::fall_back(c, &PREV_FILE_SIZE);
         }
         let path = abi::arg(c, 0);
         let ra = c.g[RA][0];
@@ -616,71 +614,19 @@ mod tests {
             difftest::adopt_stale::<bolt_file::BoltSlot>(c, slot);
             difftest::adopt_stale::<bolt_file::BoltTotals>(c, COUNTERS);
         }
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317F60),
-            composed_file_size,
-            &PREV_FILE_SIZE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00416404),
-            fake_strchr,
-            &PREV_STRCHR,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_004166F4),
-            fake_strcpy,
-            &PREV_STRCPY,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E3208),
-            fake_open,
-            &PREV_OPEN,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E34E8),
-            fake_size,
-            &PREV_SIZE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E32F8),
-            fake_close,
-            &PREV_CLOSE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s03::OVERRIDE_0019D578),
-            fake_ensure,
-            &PREV_ENSURE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s03::OVERRIDE_0019D738),
-            fake_evict,
-            &PREV_EVICT,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E30),
-            fake_allocate,
-            &PREV_ALLOCATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E5700),
-            fake_mutex_lock,
-            &PREV_MUTEX_LOCK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E5760),
-            fake_mutex_unlock,
-            &PREV_MUTEX_UNLOCK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003DF748),
-            fake_async_load,
-            &PREV_ASYNC_LOAD,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E1BB8),
-            fake_sync_load,
-            &PREV_SYNC_LOAD,
-        );
+        fakes::hook(0x0031_7f60, composed_file_size, &PREV_FILE_SIZE);
+        fakes::hook(0x0041_6404, fake_strchr, &PREV_STRCHR);
+        fakes::hook(0x0041_66f4, fake_strcpy, &PREV_STRCPY);
+        fakes::hook(0x003e_3208, fake_open, &PREV_OPEN);
+        fakes::hook(0x003e_34e8, fake_size, &PREV_SIZE);
+        fakes::hook(0x003e_32f8, fake_close, &PREV_CLOSE);
+        fakes::hook(0x0019_d578, fake_ensure, &PREV_ENSURE);
+        fakes::hook(0x0019_d738, fake_evict, &PREV_EVICT);
+        fakes::hook(0x0031_7e30, fake_allocate, &PREV_ALLOCATE);
+        fakes::hook(0x003e_5700, fake_mutex_lock, &PREV_MUTEX_LOCK);
+        fakes::hook(0x003e_5760, fake_mutex_unlock, &PREV_MUTEX_UNLOCK);
+        fakes::hook(0x003d_f748, fake_async_load, &PREV_ASYNC_LOAD);
+        fakes::hook(0x003e_1bb8, fake_sync_load, &PREV_SYNC_LOAD);
     }
 
     fn run(c: &mut Cpu, body: GuestFn, returns_value: bool) {
@@ -697,10 +643,6 @@ mod tests {
         }
     }
 
-    fn old_load_slot(c: &mut Cpu) {
-        run(c, ee::s03::f_0019d8b8__generated, false);
-    }
-
     fn new_load_slot(c: &mut Cpu) {
         run(c, load_slot_adapter, false);
     }
@@ -711,14 +653,7 @@ mod tests {
         // incoming-a3 kill. Zero/one/two allocation failures, zero/high-word
         // allocation results, sync/async, wrapping sizes/counters, callback
         // mutations and an unwind at every external call are covered.
-        fakes::boundary_mapped(
-            old_load_slot,
-            new_load_slot,
-            144,
-            &setup_file,
-            call_contract,
-            &[],
-        );
+        fakes::boundary_mapped(new_load_slot, 144, &setup_file, call_contract, &[]);
     }
 
     fn timer_fixture(c: &mut Cpu, timer: u32, variant: u32) {
@@ -801,7 +736,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 movie_callback(c, $target);
             }
@@ -812,34 +747,34 @@ mod tests {
         fake_sound_lock,
         PREV_SOUND_LOCK,
         SND_LOCK,
-        ee::s13::f_003b58a0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_movie_callee!(
         fake_sound_unlock,
         PREV_SOUND_UNLOCK,
         SND_UNLOCK,
-        ee::s13::f_003b58d8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_movie_callee!(
         fake_pitch,
         PREV_PITCH,
         SND_SET_PITCH,
-        ee::s13::f_003b7fb8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_movie_callee!(
         fake_ticks,
         PREV_TICKS,
         TIMER_TICKS,
-        ee::s14::f_003e4e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     static PREV_AUDIO_PITCH: AtomicUsize = AtomicUsize::new(0);
 
     fn composed_audio_pitch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_AUDIO_PITCH, ee::s13::f_003aee98__generated);
+            return fakes::fall_back(c, &PREV_AUDIO_PITCH);
         }
-        ee::s13::f_003aee98__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn setup_movie(c: &mut Cpu, seed: u32, entry: u32) {
@@ -874,35 +809,11 @@ mod tests {
         if seed >= 64 {
             c.bus.write32(UNWIND_AT, (seed - 64) / 8);
         }
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B58A0),
-            fake_sound_lock,
-            &PREV_SOUND_LOCK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B58D8),
-            fake_sound_unlock,
-            &PREV_SOUND_UNLOCK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B7FB8),
-            fake_pitch,
-            &PREV_PITCH,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E4E98),
-            fake_ticks,
-            &PREV_TICKS,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003AEE98),
-            composed_audio_pitch,
-            &PREV_AUDIO_PITCH,
-        );
-    }
-
-    fn old_set_rate(c: &mut Cpu) {
-        run(c, ee::s13::f_003ae888__generated, true);
+        fakes::hook(0x003b_58a0, fake_sound_lock, &PREV_SOUND_LOCK);
+        fakes::hook(0x003b_58d8, fake_sound_unlock, &PREV_SOUND_UNLOCK);
+        fakes::hook(0x003b_7fb8, fake_pitch, &PREV_PITCH);
+        fakes::hook(0x003e_4e98, fake_ticks, &PREV_TICKS);
+        fakes::hook(0x003a_ee98, composed_audio_pitch, &PREV_AUDIO_PITCH);
     }
 
     fn new_set_rate(c: &mut Cpu) {
@@ -916,7 +827,6 @@ mod tests {
         // audio, absent/live streams, every timer scaling arm, u32/u64 wrap,
         // callback pointer/field mutations and all four unwinds are covered.
         fakes::boundary_mapped(
-            old_set_rate,
             new_set_rate,
             96,
             &|c, seed| {
@@ -943,10 +853,6 @@ mod tests {
         );
     }
 
-    fn old_audio_pitch(c: &mut Cpu) {
-        run(c, ee::s13::f_003aee98__generated, true);
-    }
-
     fn new_audio_pitch(c: &mut Cpu) {
         run(c, audio_pitch_adapter, true);
     }
@@ -957,7 +863,6 @@ mod tests {
         // the lock; full-width pitch forwarding and answers, unlock clobbers,
         // callback mutations and an unwind from each of the three calls.
         fakes::boundary_mapped(
-            old_audio_pitch,
             new_audio_pitch,
             96,
             &|c, seed| {
@@ -982,10 +887,6 @@ mod tests {
         );
     }
 
-    fn old_release_frame(c: &mut Cpu) {
-        run(c, ee::s13::f_003b1140__generated, false);
-    }
-
     fn new_release_frame(c: &mut Cpu) {
         run(c, release_frame_adapter, false);
     }
@@ -997,7 +898,6 @@ mod tests {
         // null and high-word-only frame values. No additional validation or
         // null shortcut is invented: even invalid inputs retain the old writes.
         fakes::boundary_mapped(
-            old_release_frame,
             new_release_frame,
             80,
             &|c, seed| {

@@ -899,7 +899,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -970,11 +969,7 @@ mod tests {
 
     fn fake_cmem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_cmem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_cmem_alloc));
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC);
         c.pc = c.g[RA][0] as u32;
@@ -982,11 +977,7 @@ mod tests {
 
     fn fake_cmem_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_cmem_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_cmem_delete));
         }
         let a0 = c.g[A0][0];
         c.g[V0][0] = fakes::mix(a0);
@@ -995,11 +986,7 @@ mod tests {
 
     fn fake_get_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_profile),
-                ssx3_ee::s01::f_0014a0e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_profile));
         }
         c.g[V0][0] = c.bus.read64(CFG_PROFILE);
         c.pc = c.g[RA][0] as u32;
@@ -1007,11 +994,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_character),
-                ssx3_ee::s01::f_0014a080__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_character));
         }
         c.g[V0][0] = c.bus.read64(CFG_CHARACTER);
         c.pc = c.g[RA][0] as u32;
@@ -1019,11 +1002,7 @@ mod tests {
 
     fn fake_alt_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alt_character),
-                ssx3_ee::s01::f_0014a0b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_alt_character));
         }
         c.g[V0][0] = c.bus.read64(CFG_ALT);
         c.pc = c.g[RA][0] as u32;
@@ -1031,11 +1010,7 @@ mod tests {
 
     fn fake_slot_value(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_slot_value),
-                ssx3_ee::s01::f_0014fea8__generated,
-            );
+            return fall_back(c, prev_cell(fake_slot_value));
         }
         c.g[V0][0] = c.bus.read64(CFG_SLOT);
         c.pc = c.g[RA][0] as u32;
@@ -1043,11 +1018,7 @@ mod tests {
 
     fn fake_mem_fill(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_fill),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_fill));
         }
         let at = c.g[A0][0] as u32;
         let val = c.g[A1][0] as u8;
@@ -1062,42 +1033,21 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0031_7d70, fake_cmem_alloc, prev_cell(fake_cmem_alloc));
+            hook(0x0031_7e50, fake_cmem_delete, prev_cell(fake_cmem_delete));
+            hook(0x0014_a0e0, fake_get_profile, prev_cell(fake_get_profile));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_cmem_alloc,
-                prev_cell(fake_cmem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_cmem_delete,
-                prev_cell(fake_cmem_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
-                fake_get_profile,
-                prev_cell(fake_get_profile),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_character,
                 prev_cell(fake_get_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0B0),
+                0x0014_a0b0,
                 fake_alt_character,
                 prev_cell(fake_alt_character),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014FEA8),
-                fake_slot_value,
-                prev_cell(fake_slot_value),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_mem_fill,
-                prev_cell(fake_mem_fill),
-            );
+            hook(0x0014_fea8, fake_slot_value, prev_cell(fake_slot_value));
+            hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
         });
         put32(c, GATE, MAGIC);
     }
@@ -1117,12 +1067,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1142,16 +1087,11 @@ mod tests {
     // nonzero (no calls, no writes; includes sign-extended negative low words). Signed slot
     // deltas 0, +4, -4, 0x7ffc and -0x8000.
 
-    pair!(
-        old_get_instance,
-        new_get_instance,
-        ssx3_ee::s01::f_0014f900__generated,
-        a_be_bagt_int_get_instance
-    );
+    pair!(new_get_instance, a_be_bagt_int_get_instance);
 
     #[test]
     fn be_bagt_int_get_instance_boundary() {
-        fakes::boundary(old_get_instance, new_get_instance, 24, &|c, seed| {
+        fakes::boundary(new_get_instance, 24, &|c, seed| {
             let mut r = prepare_with_fakes(c, seed, ENTRY_GET_INSTANCE);
             let slot = GAME_GP.wrapping_sub(GP_BAGT_INSTANCE);
             if seed % 2 == 1 {
@@ -1187,16 +1127,11 @@ mod tests {
     // profile 0..2 / character 0..15 from the fake lookups; trick 0..19; value low byte
     // written at slot +1; returns 1. High words carried in every incoming argument.
 
-    pair!(
-        old_set_button,
-        new_set_button,
-        ssx3_ee::s01::f_0014fd80__generated,
-        a_bebagt_int_set_uber_trick_button
-    );
+    pair!(new_set_button, a_bebagt_int_set_uber_trick_button);
 
     #[test]
     fn bebagt_int_set_uber_trick_button_boundary() {
-        fakes::boundary(old_set_button, new_set_button, 40, &|c, seed| {
+        fakes::boundary(new_set_button, 40, &|c, seed| {
             let mut r = prepare_with_fakes(c, seed, ENTRY_SET_BUTTON);
             seed_live_slots(c, &mut r);
             let profile = (seed % 3) as u64 | high_bits(&mut r, seed);
@@ -1217,16 +1152,11 @@ mod tests {
     // 16, 31 and values with high-word garbage (shift uses low 5 bits); clearing the only
     // set bit, clearing an already-clear bit and leaving other bits intact; returns 1.
 
-    pair!(
-        old_clear_bit,
-        new_clear_bit,
-        ssx3_ee::s01::f_0014fe08__generated,
-        a_be_bagt_int_clear_uber_trick_bit
-    );
+    pair!(new_clear_bit, a_be_bagt_int_clear_uber_trick_bit);
 
     #[test]
     fn be_bagt_int_clear_uber_trick_bit_boundary() {
-        fakes::boundary(old_clear_bit, new_clear_bit, 40, &|c, seed| {
+        fakes::boundary(new_clear_bit, 40, &|c, seed| {
             let mut r = prepare_with_fakes(c, seed, ENTRY_CLEAR_BIT);
             seed_live_slots(c, &mut r);
             let profile = (seed % 3) as u64 | high_bits(&mut r, seed);
@@ -1249,17 +1179,11 @@ mod tests {
     // sign-extended return, and output pointers aliasing the entry's value (+0x10) or
     // count (+0xc) word to check that both fields are read before the store.
 
-    pair!(
-        old_table_entry,
-        new_table_entry,
-        ssx3_ee::s01::f_0014ff90__generated,
-        a_be_bagt_int_get_trick_table_entry
-    );
+    pair!(new_table_entry, a_be_bagt_int_get_trick_table_entry);
 
     #[test]
     fn be_bagt_int_get_trick_table_entry_boundary() {
         fakes::boundary_mapped(
-            old_table_entry,
             new_table_entry,
             40,
             &|c, seed| {
@@ -1288,19 +1212,9 @@ mod tests {
     // bit 0..31 including 16..31 and values with high-word garbage; both 0 and 1 results
     // for set and clear bits; signed shift of a positive u16.
 
-    pair!(
-        old_test_bit_a,
-        new_test_bit_a,
-        ssx3_ee::s01::f_0014ffb8__generated,
-        a_bebagt_int_test_uber_trick_bit_a
-    );
+    pair!(new_test_bit_a, a_bebagt_int_test_uber_trick_bit_a);
 
-    pair!(
-        old_test_bit_b,
-        new_test_bit_b,
-        ssx3_ee::s01::f_00150048__generated,
-        a_bebagt_int_test_uber_trick_bit_b
-    );
+    pair!(new_test_bit_b, a_bebagt_int_test_uber_trick_bit_b);
 
     fn seed_bit_fixture(c: &mut Cpu, seed: u32, r: &mut Rng) {
         let profile = (seed % 3) as u64 | high_bits(r, seed);
@@ -1329,7 +1243,7 @@ mod tests {
 
     #[test]
     fn bebagt_int_test_uber_trick_bit_a_boundary() {
-        fakes::boundary(old_test_bit_a, new_test_bit_a, 72, &|c, seed| {
+        fakes::boundary(new_test_bit_a, 72, &|c, seed| {
             let mut r = prepare_with_fakes(c, seed, ENTRY_TEST_BIT_A);
             seed_bit_fixture(c, seed, &mut r);
         });
@@ -1337,7 +1251,7 @@ mod tests {
 
     #[test]
     fn bebagt_int_test_uber_trick_bit_b_boundary() {
-        fakes::boundary(old_test_bit_b, new_test_bit_b, 72, &|c, seed| {
+        fakes::boundary(new_test_bit_b, 72, &|c, seed| {
             let mut r = prepare_with_fakes(c, seed, ENTRY_TEST_BIT_B);
             seed_bit_fixture(c, seed, &mut r);
         });
@@ -1349,13 +1263,12 @@ mod tests {
     // indices, and random halfwords including bit 15 (the return is `lhu` zero-extended).
 
     macro_rules! field_test {
-        ($test:ident, $old:ident, $new:ident, $oldf:expr, $adm:ident, $entry:expr) => {
-            pair!($old, $new, $oldf, $adm);
+        ($test:ident, $new:ident, $adm:ident, $entry:expr) => {
+            pair!($new, $adm);
 
             #[test]
             fn $test() {
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     48,
                     &|c, seed| {
@@ -1373,49 +1286,37 @@ mod tests {
 
     field_test!(
         bebagtint_get_trick_field0_boundary,
-        old_field0,
         new_field0,
-        ssx3_ee::s01::f_001500d8__generated,
         a_bebagtint_get_trick_field0,
         ENTRY_FIELD0
     );
     field_test!(
         bebagtint_get_trick_field2_boundary,
-        old_field2,
         new_field2,
-        ssx3_ee::s01::f_001500f8__generated,
         a_bebagtint_get_trick_field2,
         ENTRY_FIELD2
     );
     field_test!(
         bebagtint_get_trick_field4_boundary,
-        old_field4,
         new_field4,
-        ssx3_ee::s01::f_00150118__generated,
         a_bebagtint_get_trick_field4,
         ENTRY_FIELD4
     );
     field_test!(
         bebagtint_get_trick_field6_boundary,
-        old_field6,
         new_field6,
-        ssx3_ee::s01::f_00150138__generated,
         a_bebagtint_get_trick_field6,
         ENTRY_FIELD6
     );
     field_test!(
         bebagtint_get_trick_field8_boundary,
-        old_field8,
         new_field8,
-        ssx3_ee::s01::f_00150158__generated,
         a_bebagtint_get_trick_field8,
         ENTRY_FIELD8
     );
     field_test!(
         bebagtint_get_trick_fielda_boundary,
-        old_fielda,
         new_fielda,
-        ssx3_ee::s01::f_00150178__generated,
         a_bebagtint_get_trick_fielda,
         ENTRY_FIELDA
     );
@@ -1425,35 +1326,25 @@ mod tests {
     // low word, -1 and random, forwarded whole to CMEM_DELETE; the delete's whole v0 is the
     // function's v0; the singleton pointer is cleared after the call.
 
-    pair!(
-        old_destroy_instance,
-        new_destroy_instance,
-        ssx3_ee::s01::f_0015c6e8__generated,
-        a_be_bagt_int_destroy_instance
-    );
+    pair!(new_destroy_instance, a_be_bagt_int_destroy_instance);
 
     #[test]
     fn be_bagt_int_destroy_instance_boundary() {
-        fakes::boundary(
-            old_destroy_instance,
-            new_destroy_instance,
-            40,
-            &|c, seed| {
-                let mut r = prepare_with_fakes(c, seed, ENTRY_DESTROY);
-                let slot = GAME_GP.wrapping_sub(GP_BAGT_INSTANCE);
-                let word = match seed % 5 {
-                    0 => 0,
-                    1 => FIX + 0x1234,
-                    2 => 0x8000_1234,
-                    3 => u32::MAX,
-                    _ => r.next_u32(),
-                };
-                put32(c, slot, word);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_destroy_instance, 40, &|c, seed| {
+            let mut r = prepare_with_fakes(c, seed, ENTRY_DESTROY);
+            let slot = GAME_GP.wrapping_sub(GP_BAGT_INSTANCE);
+            let word = match seed % 5 {
+                0 => 0,
+                1 => FIX + 0x1234,
+                2 => 0x8000_1234,
+                3 => u32::MAX,
+                _ => r.next_u32(),
+            };
+            put32(c, slot, word);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- BEBAGTInt_GetUberTrickSlotValue. -------------------------------------------------------
@@ -1461,16 +1352,11 @@ mod tests {
     // +0) and second != 0 as a whole 64-bit word including high-word-only values (byte +1);
     // lookup lanes forwarded whole; first and second bytes random; returns `lbu` zero-extended.
 
-    pair!(
-        old_slot_value,
-        new_slot_value,
-        ssx3_ee::s01::f_0014fea8__generated,
-        a_bebagt_int_get_uber_trick_slot_value
-    );
+    pair!(new_slot_value, a_bebagt_int_get_uber_trick_slot_value);
 
     #[test]
     fn bebagt_int_get_uber_trick_slot_value_boundary() {
-        fakes::boundary(old_slot_value, new_slot_value, 100, &|c, seed| {
+        fakes::boundary(new_slot_value, 100, &|c, seed| {
             let mut r = prepare_with_fakes(c, seed, ENTRY_SLOT_VALUE);
             let profile = (seed % 3) as u64 | high_bits(&mut r, seed);
             let character = (seed % 10) as u64 | high_bits(&mut r, seed / 2);
@@ -1511,12 +1397,7 @@ mod tests {
     // slots 0..3; anims halfword with bit 15 set (zero-extended return); this/rider/trick/
     // second and slot forwarded whole.
 
-    pair!(
-        old_trick_anim,
-        new_trick_anim,
-        ssx3_ee::s01::f_00150198__generated,
-        a_bebagt_int_get_trick_anim
-    );
+    pair!(new_trick_anim, a_bebagt_int_get_trick_anim);
 
     #[test]
     fn bebagt_int_get_trick_anim_boundary() {
@@ -1532,7 +1413,7 @@ mod tests {
         ];
         const TRICKS: [u64; 4] = [4, 9, 3, 0x0000_0001_0000_0004];
         const SLOTS: [u64; 6] = [0, 1, 2, 3, u64::MAX, 0x0000_0001_0000_0001];
-        fakes::boundary(old_trick_anim, new_trick_anim, 192, &|c, seed| {
+        fakes::boundary(new_trick_anim, 192, &|c, seed| {
             let mut r = prepare_with_fakes(c, seed, ENTRY_TRICK_ANIM);
             let ch = CHS[(seed % 8) as usize];
             let trick = TRICKS[((seed / 8) % 4) as usize];
@@ -1569,17 +1450,11 @@ mod tests {
     // Branches: none. Points table entries 0..63 with random words including bit 31 (the
     // `lw` return is sign-extended); trick high words ignored by the `<< 3` address.
 
-    pair!(
-        old_points,
-        new_points,
-        ssx3_ee::s01::f_00150528__generated,
-        a_beb_agt_int_get_trick_points
-    );
+    pair!(new_points, a_beb_agt_int_get_trick_points);
 
     #[test]
     fn beb_agt_int_get_trick_points_boundary() {
         fakes::boundary_mapped(
-            old_points,
             new_points,
             48,
             &|c, seed| {
@@ -1593,17 +1468,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_points2,
-        new_points2,
-        ssx3_ee::s01::f_00150540__generated,
-        a_beb_agt_int_get_trick_points_2
-    );
+    pair!(new_points2, a_beb_agt_int_get_trick_points_2);
 
     #[test]
     fn beb_agt_int_get_trick_points_2_boundary() {
         fakes::boundary_mapped(
-            old_points2,
             new_points2,
             48,
             &|c, seed| {
@@ -1625,17 +1494,12 @@ mod tests {
     // every entry and the final v0 mask from entry 14; whole entries pointer forwarded to
     // MEM_fill but low word written.
 
-    pair!(
-        old_init_tricks,
-        new_init_tricks,
-        ssx3_ee::s01::f_00150558__generated,
-        a_bebagt_int_init_default_tricks
-    );
+    pair!(new_init_tricks, a_bebagt_int_init_default_tricks);
 
     #[test]
     fn bebagt_int_init_default_tricks_boundary() {
         const COUNTS: [u16; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 31, 33];
-        fakes::boundary(old_init_tricks, new_init_tricks, 96, &|c, seed| {
+        fakes::boundary(new_init_tricks, 96, &|c, seed| {
             let mut r = prepare_with_fakes(c, seed, ENTRY_INIT_TRICKS);
             c.pc = ENTRY_INIT_TRICKS;
             let mode = match seed % 16 {
@@ -1677,17 +1541,11 @@ mod tests {
     // bases (staged base 0x004a_788e is 6 mod 8), so the 8-aligned loop and event checks are
     // not reached at 60 Hz. Destination and surrounding bytes stay random; final v0 = 0.
 
-    pair!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s01::f_0014fad0__generated,
-        a_beb_bagt_int_reset
-    );
+    pair!(new_reset, a_beb_bagt_int_reset);
 
     #[test]
     fn beb_bagt_int_reset_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             4,
             &|c, seed| {

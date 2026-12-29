@@ -1241,7 +1241,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1372,7 +1371,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1383,7 +1382,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1539,7 +1538,7 @@ mod tests {
         fake_findkey s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
             // The real `SpatialKey_FromAABB`, folded: the typed side takes the key from its
             // owned-result core (proven against the generated body in the intersect crate).
-            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         fake_hash_insert s10 OVERRIDE_00328C20 f_00328c20__generated |c| {
             fakes::sum_lent(c, c.g[A3][0] as u32, 4, KEY_SUMS);
@@ -1564,10 +1563,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1575,12 +1571,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1593,19 +1584,11 @@ mod tests {
     // Straight line: one call to 0x370788 with the sign-extended system pointer at `self+0x10`
     // and f12 loaded from `gp-0x2a80` (edge float bits).
 
-    pair_void!(
-        old_mp_update,
-        new_mp_update,
-        |c: &mut Cpu| {
-            c.release_object(FIX + 0x1000);
-            ssx3_ee::s11::f_00358120__generated(c)
-        },
-        a_multi_particle_update
-    );
+    pair_void!(new_mp_update, a_multi_particle_update);
 
     #[test]
     fn multi_particle_update_boundary() {
-        fakes::boundary(old_mp_update, new_mp_update, 32, &|c, seed| {
+        fakes::boundary(new_mp_update, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8120);
             let this = FIX + 0x1000;
             fill(c, &mut r, this, 0x40 / 4);
@@ -1631,19 +1614,13 @@ mod tests {
     // stores; no match full walk.
 
     pair_void!(
-        old_mp_remove_section,
         new_mp_remove_section,
-        |c: &mut Cpu| {
-            c.release_object(FIX + 0x2000);
-            ssx3_ee::s11::f_00358140__generated(c)
-        },
         a_multi_particle_remove_section_instances
     );
 
     #[test]
     fn multi_particle_remove_section_instances_boundary() {
         fakes::boundary_mapped(
-            old_mp_remove_section,
             new_mp_remove_section,
             64,
             &|c, seed| {
@@ -1699,20 +1676,11 @@ mod tests {
     // Branches: signed 64-bit count < capacity (store item at items + count*4 and bump count)
     // and count >= capacity (no write), including equal, negative and wrap-adjacent words.
 
-    pair_void!(
-        old_mp_add_instance,
-        new_mp_add_instance,
-        |c: &mut Cpu| {
-            c.release_object(FIX + 0x2000);
-            ssx3_ee::s11::f_003581b8__generated(c)
-        },
-        a_multi_particle_add_instance
-    );
+    pair_void!(new_mp_add_instance, a_multi_particle_add_instance);
 
     #[test]
     fn multi_particle_add_instance_boundary() {
         fakes::boundary_mapped(
-            old_mp_add_instance,
             new_mp_add_instance,
             48,
             &|c, seed| {
@@ -1752,20 +1720,11 @@ mod tests {
     // Branches: count <= 0, no match, match at first/middle/last (swap with last vs tail -1),
     // whole 64-bit key mismatch with high junk and negative sign-extended entries.
 
-    pair_void!(
-        old_mp_remove_instance,
-        new_mp_remove_instance,
-        |c: &mut Cpu| {
-            c.release_object(FIX + 0x2000);
-            ssx3_ee::s11::f_003581f0__generated(c)
-        },
-        a_multi_particle_remove_instance
-    );
+    pair_void!(new_mp_remove_instance, a_multi_particle_remove_instance);
 
     #[test]
     fn multi_particle_remove_instance_boundary() {
         fakes::boundary_mapped(
-            old_mp_remove_instance,
             new_mp_remove_instance,
             64,
             &|c, seed| {
@@ -1817,16 +1776,11 @@ mod tests {
     // Straight fixed 128+128 clear loops; one SyncProcess_ctor call with a1/a3 whole lanes and
     // a2=0x12; vtable store, gp+0xf50 store, whole-64 return. Event back edges not due at 60 Hz.
 
-    pair_u64!(
-        old_rail_man_ctor,
-        new_rail_man_ctor,
-        ssx3_ee::s11::f_003584f0__generated,
-        a_rail_man_ctor
-    );
+    pair_u64!(new_rail_man_ctor, a_rail_man_ctor);
 
     #[test]
     fn rail_man_ctor_boundary() {
-        fakes::boundary(old_rail_man_ctor, new_rail_man_ctor, 48, &|c, seed| {
+        fakes::boundary(new_rail_man_ctor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_84f0);
             let this = FIX + 0x3000;
             fill(c, &mut r, this, 0x260 / 4);
@@ -1843,16 +1797,11 @@ mod tests {
     // slot (+0x10 delta/fresh vtable) filling the table from fixture bytes; DisableRail called
     // for every non -1 entry (including sparse/last slots); whole return.
 
-    pair_u64!(
-        old_railman_ctor_2,
-        new_railman_ctor_2,
-        ssx3_ee::s11::f_00358588__generated,
-        a_railman_ctor_2
-    );
+    pair_u64!(new_railman_ctor_2, a_railman_ctor_2);
 
     #[test]
     fn railman_ctor_2_boundary() {
-        fakes::boundary(old_railman_ctor_2, new_railman_ctor_2, 64, &|c, seed| {
+        fakes::boundary(new_railman_ctor_2, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8588);
             let this = FIX + 0x3000;
             let stream = FIX + 0x4000;
@@ -1885,16 +1834,11 @@ mod tests {
     // Branches: table all -1 (no EnableRail), live entries at first/last/sparse; vtable store;
     // gp+0xf50 clear; SyncProcess_dtor with whole this/flags lanes.
 
-    pair_void!(
-        old_rail_man_dtor,
-        new_rail_man_dtor,
-        ssx3_ee::s11::f_00358668__generated,
-        a_rail_man_dtor
-    );
+    pair_void!(new_rail_man_dtor, a_rail_man_dtor);
 
     #[test]
     fn rail_man_dtor_boundary() {
-        fakes::boundary(old_rail_man_dtor, new_rail_man_dtor, 48, &|c, seed| {
+        fakes::boundary(new_rail_man_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8668);
             let this = FIX + 0x3000;
             fill(c, &mut r, this, 0x260 / 4);
@@ -1924,73 +1868,58 @@ mod tests {
     // with mismatching kind, live entries matching kind (EnableRail call), whole kind compare
     // with high junk, and the EnableRail fake moving gp+0xf50 mid-loop (manager reloaded).
 
-    pair_void!(
-        old_railman_on_unload,
-        new_railman_on_unload,
-        ssx3_ee::s11::f_00358700__generated,
-        a_railman_on_section_unload
-    );
+    pair_void!(new_railman_on_unload, a_railman_on_section_unload);
 
     #[test]
     fn railman_on_section_unload_boundary() {
-        fakes::boundary(
-            old_railman_on_unload,
-            new_railman_on_unload,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_8700);
-                let manager = FIX + 0x3000;
-                let manager2 = FIX + 0x3400;
-                fill(c, &mut r, manager, 0x260 / 4);
-                fill(c, &mut r, manager2, 0x260 / 4);
-                for m in [manager, manager2] {
-                    for i in 0..RAIL_SLOTS as u32 {
-                        let dead = (i + seed + (m - manager)) % 6 == 0;
-                        let low = ((i / 8 + seed) % 4) as u32;
-                        let w = if dead {
-                            0xffff_ffff
-                        } else {
-                            0x0001_0000 | ((i / 4) << 8) | low
-                        };
-                        put32(c, m + RAIL_TABLE + 4 * i, w);
-                    }
+        fakes::boundary(new_railman_on_unload, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_8700);
+            let manager = FIX + 0x3000;
+            let manager2 = FIX + 0x3400;
+            fill(c, &mut r, manager, 0x260 / 4);
+            fill(c, &mut r, manager2, 0x260 / 4);
+            for m in [manager, manager2] {
+                for i in 0..RAIL_SLOTS as u32 {
+                    let dead = (i + seed + (m - manager)) % 6 == 0;
+                    let low = ((i / 8 + seed) % 4) as u32;
+                    let w = if dead {
+                        0xffff_ffff
+                    } else {
+                        0x0001_0000 | ((i / 4) << 8) | low
+                    };
+                    put32(c, m + RAIL_TABLE + 4 * i, w);
                 }
-                let kind = (seed % 4) as u64;
-                let kind_full = if seed % 3 == 0 {
-                    kind | 0x0000_0001_0000_0000
-                } else {
-                    kind
-                };
-                if seed % 7 == 0 {
-                    put32(c, GAME_GP + GP_ACTIVE_RAIL_MAN, 0);
-                } else {
-                    put32(c, GAME_GP + GP_ACTIVE_RAIL_MAN, manager);
-                    if seed % 5 == 0 {
-                        put32(c, CFG + CFG_ACTIVE_NEXT, manager2);
-                    }
+            }
+            let kind = (seed % 4) as u64;
+            let kind_full = if seed % 3 == 0 {
+                kind | 0x0000_0001_0000_0000
+            } else {
+                kind
+            };
+            if seed % 7 == 0 {
+                put32(c, GAME_GP + GP_ACTIVE_RAIL_MAN, 0);
+            } else {
+                put32(c, GAME_GP + GP_ACTIVE_RAIL_MAN, manager);
+                if seed % 5 == 0 {
+                    put32(c, CFG + CFG_ACTIVE_NEXT, manager2);
                 }
-                c.g[A0][0] = kind_full;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            c.g[A0][0] = kind_full;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- RailMan_Save. ------------------------------------------------------------------------
     // Straight line: SyncProcess_Save gets all four whole incoming lanes; the 0x200-byte table
     // write uses the stream vtable read after that call (the pre-call fake may replace it).
 
-    pair_void!(
-        old_rail_man_save,
-        new_rail_man_save,
-        ssx3_ee::s11::f_00358c30__generated,
-        a_rail_man_save
-    );
+    pair_void!(new_rail_man_save, a_rail_man_save);
 
     #[test]
     fn rail_man_save_boundary() {
-        fakes::boundary(old_rail_man_save, new_rail_man_save, 48, &|c, seed| {
+        fakes::boundary(new_rail_man_save, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8c30);
             let this = FIX + 0x1000;
             let stream = FIX + 0x2000;
@@ -2024,72 +1953,57 @@ mod tests {
     // Branches: bone count 0/positive/negative size; stream Read slot into self; allocation
     // result stored low word at +0x84; snapshot call with whole self; whole return.
 
-    pair_u64!(
-        old_anim_combo_ctor_2,
-        new_anim_combo_ctor_2,
-        ssx3_ee::s11::f_00358db0__generated,
-        a_anim_combo_ctor_2
-    );
+    pair_u64!(new_anim_combo_ctor_2, a_anim_combo_ctor_2);
 
     #[test]
     fn anim_combo_ctor_2_boundary() {
-        fakes::boundary(
-            old_anim_combo_ctor_2,
-            new_anim_combo_ctor_2,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_8db0);
-                let this = FIX + 0x3000;
-                let stream = FIX + 0x4000;
-                let vt = FIX + 0x4100;
-                fill(c, &mut r, this, 0x100 / 4);
-                fill(c, &mut r, stream, 0x40 / 4);
-                fill(c, &mut r, vt, 0x40 / 4);
-                for i in 0..0x20u32 {
-                    put32(c, READ_SRC + 4 * i, r.next_u32());
-                }
-                put32(c, stream, vt);
-                c.bus
-                    .write16(vt.wrapping_add(READ_SLOT), delta_for(seed, &mut r) as u16);
-                put32(c, vt.wrapping_add(READ_SLOT + 4), REPLAY_READ);
-                put32(c, CFG + CFG_READ_CURSOR, 0);
-                let count = match seed % 5 {
-                    0 => 0i32,
-                    1 => 1,
-                    2 => 3,
-                    3 => -1,
-                    _ => (seed % 5) as i32,
-                };
-                put32(c, this + AC_BONE_COUNT, count as u32);
-                put32(c, this + AC_SNAPSHOT, 0xdead_beef);
-                let alloc = match seed % 3 {
-                    0 => 0u64,
-                    1 => 0x0000_0001_0000_5000,
-                    _ => 0xffff_ffff_8000_6000,
-                };
-                put64(c, CFG + CFG_ALLOC_RET, alloc);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_anim_combo_ctor_2, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_8db0);
+            let this = FIX + 0x3000;
+            let stream = FIX + 0x4000;
+            let vt = FIX + 0x4100;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, stream, 0x40 / 4);
+            fill(c, &mut r, vt, 0x40 / 4);
+            for i in 0..0x20u32 {
+                put32(c, READ_SRC + 4 * i, r.next_u32());
+            }
+            put32(c, stream, vt);
+            c.bus
+                .write16(vt.wrapping_add(READ_SLOT), delta_for(seed, &mut r) as u16);
+            put32(c, vt.wrapping_add(READ_SLOT + 4), REPLAY_READ);
+            put32(c, CFG + CFG_READ_CURSOR, 0);
+            let count = match seed % 5 {
+                0 => 0i32,
+                1 => 1,
+                2 => 3,
+                3 => -1,
+                _ => (seed % 5) as i32,
+            };
+            put32(c, this + AC_BONE_COUNT, count as u32);
+            put32(c, this + AC_SNAPSHOT, 0xdead_beef);
+            let alloc = match seed % 3 {
+                0 => 0u64,
+                1 => 0x0000_0001_0000_5000,
+                _ => 0xffff_ffff_8000_6000,
+            };
+            put64(c, CFG + CFG_ALLOC_RET, alloc);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- AnimCombo_dtor. ----------------------------------------------------------------------
     // Branches: snapshot pointer null vs non-null (EA_MemFree), delete flag bit 0 clear vs set
     // (whole flags); vtable store, anim-object destructor at +0x18 with a1=0.
 
-    pair_void!(
-        old_anim_combo_dtor,
-        new_anim_combo_dtor,
-        ssx3_ee::s11::f_00358e50__generated,
-        a_anim_combo_dtor
-    );
+    pair_void!(new_anim_combo_dtor, a_anim_combo_dtor);
 
     #[test]
     fn anim_combo_dtor_boundary() {
-        fakes::boundary(old_anim_combo_dtor, new_anim_combo_dtor, 48, &|c, seed| {
+        fakes::boundary(new_anim_combo_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8e50);
             let this = FIX + 0x3000;
             fill(c, &mut r, this, 0x100 / 4);
@@ -2111,16 +2025,11 @@ mod tests {
     // Straight line: ModObj_v42 gets `sub+0x48` and all other whole incoming lanes; the
     // 0x4ff120 quad is copied to out+0x20 then re-read and copied to out+0x30 (alias fixtures).
 
-    pair_void!(
-        old_anim_combo_v42,
-        new_anim_combo_v42,
-        ssx3_ee::s11::f_00358f90__generated,
-        a_anim_combo_v42
-    );
+    pair_void!(new_anim_combo_v42, a_anim_combo_v42);
 
     #[test]
     fn anim_combo_v42_boundary() {
-        fakes::boundary(old_anim_combo_v42, new_anim_combo_v42, 48, &|c, seed| {
+        fakes::boundary(new_anim_combo_v42, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8f90);
             let this = FIX + 0x3000;
             let out = if seed % 5 == 0 {
@@ -2146,16 +2055,11 @@ mod tests {
     // a2/a3); msg == 0x82 with flag nonzero (skip); flag zero (copy +0x38->+0x10, snapshot,
     // set flag byte, copy +0x08->+0x04, reading +0x08 after the snapshot call).
 
-    pair_void!(
-        old_anim_combo_v36,
-        new_anim_combo_v36,
-        ssx3_ee::s11::f_00358fd0__generated,
-        a_anim_combo_v36
-    );
+    pair_void!(new_anim_combo_v36, a_anim_combo_v36);
 
     #[test]
     fn anim_combo_v36_boundary() {
-        fakes::boundary(old_anim_combo_v36, new_anim_combo_v36, 64, &|c, seed| {
+        fakes::boundary(new_anim_combo_v36, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8fd0);
             let this = FIX + 0x3000;
             fill(c, &mut r, this, 0x80 / 4);
@@ -2192,17 +2096,11 @@ mod tests {
     // Branches: bone count <= 0; part count <= 0; part info zero (skip) vs nonzero (copy 4
     // quads, advance source/copy counters), with several parts; VF1..VF4 published.
 
-    pair_void!(
-        old_anim_snapshot,
-        new_anim_snapshot,
-        ssx3_ee::s11::f_00359030__generated,
-        a_anim_combo_snapshot_matrices
-    );
+    pair_void!(new_anim_snapshot, a_anim_combo_snapshot_matrices);
 
     #[test]
     fn anim_combo_snapshot_matrices_boundary() {
         fakes::boundary_mapped(
-            old_anim_snapshot,
             new_anim_snapshot,
             64,
             &|c, seed| {
@@ -2258,16 +2156,11 @@ mod tests {
     // --- AnimCombo_Kill. ----------------------------------------------------------------------
     // Branches: alive byte zero (WorldObj_Kill at self+0x48) vs nonzero (1, 0x80, 0xff).
 
-    pair_void!(
-        old_anim_combo_kill,
-        new_anim_combo_kill,
-        ssx3_ee::s11::f_003590c8__generated,
-        a_anim_combo_kill
-    );
+    pair_void!(new_anim_combo_kill, a_anim_combo_kill);
 
     #[test]
     fn anim_combo_kill_boundary() {
-        fakes::boundary(old_anim_combo_kill, new_anim_combo_kill, 40, &|c, seed| {
+        fakes::boundary(new_anim_combo_kill, 40, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_90c8);
             let this = FIX + 0x3000;
             fill(c, &mut r, this, 0x100 / 4);
@@ -2285,16 +2178,11 @@ mod tests {
     // 1 is re-read after the pre-call (the fake may replace the vtable) and receives whole self
     // in a1 with size 0x18.
 
-    pair_void!(
-        old_anim_combo_save,
-        new_anim_combo_save,
-        ssx3_ee::s11::f_003590f0__generated,
-        a_anim_combo_save
-    );
+    pair_void!(new_anim_combo_save, a_anim_combo_save);
 
     #[test]
     fn anim_combo_save_boundary() {
-        fakes::boundary(old_anim_combo_save, new_anim_combo_save, 48, &|c, seed| {
+        fakes::boundary(new_anim_combo_save, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_90f0);
             let this = FIX + 0x3000;
             let stream = FIX + 0x4000;
@@ -2329,16 +2217,11 @@ mod tests {
     // (journaled into RAM by the fake), then the three fields are cleared/installed; returns
     // whole self.
 
-    pair_u64!(
-        old_anim_delta_ctor,
-        new_anim_delta_ctor,
-        ssx3_ee::s11::f_00359228__generated,
-        a_anim_delta_ctor
-    );
+    pair_u64!(new_anim_delta_ctor, a_anim_delta_ctor);
 
     #[test]
     fn anim_delta_ctor_boundary() {
-        fakes::boundary(old_anim_delta_ctor, new_anim_delta_ctor, 64, &|c, seed| {
+        fakes::boundary(new_anim_delta_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_9228);
             let this = FIX + 0x3000;
             fill(c, &mut r, this, 0x80 / 4);
@@ -2353,16 +2236,11 @@ mod tests {
     // Branches: id != 0x8c (including high-junk low 0x8c -> AnimObject_v36 forwarding whole
     // lanes and f12); id == 0x8c (PS2 float mul/add into +0x6c with edge floats).
 
-    pair_void!(
-        old_anim_delta_v36,
-        new_anim_delta_v36,
-        ssx3_ee::s11::f_003593d0__generated,
-        a_anim_delta_v36
-    );
+    pair_void!(new_anim_delta_v36, a_anim_delta_v36);
 
     #[test]
     fn anim_delta_v36_boundary() {
-        fakes::boundary(old_anim_delta_v36, new_anim_delta_v36, 64, &|c, seed| {
+        fakes::boundary(new_anim_delta_v36, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_93d0);
             let this = FIX + 0x3000;
             fill(c, &mut r, this, 0x80 / 4);
@@ -2386,16 +2264,11 @@ mod tests {
     // Straight line: AnimObject_Save gets self, stream and whole a2/a3; the stream's slot 1 is
     // re-read after the pre-call and receives self+0x6c in a1 with size 4.
 
-    pair_void!(
-        old_anim_delta_save,
-        new_anim_delta_save,
-        ssx3_ee::s11::f_00359410__generated,
-        a_anim_delta_save
-    );
+    pair_void!(new_anim_delta_save, a_anim_delta_save);
 
     #[test]
     fn anim_delta_save_boundary() {
-        fakes::boundary(old_anim_delta_save, new_anim_delta_save, 48, &|c, seed| {
+        fakes::boundary(new_anim_delta_save, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_9410);
             let this = FIX + 0x3000;
             let stream = FIX + 0x4000;
@@ -2431,19 +2304,11 @@ mod tests {
     // call); live render fake may lower the count for the loop reload; box/pos contents are
     // journaled into RAM for comparison.
 
-    pair_void!(
-        old_mp_emit,
-        new_mp_emit,
-        |c: &mut Cpu| {
-            c.release_object(FIX + 0x1000);
-            ssx3_ee::s11::f_00358260__generated(c)
-        },
-        a_multi_particle_emit_at_instances
-    );
+    pair_void!(new_mp_emit, a_multi_particle_emit_at_instances);
 
     #[test]
     fn multi_particle_emit_at_instances_boundary() {
-        fakes::boundary(old_mp_emit, new_mp_emit, 128, &|c, seed| {
+        fakes::boundary(new_mp_emit, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8260);
             let this = FIX + 0x1000;
             let refs = FIX + 0x1100;
@@ -2528,19 +2393,11 @@ mod tests {
     // it) around Emitter_Save; template/origin/bounds pointers and item count/size checked. The
     // particle is live and its block stale: each write keeps its payload as the stream sees it.
 
-    pair_void!(
-        old_mp_save,
-        new_mp_save,
-        |c: &mut Cpu| {
-            c.release_object(SAVED_PARTICLE);
-            ssx3_ee::s11::f_00358380__generated(c)
-        },
-        a_multi_particle_save
-    );
+    pair_void!(new_mp_save, a_multi_particle_save);
 
     #[test]
     fn multi_particle_save_boundary() {
-        fakes::boundary(old_mp_save, new_mp_save, 64, &|c, seed| {
+        fakes::boundary(new_mp_save, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8380);
             let this = SAVED_PARTICLE;
             let stream = FIX + 0x2000;
@@ -2707,16 +2564,11 @@ mod tests {
         c.g[A1][0] = high_bits(r, seed / 3) | idx as u64;
     }
 
-    pair_void!(
-        old_enable_rail,
-        new_enable_rail,
-        ssx3_ee::s11::f_00358998__generated,
-        a_rail_man_enable_rail
-    );
+    pair_void!(new_enable_rail, a_rail_man_enable_rail);
 
     #[test]
     fn rail_man_enable_rail_boundary() {
-        fakes::boundary(old_enable_rail, new_enable_rail, 156, &|c, seed| {
+        fakes::boundary(new_enable_rail, 156, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8998);
             rail_fixture(c, &mut r, seed);
         });

@@ -788,14 +788,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -897,7 +897,6 @@ mod tests {
     fn world_trigger_manager_update_boundary() {
         // `strcmp` is done in Rust on the typed side: its call is not compared.
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002b5d78__generated,
             a_world_trigger_manager_update,
             120,
             &|c, seed| {
@@ -941,10 +940,6 @@ mod tests {
     // --- cWorldSound_RefreshNearbyEmitters. -----------------------------------------------------
 
     // The list is live, as in the game.
-    fn old_refresh_nearby_emitters(c: &mut Cpu) {
-        c.release_object(LIST);
-        ssx3_ee::s08::f_002b75d0__generated(c);
-    }
 
     /// The walk is one function here: of the old one's calls only the one for the module counts.
     fn refresh_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
@@ -1000,7 +995,6 @@ mod tests {
     #[test]
     fn world_sound_refresh_nearby_emitters_boundary() {
         fakes::boundary_mapped(
-            old_refresh_nearby_emitters,
             a_world_sound_refresh_nearby_emitters,
             400,
             &setup_refresh,
@@ -1034,10 +1028,6 @@ mod tests {
     fn an_emitter_past_the_list_goes_to_the_object_there() {
         const NEXT: u32 = LIST + 0x120;
         fakes::boundary_mapped(
-            |c| {
-                c.release_object(NEXT);
-                old_refresh_nearby_emitters(c);
-            },
             a_world_sound_refresh_nearby_emitters,
             8,
             &|c, seed| {
@@ -1143,160 +1133,149 @@ mod tests {
     // multi-record loops mixing kinds and inside/outside.
     #[test]
     fn c_world_sound_process_emitter_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002b7908__generated,
-            a_c_world_sound_process_emitter,
-            160,
-            &|c, seed| {
-                c.pc = 0x002b_7908;
-                let _ = seed_machine(c, seed, 0x7908);
-                clear_cfg(c);
-                let gp = GAME_GP;
-                put32(c, gp.wrapping_sub(GP_HALF_PI), 0x3fc9_0fdb);
-                put32(c, gp.wrapping_sub(GP_ZONE_NEAR), 0x3f66_6666);
-                put32(c, gp.wrapping_add(GP_TRIGGER_MANAGER), MANAGER);
-                put32(c, SOURCE + EMITTER_OBJECT, OBJECT);
-                put32(c, SOURCE + EMITTER_DATA, BLOCK);
-                for i in 0..3 {
-                    put32(c, OBJECT + OBJECT_POS + 4 * i, 0);
+        fakes::boundary(a_c_world_sound_process_emitter, 160, &|c, seed| {
+            c.pc = 0x002b_7908;
+            let _ = seed_machine(c, seed, 0x7908);
+            clear_cfg(c);
+            let gp = GAME_GP;
+            put32(c, gp.wrapping_sub(GP_HALF_PI), 0x3fc9_0fdb);
+            put32(c, gp.wrapping_sub(GP_ZONE_NEAR), 0x3f66_6666);
+            put32(c, gp.wrapping_add(GP_TRIGGER_MANAGER), MANAGER);
+            put32(c, SOURCE + EMITTER_OBJECT, OBJECT);
+            put32(c, SOURCE + EMITTER_DATA, BLOCK);
+            for i in 0..3 {
+                put32(c, OBJECT + OBJECT_POS + 4 * i, 0);
+            }
+            for i in 0..3 {
+                put32(c, LISTENER + 4 * i, 0);
+            }
+            put32(c, LISTENER + 0xc, 0);
+            let skip: u32 = seed % 4;
+            put32(c, BLOCK + EMITTER_SKIP_WORDS, skip);
+            for i in 0..skip {
+                put32(c, BLOCK + EMITTER_RECORDS + 4 * i, 0x1111_0000 + i);
+            }
+            let mut at = BLOCK + EMITTER_RECORDS + 4 * skip;
+            let case = seed % 16;
+            let var = (seed / 16) % 10;
+            let count: u32 = match case {
+                0 => 0,
+                1 => 0xffff_ffff,
+                2..=11 => 1,
+                12 | 13 => 2,
+                14 => 3,
+                _ => 4,
+            };
+            match case {
+                0 | 1 => {}
+                2 => {
+                    at = sphere_rec(c, at, 1, [-2.0, 0.0, 0.0], 1.0);
                 }
-                for i in 0..3 {
-                    put32(c, LISTENER + 4 * i, 0);
+                3 => {
+                    at = sphere_rec(c, at, 2, [0.0, 0.0, 0.0], 1.0);
                 }
-                put32(c, LISTENER + 0xc, 0);
-                let skip: u32 = seed % 4;
-                put32(c, BLOCK + EMITTER_SKIP_WORDS, skip);
-                for i in 0..skip {
-                    put32(c, BLOCK + EMITTER_RECORDS + 4 * i, 0x1111_0000 + i);
+                4 | 5 => {
+                    let inside = case == 5;
+                    let (radii, axis, d) = match var % 5 {
+                        0 => (
+                            [1.0f32, 1.0, 1.0],
+                            [1.0f32, 0.0, 0.0],
+                            if inside {
+                                [0.5f32, 0.0, 0.0]
+                            } else {
+                                [2.0f32, 0.0, 0.0]
+                            },
+                        ),
+                        1 => (
+                            [0.0f32, 1.0, 1.0],
+                            [1.0f32, 0.0, 0.0],
+                            if inside {
+                                [0.0f32, 0.5, 0.0]
+                            } else {
+                                [0.0f32, 2.0, 0.0]
+                            },
+                        ),
+                        2 => (
+                            [1.0f32, 0.0, 1.0],
+                            [1.0f32, 0.0, 0.0],
+                            if inside {
+                                [0.5f32, 0.0, 0.0]
+                            } else {
+                                [2.0f32, 0.0, 0.0]
+                            },
+                        ),
+                        3 => (
+                            [1.0f32, 1.0, 0.0],
+                            [1.0f32, 0.0, 0.0],
+                            if inside {
+                                [0.5f32, 0.0, 0.0]
+                            } else {
+                                [2.0f32, 0.0, 0.0]
+                            },
+                        ),
+                        _ => (
+                            [1.0f32, 1.0, 1.0],
+                            [0.0f32, 0.0, 1.0],
+                            if inside {
+                                [0.0f32, 0.0, 0.5]
+                            } else {
+                                [0.0f32, 0.0, 2.0]
+                            },
+                        ),
+                    };
+                    // d = listener - pos and listener is zero, so pos = -d.
+                    let pos = [-d[0], -d[1], -d[2]];
+                    at = ellipsoid_rec(c, at, 3, pos, radii, axis);
                 }
-                let mut at = BLOCK + EMITTER_RECORDS + 4 * skip;
-                let case = seed % 16;
-                let var = (seed / 16) % 10;
-                let count: u32 = match case {
-                    0 => 0,
-                    1 => 0xffff_ffff,
-                    2..=11 => 1,
-                    12 | 13 => 2,
-                    14 => 3,
-                    _ => 4,
-                };
-                match case {
-                    0 | 1 => {}
-                    2 => {
-                        at = sphere_rec(c, at, 1, [-2.0, 0.0, 0.0], 1.0);
-                    }
-                    3 => {
-                        at = sphere_rec(c, at, 2, [0.0, 0.0, 0.0], 1.0);
-                    }
-                    4 | 5 => {
-                        let inside = case == 5;
-                        let (radii, axis, d) = match var % 5 {
-                            0 => (
-                                [1.0f32, 1.0, 1.0],
-                                [1.0f32, 0.0, 0.0],
-                                if inside {
-                                    [0.5f32, 0.0, 0.0]
-                                } else {
-                                    [2.0f32, 0.0, 0.0]
-                                },
-                            ),
-                            1 => (
-                                [0.0f32, 1.0, 1.0],
-                                [1.0f32, 0.0, 0.0],
-                                if inside {
-                                    [0.0f32, 0.5, 0.0]
-                                } else {
-                                    [0.0f32, 2.0, 0.0]
-                                },
-                            ),
-                            2 => (
-                                [1.0f32, 0.0, 1.0],
-                                [1.0f32, 0.0, 0.0],
-                                if inside {
-                                    [0.5f32, 0.0, 0.0]
-                                } else {
-                                    [2.0f32, 0.0, 0.0]
-                                },
-                            ),
-                            3 => (
-                                [1.0f32, 1.0, 0.0],
-                                [1.0f32, 0.0, 0.0],
-                                if inside {
-                                    [0.5f32, 0.0, 0.0]
-                                } else {
-                                    [2.0f32, 0.0, 0.0]
-                                },
-                            ),
-                            _ => (
-                                [1.0f32, 1.0, 1.0],
-                                [0.0f32, 0.0, 1.0],
-                                if inside {
-                                    [0.0f32, 0.0, 0.5]
-                                } else {
-                                    [0.0f32, 0.0, 2.0]
-                                },
-                            ),
-                        };
-                        // d = listener - pos and listener is zero, so pos = -d.
-                        let pos = [-d[0], -d[1], -d[2]];
-                        at = ellipsoid_rec(c, at, 3, pos, radii, axis);
-                    }
-                    6 => {
-                        at = cone_rec(c, at, 4, [0.0, 0.0, -3.0], 1.0, [0.0, 0.0, 1.0], 0.5);
-                    }
-                    7 => {
-                        at = cone_rec(c, at, 5, [0.0, 0.0, -1.0], 2.0, [1.0, 0.0, 0.0], 0.5);
-                    }
-                    8 => {
-                        let (pos, radius, dir, limit) = match var % 3 {
-                            0 => ([0.0f32, 0.0, -1.0], 2.0f32, [0.0f32, 0.0, 1.0], 0.5f32),
-                            1 => ([-1.0f32, -2.0, -3.0], 5.0f32, [0.3f32, 0.4, 0.5], 0.2f32),
-                            _ => ([0.0f32, 0.0, -1.0], 2.0f32, [1.0f32, 2.0, 3.0], 0.2f32),
-                        };
-                        at = cone_rec(c, at, 6, pos, radius, dir, limit);
-                    }
-                    9 => {
-                        at = zone_rec(c, at, 7, [0.0, 0.0, -2.0], 1.0);
-                    }
-                    10 => {
-                        at = zone_rec(c, at, 8, [0.0, 0.0, -0.5], 1.0);
-                    }
-                    11 => {
-                        at = zone_rec(c, at, 9, [0.0, 0.0, -1.2], 2.0);
-                    }
-                    12 => {
-                        at = emit_record(c, at, -1, 10, [0.0, 0.0, 0.0]);
-                    }
-                    13 => {
-                        at = emit_record(c, at, 4 + (var % 4) as i32, 11, [0.0, 0.0, 0.0]);
-                    }
-                    14 => {
-                        at = sphere_rec(c, at, 20, [0.0, 0.0, 0.0], 1.0);
-                        at = ellipsoid_rec(
-                            c,
-                            at,
-                            21,
-                            [0.0, 0.0, 0.0],
-                            [1.0, 1.0, 1.0],
-                            [1.0, 0.0, 0.0],
-                        );
-                        at = cone_rec(c, at, 22, [0.0, 0.0, -1.0], 2.0, [0.0, 0.0, 1.0], 0.5);
-                    }
-                    _ => {
-                        at = zone_rec(c, at, 30, [0.0, 0.0, -0.5], 1.0);
-                        at = sphere_rec(c, at, 31, [-2.0, 0.0, 0.0], 1.0);
-                        at = zone_rec(c, at, 32, [0.0, 0.0, -1.2], 2.0);
-                        at = cone_rec(c, at, 33, [0.0, 0.0, -1.0], 2.0, [1.0, 0.0, 0.0], 0.5);
-                    }
+                6 => {
+                    at = cone_rec(c, at, 4, [0.0, 0.0, -3.0], 1.0, [0.0, 0.0, 1.0], 0.5);
                 }
-                let _ = at;
-                put32(c, BLOCK + EMITTER_COUNT, count);
-                c.g[A0][0] = sx(DATA + 0x11600);
-                c.g[A1][0] = sx(LISTENER);
-                c.g[A2][0] = (7 + seed % 5) as u64;
-                c.g[A3][0] = sx(SOURCE);
-            },
-        );
+                7 => {
+                    at = cone_rec(c, at, 5, [0.0, 0.0, -1.0], 2.0, [1.0, 0.0, 0.0], 0.5);
+                }
+                8 => {
+                    let (pos, radius, dir, limit) = match var % 3 {
+                        0 => ([0.0f32, 0.0, -1.0], 2.0f32, [0.0f32, 0.0, 1.0], 0.5f32),
+                        1 => ([-1.0f32, -2.0, -3.0], 5.0f32, [0.3f32, 0.4, 0.5], 0.2f32),
+                        _ => ([0.0f32, 0.0, -1.0], 2.0f32, [1.0f32, 2.0, 3.0], 0.2f32),
+                    };
+                    at = cone_rec(c, at, 6, pos, radius, dir, limit);
+                }
+                9 => {
+                    at = zone_rec(c, at, 7, [0.0, 0.0, -2.0], 1.0);
+                }
+                10 => {
+                    at = zone_rec(c, at, 8, [0.0, 0.0, -0.5], 1.0);
+                }
+                11 => {
+                    at = zone_rec(c, at, 9, [0.0, 0.0, -1.2], 2.0);
+                }
+                12 => {
+                    at = emit_record(c, at, -1, 10, [0.0, 0.0, 0.0]);
+                }
+                13 => {
+                    at = emit_record(c, at, 4 + (var % 4) as i32, 11, [0.0, 0.0, 0.0]);
+                }
+                14 => {
+                    at = sphere_rec(c, at, 20, [0.0, 0.0, 0.0], 1.0);
+                    at =
+                        ellipsoid_rec(c, at, 21, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 0.0]);
+                    at = cone_rec(c, at, 22, [0.0, 0.0, -1.0], 2.0, [0.0, 0.0, 1.0], 0.5);
+                }
+                _ => {
+                    at = zone_rec(c, at, 30, [0.0, 0.0, -0.5], 1.0);
+                    at = sphere_rec(c, at, 31, [-2.0, 0.0, 0.0], 1.0);
+                    at = zone_rec(c, at, 32, [0.0, 0.0, -1.2], 2.0);
+                    at = cone_rec(c, at, 33, [0.0, 0.0, -1.0], 2.0, [1.0, 0.0, 0.0], 0.5);
+                }
+            }
+            let _ = at;
+            put32(c, BLOCK + EMITTER_COUNT, count);
+            c.g[A0][0] = sx(DATA + 0x11600);
+            c.g[A1][0] = sx(LISTENER);
+            c.g[A2][0] = (7 + seed % 5) as u64;
+            c.g[A3][0] = sx(SOURCE);
+        });
     }
 }
 

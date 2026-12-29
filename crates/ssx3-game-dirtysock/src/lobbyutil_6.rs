@@ -672,11 +672,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `lobbyutil_6`).
     const GATE: u32 = DATA + 0x2870;
@@ -756,7 +754,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -830,7 +828,7 @@ mod tests {
             macro_rules! hook_one {
                 ($module:ident, $addr:ident, $fake:ident) => {
                     hook(
-                        addr_of_mut!(ssx3_ee::$module::$addr),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$addr)),
                         $fake,
                         prev_cell($fake),
                     );
@@ -848,14 +846,8 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -869,14 +861,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -893,11 +883,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -908,58 +894,36 @@ mod tests {
     // --- NetTick_Wrapper. ----------------------------------------------------------------------
     // One call, forwarding to NetTick; the scripted whole 64-bit answer is returned unchanged.
 
-    v0_pair!(
-        old_net_tick_wrapper,
-        new_net_tick_wrapper,
-        ssx3_ee::s14::f_003f4198__generated,
-        a_net_tick_wrapper
-    );
+    v0_pair!(new_net_tick_wrapper, a_net_tick_wrapper);
 
     #[test]
     fn net_tick_wrapper_boundary() {
-        run(
-            old_net_tick_wrapper,
-            new_net_tick_wrapper,
-            0x003f_4198,
-            16,
-            &|c, r, seed| {
-                let v = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0x0000_0000_ffff_ffff,
-                    2 => 0x1234_5678_9abc_def0,
-                    _ => r64(r),
-                };
-                script_tick(c, &[v]);
-            },
-        );
+        run(new_net_tick_wrapper, 0x003f_4198, 16, &|c, r, seed| {
+            let v = match seed % 4 {
+                0 => 0u64,
+                1 => 0x0000_0000_ffff_ffff,
+                2 => 0x1234_5678_9abc_def0,
+                _ => r64(r),
+            };
+            script_tick(c, &[v]);
+        });
     }
 
     // --- NetTick_Wrapper2. ---------------------------------------------------------------------
 
-    v0_pair!(
-        old_net_tick_wrapper2,
-        new_net_tick_wrapper2,
-        ssx3_ee::s14::f_003f4330__generated,
-        a_net_tick_wrapper2
-    );
+    v0_pair!(new_net_tick_wrapper2, a_net_tick_wrapper2);
 
     #[test]
     fn net_tick_wrapper2_boundary() {
-        run(
-            old_net_tick_wrapper2,
-            new_net_tick_wrapper2,
-            0x003f_4330,
-            16,
-            &|c, r, seed| {
-                let v = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0xffff_ffff_ffff_ffff,
-                    2 => 0x0000_0003_0000_0010,
-                    _ => r64(r),
-                };
-                script_tick(c, &[v]);
-            },
-        );
+        run(new_net_tick_wrapper2, 0x003f_4330, 16, &|c, r, seed| {
+            let v = match seed % 4 {
+                0 => 0u64,
+                1 => 0xffff_ffff_ffff_ffff,
+                2 => 0x0000_0003_0000_0010,
+                _ => r64(r),
+            };
+            script_tick(c, &[v]);
+        });
     }
 
     // --- NetConnSleep. -------------------------------------------------------------------------
@@ -969,64 +933,53 @@ mod tests {
     // true then false (repeated NetTick pairs), negative tick values comparing unsigned, and
     // values whose whole 64-bit lane is beyond 32 bits.
 
-    v0_pair!(
-        old_net_conn_sleep,
-        new_net_conn_sleep,
-        ssx3_ee::s14::f_003f41b8__generated,
-        a_net_conn_sleep
-    );
+    v0_pair!(new_net_conn_sleep, a_net_conn_sleep);
 
     #[test]
     fn net_conn_sleep_boundary() {
-        run(
-            old_net_conn_sleep,
-            new_net_conn_sleep,
-            0x003f_41b8,
-            48,
-            &|c, r, seed| {
-                c.g[V0][0] = 0x1111_2222_3333_4444;
-                match seed % 8 {
-                    0 => {
-                        let delay = match (seed / 8) % 4 {
-                            0 => 0xffff_ffff_ffff_ffffu64,
-                            1 => 0x8000_0000_0000_0005,
-                            2 => 0xffff_ffff_8000_0001,
-                            _ => r64(r) | (1u64 << 63),
-                        };
-                        c.g[A0][0] = delay;
-                        script_tick(c, &[0, 0]);
-                    }
-                    1 => {
-                        c.g[A0][0] = 0; // default 5
-                        script_tick(c, &[0, 1, 2, 3, 4, 5]);
-                    }
-                    2 => {
-                        c.g[A0][0] = sx(3);
-                        script_tick(c, &[0, 1, 1, 4]);
-                    }
-                    3 => {
-                        c.g[A0][0] = sx(2);
-                        script_tick(c, &[0, 5]);
-                    }
-                    4 => {
-                        c.g[A0][0] = sx(4);
-                        script_tick(c, &[0xffff_ffff, 0, 3]);
-                    }
-                    5 => {
-                        c.g[A0][0] = (1u64 << 32) | 2;
-                        script_tick(c, &[0, 1, 3]);
-                    }
-                    6 => {
-                        c.g[A0][0] = sx(8);
-                        script_tick(c, &[0, sx(0xffff_fff0)]);
-                    }
-                    _ => {
-                        c.g[A0][0] = sx(8);
-                        script_tick(c, &[0, sx(3), sx(9)]);
-                    }
+        run(new_net_conn_sleep, 0x003f_41b8, 48, &|c, r, seed| {
+            c.g[V0][0] = 0x1111_2222_3333_4444;
+            match seed % 8 {
+                0 => {
+                    let delay = match (seed / 8) % 4 {
+                        0 => 0xffff_ffff_ffff_ffffu64,
+                        1 => 0x8000_0000_0000_0005,
+                        2 => 0xffff_ffff_8000_0001,
+                        _ => r64(r) | (1u64 << 63),
+                    };
+                    c.g[A0][0] = delay;
+                    script_tick(c, &[0, 0]);
                 }
-            },
-        );
+                1 => {
+                    c.g[A0][0] = 0; // default 5
+                    script_tick(c, &[0, 1, 2, 3, 4, 5]);
+                }
+                2 => {
+                    c.g[A0][0] = sx(3);
+                    script_tick(c, &[0, 1, 1, 4]);
+                }
+                3 => {
+                    c.g[A0][0] = sx(2);
+                    script_tick(c, &[0, 5]);
+                }
+                4 => {
+                    c.g[A0][0] = sx(4);
+                    script_tick(c, &[0xffff_ffff, 0, 3]);
+                }
+                5 => {
+                    c.g[A0][0] = (1u64 << 32) | 2;
+                    script_tick(c, &[0, 1, 3]);
+                }
+                6 => {
+                    c.g[A0][0] = sx(8);
+                    script_tick(c, &[0, sx(0xffff_fff0)]);
+                }
+                _ => {
+                    c.g[A0][0] = sx(8);
+                    script_tick(c, &[0, sx(3), sx(9)]);
+                }
+            }
+        });
     }
 
     /// The clock `NetTick` reads moves only when the sleep lets it: a scanline each round.
@@ -1051,105 +1004,83 @@ mod tests {
     // partial and full patterns, callback argument sign-extension and whole tick in a1, and the
     // loop back-edge event check (not due in the 60 Hz fixtures).
 
-    v0_pair!(
-        old_net_conn_idle,
-        new_net_conn_idle,
-        ssx3_ee::s14::f_003f42a0__generated,
-        a_net_conn_idle
-    );
+    v0_pair!(new_net_conn_idle, a_net_conn_idle);
 
     #[test]
     fn net_conn_idle_boundary() {
-        run(
-            old_net_conn_idle,
-            new_net_conn_idle,
-            0x003f_42a0,
-            64,
-            &|c, r, seed| {
-                let gp = GAME_GP;
-                let case = seed % 8;
-                let open = match case {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 0xffff_ffff,
-                    _ => r.next_u32() | 1,
+        run(new_net_conn_idle, 0x003f_42a0, 64, &|c, r, seed| {
+            let gp = GAME_GP;
+            let case = seed % 8;
+            let open = match case {
+                0 => 0u32,
+                1 => 1,
+                2 => 0xffff_ffff,
+                _ => r.next_u32() | 1,
+            };
+            put32(c, gp + NET_CONN_OPEN_GP, open);
+            let next_idle = match seed / 8 % 4 {
+                0 => 0u32,
+                1 => 0x100,
+                2 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            put32(c, gp + NET_CONN_NEXT_IDLE_GP, next_idle);
+            if open != 0 {
+                let first = match seed / 32 % 3 {
+                    0 => 0x0000_0001_0000_0005u64,
+                    1 => sx(0x0000_0120),
+                    _ => sx(0xffff_fff0) as u64,
                 };
-                put32(c, gp + NET_CONN_OPEN_GP, open);
-                let next_idle = match seed / 8 % 4 {
-                    0 => 0u32,
-                    1 => 0x100,
-                    2 => 0xffff_ffff,
-                    _ => r.next_u32(),
+                let second = match seed / 3 % 3 {
+                    0 => sx(0x0000_0300),
+                    1 => sx(0xffff_fffe) as u64,
+                    _ => 0x0000_0009_0000_0002u64,
                 };
-                put32(c, gp + NET_CONN_NEXT_IDLE_GP, next_idle);
-                if open != 0 {
-                    let first = match seed / 32 % 3 {
-                        0 => 0x0000_0001_0000_0005u64,
-                        1 => sx(0x0000_0120),
-                        _ => sx(0xffff_fff0) as u64,
+                script_tick(c, &[first, second]);
+            } else {
+                script_tick(c, &[0]);
+            }
+            // Callback table at 0x51f030: 16 entries of 8 bytes.
+            for i in 0..16u32 {
+                put32(c, NET_CONN_IDLE_CALLBACKS + 8 * i, 0);
+                put32(c, NET_CONN_IDLE_CALLBACKS + 8 * i + 4, 0);
+            }
+            let pattern = match seed % 6 {
+                0 => 0u32,
+                1 => 0xffff,
+                2 => 0x5555,
+                3 => 0x8000,
+                4 => 0x0001,
+                _ => r.next_u32() as u32 & 0xffff,
+            };
+            for i in 0..16u32 {
+                if (pattern >> i) & 1 != 0 {
+                    put32(c, NET_CONN_IDLE_CALLBACKS + 8 * i, CALLBACK_TARGET);
+                    let arg = match i % 3 {
+                        0 => 0,
+                        1 => 0xffff_ffff,
+                        _ => r.next_u32(),
                     };
-                    let second = match seed / 3 % 3 {
-                        0 => sx(0x0000_0300),
-                        1 => sx(0xffff_fffe) as u64,
-                        _ => 0x0000_0009_0000_0002u64,
-                    };
-                    script_tick(c, &[first, second]);
-                } else {
-                    script_tick(c, &[0]);
+                    put32(c, NET_CONN_IDLE_CALLBACKS + 8 * i + 4, arg);
                 }
-                // Callback table at 0x51f030: 16 entries of 8 bytes.
-                for i in 0..16u32 {
-                    put32(c, NET_CONN_IDLE_CALLBACKS + 8 * i, 0);
-                    put32(c, NET_CONN_IDLE_CALLBACKS + 8 * i + 4, 0);
-                }
-                let pattern = match seed % 6 {
-                    0 => 0u32,
-                    1 => 0xffff,
-                    2 => 0x5555,
-                    3 => 0x8000,
-                    4 => 0x0001,
-                    _ => r.next_u32() as u32 & 0xffff,
-                };
-                for i in 0..16u32 {
-                    if (pattern >> i) & 1 != 0 {
-                        put32(c, NET_CONN_IDLE_CALLBACKS + 8 * i, CALLBACK_TARGET);
-                        let arg = match i % 3 {
-                            0 => 0,
-                            1 => 0xffff_ffff,
-                            _ => r.next_u32(),
-                        };
-                        put32(c, NET_CONN_IDLE_CALLBACKS + 8 * i + 4, arg);
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 
     // --- NetConn_ReturnTrue. -------------------------------------------------------------------
     // Leaf: no calls; always returns 1 regardless of the variadic argument registers/FP spills.
 
-    v0_pair!(
-        old_net_conn_return_true,
-        new_net_conn_return_true,
-        ssx3_ee::s14::f_003f43d0__generated,
-        a_net_conn_return_true
-    );
+    v0_pair!(new_net_conn_return_true, a_net_conn_return_true);
 
     #[test]
     fn net_conn_return_true_boundary() {
-        run_leaf(
-            old_net_conn_return_true,
-            new_net_conn_return_true,
-            0x003f_43d0,
-            12,
-            &|c, r, seed| {
-                c.f[12] = r.next_u32();
-                c.f[14] = r.next_u32();
-                c.f[16] = r.next_u32();
-                c.f[18] = r.next_u32();
-                let _ = seed;
-            },
-        );
+        run_leaf(new_net_conn_return_true, 0x003f_43d0, 12, &|c, r, seed| {
+            c.f[12] = r.next_u32();
+            c.f[14] = r.next_u32();
+            c.f[16] = r.next_u32();
+            c.f[18] = r.next_u32();
+            let _ = seed;
+        });
     }
 
     // --- NetTick. ------------------------------------------------------------------------------
@@ -1159,97 +1090,75 @@ mod tests {
     // branches (count or epoch changed between reads, event back edge) need an interrupt-driven
     // state change and are not reachable in the 60 Hz boundary fixture.
 
-    v0_pair!(
-        old_net_tick,
-        new_net_tick,
-        ssx3_ee::s14::f_003f4de8__generated,
-        a_net_tick
-    );
+    v0_pair!(new_net_tick, a_net_tick);
 
     #[test]
     fn net_tick_boundary() {
-        run(
-            old_net_tick,
-            new_net_tick,
-            0x003f_4de8,
-            64,
-            &|c, r, seed| {
-                let cycles = match seed % 8 {
-                    0 => 0u64,
-                    1 => 0xffff_fff8,
-                    2 => 0x1_0000_0010,
-                    3 => 0x0000_0001_ffff_ffff,
-                    4 => r64(r),
-                    5 => 0x0000_0000_0000_1000,
-                    6 => 0xffff_ffff_ffff_fff0,
-                    _ => r.next_u32() as u64,
-                };
-                c.cycles = cycles;
-                let count = match seed % 5 {
-                    0 => 0u32,
-                    1 => 0x14,
-                    2 => 0x8000_0000,
-                    3 => seed,
-                    _ => r.next_u32(),
-                };
-                put32(c, DIRTY_RPC_COUNT, count);
-                let epoch = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0xffff_ffff_ffff_fff0,
-                    2 => r64(r),
-                    _ => 0x1234_5678_9abc_def0u64,
-                };
-                put64(c, DIRTY_RPC_EPOCH, epoch);
-                let ret = match seed % 6 {
-                    0 => 0u64,
-                    1 => 0x0000_0000_0000_2a,
-                    2 => 0xffff_ffff_ffff_ffff,
-                    3 => 0x1234_5678_9abc_def0,
-                    4 => 0x0000_0001_0000_0003,
-                    _ => r64(r),
-                };
-                put64(c, CFG_RET64, ret);
-            },
-        );
+        run(new_net_tick, 0x003f_4de8, 64, &|c, r, seed| {
+            let cycles = match seed % 8 {
+                0 => 0u64,
+                1 => 0xffff_fff8,
+                2 => 0x1_0000_0010,
+                3 => 0x0000_0001_ffff_ffff,
+                4 => r64(r),
+                5 => 0x0000_0000_0000_1000,
+                6 => 0xffff_ffff_ffff_fff0,
+                _ => r.next_u32() as u64,
+            };
+            c.cycles = cycles;
+            let count = match seed % 5 {
+                0 => 0u32,
+                1 => 0x14,
+                2 => 0x8000_0000,
+                3 => seed,
+                _ => r.next_u32(),
+            };
+            put32(c, DIRTY_RPC_COUNT, count);
+            let epoch = match seed % 4 {
+                0 => 0u64,
+                1 => 0xffff_ffff_ffff_fff0,
+                2 => r64(r),
+                _ => 0x1234_5678_9abc_def0u64,
+            };
+            put64(c, DIRTY_RPC_EPOCH, epoch);
+            let ret = match seed % 6 {
+                0 => 0u64,
+                1 => 0x0000_0000_0000_2a,
+                2 => 0xffff_ffff_ffff_ffff,
+                3 => 0x1234_5678_9abc_def0,
+                4 => 0x0000_0001_0000_0003,
+                _ => r64(r),
+            };
+            put64(c, CFG_RET64, ret);
+        });
     }
 
     // --- Lobby_MemAlloc. -----------------------------------------------------------------------
     // One call to operator new with the whole 64-bit size in a0, tag 0x4a2f28, heap 0x20000000 and
     // flags 0; returns the callee's whole v0.
 
-    v0_pair!(
-        old_lobby_mem_alloc,
-        new_lobby_mem_alloc,
-        ssx3_ee::s06::f_002591e8__generated,
-        a_lobby_mem_alloc
-    );
+    v0_pair!(new_lobby_mem_alloc, a_lobby_mem_alloc);
 
     #[test]
     fn lobby_mem_alloc_boundary() {
-        run(
-            old_lobby_mem_alloc,
-            new_lobby_mem_alloc,
-            0x0025_91e8,
-            24,
-            &|c, r, seed| {
-                let size = match seed % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 7,
-                    3 => 0xffff_ffff_ffff_ffff,
-                    4 => (0x0000_0003u64 << 32) | 0x10,
-                    _ => r64(r),
-                };
-                let ret = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0x0000_0007_0080_1234u64,
-                    2 => 0xffff_ffff_8000_0000,
-                    _ => r64(r),
-                };
-                put64(c, CFG_ALLOC64, ret);
-                c.g[A0][0] = size;
-            },
-        );
+        run(new_lobby_mem_alloc, 0x0025_91e8, 24, &|c, r, seed| {
+            let size = match seed % 6 {
+                0 => 0u64,
+                1 => 1,
+                2 => 7,
+                3 => 0xffff_ffff_ffff_ffff,
+                4 => (0x0000_0003u64 << 32) | 0x10,
+                _ => r64(r),
+            };
+            let ret = match seed % 4 {
+                0 => 0u64,
+                1 => 0x0000_0007_0080_1234u64,
+                2 => 0xffff_ffff_8000_0000,
+                _ => r64(r),
+            };
+            put64(c, CFG_ALLOC64, ret);
+            c.g[A0][0] = size;
+        });
     }
 
     // --- Lobby_MemFree. ------------------------------------------------------------------------
@@ -1257,43 +1166,32 @@ mod tests {
     // (including high-word-only lanes), calling EA_MEM_FREE with the whole pointer and leaving
     // its whole v0.
 
-    v0_pair!(
-        old_lobby_mem_free,
-        new_lobby_mem_free,
-        ssx3_ee::s06::f_00259210__generated,
-        a_lobby_mem_free
-    );
+    v0_pair!(new_lobby_mem_free, a_lobby_mem_free);
 
     #[test]
     fn lobby_mem_free_boundary() {
-        run(
-            old_lobby_mem_free,
-            new_lobby_mem_free,
-            0x0025_9210,
-            32,
-            &|c, r, seed| {
-                let ptr = match seed % 8 {
+        run(new_lobby_mem_free, 0x0025_9210, 32, &|c, r, seed| {
+            let ptr = match seed % 8 {
+                0 => 0u64,
+                1 => sx(DATA + 0x6000),
+                2 => 0xffff_ffff_ffff_ffff,
+                3 => 0x0000_0001_0000_0000,
+                4 => 0x0000_0000_0000_0000,
+                5 => 0x0000_0005_0080_0040,
+                _ => r64(r) | 1,
+            };
+            c.g[A0][0] = ptr;
+            c.g[V0][0] = 0x1111_2222_3333_4444;
+            put64(
+                c,
+                CFG_RET64,
+                match seed % 3 {
                     0 => 0u64,
-                    1 => sx(DATA + 0x6000),
-                    2 => 0xffff_ffff_ffff_ffff,
-                    3 => 0x0000_0001_0000_0000,
-                    4 => 0x0000_0000_0000_0000,
-                    5 => 0x0000_0005_0080_0040,
-                    _ => r64(r) | 1,
-                };
-                c.g[A0][0] = ptr;
-                c.g[V0][0] = 0x1111_2222_3333_4444;
-                put64(
-                    c,
-                    CFG_RET64,
-                    match seed % 3 {
-                        0 => 0u64,
-                        1 => 0x0000_00ab_cdef_0123u64,
-                        _ => r64(r),
-                    },
-                );
-            },
-        );
+                    1 => 0x0000_00ab_cdef_0123u64,
+                    _ => r64(r),
+                },
+            );
+        });
     }
 
     // --- Lobby_HashStrCmpNoCase. ---------------------------------------------------------------
@@ -1302,17 +1200,11 @@ mod tests {
     // high bytes on either side, and long case-differing strings. The event-due branches are not
     // reached by the 60 Hz boundary fixtures.
 
-    v0_pair!(
-        old_lobby_hash_str_cmp_no_case,
-        new_lobby_hash_str_cmp_no_case,
-        ssx3_ee::s14::f_003eeab8__generated,
-        a_lobby_hash_str_cmp_no_case
-    );
+    v0_pair!(new_lobby_hash_str_cmp_no_case, a_lobby_hash_str_cmp_no_case);
 
     #[test]
     fn lobby_hash_str_cmp_no_case_boundary() {
         run_leaf(
-            old_lobby_hash_str_cmp_no_case,
             new_lobby_hash_str_cmp_no_case,
             0x003e_eab8,
             96,
@@ -1399,7 +1291,6 @@ mod request_tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng};
     use crate::net_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const WORDS: [u32; 6] = [0, 1, 0x0123_4567, 0x7fff_ffff, 0x8000_0000, u32::MAX];
     const OPEN: u32 = GAME_GP + NET_CONN_OPEN_GP;
@@ -1439,7 +1330,7 @@ mod request_tests {
     fn net_conn_startup_boundary() {
         check(row(
             TYPED,
-            (0x003f_3b18, s14::f_003f3b18__generated),
+            (0x003f_3b18, ssx3_game_base::difftest::fakes::deleted_body),
             70,
             startup,
             &[
@@ -1460,19 +1351,28 @@ mod request_tests {
             let count = [8, 0, 1, 0x1_0000_0002][(seed / 3 % 4) as usize];
             c.g[A2][0] = count;
         }
-        let old = (0x003f_3bc8, s14::f_003f3bc8__generated as GuestFn);
+        let old = (
+            0x003f_3bc8,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 48, query, &[(&[SEND], Some(0))]));
     }
 
     #[test]
     fn net_conn_connect_boundary() {
-        let old = (0x003f_3c50, s14::f_003f3c50__generated as GuestFn);
+        let old = (
+            0x003f_3c50,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 24, conn, &[(&[SEND], Some(0))]));
     }
 
     #[test]
     fn net_conn_disconnect_boundary() {
-        let old = (0x003f_40b8, s14::f_003f40b8__generated as GuestFn);
+        let old = (
+            0x003f_40b8,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 16, conn, &[(&[SEND], Some(0))]));
     }
 
@@ -1485,7 +1385,10 @@ mod request_tests {
 
     #[test]
     fn net_conn_shutdown_boundary() {
-        let old = (0x003f_4118, s14::f_003f4118__generated as GuestFn);
+        let old = (
+            0x003f_4118,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         let exits: Exits = &[(&[], Some(u64::MAX)), (&[SEND, SEND], Some(0))];
         check(row(TYPED, old, 40, shutdown, exits));
     }
@@ -1529,7 +1432,6 @@ mod request_tests {
 
     const STATUS_ROW: Row = Row {
         entry: STATUS,
-        old: s14::f_003f3cc0__generated,
         table: TYPED,
         seeds: 9 * KINDS.len() as u32,
         fixture: status,
@@ -1563,8 +1465,11 @@ mod request_tests {
             assert_eq!((outcome.calls.len(), outcome.v0), (1, 0), "kind {kind}");
         }
         for old in [
-            (0x003f_3bc8, s14::f_003f3bc8__generated as GuestFn),
-            (0x003f_3c50, s14::f_003f3c50__generated),
+            (
+                0x003f_3bc8,
+                ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+            ),
+            (0x003f_3c50, ssx3_game_base::difftest::fakes::deleted_body),
         ] {
             let (outcome, _) = alone(row(TYPED, old, 1, lost, &[]), 1);
             assert_eq!((outcome.calls.len(), outcome.v0), (1, 0), "{:#x}", old.0);
@@ -1587,7 +1492,6 @@ mod request_tests {
 
     const MAC: Row = Row {
         entry: 0x003f_3f78,
-        old: s14::f_003f3f78__generated,
         table: TYPED,
         seeds: 16,
         fixture: mac,
@@ -1642,10 +1546,11 @@ mod request_tests {
             0x7fff_ffff,
             r.next_u32() >> 1,
         ][(seed % 10) as usize];
+        // The record comes from the calendar port (`ds_secstotime`, 0x3eaeb8; its own boundary
+        // test holds it to the original), so the fixture runs without the generated code.
         args(c, &[OBJECT.into(), seconds.into()]);
         let next_event = std::mem::replace(&mut c.next_event, u64::MAX);
-        c.pc = 0x003e_aeb8;
-        s14::f_003eaeb8__generated(c);
+        crate::tags_4::ds_secstotime(c, OBJECT, seconds);
         (c.pc, c.next_event) = (0x003e_b090, next_event);
         // The seconds, minutes and hours, the day and the month, past their ends.
         let changes = [
@@ -1669,7 +1574,7 @@ mod request_tests {
     fn ds_timetosecs_boundary() {
         check(row(
             TYPED,
-            (0x003e_b090, s14::f_003eb090__generated),
+            (0x003e_b090, ssx3_game_base::difftest::fakes::deleted_body),
             80,
             date,
             &[(&[], Some(0)), (&[], Some(59)), (&[], Some(0x7fff_ffff))],
@@ -1683,6 +1588,14 @@ mod request_tests {
         let find = TYPED.iter().find(|row| row.0 == 0x003e_b090).unwrap().1;
         let mut c = difftest::fresh();
         difftest::elf_image(&mut c);
+        // The month lengths `seconds_to_calendar` walks (0x4969e0): the row of a 366-day year
+        // first, the row of a 365-day year at +0x30 (it indexes by the year length's low bit).
+        const MONTH_DAYS: u32 = 0x0049_69e0;
+        let common: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        let mut leap = common;
+        leap[1] = 29;
+        difftest::put_words(&mut c, MONTH_DAYS, &leap);
+        difftest::put_words(&mut c, MONTH_DAYS + 0x30, &common);
         c.g[GP][0] = GAME_GP.into();
         c.next_event = u64::MAX;
         let mut search = |time: [u32; 6]| {

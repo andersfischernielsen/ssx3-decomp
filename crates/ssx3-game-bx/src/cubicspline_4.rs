@@ -763,7 +763,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -857,11 +856,7 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_sprintf));
         }
         let ra = c.g[RA][0] as u32;
         finish(c, ra, 0);
@@ -869,11 +864,7 @@ mod tests {
 
     fn fake_init_block_header(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_init_block_header),
-                ssx3_ee::s06::f_002516d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_block_header));
         }
         let ra = c.g[RA][0] as u32;
         let a0 = c.g[A0][0] as u32;
@@ -892,11 +883,7 @@ mod tests {
 
     fn fake_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_set),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_set));
         }
         let ra = c.g[RA][0] as u32;
         let dst = c.g[A0][0] as u32;
@@ -910,11 +897,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcpy),
-                ssx3_ee::s15::f_004166f4__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcpy));
         }
         let ra = c.g[RA][0] as u32;
         let dst = c.g[A0][0] as u32;
@@ -932,11 +915,7 @@ mod tests {
 
     fn fake_mutex_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_init),
-                ssx3_ee::s14::f_003e5698__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_init));
         }
         let ra = c.g[RA][0] as u32;
         finish(c, ra, 0);
@@ -944,11 +923,7 @@ mod tests {
 
     fn fake_mutex_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_destroy),
-                ssx3_ee::s14::f_003e56e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_destroy));
         }
         let ra = c.g[RA][0] as u32;
         finish(c, ra, 0);
@@ -956,11 +931,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s06::f_002523a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CFG_FREE_IDX);
@@ -971,11 +942,7 @@ mod tests {
 
     fn fake_get_block_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_block_name),
-                ssx3_ee::s06::f_00252658__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_block_name));
         }
         let ra = c.g[RA][0] as u32;
         let a0 = c.g[A0][0] as u32;
@@ -985,11 +952,7 @@ mod tests {
 
     fn fake_get_block_tag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_block_tag),
-                ssx3_ee::s06::f_00252660__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_block_tag));
         }
         let ra = c.g[RA][0] as u32;
         let a0 = c.g[A0][0] as u32;
@@ -999,11 +962,7 @@ mod tests {
 
     fn fake_strcasecmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcasecmp),
-                ssx3_ee::s15::f_0041aa88__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcasecmp));
         }
         let ra = c.g[RA][0] as u32;
         let p1 = c.g[A0][0] as u32;
@@ -1025,11 +984,7 @@ mod tests {
 
     fn fake_crc16(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_crc16),
-                ssx3_ee::s14::f_003e62d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_crc16));
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CFG_CRC_IDX);
@@ -1040,11 +995,7 @@ mod tests {
 
     fn fake_is_valid_block_link(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_valid_block_link),
-                ssx3_ee::s06::f_00252248__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_valid_block_link));
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CFG_LINK_IDX);
@@ -1055,11 +1006,7 @@ mod tests {
 
     fn fake_validate_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_validate_block),
-                ssx3_ee::s06::f_002522b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_validate_block));
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CFG_VAL_IDX);
@@ -1070,11 +1017,7 @@ mod tests {
 
     fn fake_dump_heap_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dump_heap_info),
-                ssx3_ee::s06::f_00252010__generated,
-            );
+            return fall_back(c, prev_cell(fake_dump_heap_info));
         }
         let ra = c.g[RA][0] as u32;
         let v = c.bus.read64(CFG_RET);
@@ -1083,11 +1026,7 @@ mod tests {
 
     fn fake_print_heap(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_print_heap),
-                ssx3_ee::s06::f_00251fc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_print_heap));
         }
         let ra = c.g[RA][0] as u32;
         let v = c.bus.read64(CFG_RET);
@@ -1096,11 +1035,7 @@ mod tests {
 
     fn fake_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_callback),
-                ssx3_ee::s06::f_00251f68__generated,
-            );
+            return fall_back(c, prev_cell(fake_callback));
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CFG_CB_COUNT);
@@ -1129,97 +1064,55 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-                prev_cell(fake_sprintf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002516D0),
+                0x0025_16d0,
                 fake_init_block_header,
                 prev_cell(fake_init_block_header),
             );
+            hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x003e_5698, fake_mutex_init, prev_cell(fake_mutex_init));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_mem_set,
-                prev_cell(fake_mem_set),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5698),
-                fake_mutex_init,
-                prev_cell(fake_mutex_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E56E0),
+                0x003e_56e0,
                 fake_mutex_destroy,
                 prev_cell(fake_mutex_destroy),
             );
+            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002523A8),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252658),
+                0x0025_2658,
                 fake_get_block_name,
                 prev_cell(fake_get_block_name),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252660),
+                0x0025_2660,
                 fake_get_block_tag,
                 prev_cell(fake_get_block_tag),
             );
+            hook(0x0041_aa88, fake_strcasecmp, prev_cell(fake_strcasecmp));
+            hook(0x003e_62d0, fake_crc16, prev_cell(fake_crc16));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041AA88),
-                fake_strcasecmp,
-                prev_cell(fake_strcasecmp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E62D0),
-                fake_crc16,
-                prev_cell(fake_crc16),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252248),
+                0x0025_2248,
                 fake_is_valid_block_link,
                 prev_cell(fake_is_valid_block_link),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002522B0),
+                0x0025_22b0,
                 fake_validate_block,
                 prev_cell(fake_validate_block),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252010),
+                0x0025_2010,
                 fake_dump_heap_info,
                 prev_cell(fake_dump_heap_info),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00251FC8),
-                fake_print_heap,
-                prev_cell(fake_print_heap),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00251F68),
-                fake_callback,
-                prev_cell(fake_callback),
-            );
+            hook(0x0025_1fc8, fake_print_heap, prev_cell(fake_print_heap));
+            hook(0x0025_1f68, fake_callback, prev_cell(fake_callback));
         });
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1237,17 +1130,12 @@ mod tests {
     // unreachable here: the class head links to itself just before the walk and the chosen
     // direction already puts the head on the exit side of the block.
 
-    pair!(
-        old_mem_heap_create,
-        new_mem_heap_create,
-        ssx3_ee::s06::f_00251718__generated,
-        a_mem_heap_create
-    );
+    pair!(new_mem_heap_create, a_mem_heap_create);
 
     #[test]
     fn mem_heap_create_boundary() {
         arm();
-        fakes::boundary(old_mem_heap_create, new_mem_heap_create, 96, &|c, seed| {
+        fakes::boundary(new_mem_heap_create, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_1718);
             let at_head = seed % 2 == 0;
             let align = if at_head {
@@ -1303,40 +1191,30 @@ mod tests {
     // clear slot, returns 1); registered locked class (mutex destroy, fill, clear slot, returns
     // 1); id low-6-bit masking and high bits in the class pointer.
 
-    pair!(
-        old_mem_heap_destroy,
-        new_mem_heap_destroy,
-        ssx3_ee::s06::f_00251998__generated,
-        a_mem_heap_destroy
-    );
+    pair!(new_mem_heap_destroy, a_mem_heap_destroy);
 
     #[test]
     fn mem_heap_destroy_boundary() {
         arm();
-        fakes::boundary(
-            old_mem_heap_destroy,
-            new_mem_heap_destroy,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_1998);
-                let id = (seed % 4) as u32 | ((seed / 4 % 2) as u32) * 0x40;
-                let slot = MEM_HEAP_TABLE + ((id & 0x3f) << 2);
-                match seed % 3 {
-                    0 => put32(c, slot, 0),
-                    shape => {
-                        let cls = CLS + (seed % 4) * 0x80;
-                        put32(c, slot, cls);
-                        fill(c, &mut r, cls, 0x50 / 4);
-                        put32(c, cls + CLS_HASMUTEX, if shape == 2 { 1 } else { 0 });
-                        put32(c, cls + CLS_MUTEX, PRIV + 0x3000);
-                    }
+        fakes::boundary(new_mem_heap_destroy, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_1998);
+            let id = (seed % 4) as u32 | ((seed / 4 % 2) as u32) * 0x40;
+            let slot = MEM_HEAP_TABLE + ((id & 0x3f) << 2);
+            match seed % 3 {
+                0 => put32(c, slot, 0),
+                shape => {
+                    let cls = CLS + (seed % 4) * 0x80;
+                    put32(c, slot, cls);
+                    fill(c, &mut r, cls, 0x50 / 4);
+                    put32(c, cls + CLS_HASMUTEX, if shape == 2 { 1 } else { 0 });
+                    put32(c, cls + CLS_MUTEX, PRIV + 0x3000);
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | id as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | id as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 3. MEM_HeapFreeAll. -------------------------------------------------------------------
@@ -1344,103 +1222,93 @@ mod tests {
     // block calls MEM_Free and continues on any full 64-bit nonzero (including high-word-only),
     // stops on zero, and returns the whole 64-bit result of the last free (or 1 when none);
 
-    pair!(
-        old_mem_heap_free_all,
-        new_mem_heap_free_all,
-        ssx3_ee::s06::f_00251a08__generated,
-        a_mem_heap_free_all
-    );
+    pair!(new_mem_heap_free_all, a_mem_heap_free_all);
 
     #[test]
     fn mem_heap_free_all_boundary() {
         arm();
-        fakes::boundary(
-            old_mem_heap_free_all,
-            new_mem_heap_free_all,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_1a08);
-                let id = (seed % 4) as u32 | ((seed / 4 % 2) as u32) * 0x40;
-                let slot = MEM_HEAP_TABLE + ((id & 0x3f) << 2);
-                put32(c, CFG_FREE_IDX, 0);
-                let shape = seed % 6;
-                if shape == 0 {
-                    put32(c, slot, 0);
-                    put32(c, 8, 0);
+        fakes::boundary(new_mem_heap_free_all, 72, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_1a08);
+            let id = (seed % 4) as u32 | ((seed / 4 % 2) as u32) * 0x40;
+            let slot = MEM_HEAP_TABLE + ((id & 0x3f) << 2);
+            put32(c, CFG_FREE_IDX, 0);
+            let shape = seed % 6;
+            if shape == 0 {
+                put32(c, slot, 0);
+                put32(c, 8, 0);
+            } else {
+                let cls = CLS + (seed % 4) * 0x80;
+                put32(c, slot, cls);
+                let b1 = BLOCKS + (seed / 6 % 4) * 0x200;
+                let b2 = b1 + 0x40;
+                let b3 = b1 + 0x80;
+                fill(c, &mut r, b1, 0x100 / 4);
+                if shape == 1 {
+                    put32(c, cls + CLS_BOTTOM, 0);
+                } else if shape == 2 {
+                    put32(c, cls + CLS_BOTTOM, b1);
+                    put16(c, b1 + BLK_FLAGS, 0x4000);
+                    put32(c, b1 + BLK_NEXT, b2);
+                    put16(c, b2 + BLK_FLAGS, 0x8000);
+                    put32(c, b2 + BLK_NEXT, b3);
+                    put16(c, b3 + BLK_FLAGS, 0x0001);
+                    put32(c, b3 + BLK_NEXT, 0);
+                    set_table(
+                        c,
+                        CFG_FREE_TABLE,
+                        &[0x1111_2222_3333_4444, 0, 0, 0, 0, 0, 0, 0],
+                    );
+                } else if shape == 3 {
+                    put32(c, cls + CLS_BOTTOM, b1);
+                    put16(c, b1 + BLK_FLAGS, 0);
+                    put32(c, b1 + BLK_NEXT, b2);
+                    put16(c, b2 + BLK_FLAGS, 0);
+                    put32(c, b2 + BLK_NEXT, 0);
+                    set_table(
+                        c,
+                        CFG_FREE_TABLE,
+                        &[0x2222_3333_4444_5555, 0, 0, 0, 0, 0, 0, 0],
+                    );
+                } else if shape == 4 {
+                    put32(c, cls + CLS_BOTTOM, b1);
+                    put16(c, b1 + BLK_FLAGS, 0);
+                    put32(c, b1 + BLK_NEXT, b2);
+                    put16(c, b2 + BLK_FLAGS, 0);
+                    put32(c, b2 + BLK_NEXT, 0);
+                    set_table(
+                        c,
+                        CFG_FREE_TABLE,
+                        &[0xdead_beef_0000_0000, 0, 0, 0, 0, 0, 0, 0],
+                    );
                 } else {
-                    let cls = CLS + (seed % 4) * 0x80;
-                    put32(c, slot, cls);
-                    let b1 = BLOCKS + (seed / 6 % 4) * 0x200;
-                    let b2 = b1 + 0x40;
-                    let b3 = b1 + 0x80;
-                    fill(c, &mut r, b1, 0x100 / 4);
-                    if shape == 1 {
-                        put32(c, cls + CLS_BOTTOM, 0);
-                    } else if shape == 2 {
-                        put32(c, cls + CLS_BOTTOM, b1);
-                        put16(c, b1 + BLK_FLAGS, 0x4000);
-                        put32(c, b1 + BLK_NEXT, b2);
-                        put16(c, b2 + BLK_FLAGS, 0x8000);
-                        put32(c, b2 + BLK_NEXT, b3);
-                        put16(c, b3 + BLK_FLAGS, 0x0001);
-                        put32(c, b3 + BLK_NEXT, 0);
-                        set_table(
-                            c,
-                            CFG_FREE_TABLE,
-                            &[0x1111_2222_3333_4444, 0, 0, 0, 0, 0, 0, 0],
-                        );
-                    } else if shape == 3 {
-                        put32(c, cls + CLS_BOTTOM, b1);
-                        put16(c, b1 + BLK_FLAGS, 0);
-                        put32(c, b1 + BLK_NEXT, b2);
-                        put16(c, b2 + BLK_FLAGS, 0);
-                        put32(c, b2 + BLK_NEXT, 0);
-                        set_table(
-                            c,
-                            CFG_FREE_TABLE,
-                            &[0x2222_3333_4444_5555, 0, 0, 0, 0, 0, 0, 0],
-                        );
-                    } else if shape == 4 {
-                        put32(c, cls + CLS_BOTTOM, b1);
-                        put16(c, b1 + BLK_FLAGS, 0);
-                        put32(c, b1 + BLK_NEXT, b2);
-                        put16(c, b2 + BLK_FLAGS, 0);
-                        put32(c, b2 + BLK_NEXT, 0);
-                        set_table(
-                            c,
-                            CFG_FREE_TABLE,
-                            &[0xdead_beef_0000_0000, 0, 0, 0, 0, 0, 0, 0],
-                        );
-                    } else {
-                        put32(c, cls + CLS_BOTTOM, b1);
-                        put16(c, b1 + BLK_FLAGS, 0);
-                        put32(c, b1 + BLK_NEXT, b2);
-                        put16(c, b2 + BLK_FLAGS, 0x4000);
-                        put32(c, b2 + BLK_NEXT, b3);
-                        put16(c, b3 + BLK_FLAGS, 0);
-                        put32(c, b3 + BLK_NEXT, 0);
-                        set_table(
-                            c,
-                            CFG_FREE_TABLE,
-                            &[
-                                0x0000_0001_0000_0001,
-                                0x8000_0000_0000_0000,
-                                0,
-                                0,
-                                0,
-                                0,
-                                0,
-                                0,
-                            ],
-                        );
-                    }
+                    put32(c, cls + CLS_BOTTOM, b1);
+                    put16(c, b1 + BLK_FLAGS, 0);
+                    put32(c, b1 + BLK_NEXT, b2);
+                    put16(c, b2 + BLK_FLAGS, 0x4000);
+                    put32(c, b2 + BLK_NEXT, b3);
+                    put16(c, b3 + BLK_FLAGS, 0);
+                    put32(c, b3 + BLK_NEXT, 0);
+                    set_table(
+                        c,
+                        CFG_FREE_TABLE,
+                        &[
+                            0x0000_0001_0000_0001,
+                            0x8000_0000_0000_0000,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                        ],
+                    );
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | id as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | id as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 4. MEM_FindBlockByName. ---------------------------------------------------------------
@@ -1449,73 +1317,63 @@ mod tests {
     // (case-insensitive, returns its data pointer); match in a later class; whole 64-bit name
     // pointer forwarding.
 
-    pair!(
-        old_mem_find_block_by_name,
-        new_mem_find_block_by_name,
-        ssx3_ee::s06::f_00251c38__generated,
-        a_mem_find_block_by_name
-    );
+    pair!(new_mem_find_block_by_name, a_mem_find_block_by_name);
 
     #[test]
     fn mem_find_block_by_name_boundary() {
         arm();
-        fakes::boundary(
-            old_mem_find_block_by_name,
-            new_mem_find_block_by_name,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_1c38);
-                let want = NAMES;
-                let other = NAMES + 0x40;
-                let same = NAMES + 0x80;
-                put_cstr(c, want, b"Rider");
-                put_cstr(c, other, b"Riders");
-                put_cstr(c, same, b"RIDER");
-                let shape = seed % 8;
-                let write_chain = |c: &mut Cpu, slot: u32, names: &[u32]| {
-                    let cls = CLS + slot * 0x80;
-                    let base = BLOCKS + slot * 0x400;
-                    put32(c, MEM_HEAP_TABLE + slot * 4, cls);
-                    put32(c, cls + CLS_BOTTOM, base);
-                    for (i, &nm) in names.iter().enumerate() {
-                        let node = base + i as u32 * 0x80;
-                        let next = if i + 1 == names.len() { 0 } else { node + 0x80 };
-                        put32(c, node + BLK_NEXT, next);
-                        put64(c, node + 0x10 + FAKE_NAME_OFF, nm as u64);
-                    }
-                };
-                match shape {
-                    0 => {}
-                    1 => {
-                        let cls = CLS;
-                        put32(c, MEM_HEAP_TABLE, cls);
-                        put32(c, cls + CLS_BOTTOM, 0);
-                        put64(c, 0x30, 0);
-                        put32(c, 8, 0);
-                    }
-                    2 => write_chain(c, (seed / 8 % 3) as u32, &[0, 0, 0]),
-                    3 => write_chain(c, 1, &[other, other, other]),
-                    4 => write_chain(c, 1, &[other, same, other]),
-                    5 => write_chain(c, 2, &[0, other, same]),
-                    6 => {
-                        write_chain(c, 0, &[other, other, 0]);
-                        write_chain(c, 1, &[other, same, 0]);
-                    }
-                    _ => {
-                        let cls = CLS;
-                        put32(c, MEM_HEAP_TABLE, cls);
-                        put32(c, cls + CLS_BOTTOM, 0);
-                        put64(c, 0x30, 0);
-                        put32(c, 8, 0);
-                        write_chain(c, 1, &[other, same]);
-                    }
+        fakes::boundary(new_mem_find_block_by_name, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_1c38);
+            let want = NAMES;
+            let other = NAMES + 0x40;
+            let same = NAMES + 0x80;
+            put_cstr(c, want, b"Rider");
+            put_cstr(c, other, b"Riders");
+            put_cstr(c, same, b"RIDER");
+            let shape = seed % 8;
+            let write_chain = |c: &mut Cpu, slot: u32, names: &[u32]| {
+                let cls = CLS + slot * 0x80;
+                let base = BLOCKS + slot * 0x400;
+                put32(c, MEM_HEAP_TABLE + slot * 4, cls);
+                put32(c, cls + CLS_BOTTOM, base);
+                for (i, &nm) in names.iter().enumerate() {
+                    let node = base + i as u32 * 0x80;
+                    let next = if i + 1 == names.len() { 0 } else { node + 0x80 };
+                    put32(c, node + BLK_NEXT, next);
+                    put64(c, node + 0x10 + FAKE_NAME_OFF, nm as u64);
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | want as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            };
+            match shape {
+                0 => {}
+                1 => {
+                    let cls = CLS;
+                    put32(c, MEM_HEAP_TABLE, cls);
+                    put32(c, cls + CLS_BOTTOM, 0);
+                    put64(c, 0x30, 0);
+                    put32(c, 8, 0);
+                }
+                2 => write_chain(c, (seed / 8 % 3) as u32, &[0, 0, 0]),
+                3 => write_chain(c, 1, &[other, other, other]),
+                4 => write_chain(c, 1, &[other, same, other]),
+                5 => write_chain(c, 2, &[0, other, same]),
+                6 => {
+                    write_chain(c, 0, &[other, other, 0]);
+                    write_chain(c, 1, &[other, same, 0]);
+                }
+                _ => {
+                    let cls = CLS;
+                    put32(c, MEM_HEAP_TABLE, cls);
+                    put32(c, cls + CLS_BOTTOM, 0);
+                    put64(c, 0x30, 0);
+                    put32(c, 8, 0);
+                    write_chain(c, 1, &[other, same]);
+                }
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | want as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 5. MEM_HeapAddRegion. -----------------------------------------------------------------
@@ -1524,97 +1382,82 @@ mod tests {
     // values; link/free/top block re-initialisation, both sprintf calls, top pointer update and
     // full 64-bit call lanes.
 
-    pair!(
-        old_mem_heap_add_region,
-        new_mem_heap_add_region,
-        ssx3_ee::s06::f_00251d50__generated,
-        a_mem_heap_add_region
-    );
+    pair!(new_mem_heap_add_region, a_mem_heap_add_region);
 
     #[test]
     fn mem_heap_add_region_boundary() {
         arm();
-        fakes::boundary(
-            old_mem_heap_add_region,
-            new_mem_heap_add_region,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_1d50);
-                let align = [0x10u32, 0x20, 0x40, 0x10][(seed / 4 % 4) as usize];
-                let ovh = [0x10u32, 0x20][(seed / 2 % 2) as usize];
-                let size = 0x4000u32;
-                let mem = HEAP + (seed % 4) * 0x80;
-                fill(c, &mut r, mem.wrapping_sub(0x100), (size + 0x400) / 4);
-                let cls = CLS;
-                fill(c, &mut r, cls, 0x50 / 4);
-                let low1 = PRIV + 0x4000;
-                let prev_hi = PRIV + 0x1a000;
-                let node_hi = PRIV + 0x18000;
-                let forward = (seed / 8 % 2) == 0;
-                let immediate = (seed / 16 % 2) == 0;
-                let flags = ((seed as u32).wrapping_mul(0x9e37) & 0x7fff) | 0x8000;
-                let id_low = (seed % 4) as u32 | ((seed / 12 % 2) as u32) * 0xc0;
-                let slot = MEM_HEAP_TABLE + ((id_low & 0x3f) << 2);
-                put32(c, slot, cls);
-                put32(c, cls + CLS_BOTTOM, PRIV + 0x2200);
-                put32(c, cls + CLS_TOP, LAST);
-                put32(c, cls + CLS_ALIGN, align);
-                put32(c, cls + CLS_INFOSIZE, ovh);
-                put32(c, cls + CLS_FLAGS, flags);
-                if forward {
-                    // midpoint >= blk: forward walk, immediate or one back-edge step.
-                    put32(
-                        c,
-                        cls + CLS_NEXTFREE,
-                        if immediate { node_hi } else { low1 },
-                    );
-                    put32(c, cls + CLS_PREVFREE, PRIV + 0x3a000);
-                    put32(c, low1 + FREE_NEXT, node_hi);
-                    put32(c, low1 + FREE_PREV, prev_hi);
-                    put32(c, node_hi + FREE_PREV, prev_hi);
-                    put32(c, node_hi + FREE_NEXT, PRIV + 0x5000);
-                } else {
-                    // midpoint < blk: backward walk, immediate or one back-edge step.
-                    let low2 = PRIV + 0x4800;
-                    let next_lo = PRIV + 0x6000;
-                    put32(c, cls + CLS_NEXTFREE, low1);
-                    put32(
-                        c,
-                        cls + CLS_PREVFREE,
-                        if immediate { low2 } else { node_hi },
-                    );
-                    put32(c, node_hi + FREE_PREV, low2);
-                    put32(c, node_hi + FREE_NEXT, next_lo);
-                    put32(c, low2 + FREE_NEXT, next_lo);
-                    put32(c, low2 + FREE_PREV, prev_hi);
-                }
-                fill(c, &mut r, LAST, 0x10 / 4);
-                put32(c, LAST + BLK_PREV, PRIV + 0x3100);
-                let id_arg = high_bits(&mut r, seed) | id_low as u64;
-                let mem_arg = high_bits(&mut r, seed) | mem as u64;
-                c.g[A0][0] = id_arg;
-                c.g[A1][0] = mem_arg;
-                c.g[A2][0] = size as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_mem_heap_add_region, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_1d50);
+            let align = [0x10u32, 0x20, 0x40, 0x10][(seed / 4 % 4) as usize];
+            let ovh = [0x10u32, 0x20][(seed / 2 % 2) as usize];
+            let size = 0x4000u32;
+            let mem = HEAP + (seed % 4) * 0x80;
+            fill(c, &mut r, mem.wrapping_sub(0x100), (size + 0x400) / 4);
+            let cls = CLS;
+            fill(c, &mut r, cls, 0x50 / 4);
+            let low1 = PRIV + 0x4000;
+            let prev_hi = PRIV + 0x1a000;
+            let node_hi = PRIV + 0x18000;
+            let forward = (seed / 8 % 2) == 0;
+            let immediate = (seed / 16 % 2) == 0;
+            let flags = ((seed as u32).wrapping_mul(0x9e37) & 0x7fff) | 0x8000;
+            let id_low = (seed % 4) as u32 | ((seed / 12 % 2) as u32) * 0xc0;
+            let slot = MEM_HEAP_TABLE + ((id_low & 0x3f) << 2);
+            put32(c, slot, cls);
+            put32(c, cls + CLS_BOTTOM, PRIV + 0x2200);
+            put32(c, cls + CLS_TOP, LAST);
+            put32(c, cls + CLS_ALIGN, align);
+            put32(c, cls + CLS_INFOSIZE, ovh);
+            put32(c, cls + CLS_FLAGS, flags);
+            if forward {
+                // midpoint >= blk: forward walk, immediate or one back-edge step.
+                put32(
+                    c,
+                    cls + CLS_NEXTFREE,
+                    if immediate { node_hi } else { low1 },
+                );
+                put32(c, cls + CLS_PREVFREE, PRIV + 0x3a000);
+                put32(c, low1 + FREE_NEXT, node_hi);
+                put32(c, low1 + FREE_PREV, prev_hi);
+                put32(c, node_hi + FREE_PREV, prev_hi);
+                put32(c, node_hi + FREE_NEXT, PRIV + 0x5000);
+            } else {
+                // midpoint < blk: backward walk, immediate or one back-edge step.
+                let low2 = PRIV + 0x4800;
+                let next_lo = PRIV + 0x6000;
+                put32(c, cls + CLS_NEXTFREE, low1);
+                put32(
+                    c,
+                    cls + CLS_PREVFREE,
+                    if immediate { low2 } else { node_hi },
+                );
+                put32(c, node_hi + FREE_PREV, low2);
+                put32(c, node_hi + FREE_NEXT, next_lo);
+                put32(c, low2 + FREE_NEXT, next_lo);
+                put32(c, low2 + FREE_PREV, prev_hi);
+            }
+            fill(c, &mut r, LAST, 0x10 / 4);
+            put32(c, LAST + BLK_PREV, PRIV + 0x3100);
+            let id_arg = high_bits(&mut r, seed) | id_low as u64;
+            let mem_arg = high_bits(&mut r, seed) | mem as u64;
+            c.g[A0][0] = id_arg;
+            c.g[A1][0] = mem_arg;
+            c.g[A2][0] = size as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 6. MEM_PrintHeap. ---------------------------------------------------------------------
     // Straight line: MEM_DumpHeapInfo(heap, 0x4800a8, 0x251f68); whole 64-bit heap pointer and
     // whole 64-bit returned callback result (via the fake callee).
 
-    pair!(
-        old_mem_print_heap,
-        new_mem_print_heap,
-        ssx3_ee::s06::f_00251fc8__generated,
-        a_mem_print_heap
-    );
+    pair!(new_mem_print_heap, a_mem_print_heap);
 
     #[test]
     fn mem_print_heap_boundary() {
         arm();
-        fakes::boundary(old_mem_print_heap, new_mem_print_heap, 48, &|c, seed| {
+        fakes::boundary(new_mem_print_heap, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_1fc8);
             put64(c, CFG_RET, full64(&mut r));
             let heap = PRIV + 0x2000 + (seed % 4) * 0x40;
@@ -1629,32 +1472,22 @@ mod tests {
     // Straight line: MEM_PrintHeap(*(gp - 0x278)); nonzero/zero heap pointer, incoming stale
     // argument lanes, and the whole 64-bit result returned through the fake printer.
 
-    pair!(
-        old_mem_dump_default_heap,
-        new_mem_dump_default_heap,
-        ssx3_ee::s06::f_00251ff0__generated,
-        a_mem_dump_default_heap
-    );
+    pair!(new_mem_dump_default_heap, a_mem_dump_default_heap);
 
     #[test]
     fn mem_dump_default_heap_boundary() {
         arm();
-        fakes::boundary(
-            old_mem_dump_default_heap,
-            new_mem_dump_default_heap,
-            40,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_1ff0);
-                put64(c, CFG_RET, full64(&mut r));
-                let gp = c.g[GP][0] as u32;
-                let heap = PRIV + 0x2000 + (seed % 4) * 0x40;
-                put32(c, gp.wrapping_sub(GP_DEFAULT_HEAP), heap);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_mem_dump_default_heap, 40, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_1ff0);
+            put64(c, CFG_RET, full64(&mut r));
+            let gp = c.g[GP][0] as u32;
+            let heap = PRIV + 0x2000 + (seed % 4) * 0x40;
+            put32(c, gp.wrapping_sub(GP_DEFAULT_HEAP), heap);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 8. MEM_DumpHeapInfo. ------------------------------------------------------------------
@@ -1664,146 +1497,136 @@ mod tests {
     // callback row formats with all eight register arguments and both stack varargs; block-state
     // name lookup with full 64-bit validate results; multi-block chains and last-callback return.
 
-    pair!(
-        old_mem_dump_heap_info,
-        new_mem_dump_heap_info,
-        ssx3_ee::s06::f_00252010__generated,
-        a_mem_dump_heap_info
-    );
+    pair!(new_mem_dump_heap_info, a_mem_dump_heap_info);
 
     #[test]
     fn mem_dump_heap_info_boundary() {
         arm();
-        fakes::boundary(
-            old_mem_dump_heap_info,
-            new_mem_dump_heap_info,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_2010);
-                put32(c, CFG_CB_COUNT, 0);
-                put32(c, CFG_CRC_IDX, 0);
-                put32(c, CFG_VAL_IDX, 0);
-                for i in 0..0x140u32 {
-                    put32(c, CFG_CB_JOURNAL + i * 4, 0);
-                }
-                set_table(
-                    c,
-                    CFG_CB_TABLE,
-                    &[
-                        0x1111_1111_1111_1111,
-                        0x0000_0000_8000_0001,
-                        0xdead_beef_0000_0002,
-                        0xffff_ffff_ffff_fffe,
-                        0x0000_0001_0000_0003,
-                        0x7777_8888_9999_aaaa,
-                        0x0000_0000_0000_0004,
-                        0x8000_0000_0000_0005,
-                    ],
-                );
-                set_table(
-                    c,
-                    CFG_CRC_TABLE,
-                    &[
-                        0x0000_0000_0000_00a1,
-                        0xdead_beef_0000_00b2,
-                        0xffff_ffff_0000_00c3,
-                        0x0000_0001_0000_00d4,
-                        0x0000_0000_0000_00e5,
-                        0x0000_0000_0000_00f6,
-                        0x0000_0000_0000_0107,
-                        0x0000_0000_0000_0118,
-                    ],
-                );
-                set_table(
-                    c,
-                    CFG_VAL_TABLE,
-                    &[
-                        1,
-                        0,
-                        0xdead_beef_0000_0001,
-                        0xffff_ffff_0000_0000,
-                        0,
-                        1,
-                        0,
-                        1,
-                    ],
-                );
-                put32(c, BLOCK_STATE_TABLE, PRIV + 0x3000);
-                put32(c, BLOCK_STATE_TABLE + 4, PRIV + 0x3010);
-                let shape = seed % 5;
-                let id = (seed / 5 % 4) as u32;
-                let cls = CLS + id * 0x80;
-                let slot = MEM_HEAP_TABLE + (id << 2);
-                if shape != 0 {
-                    if shape == 1 {
-                        put32(c, slot, cls);
-                        put32(c, cls + CLS_BOTTOM, 0);
-                    } else {
-                        let base = BLOCKS + (seed / 20 % 4) * 0x400;
-                        let b2 = [(0x4000u16, 0x24u32), (0x4000, 0x10), (0x0000, 0x20)];
-                        let b3 = [
-                            (0xc000u16, 0x30u32),
-                            (0x8000, 0x18),
-                            (0x0000, 0x00),
-                            (0x4000, 0x20),
-                        ];
-                        let b4 = [(0x4000u16, 0x30u32), (0xc000, 0x20), (0x0000, 0x20)];
-                        let blocks: &[(u16, u32)] = match shape {
-                            2 => &b2[..],
-                            3 => &b3[..],
-                            _ => &b4[..],
+        fakes::boundary(new_mem_dump_heap_info, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_2010);
+            put32(c, CFG_CB_COUNT, 0);
+            put32(c, CFG_CRC_IDX, 0);
+            put32(c, CFG_VAL_IDX, 0);
+            for i in 0..0x140u32 {
+                put32(c, CFG_CB_JOURNAL + i * 4, 0);
+            }
+            set_table(
+                c,
+                CFG_CB_TABLE,
+                &[
+                    0x1111_1111_1111_1111,
+                    0x0000_0000_8000_0001,
+                    0xdead_beef_0000_0002,
+                    0xffff_ffff_ffff_fffe,
+                    0x0000_0001_0000_0003,
+                    0x7777_8888_9999_aaaa,
+                    0x0000_0000_0000_0004,
+                    0x8000_0000_0000_0005,
+                ],
+            );
+            set_table(
+                c,
+                CFG_CRC_TABLE,
+                &[
+                    0x0000_0000_0000_00a1,
+                    0xdead_beef_0000_00b2,
+                    0xffff_ffff_0000_00c3,
+                    0x0000_0001_0000_00d4,
+                    0x0000_0000_0000_00e5,
+                    0x0000_0000_0000_00f6,
+                    0x0000_0000_0000_0107,
+                    0x0000_0000_0000_0118,
+                ],
+            );
+            set_table(
+                c,
+                CFG_VAL_TABLE,
+                &[
+                    1,
+                    0,
+                    0xdead_beef_0000_0001,
+                    0xffff_ffff_0000_0000,
+                    0,
+                    1,
+                    0,
+                    1,
+                ],
+            );
+            put32(c, BLOCK_STATE_TABLE, PRIV + 0x3000);
+            put32(c, BLOCK_STATE_TABLE + 4, PRIV + 0x3010);
+            let shape = seed % 5;
+            let id = (seed / 5 % 4) as u32;
+            let cls = CLS + id * 0x80;
+            let slot = MEM_HEAP_TABLE + (id << 2);
+            if shape != 0 {
+                if shape == 1 {
+                    put32(c, slot, cls);
+                    put32(c, cls + CLS_BOTTOM, 0);
+                } else {
+                    let base = BLOCKS + (seed / 20 % 4) * 0x400;
+                    let b2 = [(0x4000u16, 0x24u32), (0x4000, 0x10), (0x0000, 0x20)];
+                    let b3 = [
+                        (0xc000u16, 0x30u32),
+                        (0x8000, 0x18),
+                        (0x0000, 0x00),
+                        (0x4000, 0x20),
+                    ];
+                    let b4 = [(0x4000u16, 0x30u32), (0xc000, 0x20), (0x0000, 0x20)];
+                    let blocks: &[(u16, u32)] = match shape {
+                        2 => &b2[..],
+                        3 => &b3[..],
+                        _ => &b4[..],
+                    };
+                    put32(c, slot, cls);
+                    fill(c, &mut r, cls, 0x50 / 4);
+                    put32(c, cls + CLS_BOTTOM, base);
+                    for (i, &(flags, size)) in blocks.iter().enumerate() {
+                        let node = base + i as u32 * 0x80;
+                        fill(c, &mut r, node, 0x20);
+                        put64(c, node + 0x10 + FAKE_NAME_OFF, 0);
+                        put64(c, node + 0x10 + FAKE_TAG_OFF, 0);
+                        let next = if i + 1 == blocks.len() {
+                            0
+                        } else {
+                            node + 0x80
                         };
-                        put32(c, slot, cls);
-                        fill(c, &mut r, cls, 0x50 / 4);
-                        put32(c, cls + CLS_BOTTOM, base);
-                        for (i, &(flags, size)) in blocks.iter().enumerate() {
-                            let node = base + i as u32 * 0x80;
-                            fill(c, &mut r, node, 0x20);
-                            put64(c, node + 0x10 + FAKE_NAME_OFF, 0);
-                            put64(c, node + 0x10 + FAKE_TAG_OFF, 0);
-                            let next = if i + 1 == blocks.len() {
-                                0
-                            } else {
-                                node + 0x80
-                            };
-                            put16(c, node, 0x4246);
-                            put16(c, node + BLK_FLAGS, flags);
-                            put32(c, node + BLK_SIZE, size);
-                            put32(c, node + BLK_NEXT, next);
-                            if i % 2 == 0 {
-                                put64(
-                                    c,
-                                    node + 0x10 + FAKE_NAME_OFF,
-                                    (PRIV + 0x3100 + i as u32 * 0x10) as u64,
-                                );
-                            }
-                            if i % 3 != 0 {
-                                put64(
-                                    c,
-                                    node + 0x10 + FAKE_TAG_OFF,
-                                    (PRIV + 0x3200 + i as u32 * 0x10) as u64,
-                                );
-                            }
+                        put16(c, node, 0x4246);
+                        put16(c, node + BLK_FLAGS, flags);
+                        put32(c, node + BLK_SIZE, size);
+                        put32(c, node + BLK_NEXT, next);
+                        if i % 2 == 0 {
+                            put64(
+                                c,
+                                node + 0x10 + FAKE_NAME_OFF,
+                                (PRIV + 0x3100 + i as u32 * 0x10) as u64,
+                            );
+                        }
+                        if i % 3 != 0 {
+                            put64(
+                                c,
+                                node + 0x10 + FAKE_TAG_OFF,
+                                (PRIV + 0x3200 + i as u32 * 0x10) as u64,
+                            );
                         }
                     }
                 }
-                let fmt_high = if seed % 3 == 0 {
-                    high_bits(&mut r, seed)
-                } else {
-                    0
-                };
-                let cb_high = if seed % 5 == 0 {
-                    high_bits(&mut r, seed)
-                } else {
-                    0
-                };
-                let cb_arg = (MEM_DEBUG_PRINTF as u64) | cb_high;
-                c.g[A0][0] = high_bits(&mut r, seed) | ((id | (shape * 0x40)) as u64);
-                c.g[A1][0] = fmt_high | STR_PRINT_ROW_FMT as u64;
-                c.g[A2][0] = cb_arg;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            let fmt_high = if seed % 3 == 0 {
+                high_bits(&mut r, seed)
+            } else {
+                0
+            };
+            let cb_high = if seed % 5 == 0 {
+                high_bits(&mut r, seed)
+            } else {
+                0
+            };
+            let cb_arg = (MEM_DEBUG_PRINTF as u64) | cb_high;
+            c.g[A0][0] = high_bits(&mut r, seed) | ((id | (shape * 0x40)) as u64);
+            c.g[A1][0] = fmt_high | STR_PRINT_ROW_FMT as u64;
+            c.g[A2][0] = cb_arg;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 9. MEM_ValidateBlock. -----------------------------------------------------------------
@@ -1812,80 +1635,70 @@ mod tests {
     // values (including high-word-only nonzero); allocated tag without 0x2000, with matching
     // "BEND" trailer, and with a mismatched trailer (error 3); unknown tag (error 4).
 
-    pair!(
-        old_mem_validate_block,
-        new_mem_validate_block,
-        ssx3_ee::s06::f_002522b0__generated,
-        a_mem_validate_block
-    );
+    pair!(new_mem_validate_block, a_mem_validate_block);
 
     #[test]
     fn mem_validate_block_boundary() {
         arm();
-        fakes::boundary(
-            old_mem_validate_block,
-            new_mem_validate_block,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_22b0);
-                let gp = c.g[GP][0] as u32;
-                put32(c, gp.wrapping_sub(GP_MEM_ERROR_CODE), 0xdead_beef);
-                put32(c, CFG_LINK_IDX, 0);
-                let blk = PRIV + 0x2800 + (seed % 8) * 0x40;
-                fill(c, &mut r, blk, 0x100 / 4);
-                let shape = seed % 12;
-                let tag: u16 = match shape {
-                    0 | 1 => 0x4253,
-                    2..=5 | 11 => 0x4246,
-                    6 | 7 | 8 => 0x424d,
-                    9 => 0x0000,
-                    _ => 0x4242,
+        fakes::boundary(new_mem_validate_block, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_22b0);
+            let gp = c.g[GP][0] as u32;
+            put32(c, gp.wrapping_sub(GP_MEM_ERROR_CODE), 0xdead_beef);
+            put32(c, CFG_LINK_IDX, 0);
+            let blk = PRIV + 0x2800 + (seed % 8) * 0x40;
+            fill(c, &mut r, blk, 0x100 / 4);
+            let shape = seed % 12;
+            let tag: u16 = match shape {
+                0 | 1 => 0x4253,
+                2..=5 | 11 => 0x4246,
+                6 | 7 | 8 => 0x424d,
+                9 => 0x0000,
+                _ => 0x4242,
+            };
+            let flags: u16 = match shape {
+                0 => 0xc001,
+                1 => 0x0001,
+                2 => 0x0001,
+                3 | 4 | 5 | 11 => 0x4001,
+                6 => 0x0001,
+                7 | 8 => 0x2001,
+                _ => 0x0001,
+            };
+            put32(c, blk + BLK_SIZE, 0x40);
+            put32(c, blk + FREE_NEXT, PRIV + 0x3800);
+            put32(c, blk + FREE_PREV, PRIV + 0x3810);
+            let marker = blk + 0x40 + 0x10;
+            put16(c, blk, tag);
+            put16(c, blk + BLK_FLAGS, flags);
+            if tag == 0x424d {
+                let bytes = if shape == 8 {
+                    [b'B', b'E', b'N', b'X']
+                } else {
+                    [b'B', b'E', b'N', b'D']
                 };
-                let flags: u16 = match shape {
-                    0 => 0xc001,
-                    1 => 0x0001,
-                    2 => 0x0001,
-                    3 | 4 | 5 | 11 => 0x4001,
-                    6 => 0x0001,
-                    7 | 8 => 0x2001,
-                    _ => 0x0001,
-                };
-                put32(c, blk + BLK_SIZE, 0x40);
-                put32(c, blk + FREE_NEXT, PRIV + 0x3800);
-                put32(c, blk + FREE_PREV, PRIV + 0x3810);
-                let marker = blk + 0x40 + 0x10;
-                put16(c, blk, tag);
-                put16(c, blk + BLK_FLAGS, flags);
-                if tag == 0x424d {
-                    let bytes = if shape == 8 {
-                        [b'B', b'E', b'N', b'X']
-                    } else {
-                        [b'B', b'E', b'N', b'D']
-                    };
-                    for (i, &b) in bytes.iter().enumerate() {
-                        c.bus.write8(marker + i as u32, b);
-                    }
+                for (i, &b) in bytes.iter().enumerate() {
+                    c.bus.write8(marker + i as u32, b);
                 }
-                match shape {
-                    3 => set_table(c, CFG_LINK_TABLE, &[0, 0, 0, 0, 0, 0, 0, 0]),
-                    4 => set_table(
-                        c,
-                        CFG_LINK_TABLE,
-                        &[0xdead_beef_0000_0000, 1, 0, 0, 0, 0, 0, 0],
-                    ),
-                    5 => set_table(
-                        c,
-                        CFG_LINK_TABLE,
-                        &[1, 0x8000_0000_0000_0007, 0, 0, 0, 0, 0, 0],
-                    ),
-                    11 => set_table(c, CFG_LINK_TABLE, &[1, 0, 0, 0, 0, 0, 0, 0]),
-                    _ => set_table(c, CFG_LINK_TABLE, &[0; 8]),
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | blk as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            match shape {
+                3 => set_table(c, CFG_LINK_TABLE, &[0, 0, 0, 0, 0, 0, 0, 0]),
+                4 => set_table(
+                    c,
+                    CFG_LINK_TABLE,
+                    &[0xdead_beef_0000_0000, 1, 0, 0, 0, 0, 0, 0],
+                ),
+                5 => set_table(
+                    c,
+                    CFG_LINK_TABLE,
+                    &[1, 0x8000_0000_0000_0007, 0, 0, 0, 0, 0, 0],
+                ),
+                11 => set_table(c, CFG_LINK_TABLE, &[1, 0, 0, 0, 0, 0, 0, 0]),
+                _ => set_table(c, CFG_LINK_TABLE, &[0; 8]),
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | blk as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

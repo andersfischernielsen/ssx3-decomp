@@ -284,9 +284,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f090;
@@ -378,7 +376,7 @@ mod tests {
 
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $old);
+                    return fakes::fall_back(c, &$previous);
                 }
                 let (arguments, index) = record(c, $target);
                 ($body)(c, arguments, index);
@@ -390,7 +388,7 @@ mod tests {
         fake_path_post_event,
         PREV_PATH_POST_EVENT,
         PATH_POST_EVENT,
-        ee::s14::f_003d16f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], u64::MAX);
             assert_eq!(arguments[1], arguments[1] as i16 as i64 as u64);
@@ -433,7 +431,7 @@ mod tests {
         fake_is_data_loaded,
         PREV_IS_DATA_LOADED,
         MUSIC_IS_DATA_LOADED,
-        ee::s08::f_002b4aa0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], sx(PLAYER_ONE));
             if c.bus.read32(CALLBACK_MODE) != 0 {
@@ -448,7 +446,7 @@ mod tests {
         fake_get_data_buffer,
         PREV_GET_DATA_BUFFER,
         MUSIC_GET_DATA_BUFFER,
-        ee::s08::f_002b4ae8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let player = if c.bus.read32(CALLBACK_MODE) == 0 {
                 PLAYER_ONE
@@ -470,7 +468,7 @@ mod tests {
         fake_add_map,
         PREV_ADD_MAP,
         PATH_ADD_MAP,
-        ee::s14::f_003d2350__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], c.bus.read64(DATA_RESULT));
             if c.bus.read32(CALLBACK_MODE) != 0 {
@@ -485,7 +483,7 @@ mod tests {
         fake_sprintf,
         PREV_SPRINTF,
         SPRINTF,
-        ee::s15::f_00417828__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[1], TRACK_NAME_FORMAT);
             assert_eq!(arguments[2], sx(SONG + SONG_PATH));
@@ -514,7 +512,7 @@ mod tests {
         fake_add_track,
         PREV_ADD_TRACK,
         PATH_ADD_TRACK,
-        ee::s14::f_003d25f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let index = c.bus.read32(TRACK_CALLS);
             assert!(index < 2);
@@ -551,7 +549,7 @@ mod tests {
         fake_song_post_event,
         PREV_SONG_POST_EVENT,
         SONG_POST_EVENT,
-        ee::s08::f_002b20c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let seed = c.bus.read32(FIXTURE_SEED);
             assert_eq!(arguments[0], wide(seed, SONG));
@@ -585,7 +583,7 @@ mod tests {
         fake_set_low_pass,
         PREV_SET_LOW_PASS,
         SONG_SET_LOW_PASS,
-        ee::s08::f_002b2160__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let seed = c.bus.read32(FIXTURE_SEED);
             assert_eq!(arguments[0], wide(seed, SONG));
@@ -601,7 +599,7 @@ mod tests {
         fake_lock,
         PREV_LOCK,
         SND_LOCK,
-        ee::s13::f_003b58a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let control = c.bus.read32(SONG + SONG_VOLUME_CONTROL);
             assert_eq!(arguments[0], sx(control));
@@ -644,7 +642,7 @@ mod tests {
         fake_get_stream,
         PREV_GET_STREAM,
         SONG_GET_STREAM_HANDLE,
-        ee::s08::f_002b2488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let seed = c.bus.read32(FIXTURE_SEED);
             assert_eq!(arguments[0], wide(seed, SONG));
@@ -656,7 +654,7 @@ mod tests {
         fake_stream_set_volume,
         PREV_STREAM_SET_VOLUME,
         STREAM_SET_VOLUME,
-        ee::s13::f_003b7e70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], c.bus.read64(STREAM_RESULT));
             assert_eq!(arguments[1], sx(c.bus.read32(EXPECTED_VOLUME)));
@@ -667,7 +665,7 @@ mod tests {
         fake_unlock,
         PREV_UNLOCK,
         SND_UNLOCK,
-        ee::s13::f_003b58d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |_c: &mut Cpu, _arguments: [u64; 8], _index: u32| {}
     );
 
@@ -682,14 +680,14 @@ mod tests {
         c.bus.write32(OUTCOME, 0);
         c.bus.write32(UNWIND_PC, 0);
         c.bus.write32(FIXTURE_SEED, seed);
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003D16F0),
-            fake_path_post_event,
-            &PREV_PATH_POST_EVENT,
-        );
+        fakes::hook(0x003d_16f0, fake_path_post_event, &PREV_PATH_POST_EVENT);
         macro_rules! hook {
             ($module:ident, $slot:ident, $fake:ident, $previous:ident) => {
-                fakes::hook(addr_of_mut!(ee::$module::$slot), $fake, &$previous);
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)),
+                    $fake,
+                    &$previous,
+                );
             };
         }
         hook!(
@@ -748,12 +746,6 @@ mod tests {
         }
     }
 
-    fn old_post_event(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s08::f_002b20c8__generated(c);
-        finish(c, return_address, false);
-    }
-
     fn new_post_event(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         post_event_adapter(c);
@@ -765,7 +757,7 @@ mod tests {
         // Suppressed/forced (including high-word-only force), loaded/unloaded,
         // pending/empty event, signed-short truncation, all opaque lanes,
         // callback mutation and unwind.
-        fakes::boundary(old_post_event, new_post_event, 96, &|c, seed| {
+        fakes::boundary(new_post_event, 96, &|c, seed| {
             setup(c, seed, 0x002b_20c8);
             let case = seed % 16;
             let event =
@@ -787,12 +779,6 @@ mod tests {
         });
     }
 
-    fn old_update(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s08::f_002b21e0__generated(c);
-        finish(c, return_address, true);
-    }
-
     fn new_update(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         update_adapter(c);
@@ -807,7 +793,7 @@ mod tests {
         // registration unwind sites; fading/disabled, controlled/uncontrolled
         // volume, low/high clamps, both signs of full-width stream handles,
         // all five volume-arm unwind sites, and every opaque integer/float lane.
-        fakes::boundary(old_update, new_update, 160, &|c, seed| {
+        fakes::boundary(new_update, 160, &|c, seed| {
             setup(c, seed, 0x002b_21e0);
             let case = seed % 16;
             let phase = seed / 16;

@@ -769,7 +769,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     if unwinds(c) {
                         return;
@@ -783,7 +783,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -834,15 +834,8 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed with a script of random words, the stack
     /// window zeroed (the old body reads stack words it never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -951,7 +944,6 @@ mod tests {
     #[test]
     fn rider_prewind_sub_handle_input_boundary() {
         run(
-            ssx3_ee::s00::f_0012e9b8__generated,
             a_rider_prewind_sub_handle_input,
             0x0012_e9b8,
             SEEDS + SEEDS_PREWIND_UNWIND,
@@ -1046,7 +1038,6 @@ mod tests {
     #[test]
     fn rider_cruise_sub_handle_input_boundary() {
         run(
-            ssx3_ee::s00::f_00131620__generated,
             a_rider_cruise_sub_handle_input,
             0x0013_1620,
             SEEDS + 200,
@@ -1262,12 +1253,7 @@ mod tests {
         /// board-press blocked, racing).
         #[test]
         fn rider_cruise_sub_handle_input_moved_fixture() {
-            crate::difftest::fakes::boundary(
-                ssx3_ee::s00::f_00131620__generated,
-                a_rider_cruise_sub_handle_input,
-                600,
-                &setup,
-            );
+            crate::difftest::fakes::boundary(a_rider_cruise_sub_handle_input, 600, &setup);
         }
     }
 }

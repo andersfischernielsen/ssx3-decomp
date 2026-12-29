@@ -607,9 +607,7 @@ mod tests {
 
     fn record_result(c: &Cpu, seed: u32, result: u64) -> bool {
         use difftest::vectors;
-        if !vectors::replay() {
-            return false;
-        }
+
         let mut digest = vectors::Digest::default();
         digest.ram(c, &skips());
         digest.u64(result);
@@ -677,7 +675,7 @@ mod tests {
         c.g[A1][0] = FORMAT as u64;
         c.g[RA][0] = difftest::RA as u64;
         c.pc = SPRINTF;
-        difftest::events::drive(c, ssx3_ee::s15::f_00417828__generated);
+        difftest::events::drive(c, ssx3_game_base::difftest::fakes::deleted_body);
         c.g[V0][0]
     }
 
@@ -1503,14 +1501,9 @@ mod tests {
                 let mut case = Case::new(fmt, slots_of(args)).locale(name, mb);
                 case.extra.push((guest_str, b"guest string".to_vec()));
                 let seed = k as u32;
-                let mut a = world(&case, seed);
-                run_old(&mut a, &case);
-                let old = until_nul(&mut a, DEST);
-                let mut counts_old = Vec::new();
-                for off in 0..COUNTS_LEN {
-                    counts_old.push(a.bus.read8(COUNTS + off));
-                }
-
+                // The typed side alone (no oracle): its bytes and the RAM it leaves (the
+                // `%n` targets) per call, against the recorded outcomes. The old chain's
+                // ports read the switch tables only the oracle's image overlay has.
                 for guest_format in [false, true] {
                     let mut b = world(&case, seed);
                     let out = if guest_format {
@@ -1518,19 +1511,13 @@ mod tests {
                     } else {
                         sprintf_bytes(&mut b, fmt, args)
                     };
-                    assert!(
-                        old == out,
-                        "case {k} (guest format {guest_format}): \"{}\" vs \"{}\"",
-                        esc(&old),
-                        esc(&out)
-                    );
-                    let counts_new: Vec<u8> = (0..COUNTS_LEN)
-                        .map(|off| b.bus.read8(COUNTS + off))
-                        .collect();
-                    assert!(
-                        counts_old == counts_new,
-                        "case {k}: %n targets {counts_old:x?} vs {counts_new:x?}"
-                    );
+                    let mut digest = difftest::vectors::Digest::default();
+                    digest.ram(&b, &skips());
+                    digest.u64(out.len() as u64);
+                    for &byte in &out {
+                        digest.u64(byte as u64);
+                    }
+                    difftest::vectors::check_outcome(seed, &digest);
                 }
             }
         }
@@ -1550,6 +1537,12 @@ mod tests {
         ] {
             for mb in [0, 1, 2, 3] {
                 let mut c = world(&Case::new(b"", vec![]).locale(name, mb), 0);
+                // newlib's C `lconv` ("." and empty strings): the synthetic image has hash
+                // words there. `c_library` also points `_impure_ptr` and `MB_CUR_MAX` at its
+                // own reent: the case's go back.
+                difftest::c_library(&mut c);
+                c.bus.write32(REENT_PTR, REENT);
+                c.bus.write32(MB_LEN, mb);
                 let l = locale(&mut c);
                 assert_eq!((l.charset, l.mb_cur_max), (charset, mb), "name {name}");
                 assert_eq!(l.decimal_point, b".".to_vec());
@@ -1584,9 +1577,9 @@ mod tests {
 
         fn twin(self) -> GuestFn {
             match self {
-                Entry::SprintfR => ssx3_ee::s15::f_004177b0__generated,
-                Entry::Vsprintf => ssx3_ee::s15::f_004186c8__generated,
-                Entry::Vsnprintf(_) => ssx3_ee::s15::f_00418720__generated,
+                Entry::SprintfR => ssx3_game_base::difftest::fakes::deleted_body,
+                Entry::Vsprintf => ssx3_game_base::difftest::fakes::deleted_body,
+                Entry::Vsnprintf(_) => ssx3_game_base::difftest::fakes::deleted_body,
             }
         }
 

@@ -259,10 +259,8 @@ mod tests {
     };
     use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{
-        BASE, OBJECT, Returns, Row, Script, check_folded, pick, pointer, rand64, record, run_alone,
-        saw,
+        BASE, OBJECT, Row, Script, check_folded, pick, pointer, rand64, record, run_alone, saw,
     };
-    use crate::ssx3_ee::s08::*;
     use std::ops::Range;
 
     const FILE_TEXT: u32 = BASE + 0x8000;
@@ -335,9 +333,7 @@ mod tests {
 
     const LOAD_CROWD: Row = Row {
         entry: 0x002a_6d78,
-        old: f_002a6d78__generated,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 400,
         unwind_seeds: 60,
         fixture: load_fixture,
@@ -422,7 +418,6 @@ mod tests {
 
     const PARSE: Row = Row {
         entry: 0x002a_7040,
-        old: f_002a7040__generated,
         fixture: parse_fixture,
         exits: &[(&[], Some(1)), (&[ADD_SAMPLE_FILE], Some(1))],
         watch: &[RECORD],

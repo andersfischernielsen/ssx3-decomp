@@ -310,7 +310,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3};
     use ssx3_ee_rt::cpu::sx;
@@ -489,10 +488,6 @@ mod tests {
         c.g[A3][0] = high_bits(&mut r, seed / 3) | DMA_PTR as u64;
     }
 
-    fn old_emit_tex0(c: &mut Cpu) {
-        ssx3_ee::s12::f_00368970__generated(c);
-    }
-
     fn new_emit_tex0(c: &mut Cpu) {
         a_texman_emit_tex0(c);
     }
@@ -510,7 +505,6 @@ mod tests {
     #[test]
     fn texman_emit_tex0_boundary() {
         fakes::boundary_mapped(
-            old_emit_tex0,
             new_emit_tex0,
             480,
             &|c, seed| emit_tex0_setup(c, seed),
@@ -527,11 +521,7 @@ mod tests {
 
     fn fake_vram_free_texture_blocks(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_vram_free_texture_blocks),
-                ssx3_ee::s12::f_00366e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_vram_free_texture_blocks));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, VRAM_HEAP_FREE_TEXTURE_BLOCKS, ra);
@@ -539,7 +529,7 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366E30),
+            0x0036_6e30,
             fake_vram_free_texture_blocks,
             prev_cell(fake_vram_free_texture_blocks),
         );
@@ -603,17 +593,13 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    fn old_evict_texture(c: &mut Cpu) {
-        ssx3_ee::s12::f_00369098__generated(c);
-    }
-
     fn new_evict_texture(c: &mut Cpu) {
         a_texman_evict_texture(c);
     }
 
     #[test]
     fn texman_evict_texture_boundary() {
-        fakes::boundary(old_evict_texture, new_evict_texture, 96, &|c, seed| {
+        fakes::boundary(new_evict_texture, 96, &|c, seed| {
             evict_texture_setup(c, seed)
         });
     }

@@ -341,7 +341,6 @@ mod tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `debugmenu`).
@@ -354,11 +353,7 @@ mod tests {
     /// still records each call at the generated wrapper entry.
     fn fake_item_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_item_dtor),
-                ssx3_ee::s09::f_002ca280__generated,
-            );
+            return fall_back(c, prev_cell(fake_item_dtor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -366,27 +361,15 @@ mod tests {
 
     fn fake_page_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_page_dtor),
-                ssx3_ee::s09::f_002caa80__generated,
-            );
+            return fall_back(c, prev_cell(fake_page_dtor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CA280),
-            fake_item_dtor,
-            prev_cell(fake_item_dtor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA80),
-            fake_page_dtor,
-            prev_cell(fake_page_dtor),
-        );
+        hook(0x002c_a280, fake_item_dtor, prev_cell(fake_item_dtor));
+        hook(0x002c_aa80, fake_page_dtor, prev_cell(fake_page_dtor));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -417,10 +400,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -430,222 +410,140 @@ mod tests {
     // --- RenderTogglesMenu_dtor. -------------------------------------------------------------
     // Straight line (49 item calls, then the page call): every seed reaches all 50 calls.
 
-    pair_void!(
-        old_render_toggles_menu_dtor,
-        new_render_toggles_menu_dtor,
-        ssx3_ee::s06::f_0024d710__generated,
-        a_render_toggles_menu_dtor
-    );
+    pair_void!(new_render_toggles_menu_dtor, a_render_toggles_menu_dtor);
 
     #[test]
     fn render_toggles_menu_dtor_boundary() {
-        fakes::boundary(
-            old_render_toggles_menu_dtor,
-            new_render_toggles_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_d710),
-        );
+        fakes::boundary(new_render_toggles_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_d710)
+        });
     }
 
     // --- VisualEffectsTestMenu_dtor. ---------------------------------------------------------
     // Straight line (19 item calls, then the page call): every seed reaches all 20 calls.
 
     pair_void!(
-        old_visual_effects_test_menu_dtor,
         new_visual_effects_test_menu_dtor,
-        ssx3_ee::s06::f_0024d998__generated,
         a_visual_effects_test_menu_dtor
     );
 
     #[test]
     fn visual_effects_test_menu_dtor_boundary() {
-        fakes::boundary(
-            old_visual_effects_test_menu_dtor,
-            new_visual_effects_test_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_d998),
-        );
+        fakes::boundary(new_visual_effects_test_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_d998)
+        });
     }
 
     // --- DepthFogMenu_dtor. ------------------------------------------------------------------
     // Straight line (15 item calls, the embedded page call at +0x2dc, then the page call): every
     // seed reaches both destructor targets and all 17 calls.
 
-    pair_void!(
-        old_depth_fog_menu_dtor,
-        new_depth_fog_menu_dtor,
-        ssx3_ee::s06::f_0024dc68__generated,
-        a_depth_fog_menu_dtor
-    );
+    pair_void!(new_depth_fog_menu_dtor, a_depth_fog_menu_dtor);
 
     #[test]
     fn depth_fog_menu_dtor_boundary() {
-        fakes::boundary(
-            old_depth_fog_menu_dtor,
-            new_depth_fog_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_dc68),
-        );
+        fakes::boundary(new_depth_fog_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_dc68)
+        });
     }
 
     // --- SnowfallTogglesMenu_dtor. -----------------------------------------------------------
     // Straight line (24 item calls interleaved with two embedded page calls, then the page
     // call): every seed reaches all 27 calls and both destructor targets.
 
-    pair_void!(
-        old_snowfall_toggles_menu_dtor,
-        new_snowfall_toggles_menu_dtor,
-        ssx3_ee::s06::f_0024e200__generated,
-        a_snowfall_toggles_menu_dtor
-    );
+    pair_void!(new_snowfall_toggles_menu_dtor, a_snowfall_toggles_menu_dtor);
 
     #[test]
     fn snowfall_toggles_menu_dtor_boundary() {
-        fakes::boundary(
-            old_snowfall_toggles_menu_dtor,
-            new_snowfall_toggles_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_e200),
-        );
+        fakes::boundary(new_snowfall_toggles_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_e200)
+        });
     }
 
     // --- VisualEffectsMainMenu_dtor. ---------------------------------------------------------
     // Straight line (19 item calls, then the page call): every seed reaches all 20 calls.
 
     pair_void!(
-        old_visual_effects_main_menu_dtor,
         new_visual_effects_main_menu_dtor,
-        ssx3_ee::s06::f_0024f6c0__generated,
         a_visual_effects_main_menu_dtor
     );
 
     #[test]
     fn visual_effects_main_menu_dtor_boundary() {
-        fakes::boundary(
-            old_visual_effects_main_menu_dtor,
-            new_visual_effects_main_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_f6c0),
-        );
+        fakes::boundary(new_visual_effects_main_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_f6c0)
+        });
     }
 
     // --- PlantsMenu_dtor. --------------------------------------------------------------------
     // Straight line (14 item calls, then the page call): every seed reaches all 15 calls.
 
-    pair_void!(
-        old_plants_menu_dtor,
-        new_plants_menu_dtor,
-        ssx3_ee::s06::f_0024f860__generated,
-        a_plants_menu_dtor
-    );
+    pair_void!(new_plants_menu_dtor, a_plants_menu_dtor);
 
     #[test]
     fn plants_menu_dtor_boundary() {
-        fakes::boundary(
-            old_plants_menu_dtor,
-            new_plants_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_f860),
-        );
+        fakes::boundary(new_plants_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_f860)
+        });
     }
 
     // --- HeightFogMenu_dtor. -----------------------------------------------------------------
     // Straight line (5 item calls, then the page call): every seed reaches all 6 calls.
 
-    pair_void!(
-        old_height_fog_menu_dtor,
-        new_height_fog_menu_dtor,
-        ssx3_ee::s06::f_0024fa00__generated,
-        a_height_fog_menu_dtor
-    );
+    pair_void!(new_height_fog_menu_dtor, a_height_fog_menu_dtor);
 
     #[test]
     fn height_fog_menu_dtor_boundary() {
-        fakes::boundary(
-            old_height_fog_menu_dtor,
-            new_height_fog_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_fa00),
-        );
+        fakes::boundary(new_height_fog_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_fa00)
+        });
     }
 
     // --- DetailSystemMenu_dtor. --------------------------------------------------------------
     // Straight line (12 item calls, then the page call): every seed reaches all 13 calls.
 
-    pair_void!(
-        old_detail_system_menu_dtor,
-        new_detail_system_menu_dtor,
-        ssx3_ee::s06::f_0024fab8__generated,
-        a_detail_system_menu_dtor
-    );
+    pair_void!(new_detail_system_menu_dtor, a_detail_system_menu_dtor);
 
     #[test]
     fn detail_system_menu_dtor_boundary() {
-        fakes::boundary(
-            old_detail_system_menu_dtor,
-            new_detail_system_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_fab8),
-        );
+        fakes::boundary(new_detail_system_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_fab8)
+        });
     }
 
     // --- ShellRendererMenu_dtor. -------------------------------------------------------------
     // Straight line (11 item calls, then the page call): every seed reaches all 12 calls.
 
-    pair_void!(
-        old_shell_renderer_menu_dtor,
-        new_shell_renderer_menu_dtor,
-        ssx3_ee::s06::f_0024fbc0__generated,
-        a_shell_renderer_menu_dtor
-    );
+    pair_void!(new_shell_renderer_menu_dtor, a_shell_renderer_menu_dtor);
 
     #[test]
     fn shell_renderer_menu_dtor_boundary() {
-        fakes::boundary(
-            old_shell_renderer_menu_dtor,
-            new_shell_renderer_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_fbc0),
-        );
+        fakes::boundary(new_shell_renderer_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_fbc0)
+        });
     }
 
     // --- ShadowMenu_dtor. --------------------------------------------------------------------
     // Straight line (11 item calls, then the page call): every seed reaches all 12 calls.
 
-    pair_void!(
-        old_shadow_menu_dtor,
-        new_shadow_menu_dtor,
-        ssx3_ee::s06::f_0024fd00__generated,
-        a_shadow_menu_dtor
-    );
+    pair_void!(new_shadow_menu_dtor, a_shadow_menu_dtor);
 
     #[test]
     fn shadow_menu_dtor_boundary() {
-        fakes::boundary(
-            old_shadow_menu_dtor,
-            new_shadow_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_fd00),
-        );
+        fakes::boundary(new_shadow_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_fd00)
+        });
     }
 
     // --- SnowSurfaceMenu_dtor. ---------------------------------------------------------------
     // Straight line (9 item calls, then the page call): every seed reaches all 10 calls.
 
-    pair_void!(
-        old_snow_surface_menu_dtor,
-        new_snow_surface_menu_dtor,
-        ssx3_ee::s06::f_0024fe00__generated,
-        a_snow_surface_menu_dtor
-    );
+    pair_void!(new_snow_surface_menu_dtor, a_snow_surface_menu_dtor);
 
     #[test]
     fn snow_surface_menu_dtor_boundary() {
-        fakes::boundary(
-            old_snow_surface_menu_dtor,
-            new_snow_surface_menu_dtor,
-            16,
-            &|c, seed| setup(c, seed, 0x0024_fe00),
-        );
+        fakes::boundary(new_snow_surface_menu_dtor, 16, &|c, seed| {
+            setup(c, seed, 0x0024_fe00)
+        });
     }
 }

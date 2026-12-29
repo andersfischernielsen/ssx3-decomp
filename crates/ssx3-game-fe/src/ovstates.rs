@@ -695,7 +695,6 @@ mod tests {
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f110;
     const MAGIC: u32 = 0x6e13_0002;
@@ -783,14 +782,14 @@ mod tests {
         ($name:ident, $old:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $old);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
         };
     }
 
-    fake!(hash, ssx3_ee::s10::f_00317670__generated, |c| {
+    fake!(hash, ssx3_game_base::difftest::fakes::deleted_body, |c| {
         record(c, STR_HASH, 1);
         let i = c.bus.read32(HASH_INDEX);
         c.bus.write32(HASH_INDEX, i + 1);
@@ -805,125 +804,205 @@ mod tests {
             c.bus.write32(WIDGET + WIDGET_HASH, 0x8123_4001 + i);
         }
     });
-    fake!(create_screen, ssx3_ee::s13::f_00397cc0__generated, |c| {
-        record(c, CREATE_SCREEN, 4);
-        c.g[V0][0] = c.bus.read64(SCREEN_RESULT);
-    });
-    fake!(start_screen, ssx3_ee::s13::f_0039c870__generated, |c| {
-        record(c, START_SCREEN, 3);
-    });
-    fake!(get_audio, ssx3_ee::s07::f_0028b180__generated, |c| {
-        record(c, GET_AUDIO, 0);
-        c.g[V0][0] = wide(c.bus.read32(SEED), BASE + 0x1700);
-    });
-    fake!(music_screen, ssx3_ee::s07::f_0028f140__generated, |c| {
-        record(c, SET_MUSIC_SCREEN, 2);
-    });
-    fake!(find_object, ssx3_ee::s13::f_0039d860__generated, |c| {
-        record(c, FIND_OBJECT, 2);
-        let i = c.bus.read32(FIND_INDEX);
-        c.bus.write32(FIND_INDEX, i + 1);
-        let seed = c.bus.read32(SEED);
-        let present = (c.bus.read32(FIND_MASK) >> (i % 4)) & 1 != 0;
-        c.g[V0][0] = if present { wide(seed, WIDGET) } else { 0 };
-        if c.bus.read32(MODE) & 2 != 0 {
-            c.bus.write32(SELF + STATE_SCREEN, SCREEN + 0x80);
+    fake!(
+        create_screen,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, CREATE_SCREEN, 4);
+            c.g[V0][0] = c.bus.read64(SCREEN_RESULT);
         }
-    });
-    fake!(set_focus, ssx3_ee::s13::f_003a4a48__generated, |c| {
-        record(c, SET_FOCUS, 2);
-        if c.bus.read32(MODE) & 2 != 0 {
-            c.bus.write32(WIDGET + WIDGET_VTABLE, TABLE2);
-            c.bus.write32(SELF + STATE_SCREEN, SCREEN);
+    );
+    fake!(
+        start_screen,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, START_SCREEN, 3);
         }
-    });
-    fake!(set_visible, ssx3_ee::s13::f_003a4a88__generated, |c| {
-        record(c, SET_VISIBLE, 2);
-    });
-    fake!(state_update, ssx3_ee::s13::f_0039e510__generated, |c| {
-        record(c, STATE_UPDATE, 1);
-        if c.bus.read32(MODE) & 4 != 0 {
-            let timer = c.bus.read32(SELF + TITLE_TIMER);
-            c.bus.write32(SELF + TITLE_TIMER, timer.wrapping_add(1));
-            c.bus.write32(global(c, APP), APP_OBJECT);
+    );
+    fake!(
+        get_audio,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, GET_AUDIO, 0);
+            c.g[V0][0] = wide(c.bus.read32(SEED), BASE + 0x1700);
+        }
+    );
+    fake!(
+        music_screen,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, SET_MUSIC_SCREEN, 2);
+        }
+    );
+    fake!(
+        find_object,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, FIND_OBJECT, 2);
+            let i = c.bus.read32(FIND_INDEX);
+            c.bus.write32(FIND_INDEX, i + 1);
+            let seed = c.bus.read32(SEED);
+            let present = (c.bus.read32(FIND_MASK) >> (i % 4)) & 1 != 0;
+            c.g[V0][0] = if present { wide(seed, WIDGET) } else { 0 };
+            if c.bus.read32(MODE) & 2 != 0 {
+                c.bus.write32(SELF + STATE_SCREEN, SCREEN + 0x80);
+            }
+        }
+    );
+    fake!(
+        set_focus,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, SET_FOCUS, 2);
+            if c.bus.read32(MODE) & 2 != 0 {
+                c.bus.write32(WIDGET + WIDGET_VTABLE, TABLE2);
+                c.bus.write32(SELF + STATE_SCREEN, SCREEN);
+            }
+        }
+    );
+    fake!(
+        set_visible,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, SET_VISIBLE, 2);
+        }
+    );
+    fake!(
+        state_update,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, STATE_UPDATE, 1);
+            if c.bus.read32(MODE) & 4 != 0 {
+                let timer = c.bus.read32(SELF + TITLE_TIMER);
+                c.bus.write32(SELF + TITLE_TIMER, timer.wrapping_add(1));
+                c.bus.write32(global(c, APP), APP_OBJECT);
+                c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
+            }
+        }
+    );
+    fake!(
+        set_user_data,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let args = record(c, SET_USER_DATA, 3);
+            let action = c.bus.read32(field(args[0], WIDGET_ACTION));
+            c.bus.write32(JOURNAL + 0x1100, action);
+        }
+    );
+    fake!(
+        create_state,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, CREATE_STATE, 3);
+            c.g[V0][0] = c.bus.read64(NEXT_RESULT);
             c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
+            c.bus.write32(WIDGET + WIDGET_ACTION, 0x8123_4001);
         }
-    });
-    fake!(set_user_data, ssx3_ee::s13::f_003a0330__generated, |c| {
-        let args = record(c, SET_USER_DATA, 3);
-        let action = c.bus.read32(field(args[0], WIDGET_ACTION));
-        c.bus.write32(JOURNAL + 0x1100, action);
-    });
-    fake!(create_state, ssx3_ee::s03::f_001a0830__generated, |c| {
-        record(c, CREATE_STATE, 3);
-        c.g[V0][0] = c.bus.read64(NEXT_RESULT);
-        c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
-        c.bus.write32(WIDGET + WIDGET_ACTION, 0x8123_4001);
-    });
-    fake!(switch_state, ssx3_ee::s13::f_0039f400__generated, |c| {
-        record(c, SWITCH_STATE, 2);
-    });
-    fake!(state_ctor, ssx3_ee::s13::f_0039e2a0__generated, |c| {
-        let args = record(c, STATE_CTOR, 2);
-        for i in 0..0x58 {
-            c.bus.write8((args[0] as u32).wrapping_add(i), 0xa5);
+    );
+    fake!(
+        switch_state,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, SWITCH_STATE, 2);
         }
-        c.bus.write32(field(args[0], STATE_ENGINE), args[1] as u32);
-    });
-    fake!(set_port, ssx3_ee::s02::f_00180478__generated, |c| {
-        record(c, SET_PORT, 2);
-        if c.bus.read32(MODE) & 32 != 0 {
-            c.bus.write32(INPUT + WIDGET_VTABLE, INPUT_TABLE2);
+    );
+    fake!(
+        state_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let args = record(c, STATE_CTOR, 2);
+            for i in 0..0x58 {
+                c.bus.write8((args[0] as u32).wrapping_add(i), 0xa5);
+            }
+            c.bus.write32(field(args[0], STATE_ENGINE), args[1] as u32);
         }
-    });
-    fake!(has_binding, ssx3_ee::s02::f_00180498__generated, |c| {
-        record(c, HAS_BINDING, 1);
-        let i = c.bus.read32(QUERY_INDEX);
-        c.bus.write32(QUERY_INDEX, i + 1);
-        let seed = c.bus.read32(SEED);
-        c.g[V0][0] = if (seed / 2 >> i) & 1 == 0 {
-            0
-        } else {
-            1u64 << 32
-        };
-        if c.bus.read32(MODE) & 64 != 0 {
-            c.bus.write8(SELF + MENU_PAD_COUNT, 0x80);
+    );
+    fake!(
+        set_port,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, SET_PORT, 2);
+            if c.bus.read32(MODE) & 32 != 0 {
+                c.bus.write32(INPUT + WIDGET_VTABLE, INPUT_TABLE2);
+            }
         }
-        c.bus.write32(INPUT + WIDGET_VTABLE, INPUT_TABLE);
-    });
-    fake!(select_item, ssx3_ee::s13::f_0039b960__generated, |c| {
-        record(c, SELECT_ITEM, 2);
-        let count = c.bus.read8(SELF + MENU_PAD_COUNT);
-        c.bus.write8(JOURNAL + 0x1110, count);
-    });
-    fake!(state_dtor, ssx3_ee::s13::f_0039e390__generated, |c| {
-        let args = record(c, STATE_DTOR, 2);
-        let vtable = c.bus.read32(field(args[0], STATE_VTABLE));
-        c.bus.write32(JOURNAL + 0x1118, vtable);
-    });
-    fake!(disable_widget, ssx3_ee::s02::f_00194498__generated, |c| {
-        record(c, DISABLE_WIDGET, 1);
-        if c.bus.read32(MODE) & 128 != 0 {
+    );
+    fake!(
+        has_binding,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, HAS_BINDING, 1);
+            let i = c.bus.read32(QUERY_INDEX);
+            c.bus.write32(QUERY_INDEX, i + 1);
+            let seed = c.bus.read32(SEED);
+            c.g[V0][0] = if (seed / 2 >> i) & 1 == 0 {
+                0
+            } else {
+                1u64 << 32
+            };
+            if c.bus.read32(MODE) & 64 != 0 {
+                c.bus.write8(SELF + MENU_PAD_COUNT, 0x80);
+            }
+            c.bus.write32(INPUT + WIDGET_VTABLE, INPUT_TABLE);
+        }
+    );
+    fake!(
+        select_item,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, SELECT_ITEM, 2);
+            let count = c.bus.read8(SELF + MENU_PAD_COUNT);
+            c.bus.write8(JOURNAL + 0x1110, count);
+        }
+    );
+    fake!(
+        state_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let args = record(c, STATE_DTOR, 2);
+            let vtable = c.bus.read32(field(args[0], STATE_VTABLE));
+            c.bus.write32(JOURNAL + 0x1118, vtable);
+        }
+    );
+    fake!(
+        disable_widget,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, DISABLE_WIDGET, 1);
+            if c.bus.read32(MODE) & 128 != 0 {
+                c.bus.write32(global(c, MENU_GLOBAL), 0);
+            }
+        }
+    );
+    fake!(
+        text_v25,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let args = record(c, TEXT_V25, 2);
+            assert_eq!(args[1], 0, "UIText slot25 enable");
+            c.bus.write32(WIDGET + WIDGET_VTABLE, TABLE2);
+        }
+    );
+    fake!(
+        set_static,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, SET_STATIC, 2);
+            for i in 0..4 {
+                c.bus
+                    .write32(WIDGET + WIDGET_COLOR + i * 4, 0x3e80_0000 + i * 0x80000);
+            }
             c.bus.write32(global(c, MENU_GLOBAL), 0);
         }
-    });
-    fake!(text_v25, ssx3_ee::s13::f_003a5ea8__generated, |c| {
-        let args = record(c, TEXT_V25, 2);
-        assert_eq!(args[1], 0, "UIText slot25 enable");
-        c.bus.write32(WIDGET + WIDGET_VTABLE, TABLE2);
-    });
-    fake!(set_static, ssx3_ee::s13::f_003a4a68__generated, |c| {
-        record(c, SET_STATIC, 2);
-        for i in 0..4 {
-            c.bus
-                .write32(WIDGET + WIDGET_COLOR + i * 4, 0x3e80_0000 + i * 0x80000);
+    );
+    fake!(
+        real_color,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
-        c.bus.write32(global(c, MENU_GLOBAL), 0);
-    });
-    fake!(real_color, ssx3_ee::s13::f_003a4af8__generated, |c| {
-        ssx3_ee::s13::f_003a4af8__generated(c);
-    });
-    fake!(memset, ssx3_ee::s14::f_003e6448__generated, |c| {
+    );
+    fake!(memset, ssx3_game_base::difftest::fakes::deleted_body, |c| {
         let args = record(c, MEMSET, 3);
         assert_eq!(args[2], 0x20);
         for i in 0..args[2] as u32 {
@@ -931,24 +1010,32 @@ mod tests {
                 .write8((args[0] as u32).wrapping_add(i), args[1] as u8);
         }
     });
-    fake!(get_interface, ssx3_ee::s01::f_0014dd58__generated, |c| {
-        let args = record(c, GET_INTERFACE, 2);
-        let target = if args[1] == 7 {
-            NETWORK_COMMIT
-        } else {
-            assert_eq!(args[1], 0);
-            RACE_COMMIT
-        };
-        table(c, INTERFACE_TABLE, 8, target, -4);
-        c.bus.write32(INTERFACE + INTERFACE_VTABLE, INTERFACE_TABLE);
-        c.g[V0][0] = wide(c.bus.read32(SEED), INTERFACE);
-    });
-    fake!(network_commit, ssx3_ee::s01::f_0014e130__generated, |c| {
-        record(c, NETWORK_COMMIT, 1);
-        let reset = c.bus.read32(RESET_WORD);
-        c.bus.write32(JOURNAL + 0x1120, reset);
-        c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
-    });
+    fake!(
+        get_interface,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let args = record(c, GET_INTERFACE, 2);
+            let target = if args[1] == 7 {
+                NETWORK_COMMIT
+            } else {
+                assert_eq!(args[1], 0);
+                RACE_COMMIT
+            };
+            table(c, INTERFACE_TABLE, 8, target, -4);
+            c.bus.write32(INTERFACE + INTERFACE_VTABLE, INTERFACE_TABLE);
+            c.g[V0][0] = wide(c.bus.read32(SEED), INTERFACE);
+        }
+    );
+    fake!(
+        network_commit,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, NETWORK_COMMIT, 1);
+            let reset = c.bus.read32(RESET_WORD);
+            c.bus.write32(JOURNAL + 0x1120, reset);
+            c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
+        }
+    );
 
     macro_rules! no_arg_fake {
         ($name:ident, $old:path, $target:expr) => {
@@ -962,82 +1049,110 @@ mod tests {
 
     no_arg_fake!(
         reset_voice,
-        ssx3_ee::s07::f_00266cd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0026_6cd8
     );
     no_arg_fake!(
         reset_lobby,
-        ssx3_ee::s06::f_00261008__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0026_1008
     );
-    no_arg_fake!(reset_game, ssx3_ee::s06::f_0025b688__generated, 0x0025_b688);
+    no_arg_fake!(
+        reset_game,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        0x0025_b688
+    );
     no_arg_fake!(
         destroy_game,
-        ssx3_ee::s06::f_00256c50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0025_6c50
     );
     no_arg_fake!(
         destroy_comm,
-        ssx3_ee::s06::f_00255898__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0025_5898
     );
     no_arg_fake!(
         create_comm,
-        ssx3_ee::s06::f_00255860__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0025_5860
     );
     no_arg_fake!(
         create_game,
-        ssx3_ee::s06::f_0025b650__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0025_b650
     );
     no_arg_fake!(
         create_lobby,
-        ssx3_ee::s06::f_00260f80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0026_0f80
     );
     no_arg_fake!(
         create_voice,
-        ssx3_ee::s07::f_00266ca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0026_6ca0
     );
 
-    fake!(get_library, ssx3_ee::s01::f_0014dc80__generated, |c| {
-        record(c, GET_LIBRARY, 0);
-        c.g[V0][0] = wide(c.bus.read32(SEED) + 1, BASE + 0x1b00);
-    });
-    fake!(set_online, ssx3_ee::s03::f_001a86e8__generated, |c| {
-        record(c, SET_ONLINE, 1);
-    });
-    fake!(game_path, ssx3_ee::s01::f_00145108__generated, |c| {
-        record(c, SET_GAME_PATH, 2);
-    });
-    fake!(race_commit, ssx3_ee::s01::f_00144928__generated, |c| {
-        record(c, RACE_COMMIT, 1);
-        let advance = c.bus.read32(SELF + MENU_ADVANCE);
-        c.bus.write32(JOURNAL + 0x1128, advance);
-        let mode = c.bus.read32(MODE);
-        if mode & 256 != 0 {
-            c.bus.write32(SELF + MENU_ADVANCE, 0);
+    fake!(
+        get_library,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, GET_LIBRARY, 0);
+            c.g[V0][0] = wide(c.bus.read32(SEED) + 1, BASE + 0x1b00);
         }
-        if mode & 512 != 0 {
-            c.bus.write32(WIDGET + WIDGET_ACTION, 22);
+    );
+    fake!(
+        set_online,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, SET_ONLINE, 1);
         }
-        c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
-    });
-    fake!(previous_state, ssx3_ee::s03::f_001a16c0__generated, |c| {
-        record(c, PREVIOUS_STATE, 3);
-        c.g[V0][0] = c.bus.read64(NEXT_RESULT);
-        c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
-    });
-    fake!(allocate, ssx3_ee::s10::f_00317d70__generated, |c| {
-        record(c, ALLOC, 4);
-        c.g[V0][0] = c.bus.read64(ALLOCATION_RESULT);
-        c.bus.write32(SELF + STATE_ENGINE, ENGINE);
-    });
+    );
+    fake!(
+        game_path,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, SET_GAME_PATH, 2);
+        }
+    );
+    fake!(
+        race_commit,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, RACE_COMMIT, 1);
+            let advance = c.bus.read32(SELF + MENU_ADVANCE);
+            c.bus.write32(JOURNAL + 0x1128, advance);
+            let mode = c.bus.read32(MODE);
+            if mode & 256 != 0 {
+                c.bus.write32(SELF + MENU_ADVANCE, 0);
+            }
+            if mode & 512 != 0 {
+                c.bus.write32(WIDGET + WIDGET_ACTION, 22);
+            }
+            c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
+        }
+    );
+    fake!(
+        previous_state,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, PREVIOUS_STATE, 3);
+            c.g[V0][0] = c.bus.read64(NEXT_RESULT);
+            c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
+        }
+    );
+    fake!(
+        allocate,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, ALLOC, 4);
+            c.g[V0][0] = c.bus.read64(ALLOCATION_RESULT);
+            c.bus.write32(SELF + STATE_ENGINE, ENGINE);
+        }
+    );
     fake!(
         state_ctor_with_owner,
-        ssx3_ee::s13::f_0039e318__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let args = record(c, STATE_CTOR_WITH_OWNER, 3);
             c.bus.write32(field(args[0], STATE_ENGINE), args[1] as u32);
@@ -1047,44 +1162,64 @@ mod tests {
             }
         }
     );
-    fake!(push_popup, ssx3_ee::s13::f_0039f290__generated, |c| {
-        let args = record(c, PUSH_POPUP, 2);
-        for (i, offset) in [STATE_VTABLE, STATE_PLAYER_MASK, POPUP_MODE]
-            .into_iter()
-            .enumerate()
-        {
-            let value = c.bus.read32(field(args[1], offset));
-            c.bus.write32(JOURNAL + 0x1130 + i as u32 * 4, value);
+    fake!(
+        push_popup,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let args = record(c, PUSH_POPUP, 2);
+            for (i, offset) in [STATE_VTABLE, STATE_PLAYER_MASK, POPUP_MODE]
+                .into_iter()
+                .enumerate()
+            {
+                let value = c.bus.read32(field(args[1], offset));
+                c.bus.write32(JOURNAL + 0x1130 + i as u32 * 4, value);
+            }
+            c.bus.write32(SELF + STATE_ENGINE, ENGINE);
         }
-        c.bus.write32(SELF + STATE_ENGINE, ENGINE);
-    });
-    fake!(options_ctor, ssx3_ee::s02::f_001887a0__generated, |c| {
-        record(c, OPTIONS_CTOR, 3);
-        c.g[V0][0] = c.bus.read64(OPTIONS_RESULT);
-        c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
-    });
-    fake!(push_special, ssx3_ee::s13::f_0039f320__generated, |c| {
-        let args = record(c, PUSH_SPECIAL, 4);
-        let flags = c.bus.read32(field(args[1], STATE_FLAGS));
-        c.bus.write32(JOURNAL + 0x1140, flags);
-    });
-    fake!(popup_result, ssx3_ee::s04::f_001e04f8__generated, |c| {
-        record(c, POPUP_RESULT, 2);
-        c.g[V0][0] = c.bus.read64(CHILD_RESULT);
-        c.bus.write32(SELF + MENU_SAVED_PLAYER, 0xffffff80);
-    });
-    fake!(set_item_state, ssx3_ee::s13::f_0039ffa0__generated, |c| {
-        record(c, SET_ITEM_STATE, 2);
-        let player = c.bus.read8(SELF + STATE_PLAYER);
-        let advance = c.bus.read32(SELF + MENU_ADVANCE);
-        c.bus.write8(JOURNAL + 0x1148, player);
-        c.bus.write32(JOURNAL + 0x114c, advance);
-        c.bus.write32(SELF + MENU_SAVED_ITEM, WIDGET2);
-        c.bus.write32(SELF + STATE_VTABLE, STATE_TABLE2);
-    });
+    );
+    fake!(
+        options_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, OPTIONS_CTOR, 3);
+            c.g[V0][0] = c.bus.read64(OPTIONS_RESULT);
+            c.bus.write32(SELF + STATE_ENGINE, ENGINE2);
+        }
+    );
+    fake!(
+        push_special,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let args = record(c, PUSH_SPECIAL, 4);
+            let flags = c.bus.read32(field(args[1], STATE_FLAGS));
+            c.bus.write32(JOURNAL + 0x1140, flags);
+        }
+    );
+    fake!(
+        popup_result,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, POPUP_RESULT, 2);
+            c.g[V0][0] = c.bus.read64(CHILD_RESULT);
+            c.bus.write32(SELF + MENU_SAVED_PLAYER, 0xffffff80);
+        }
+    );
+    fake!(
+        set_item_state,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, SET_ITEM_STATE, 2);
+            let player = c.bus.read8(SELF + STATE_PLAYER);
+            let advance = c.bus.read32(SELF + MENU_ADVANCE);
+            c.bus.write8(JOURNAL + 0x1148, player);
+            c.bus.write32(JOURNAL + 0x114c, advance);
+            c.bus.write32(SELF + MENU_SAVED_ITEM, WIDGET2);
+            c.bus.write32(SELF + STATE_VTABLE, STATE_TABLE2);
+        }
+    );
     fake!(
         widget_action_callback,
-        ssx3_ee::s02::f_00194ea8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             record(c, WIDGET_ACTION_CALLBACK, 3);
             c.bus.write32(SELF + STATE_SCREEN, SCREEN + 0x80);
@@ -1102,7 +1237,11 @@ mod tests {
         c.pc = entry;
         macro_rules! install {
             ($slot:path, $fake:ident) => {
-                hook(addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    prev_cell($fake),
+                );
             };
         }
         install!(ssx3_ee::s10::OVERRIDE_00317670, hash);
@@ -1225,10 +1364,7 @@ mod tests {
     }
 
     macro_rules! result_wrappers {
-        ($old:ident, $new:ident, $oracle:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                save_result(c, $oracle);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 save_result(c, $adapter);
             }
@@ -1239,51 +1375,36 @@ mod tests {
     // the engine after its snapshot. Every external call can unwind.
     #[test]
     fn title_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194778__generated,
-            title_init_a,
-            60,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4778);
-                c.bus.write32(MODE, 1);
-                c.bus.write32(SELF + TITLE_TIMER, seed + 100);
-                let screen = match seed % 4 {
-                    0 => 0,
-                    1 => SCREEN as u64,
-                    2 => wide(seed + 1, SCREEN),
-                    _ => 1u64 << 32,
-                };
-                c.bus.write64(SCREEN_RESULT, screen);
-                unwind(c, seed, 5);
-            },
-        );
+        fakes::boundary(title_init_a, 60, &|c, seed| {
+            setup(c, seed, 0x0019_4778);
+            c.bus.write32(MODE, 1);
+            c.bus.write32(SELF + TITLE_TIMER, seed + 100);
+            let screen = match seed % 4 {
+                0 => 0,
+                1 => SCREEN as u64,
+                2 => wide(seed + 1, SCREEN),
+                _ => 1u64 << 32,
+            };
+            c.bus.write64(SCREEN_RESULT, screen);
+            unwind(c, seed, 5);
+        });
     }
 
-    result_wrappers!(
-        old_title_transition,
-        new_title_transition,
-        ssx3_ee::s02::f_001947f8__generated,
-        title_transition_in_a
-    );
+    result_wrappers!(new_title_transition, title_transition_in_a);
 
     // Waiting, first/last tick, wrapped countdown; all missing/present widget
     // combinations, changed screen/vtable, signed this deltas and unwinds.
     #[test]
     fn title_transition_in_boundary() {
-        fakes::boundary(
-            old_title_transition,
-            new_title_transition,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x0019_47f8);
-                c.bus.write32(MODE, 2);
-                c.bus.write32(
-                    global(c, TITLE_WAIT),
-                    [0, 1, 2, u32::MAX][seed as usize % 4],
-                );
-                unwind(c, seed, 6);
-            },
-        );
+        fakes::boundary(new_title_transition, 96, &|c, seed| {
+            setup(c, seed, 0x0019_47f8);
+            c.bus.write32(MODE, 2);
+            c.bus.write32(
+                global(c, TITLE_WAIT),
+                [0, 1, 2, u32::MAX][seed as usize % 4],
+            );
+            unwind(c, seed, 6);
+        });
     }
 
     // Both sides of the idle threshold, signed overflow, zero/negative lists,
@@ -1291,101 +1412,80 @@ mod tests {
     // The base update mutates the timer and app pointer before the live reads.
     #[test]
     fn title_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_001948a8__generated,
-            title_update_a,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x0019_48a8);
-                c.bus.write32(MODE, 4);
-                let timer = [0, 1798, 1799, 1800, 0x7fff_fffe, u32::MAX][seed as usize % 6];
-                c.bus.write32(SELF + TITLE_TIMER, timer);
-                c.bus.write32(global(c, APP), 0);
-                c.bus.write32(global(c, ATTRACT_FLAGS), 0x8123_4000);
-                for column in 0..2 {
-                    let list = LISTS + column * 0x100 + 0x10;
-                    let count = [0, 1, 3, u32::MAX][((seed / 6 + column) % 4) as usize];
-                    c.bus.write32(list, count);
-                    for i in 0..3 {
-                        let active = u32::from((seed / 24 + column + i) % 4 == 0);
-                        c.bus
-                            .write32(list + i * LIST_ITEM_STRIDE + LIST_ITEM_ACTIVE, active);
-                    }
+        fakes::boundary(title_update_a, 96, &|c, seed| {
+            setup(c, seed, 0x0019_48a8);
+            c.bus.write32(MODE, 4);
+            let timer = [0, 1798, 1799, 1800, 0x7fff_fffe, u32::MAX][seed as usize % 6];
+            c.bus.write32(SELF + TITLE_TIMER, timer);
+            c.bus.write32(global(c, APP), 0);
+            c.bus.write32(global(c, ATTRACT_FLAGS), 0x8123_4000);
+            for column in 0..2 {
+                let list = LISTS + column * 0x100 + 0x10;
+                let count = [0, 1, 3, u32::MAX][((seed / 6 + column) % 4) as usize];
+                c.bus.write32(list, count);
+                for i in 0..3 {
+                    let active = u32::from((seed / 24 + column + i) % 4 == 0);
+                    c.bus
+                        .write32(list + i * LIST_ITEM_STRIDE + LIST_ITEM_ACTIVE, active);
                 }
-                if seed % 2 == 1 {
-                    // Live typed inputs hold the pads; the guest words are stale.
-                    for player in 0..2 {
-                        let input = LISTS + player * 0x100;
-                        c.object::<ssx3_game_base::input::Input>(input);
-                        c.bus.write32(input, 0x1357_9bdf);
-                        c.bus.write32(input + 4, 0x2468_ace0);
-                    }
+            }
+            if seed % 2 == 1 {
+                // Live typed inputs hold the pads; the guest words are stale.
+                for player in 0..2 {
+                    let input = LISTS + player * 0x100;
+                    c.object::<ssx3_game_base::input::Input>(input);
+                    c.bus.write32(input, 0x1357_9bdf);
+                    c.bus.write32(input + 4, 0x2468_ace0);
                 }
-                unwind(c, seed, 1);
-            },
-        );
+            }
+            unwind(c, seed, 1);
+        });
     }
 
     // Match/miss, noncanonical-wide hash with matching low word, name mutation
     // during hashing, user-data callback observing the store, and both unwinds.
     #[test]
     fn title_widget_created_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194988__generated,
-            title_widget_created_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4988);
-                c.bus.write32(MODE, 8);
-                c.bus.write32(
-                    WIDGET + WIDGET_HASH,
-                    if seed % 3 == 0 { 0x1234 } else { 0x8123_4000 },
-                );
-                c.bus.write32(WIDGET + WIDGET_ACTION, 0x1234_5678);
-                if seed % 3 == 2 {
-                    c.bus.write64(HASH_RESULTS, 0x0000_0000_8123_4000);
-                }
-                unwind(c, seed, 2);
-            },
-        );
+        fakes::boundary(title_widget_created_a, 48, &|c, seed| {
+            setup(c, seed, 0x0019_4988);
+            c.bus.write32(MODE, 8);
+            c.bus.write32(
+                WIDGET + WIDGET_HASH,
+                if seed % 3 == 0 { 0x1234 } else { 0x8123_4000 },
+            );
+            c.bus.write32(WIDGET + WIDGET_ACTION, 0x1234_5678);
+            if seed % 3 == 2 {
+                c.bus.write64(HASH_RESULTS, 0x0000_0000_8123_4000);
+            }
+            unwind(c, seed, 2);
+        });
     }
 
     // Ignored/wide events, null and noncanonical-wide next states. The factory
     // clobbers arguments and changes the engine before the state-stack lookup.
     #[test]
     fn title_widget_action_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_001949e0__generated,
-            title_widget_action_a,
-            64,
-            &|c, seed| {
-                setup(c, seed, 0x0019_49e0);
-                c.g[A2][0] = [5, 6, 0x1_0000_0005, u64::MAX][seed as usize % 4];
-                c.bus.write32(WIDGET + WIDGET_ACTION, 0x8123_4567);
-                let result = match seed / 4 % 4 {
-                    0 => 0,
-                    1 => POPUP as u64,
-                    2 => wide(seed + 1, POPUP),
-                    _ => 1u64 << 32,
-                };
-                c.bus.write64(NEXT_RESULT, result);
-                unwind(c, seed, 2);
-            },
-        );
+        fakes::boundary(title_widget_action_a, 64, &|c, seed| {
+            setup(c, seed, 0x0019_49e0);
+            c.g[A2][0] = [5, 6, 0x1_0000_0005, u64::MAX][seed as usize % 4];
+            c.bus.write32(WIDGET + WIDGET_ACTION, 0x8123_4567);
+            let result = match seed / 4 % 4 {
+                0 => 0,
+                1 => POPUP as u64,
+                2 => wide(seed + 1, POPUP),
+                _ => 1u64 << 32,
+            };
+            c.bus.write64(NEXT_RESULT, result);
+            unwind(c, seed, 2);
+        });
     }
 
-    result_wrappers!(
-        old_title_notify,
-        new_title_notify,
-        ssx3_ee::s02::f_00194a48__generated,
-        title_widget_notify_a
-    );
+    result_wrappers!(new_title_notify, title_widget_notify_a);
 
     // Both results, negative and upper-only/noncanonical event values.
     #[test]
     fn title_widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_title_notify,
             new_title_notify,
             24,
             &|c, seed| {
@@ -1397,18 +1497,13 @@ mod tests {
         );
     }
 
-    result_wrappers!(
-        old_menu_ctor,
-        new_menu_ctor,
-        ssx3_ee::s02::f_00194a60__generated,
-        main_menu_ctor_a
-    );
+    result_wrappers!(new_menu_ctor, main_menu_ctor_a);
 
     // Full-width this/engine, initialized base fields, override/clear writes,
     // full-width pointer result and base-constructor unwinding.
     #[test]
     fn main_menu_ctor_boundary() {
-        fakes::boundary(old_menu_ctor, new_menu_ctor, 24, &|c, seed| {
+        fakes::boundary(new_menu_ctor, 24, &|c, seed| {
             setup(c, seed, 0x0019_4a60);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             unwind(c, seed, 1);
@@ -1419,29 +1514,24 @@ mod tests {
     // the widget's name, wide unequal hashes, and unwinds at each hash.
     #[test]
     fn main_menu_widget_created_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194d18__generated,
-            main_menu_widget_created_a,
-            80,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4d18);
-                let mode = seed % 8;
-                let name = if mode < 5 {
-                    0x8123_4000 + mode
-                } else {
-                    0xfeed_beef
-                };
-                c.bus.write32(WIDGET + WIDGET_HASH, name);
-                c.bus.write32(WIDGET + WIDGET_ACTION, 0xdead_beef);
-                if mode == 6 {
-                    c.bus.write32(MODE, 16);
-                } else if mode == 7 {
-                    c.bus.write32(WIDGET + WIDGET_HASH, 0x8123_4000);
-                    c.bus.write64(HASH_RESULTS, 0x0000_0000_8123_4000);
-                }
-                unwind(c, seed, 5);
-            },
-        );
+        fakes::boundary(main_menu_widget_created_a, 80, &|c, seed| {
+            setup(c, seed, 0x0019_4d18);
+            let mode = seed % 8;
+            let name = if mode < 5 {
+                0x8123_4000 + mode
+            } else {
+                0xfeed_beef
+            };
+            c.bus.write32(WIDGET + WIDGET_HASH, name);
+            c.bus.write32(WIDGET + WIDGET_ACTION, 0xdead_beef);
+            if mode == 6 {
+                c.bus.write32(MODE, 16);
+            } else if mode == 7 {
+                c.bus.write32(WIDGET + WIDGET_HASH, 0x8123_4000);
+                c.bus.write64(HASH_RESULTS, 0x0000_0000_8123_4000);
+            }
+            unwind(c, seed, 5);
+        });
     }
 
     // Both input ports, four availability combinations, missing/present menu,
@@ -1449,34 +1539,23 @@ mod tests {
     // engine/table and can mutate the count. Every call site can unwind.
     #[test]
     fn main_menu_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194dd0__generated,
-            main_menu_update_a,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4dd0);
-                c.bus
-                    .write32(MODE, 4 | 32 | if seed % 7 == 0 { 64 } else { 0 });
-                c.bus.write8(SELF + MENU_PAD_COUNT, 0xff);
-                c.bus
-                    .write8(WIDGET + WIDGET_SELECTION, if seed % 2 == 0 { 2 } else { 1 });
-                unwind(c, seed, 8);
-            },
-        );
+        fakes::boundary(main_menu_update_a, 96, &|c, seed| {
+            setup(c, seed, 0x0019_4dd0);
+            c.bus
+                .write32(MODE, 4 | 32 | if seed % 7 == 0 { 64 } else { 0 });
+            c.bus.write8(SELF + MENU_PAD_COUNT, 0xff);
+            c.bus
+                .write8(WIDGET + WIDGET_SELECTION, if seed % 2 == 0 { 2 } else { 1 });
+            unwind(c, seed, 8);
+        });
     }
 
-    result_wrappers!(
-        old_menu_notify,
-        new_menu_notify,
-        ssx3_ee::s02::f_001952e8__generated,
-        main_menu_widget_notify_a
-    );
+    result_wrappers!(new_menu_notify, main_menu_widget_notify_a);
 
     // Continue/back/ignored events, null/nonzero advance word, and wide keys.
     #[test]
     fn main_menu_widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_menu_notify,
             new_menu_notify,
             32,
             &|c, seed| {
@@ -1492,16 +1571,11 @@ mod tests {
         );
     }
 
-    result_wrappers!(
-        old_bonus_ctor,
-        new_bonus_ctor,
-        ssx3_ee::s02::f_00195498__generated,
-        bonus_material_ctor_a
-    );
+    result_wrappers!(new_bonus_ctor, bonus_material_ctor_a);
 
     #[test]
     fn bonus_material_ctor_boundary() {
-        fakes::boundary(old_bonus_ctor, new_bonus_ctor, 24, &|c, seed| {
+        fakes::boundary(new_bonus_ctor, 24, &|c, seed| {
             setup(c, seed, 0x0019_5498);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             unwind(c, seed, 1);
@@ -1511,57 +1585,37 @@ mod tests {
     // Each destructor forwards all flag bits; the base observes the new vtable.
     #[test]
     fn title_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s04::f_001de6c8__generated,
-            title_dtor_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x001d_e6c8);
-                c.g[A1][0] = wide(seed + 1, seed % 4);
-                unwind(c, seed, 1);
-            },
-        );
+        fakes::boundary(title_dtor_a, 24, &|c, seed| {
+            setup(c, seed, 0x001d_e6c8);
+            c.g[A1][0] = wide(seed + 1, seed % 4);
+            unwind(c, seed, 1);
+        });
     }
 
     #[test]
     fn main_menu_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s04::f_001de728__generated,
-            main_menu_dtor_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x001d_e728);
-                c.g[A1][0] = wide(seed + 1, seed % 4);
-                unwind(c, seed, 1);
-            },
-        );
+        fakes::boundary(main_menu_dtor_a, 24, &|c, seed| {
+            setup(c, seed, 0x001d_e728);
+            c.g[A1][0] = wide(seed + 1, seed % 4);
+            unwind(c, seed, 1);
+        });
     }
 
-    result_wrappers!(
-        old_title_ctor_2,
-        new_title_ctor_2,
-        ssx3_ee::s04::f_001de690__generated,
-        title_ctor_2_a
-    );
+    result_wrappers!(new_title_ctor_2, title_ctor_2_a);
 
     #[test]
     fn title_ctor_2_boundary() {
-        fakes::boundary(old_title_ctor_2, new_title_ctor_2, 24, &|c, seed| {
+        fakes::boundary(new_title_ctor_2, 24, &|c, seed| {
             setup(c, seed, 0x001d_e690);
             unwind(c, seed, 1);
         });
     }
 
-    result_wrappers!(
-        old_menu_ctor_2,
-        new_menu_ctor_2,
-        ssx3_ee::s04::f_001de6f0__generated,
-        main_menu_ctor_2_a
-    );
+    result_wrappers!(new_menu_ctor_2, main_menu_ctor_2_a);
 
     #[test]
     fn main_menu_ctor_2_boundary() {
-        fakes::boundary(old_menu_ctor_2, new_menu_ctor_2, 24, &|c, seed| {
+        fakes::boundary(new_menu_ctor_2, 24, &|c, seed| {
             setup(c, seed, 0x001d_e6f0);
             unwind(c, seed, 1);
         });
@@ -1582,7 +1636,6 @@ mod tests {
     #[test]
     fn main_menu_render_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_00194bf0__generated,
             main_menu_render_a,
             128,
             &|c, seed| {
@@ -1609,31 +1662,26 @@ mod tests {
     // their journal observes initialized fields and every call can unwind.
     #[test]
     fn main_menu_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194aa8__generated,
-            main_menu_init_a,
-            100,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4aa8);
-                c.bus.write32(MODE, 1 | 32);
-                c.bus.write64(
-                    SCREEN_RESULT,
-                    match seed % 4 {
-                        0 => 0,
-                        1 => SCREEN as u64,
-                        2 => wide(seed + 1, SCREEN),
-                        _ => 1u64 << 32,
-                    },
-                );
-                c.bus.write32(SELF + MENU_ADVANCE, 0xdead_beef);
-                c.bus.write8(SELF + MENU_CHEAT_COUNT, 0xff);
-                c.bus.write32(RESET_WORD, 0xdead_beef);
-                for i in 0..0x20 {
-                    c.bus.write8(RULES + i, 0xa5);
-                }
-                unwind(c, seed, 17);
-            },
-        );
+        fakes::boundary(main_menu_init_a, 100, &|c, seed| {
+            setup(c, seed, 0x0019_4aa8);
+            c.bus.write32(MODE, 1 | 32);
+            c.bus.write64(
+                SCREEN_RESULT,
+                match seed % 4 {
+                    0 => 0,
+                    1 => SCREEN as u64,
+                    2 => wide(seed + 1, SCREEN),
+                    _ => 1u64 << 32,
+                },
+            );
+            c.bus.write32(SELF + MENU_ADVANCE, 0xdead_beef);
+            c.bus.write8(SELF + MENU_CHEAT_COUNT, 0xff);
+            c.bus.write32(RESET_WORD, 0xdead_beef);
+            for i in 0..0x20 {
+                c.bus.write8(RULES + i, 0xa5);
+            }
+            unwind(c, seed, 17);
+        });
     }
 
     // Every event/action arm, online fallthrough, ignored/out-of-range/wide keys,
@@ -1641,66 +1689,61 @@ mod tests {
     // cheat thresholds/wrap, missing/present widgets and call-site unwinding.
     #[test]
     fn main_menu_widget_action_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194ea8__generated,
-            main_menu_widget_action_a,
-            192,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4ea8);
-                let case = seed % 32;
-                let event = match case {
-                    1 => 4,
-                    2 => 0x1_0000_0005,
-                    3..=5 => 6,
-                    6 | 27 => 7,
-                    7..=11 | 26 | 28..=31 => 8,
-                    _ => 5,
-                };
-                c.g[A2][0] = event;
-                if case == 0 {
-                    c.g[A1][0] = 0;
-                }
-                let action = match case {
-                    12 => 11,
-                    13 => 9,
-                    14 | 22 | 25 => 22,
-                    15 => 49,
-                    16 => 5,
-                    18 => 3,
-                    19 => 50,
-                    20 => 0x8000_0000,
-                    21 => u32::MAX,
-                    _ => 0,
-                };
-                c.bus.write32(WIDGET + WIDGET_ACTION, action);
-                c.bus.write32(SELF + MENU_ADVANCE, seed / 32 % 2);
+        fakes::boundary(main_menu_widget_action_a, 192, &|c, seed| {
+            setup(c, seed, 0x0019_4ea8);
+            let case = seed % 32;
+            let event = match case {
+                1 => 4,
+                2 => 0x1_0000_0005,
+                3..=5 => 6,
+                6 | 27 => 7,
+                7..=11 | 26 | 28..=31 => 8,
+                _ => 5,
+            };
+            c.g[A2][0] = event;
+            if case == 0 {
+                c.g[A1][0] = 0;
+            }
+            let action = match case {
+                12 => 11,
+                13 => 9,
+                14 | 22 | 25 => 22,
+                15 => 49,
+                16 => 5,
+                18 => 3,
+                19 => 50,
+                20 => 0x8000_0000,
+                21 => u32::MAX,
+                _ => 0,
+            };
+            c.bus.write32(WIDGET + WIDGET_ACTION, action);
+            c.bus.write32(SELF + MENU_ADVANCE, seed / 32 % 2);
+            c.bus
+                .write8(SELF + STATE_PLAYER, [0, 1, 0x80, 0xff][seed as usize % 4]);
+            let count = match case {
+                7 => 5,
+                8 => 6,
+                9 => 7,
+                10 => 0x7f,
+                11 => 0xff,
+                _ => 8,
+            };
+            c.bus.write8(SELF + MENU_CHEAT_COUNT, count);
+            let result = match case {
+                3 => 0,
+                5 => 1u64 << 32,
+                _ if seed / 32 % 2 == 0 => 0,
+                _ => wide(seed + 1, POPUP),
+            };
+            c.bus.write64(NEXT_RESULT, result);
+            if matches!(case, 22 | 23 | 25) {
                 c.bus
-                    .write8(SELF + STATE_PLAYER, [0, 1, 0x80, 0xff][seed as usize % 4]);
-                let count = match case {
-                    7 => 5,
-                    8 => 6,
-                    9 => 7,
-                    10 => 0x7f,
-                    11 => 0xff,
-                    _ => 8,
-                };
-                c.bus.write8(SELF + MENU_CHEAT_COUNT, count);
-                let result = match case {
-                    3 => 0,
-                    5 => 1u64 << 32,
-                    _ if seed / 32 % 2 == 0 => 0,
-                    _ => wide(seed + 1, POPUP),
-                };
-                c.bus.write64(NEXT_RESULT, result);
-                if matches!(case, 22 | 23 | 25) {
-                    c.bus
-                        .write32(MODE, 256 | 1024 | if case == 23 { 512 } else { 0 });
-                }
-                c.bus
-                    .write32(FIND_MASK, if seed / 32 % 3 == 0 { 0 } else { 0xf });
-                unwind(c, seed, 20);
-            },
-        );
+                    .write32(MODE, 256 | 1024 | if case == 23 { 512 } else { 0 });
+            }
+            c.bus
+                .write32(FIND_MASK, if seed / 32 % 3 == 0 { 0 } else { 0xf });
+            unwind(c, seed, 20);
+        });
     }
 
     // Ignored close/cancel/wide messages, absent/present/upper-only popup
@@ -1708,33 +1751,27 @@ mod tests {
     // item, player, screen and state vtable before their live reads; unwinds.
     #[test]
     fn main_menu_child_event_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00195328__generated,
-            main_menu_child_event_a,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x0019_5328);
-                c.g[A2][0] = [22, 21, 0x1_0000_0016, 22][seed as usize % 4];
-                c.bus.write64(
-                    CHILD_RESULT,
-                    match seed / 4 % 4 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 1u64 << 32,
-                        _ => u64::MAX,
-                    },
-                );
-                c.bus.write32(FIND_MASK, seed / 4);
-                unwind(c, seed, 15);
-            },
-        );
+        fakes::boundary(main_menu_child_event_a, 96, &|c, seed| {
+            setup(c, seed, 0x0019_5328);
+            c.g[A2][0] = [22, 21, 0x1_0000_0016, 22][seed as usize % 4];
+            c.bus.write64(
+                CHILD_RESULT,
+                match seed / 4 % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 1u64 << 32,
+                    _ => u64::MAX,
+                },
+            );
+            c.bus.write32(FIND_MASK, seed / 4);
+            unwind(c, seed, 15);
+        });
     }
 
     // This leaf intentionally leaves all volatile registers and RAM untouched.
     #[test]
     fn title_child_event_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_00194980__generated,
             title_child_event_a,
             12,
             &|c, seed| setup(c, seed, 0x0019_4980),

@@ -3,7 +3,7 @@
 You are a **subagent** (a writer) in the SSX 3 repository. The orchestrator gave you one unit
 file under `crates/ssx3-game/src/game/` and a list of functions (`list-nN.txt`: addresses, names,
 dossier paths, the old register-level Rust body, and what the cluster must stop using). Rewrite
-each function, in the order given, as typed Rust with a test against the old body. Then report
+each function, in the order given, as typed Rust that keeps its test passing. Then report
 and stop.
 
 The goal is to remove PS2 semantics from the game (`AGENTS.md`, "The native loop"). This brief
@@ -15,7 +15,7 @@ is binding; the orchestrator adds lessons at the end after each cluster.
   If one is too hard, say why and leave the old body in place; never leave a half-converted
   function installed.
 - Edit **only** your unit file (and a new file the orchestrator named). Never edit
-  `overrides.txt`, `Cargo.toml`, `lib.rs`, a `mod.rs`, the kernel (`ssx3-ps2`) or `ssx3-ee-rt`.
+  `Cargo.toml`, `lib.rs`, a `mod.rs`, the kernel (`ssx3-ps2`) or `ssx3-ee-rt`.
   **Never run cargo** (build, test, check): the orchestrator builds, one heavy process at a
   time. Never commit.
 - Other writers work at the same time in other files; scratch files go in a subdirectory named
@@ -65,25 +65,24 @@ is binding; the orchestrator adds lessons at the end after each cluster.
 
 ## Tests
 
-One `#[test]` per function, from `difftest::fakes::boundary(old, typed, seeds, setup)`:
+The generated code, the old bodies' oracle, is deleted (`docs/plans/delete-oracle.md`). Each
+function's test runs the typed side alone, `difftest::fakes::boundary(typed, seeds, setup)`
+(or `difftest::check`), and checks each seed's digest against the outcome recorded when the old
+body still ran (`docs/porting/oracle-vectors.md`):
 
-- `old` is the old register-level body (installed under its own name, or its `__generated` twin),
-  `typed` the new adapter, `setup` builds a machine state from a seed. Fakes are deterministic
-  (`fake_det`: a callee's result depends on its call index and target only), so both sides see
-  the same callees.
-- It compares the guest calls (same targets, same arguments; trailing zero arguments are
-  ignored) and the RAM outside the stack window, and the return value. Fixtures must reach every
-  branch; list the branches your fixture reaches in a comment, and say which you could not reach.
-- A function that awaits: use `run_job` with a driver that polls it to completion; compare as above.
+- The digest covers the guest calls (targets and arguments; trailing zero arguments are
+  ignored), the RAM outside the stack window and the return value. A rewrite must keep them:
+  same calls, same RAM, same result.
+- Keep the test's name, fixture, seeds and the order of its harness calls; the digests are keyed
+  by them. A changed fixture or a new test cannot be recorded: it checks values derived by hand
+  (the old Rust body, the C++ reference, Ghidra) with assertions.
+- A function that awaits: use `run_job` with a driver that polls it to completion.
 - A function with no guest-visible effect except through hooks (the SND link): test through a
   recording hook (see `game/lib/sndlink.rs`).
-- The test's outcomes are recorded and replayed on another platform without the oracle
-  (`docs/porting/oracle-vectors.md`). So the fixture writes no game data and reads no file, and
-  computes the same bits everywhere: `difftest::Portable` (`x.psin()`, ...) in place of host
-  libm, `difftest::canon(v)` for host arithmetic that can meet a NaN, `difftest::fmin` in place
-  of `f32::min`. Call old bodies only through the harness.
-- Never weaken a fixture to hide a failing case without saying so. In a failing test's
-  `"x vs y"` lines, x is the old body and y the typed one.
+- The fixture writes no game data, reads no file, and computes the same bits everywhere:
+  `difftest::Portable` (`x.psin()`, ...) in place of host libm, `difftest::canon(v)` for host
+  arithmetic that can meet a NaN, `difftest::fmin` in place of `f32::min`.
+- Never weaken a fixture to hide a failing case without saying so.
 
 ## Report
 
@@ -94,6 +93,10 @@ kernel services the function no longer uses, and anything uncertain.
 ## Lessons
 
 (The orchestrator appends pitfalls more than one writer hit.)
+
+Lessons written while the old bodies still ran beside the typed ones (an `old` argument, the
+generated twin, `SSX3_DIFF_STRICT`, the argument audit and `argreads.py`) describe how a recorded
+outcome came about; the harness no longer has that side.
 
 - **Crossing the kernel boundary (C3).** Test a rewrite that drops kernel calls with
   `fakes::boundary_mapped(old, typed, seeds, setup, map, skip)` and the generated twin as `old`:
@@ -182,16 +185,6 @@ kernel services the function no longer uses, and anything uncertain.
   the callee's last word lands on the caller's saved `ra` (`ScriptMovie_Open` gave
   `Player_InitOpenParams` 0x20 bytes, which writes `1.0f` at `+0x20`: the job returned to
   0x3f800000). Take the size from the old body's frame (`sp` up to its lowest register save).
-- **Orchestrator audit for dropped arguments.** Run tests with `SSX3_DIFF_STRICT=args` and
-  `SSX3_DIFF_ARGS_AUDIT="$audit"`. Use a fresh absolute path per binary. Writes append and
-  now fail the test on error. The audit records nonzero trailing `a0`..`a3` and mismatches
-  in `t0`..`t3` and `f14`..`f15`, including zero. Strict mode alone misses the six extra lanes.
-  Pass `--show-output` to the test binary (after `--` with Cargo) to see trace warnings on success.
-  Run `python3 tools/argreads.py orig/SLUS_207.72 "$audit" > argreads.tsv 2> sites.tsv`.
-  Each selected site names its tests and its status in the [late argument ledger](late-args.tsv):
-  look at the `NEW` ones. Review every `READ` regardless of origin. Check `SAVE` against the variadic consumer and
-  `?` by hand. In the ledger, each listed lane applies to each listed call PC (old RA minus eight).
-  Recheck a known site when its format or receiver changes.
 - **A forwarding thunk is not always a pass-through.** `MenuSysGroupItem_PageForwardV03` loads
   its target object into `a3` before the call and `V04` into `a2`: the callee gets the object there,
   not the caller's register. Read the thunk's instructions, not only its name.
@@ -269,8 +262,7 @@ kernel services the function no longer uses, and anything uncertain.
   `target.test` in a compiler message describes the Cargo target, not that invocation's
   `cfg(test)`; confirm the main compiler artifact's `profile.test` is true.
 - **Keep `#[cfg(test)]` separate from additional feature gates.** The production-code scanner
-  recognizes that exact attribute; use a second `#[cfg(feature = "ee-reference")]` on
-  boundary modules that need the generated oracle.
+  recognizes that exact attribute.
 - **Preserve observable 64-bit ABI values.** `GetHumanRider` tests the whole returned index
   for its sign before using the low word as an offset; `AI_UpdateRivals` compares the whole
   level with 4. Exercise noncanonical high words and record wide forwarded arguments in RAM.
@@ -348,9 +340,6 @@ kernel services the function no longer uses, and anything uncertain.
   native guest frame. Keep the manager's layout for remaining readers and re-read
   its fields after callbacks or aliasing writes. An unsigned-key sort with reversed
   input-index ties matches the old merge sort without recursively allocating lists.
-- **`overrides.txt` is still the complete port inventory.** Keep its entries after
-  deleting old bodies; remove only the old unit's `OVERRIDES` entry. The native
-  table still needs the address listed, as `overrides_txt_matches_table` checks.
 - **A thin adapter cannot legitimize private guest-stack locals.** Do not seed a
   Rust value from the old callee's historical frame or publish it back there.
   If a getter can leave output untouched, carry its legitimate initial Rust value
@@ -599,11 +588,6 @@ kernel services the function no longer uses, and anything uncertain.
 - **`cleanup_warnings.py` leaves unused macros and their test helpers.** After pruning object units, stale `macro_rules!` invocations and `asl_gated!`/`oc318_gated` fakes in other modules were reported as unused macros/functions; remove the whole stale macro block and its shared gate constants, then re-run the lib and lib-test warning passes.
 - **Grouped unused imports and macro-site `Callee` imports need manual cleanup.** `cleanup_warnings.py` aborts on `warning: unused imports: `a` and `b`` from grouped lines such as `use crate::difftest::fakes::{covered, FAKE};`; remove those lines first. It also deletes `use crate::call::Callee;` at a module that invokes `oc435_callee!` because the macro body hides the use; restore the import at the call site after the final cleanup pass.
 - **Pruning one area can delete shared test helpers used by other units.** After the main prune, `cleanup_warnings.py` removed old cross-module test fakes/constants (e.g. the `oc432_fake!` macro, `oc427`/`oc1543` gate constants) because their remaining users were unused re-export imports or stale tests; the next lib-test compile failed on missing imports/macro-generated names. Restore the shared macro/constant definitions (or delete genuinely dead re-export imports) and rerun cleanup until the lib-test log is silent.
-- **Test-only constants shared with `ee-reference` boundary modules need the same gate.** A constant kept
-  only for boundary tests must be `#[cfg(all(test, feature = "ee-reference"))]`, not `#[cfg(test)]`; otherwise
-  the default test build (without `ee-reference`) reports it dead. Likewise, lib-only cleanup must not delete a
-  library import whose only users are `#[cfg(all(test, feature = "ee-reference"))]` tests; restore it (with the
-  matching gate) and recheck both default and `ee-reference` test builds.
 - **Fixture machines need the VU0 fallback for microprogram calls.** A boundary fixture whose old twin calls
   `vcallmsr` (e.g. `PS2GraphicsMan_ClipTestBox`'s `box_clip` at `0x570`) must install
   `vu0.fallback = Some(ssx3_ps2::vu::vu0lib::run)`; without it the old machine halts with "no translated
@@ -700,7 +684,7 @@ kernel services the function no longer uses, and anything uncertain.
 - **Orchestrator: the replay base.** Compare a cluster's replay with the replay of its own parent
   (the branch it sits on), not with an older gate file; bisect with `SSX3_SKIP_TYPED` on the exact
   addresses (`a-a+4`), since a wide range also drops functions whose old bodies are pruned (the
-  run panics in the skeleton build). Padding bytes of records built from stack temporaries,
+  run panics with "no port"). Padding bytes of records built from stack temporaries,
   job-stack residue and the cycle-dependent word at 0xe7cb84 change with typed code by design.
 - **Orchestrator: after a prune.** Use `native_batch/cleanup_warnings.py` (dry run, then `--write`)
   on `cargo check --tests` logs until clean, then `gate_lib_only.py` on a `--lib` log. Never strip
@@ -748,8 +732,7 @@ kernel services the function no longer uses, and anything uncertain.
 - **`lbl_*` rows are jump-table fragments.** Before writing one, check who reaches it: a fragment reached only
   from installed typed bodies is subsumed (`docs/porting/fragments.tsv`).
 - **Prune leftovers go by build log, not by hand.** After `prune_native.py`, run `dead_items.py` on the default
-  test build's log until it is clean, then build the lib: an item only tests use gets `#[cfg(test)]`, and one only
-  `ee-reference` tests use gets `#[cfg(all(test, feature = "ee-reference"))]`. Deleting an item deletes its
+  test build's log until it is clean, then build the lib: an item only tests use gets `#[cfg(test)]`. Deleting an item deletes its
   attributes with it; a stray `#[cfg(test)]` silently gates the next item.
 - **A typed port written from the generated oracle drops later fixes to the hand port.** Before the prune deletes
   an old body, compare it with the commits since its port was written (`git log -L`): `DS_TimeToSecs` lost #282's

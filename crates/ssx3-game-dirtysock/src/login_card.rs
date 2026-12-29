@@ -6,7 +6,6 @@
 
 use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
 use crate::difftest::{self, DATA, GAME_GP};
-use crate::ssx3_ee;
 use crate::{slogin, slogin_2, slogin_3, slogin_6, slogin_7, slogin_8};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -117,15 +116,14 @@ macro_rules! switched {
             if running() && TYPED.get() {
                 return typed(c, $target);
             }
-            fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+            fall_back(c, prev_cell($name));
         })*
         fn arm() {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
-                use std::ptr::addr_of_mut;
-                $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
-                hook(addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266728), alloc, prev_cell(alloc));
-                hook(addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266760), free, prev_cell(free));
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                hook(0x0026_6728, alloc, prev_cell(alloc));
+                hook(0x0026_6760, free, prev_cell(free));
             });
         }
     };
@@ -149,7 +147,7 @@ switched! {
 
 fn alloc(c: &mut Cpu) {
     if !running() {
-        return fall_back(c, prev_cell(alloc), ssx3_ee::s07::f_00266728__generated);
+        return fall_back(c, prev_cell(alloc));
     }
     let size = (c.g[A1][0] as u32).next_multiple_of(16);
     let at = HEAP + HEAP_USED.get();
@@ -162,7 +160,7 @@ fn alloc(c: &mut Cpu) {
 /// Freed memory changes at once, so a transfer from a freed buffer shows.
 fn free(c: &mut Cpu) {
     if !running() {
-        return fall_back(c, prev_cell(free), ssx3_ee::s07::f_00266760__generated);
+        return fall_back(c, prev_cell(free));
     }
     let [at, size] = [A1, A2].map(|r| c.g[r][0] as u32);
     if at != 0 {
@@ -392,9 +390,223 @@ fn call(c: &mut Cpu, target: u32, args: [u32; 2]) -> Option<u64> {
     Some(c.g[V0][0])
 }
 
+/// The icon's size and the checksum `SLogin_VerifyIconChecksum` wants of it.
+const ICON_BYTES: usize = 0x296e;
+/// The last four bytes of [`icon`], chosen so that its CRC-32 is the game's icon checksum
+/// (`0x0836c71d`).
+const ICON_TAIL: [u8; 4] = [0x98, 0x5e, 0x49, 0x87];
+
+/// An icon of our own that passes the icon check: a pattern, then [`ICON_TAIL`].
+fn icon() -> Vec<u8> {
+    let pattern = (0..ICON_BYTES as u32 - 4).map(|i| (i.wrapping_mul(0x9e37_79b1) >> 24) as u8);
+    pattern.chain(ICON_TAIL).collect()
+}
+
+/// What the login and its card layer read from the executable, which the synthetic image does
+/// not hold: the two interfaces' method tables, the cipher key, the save's names and title, the
+/// card layer's handler tables, the record store's sentinel and the start values of the login's
+/// small globals. The method and handler tables point at the game's own functions.
+/// The switch tables of the login's steps: the arms of each case, which both sides read (the
+/// typed ones map each arm to its result). Only the oracle's runs lay the real ones over the
+/// image, so a replay would jump to hash words without these.
+fn switch_tables(c: &mut Cpu) {
+    // `SLogin_StepUpdate`: the arm of each step state.
+    let update = [
+        0x003f_7030,
+        0x003f_70a0,
+        0x003f_7134,
+        0x003f_7150,
+        0x003f_6fec,
+        0x003f_7148,
+    ];
+    difftest::put_words(c, 0x0049_7080, &update);
+    // `SLogin_SetStep`: the step's done callback, then its error callback, for steps 0 to 8.
+    let mut done = [0x003f_7b2c; 9];
+    done[6..].copy_from_slice(&[0x003f_7b3c, 0x003f_7b4c, 0x003f_7b3c]);
+    difftest::put_words(c, 0x0049_70c0, &done);
+    let mut error = [0x003f_7b94; 9];
+    error[6..].copy_from_slice(&[0x003f_7ba0, 0x003f_7bac, 0x003f_7ba0]);
+    difftest::put_words(c, 0x0049_70f0, &error);
+    // `SLogin_InitStepFuncs`: the step function of each step.
+    let funcs = [
+        0x003f_7c90,
+        0x003f_7ca4,
+        0x003f_7cb8,
+        0x003f_7ccc,
+        0x003f_7ce0,
+        0x003f_7cf4,
+        0x003f_7d08,
+        0x003f_7d08,
+        0x003f_7d1c,
+    ];
+    difftest::put_words(c, 0x0049_7120, &funcs);
+    // `SLogin_MapStoreError`: 0x73 store errors; those not listed give 0x18 (0x3f81f4).
+    let mut store = [0x003f_81f4; 0x73];
+    for (error, arm) in [
+        (0, 0x003f_819c),
+        (1, 0x003f_81d4),
+        (2, 0x003f_81dc),
+        (3, 0x003f_81c4),
+        (4, 0x003f_81e4),
+        (6, 0x003f_81ec),
+        (7, 0x003f_81c4),
+        (9, 0x003f_81cc),
+        (103, 0x003f_81ac),
+        (104, 0x003f_81a4),
+        (107, 0x003f_81ec),
+        (108, 0x003f_81bc),
+        (110, 0x003f_81c4),
+        (114, 0x003f_81b4),
+    ] {
+        store[error] = arm;
+    }
+    difftest::put_words(c, 0x0049_7150, &store);
+    // `SLoginMc_CreateStep`: the arm of each of its 26 states.
+    let mut create = [0x003f_ae30; 26];
+    create[..17].copy_from_slice(&[
+        0x003f_a978,
+        0x003f_aa28,
+        0x003f_aa78,
+        0x003f_aac8,
+        0x003f_ab4c,
+        0x003f_abe4,
+        0x003f_ac1c,
+        0x003f_ac30,
+        0x003f_ac40,
+        0x003f_ac78,
+        0x003f_acb0,
+        0x003f_ad00,
+        0x003f_ad48,
+        0x003f_ab80,
+        0x003f_ae30,
+        0x003f_abb4,
+        0x003f_abc4,
+    ]);
+    create[25] = 0x003f_ad90;
+    difftest::put_words(c, 0x0049_7430, &create);
+    // `SLoginMc_DeleteStep`: the arm of each of its 26 states.
+    let mut delete = [0x003f_b254; 26];
+    delete[..2].copy_from_slice(&[0x003f_aed0, 0x003f_af98]);
+    delete[17..21].copy_from_slice(&[0x003f_b15c, 0x003f_b00c, 0x003f_b080, 0x003f_b0f0]);
+    delete[25] = 0x003f_b1d4;
+    difftest::put_words(c, 0x0049_74a0, &delete);
+}
+
+fn game_data(c: &mut Cpu) {
+    switch_tables(c);
+    // The CRC-32 interface: start, stop, started, reset, update, finish, digest size.
+    let crc = [
+        0x003f_b3a0,
+        0x003f_b430,
+        0x003f_b480,
+        0x003f_b490,
+        0x003f_b4c0,
+        0x003f_b558,
+        0x003f_b5b0,
+    ];
+    difftest::put_words(c, 0x0049_7508, &crc);
+    // The XOR cipher interface: start, stop, started, set key, encrypt, decrypt, rewind.
+    let cipher = [
+        0x003f_b5f8,
+        0x003f_b620,
+        0x003f_b640,
+        0x003f_b650,
+        0x003f_b6a0,
+        0x003f_b730,
+        0x003f_b7c0,
+    ];
+    difftest::put_words(c, 0x0049_7528, &cipher);
+    // The CRC state: no table yet.
+    difftest::put_words(c, 0x0045_1518, &[0; 5]);
+    // The card layer's step handlers by operation: none, create, delete, open (each for any
+    // unit, then for one), close, seek/write/read, the three cleanups.
+    const NONE: u32 = 0x003f_8c30;
+    const OPEN: u32 = 0x003f_8c38;
+    const TRANSFER: u32 = 0x003f_8ef8;
+    const CLOSE: u32 = 0x003f_8ff0;
+    const CLEANUP: u32 = 0x003f_9130;
+    const CREATE: u32 = 0x003f_a8f8;
+    const DELETE: u32 = 0x003f_ae50;
+    let ops = [
+        NONE, CREATE, DELETE, OPEN, CREATE, DELETE, OPEN, CLOSE, TRANSFER, TRANSFER, TRANSFER,
+        CLEANUP, CLEANUP, CLEANUP,
+    ];
+    difftest::put_words(c, 0x0045_1468, &ops);
+    // Its result checks by request state.
+    const ANY: u32 = 0x003f_87f8;
+    const UNIT: u32 = 0x003f_8800;
+    const SEARCH: u32 = 0x003f_8838;
+    const MOVED: u32 = 0x003f_8880;
+    const FLUSHED: u32 = 0x003f_8908;
+    const CLOSED: u32 = 0x003f_8968;
+    const RELEASED: u32 = 0x003f_89c8;
+    const MKDIR: u32 = 0x003f_8a08;
+    const OPENED: u32 = 0x003f_8a58;
+    const DELETED: u32 = 0x003f_8ac0;
+    const RMDIR: u32 = 0x003f_8b28;
+    const FREE: u32 = 0x003f_8b78;
+    const SPACE: u32 = 0x003f_8bb0;
+    const STATE_23: u32 = 0x003f_8be8;
+    let states = [
+        ANY, UNIT, SEARCH, FREE, SPACE, MKDIR, OPENED, MOVED, FLUSHED, CLOSED, OPENED, MOVED,
+        FLUSHED, CLOSED, OPENED, MOVED, FLUSHED, CLOSED, RMDIR, DELETED, DELETED, DELETED, OPENED,
+        STATE_23, FLUSHED, CLOSED, RELEASED, MOVED, MOVED, MOVED,
+    ];
+    difftest::put_words(c, 0x0045_14a0, &states);
+    // `SLogin_OnStepDone`'s targets, the card layer's unit split targets and the store's
+    // alignment arm (switch tables: the oracle runs lay them over the image as well).
+    let step_done = [
+        0x003f_7258,
+        0x003f_7260,
+        0x003f_7288,
+        0x003f_7298,
+        0x003f_7290,
+        0x003f_7298,
+    ];
+    difftest::put_words(c, 0x0049_70a0, &step_done);
+    let split = [
+        0x003f_a72c,
+        0x003f_a738,
+        0x003f_a748,
+        0x003f_a750,
+        0x003f_a758,
+        0x003f_a768,
+        0x003f_a778,
+        0x003f_a784,
+    ];
+    difftest::put_words(c, 0x0049_73e0, &split);
+    difftest::put_words(c, 0x0049_7580, &[0x003f_b884; 5]);
+    // The cipher key, the save's title, names and directory prefix, `icon.sys`'s magic, the
+    // search pattern's lead and the store's name.
+    difftest::put_c_str(c, 0x0049_7060, "Copyright Electronic Arts");
+    difftest::put_c_str(c, 0x0049_7390, "EA Login");
+    difftest::put_c_str(c, 0x0049_73a0, "view.ico");
+    difftest::put_c_str(c, 0x0049_7400, "PSCD10088");
+    difftest::put_c_str(c, 0x0049_7410, "view.ico");
+    difftest::put_c_str(c, 0x0049_7420, "icon.sys");
+    difftest::put_c_str(c, 0x004a_4bc8, "slogin");
+    difftest::put_c_str(c, 0x004a_4bd0, "PS2D");
+    difftest::put_c_str(c, 0x004a_4be0, "*");
+    // The ASCII symbols' Shift-JIS second bytes (`SLoginMc_AsciiToSjis`).
+    const SJIS: [u8; 33] = [
+        0x40, 0x49, 0x68, 0x94, 0x90, 0x93, 0x95, 0x66, 0x69, 0x6a, 0x96, 0x7b, 0x43, 0x7c, 0x44,
+        0x5e, 0x46, 0x47, 0x71, 0x81, 0x72, 0x48, 0x97, 0x6d, 0x8f, 0x6e, 0x4f, 0x51, 0x65, 0x6f,
+        0x62, 0x70, 0x50,
+    ];
+    put(c, 0x0049_73b0, &SJIS);
+    // The record store's block sentinel.
+    put(c, 0x0049_7550, b"TAG SENTINEL");
+    // Not started, no session, no card request or driver, no key, the cipher stopped (4).
+    difftest::put_words(c, 0x004a_4bc0, &[0, 0]);
+    difftest::put_words(c, 0x004a_4bd8, &[0, 0]);
+    difftest::put_words(c, 0x004a_4be4, &[0, 0, 0, 4]);
+    put(c, ICON, &icon());
+}
+
 fn play(operations: &[Operation], files: &Files, typed: bool, fault: Fault) -> Outcome {
     let mut c = difftest::fresh();
     difftest::elf_image(&mut c);
+    game_data(&mut c);
     c.g[GP][0] = sx(GAME_GP);
     c.hooks.miss = driver;
     // Memory that nobody wrote has something in it.

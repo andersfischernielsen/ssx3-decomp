@@ -949,11 +949,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_12`).
     const GATE: u32 = DATA + 0x3950;
@@ -1022,11 +1020,7 @@ mod tests {
 
     fn fake_dma_send(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dma_send),
-                ssx3_ee::s12::f_00371f98__generated,
-            );
+            return fall_back(c, prev_cell(fake_dma_send));
         }
         if fake_call(c, DMA_SEND_GIF_CHAIN) {
             return;
@@ -1039,11 +1033,7 @@ mod tests {
 
     fn fake_build_strips(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_build_strips),
-                ssx3_ee::s12::f_00385eb0__generated,
-            );
+            return fall_back(c, prev_cell(fake_build_strips));
         }
         if fake_call(c, C_PS2_GRID_MESH_BUILD_STRIPS) {
             return;
@@ -1054,11 +1044,7 @@ mod tests {
 
     fn fake_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_new_named),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_new_named));
         }
         if fake_call(c, OPERATOR_NEW_NAMED) {
             return;
@@ -1069,11 +1055,7 @@ mod tests {
 
     fn fake_build_dma_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_build_dma_packet),
-                ssx3_ee::s12::f_00386128__generated,
-            );
+            return fall_back(c, prev_cell(fake_build_dma_packet));
         }
         let n = c.bus.read32(CTRL_DMA_COUNT);
         let t0 = c.g[T0][0];
@@ -1088,33 +1070,21 @@ mod tests {
 
     fn fake_pack_uv(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pack_uv),
-                ssx3_ee::s12::f_00385ba0__generated,
-            );
+            return fall_back(c, prev_cell(fake_pack_uv));
         }
         fake_call(c, C_PS2_GRID_MESH_PACK_UV);
     }
 
     fn fake_pack_color(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pack_color),
-                ssx3_ee::s12::f_00385aa0__generated,
-            );
+            return fall_back(c, prev_cell(fake_pack_color));
         }
         fake_call(c, C_PS2_GRID_MESH_PACK_COLOR);
     }
 
     fn fake_pack_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pack_position),
-                ssx3_ee::s12::f_00385a38__generated,
-            );
+            return fall_back(c, prev_cell(fake_pack_position));
         }
         fake_call(c, C_PS2_GRID_MESH_PACK_POSITION);
     }
@@ -1122,38 +1092,18 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0037_1f98, fake_dma_send, prev_cell(fake_dma_send));
+            hook(0x0038_5eb0, fake_build_strips, prev_cell(fake_build_strips));
+            hook(0x0031_7e30, fake_new_named, prev_cell(fake_new_named));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371F98),
-                fake_dma_send,
-                prev_cell(fake_dma_send),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385EB0),
-                fake_build_strips,
-                prev_cell(fake_build_strips),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new_named,
-                prev_cell(fake_new_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00386128),
+                0x0038_6128,
                 fake_build_dma_packet,
                 prev_cell(fake_build_dma_packet),
             );
+            hook(0x0038_5ba0, fake_pack_uv, prev_cell(fake_pack_uv));
+            hook(0x0038_5aa0, fake_pack_color, prev_cell(fake_pack_color));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385BA0),
-                fake_pack_uv,
-                prev_cell(fake_pack_uv),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385AA0),
-                fake_pack_color,
-                prev_cell(fake_pack_color),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385A38),
+                0x0038_5a38,
                 fake_pack_position,
                 prev_cell(fake_pack_position),
             );
@@ -1166,11 +1116,6 @@ mod tests {
     // format and Z16S with junk in the upper word; CT16/Z16 with zpsm Z16 and every other value
     // (including Z16 with junk in the upper word); other table formats. The game image supplies
     // the jump table.
-
-    fn old_frame_psm(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037bd38__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_frame_psm(c: &mut Cpu) {
         a_gs_is_valid_frame_psm(c);
@@ -1205,7 +1150,6 @@ mod tests {
             0xffff_ffff_ffff_ffff,
         ];
         fakes::boundary_mapped(
-            old_frame_psm,
             new_frame_psm,
             220,
             &|c, seed| {
@@ -1312,11 +1256,6 @@ mod tests {
         }
     }
 
-    fn old_upload(c: &mut Cpu) {
-        ssx3_ee::s12::f_00383808__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_upload(c: &mut Cpu) {
         a_gs_upload_image(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1326,7 +1265,6 @@ mod tests {
     fn gs_upload_image_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_upload,
             new_upload,
             74,
             &|c, seed| upload_setup(c, seed),
@@ -1398,11 +1336,6 @@ mod tests {
         c.g[T0][0] = flags_full;
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s12::f_00385138__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_ctor(c: &mut Cpu) {
         a_c_ps2_grid_mesh_ctor(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1412,7 +1345,6 @@ mod tests {
     fn c_ps2_grid_mesh_ctor_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             252,
             &|c, seed| ctor_setup(c, seed),
@@ -1467,11 +1399,6 @@ mod tests {
         c.g[A1][0] = (r.next_u32() as u64) << 32 | UVS as u64;
     }
 
-    fn old_v04(c: &mut Cpu) {
-        ssx3_ee::s12::f_00385410__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_v04(c: &mut Cpu) {
         a_c_ps2_grid_mesh_v04(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1481,7 +1408,6 @@ mod tests {
     fn c_ps2_grid_mesh_v04_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_v04,
             new_v04,
             124,
             &|c, seed| v04_setup(c, seed),
@@ -1510,11 +1436,6 @@ mod tests {
         c.g[A2][0] = (r.next_u32() as u64) << 32 | COLORS as u64;
     }
 
-    fn old_v05(c: &mut Cpu) {
-        ssx3_ee::s12::f_00385530__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_v05(c: &mut Cpu) {
         a_c_ps2_grid_mesh_v05(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1524,7 +1445,6 @@ mod tests {
     fn c_ps2_grid_mesh_v05_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_v05,
             new_v05,
             244,
             &|c, seed| v05_setup(c, seed),
@@ -1556,11 +1476,6 @@ mod tests {
         c.g[A3][0] = (r.next_u32() as u64) << 32 | UVS as u64;
     }
 
-    fn old_v06(c: &mut Cpu) {
-        ssx3_ee::s12::f_003856b8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_v06(c: &mut Cpu) {
         a_c_ps2_grid_mesh_v06(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1570,7 +1485,6 @@ mod tests {
     fn c_ps2_grid_mesh_v06_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_v06,
             new_v06,
             252,
             &|c, seed| v06_setup(c, seed),

@@ -613,7 +613,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -728,7 +727,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $ans:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 $ans(c);
             }
@@ -766,142 +765,33 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_317d70,
-                prev_cell(fake_317d70),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_317e30,
-                prev_cell(fake_317e30),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_317e50,
-                prev_cell(fake_317e50),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_317e98,
-                prev_cell(fake_317e98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002561B8),
-                fake_2561b8,
-                prev_cell(fake_2561b8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002561E0),
-                fake_2561e0,
-                prev_cell(fake_2561e0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256250),
-                fake_256250,
-                prev_cell(fake_256250),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256258),
-                fake_256258,
-                prev_cell(fake_256258),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002562D0),
-                fake_2562d0,
-                prev_cell(fake_2562d0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002563A8),
-                fake_2563a8,
-                prev_cell(fake_2563a8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002563F8),
-                fake_2563f8,
-                prev_cell(fake_2563f8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256460),
-                fake_256460,
-                prev_cell(fake_256460),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256510),
-                fake_256510,
-                prev_cell(fake_256510),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002565E0),
-                fake_2565e0,
-                prev_cell(fake_2565e0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5928),
-                fake_3e5928,
-                prev_cell(fake_3e5928),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E52B0),
-                fake_3e52b0,
-                prev_cell(fake_3e52b0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_3e6448,
-                prev_cell(fake_3e6448),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DBE20),
-                fake_3dbe20,
-                prev_cell(fake_3dbe20),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF748),
-                fake_3df748,
-                prev_cell(fake_3df748),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF980),
-                fake_3df980,
-                prev_cell(fake_3df980),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF9D8),
-                fake_3df9d8,
-                prev_cell(fake_3df9d8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F3F78),
-                fake_3f3f78,
-                prev_cell(fake_3f3f78),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FCFD8),
-                fake_3fcfd8,
-                prev_cell(fake_3fcfd8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD0D8),
-                fake_3fd0d8,
-                prev_cell(fake_3fd0d8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD100),
-                fake_3fd100,
-                prev_cell(fake_3fd100),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD128),
-                fake_3fd128,
-                prev_cell(fake_3fd128),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_4166f4,
-                prev_cell(fake_4166f4),
-            );
+            hook(0x0031_7d70, fake_317d70, prev_cell(fake_317d70));
+            hook(0x0031_7e30, fake_317e30, prev_cell(fake_317e30));
+            hook(0x0031_7e50, fake_317e50, prev_cell(fake_317e50));
+            hook(0x0031_7e98, fake_317e98, prev_cell(fake_317e98));
+            hook(0x0025_61b8, fake_2561b8, prev_cell(fake_2561b8));
+            hook(0x0025_61e0, fake_2561e0, prev_cell(fake_2561e0));
+            hook(0x0025_6250, fake_256250, prev_cell(fake_256250));
+            hook(0x0025_6258, fake_256258, prev_cell(fake_256258));
+            hook(0x0025_62d0, fake_2562d0, prev_cell(fake_2562d0));
+            hook(0x0025_63a8, fake_2563a8, prev_cell(fake_2563a8));
+            hook(0x0025_63f8, fake_2563f8, prev_cell(fake_2563f8));
+            hook(0x0025_6460, fake_256460, prev_cell(fake_256460));
+            hook(0x0025_6510, fake_256510, prev_cell(fake_256510));
+            hook(0x0025_65e0, fake_2565e0, prev_cell(fake_2565e0));
+            hook(0x003e_5928, fake_3e5928, prev_cell(fake_3e5928));
+            hook(0x003e_52b0, fake_3e52b0, prev_cell(fake_3e52b0));
+            hook(0x003e_6448, fake_3e6448, prev_cell(fake_3e6448));
+            hook(0x003d_be20, fake_3dbe20, prev_cell(fake_3dbe20));
+            hook(0x003d_f748, fake_3df748, prev_cell(fake_3df748));
+            hook(0x003d_f980, fake_3df980, prev_cell(fake_3df980));
+            hook(0x003d_f9d8, fake_3df9d8, prev_cell(fake_3df9d8));
+            hook(0x003f_3f78, fake_3f3f78, prev_cell(fake_3f3f78));
+            hook(0x003f_cfd8, fake_3fcfd8, prev_cell(fake_3fcfd8));
+            hook(0x003f_d0d8, fake_3fd0d8, prev_cell(fake_3fd0d8));
+            hook(0x003f_d100, fake_3fd100, prev_cell(fake_3fd100));
+            hook(0x003f_d128, fake_3fd128, prev_cell(fake_3fd128));
+            hook(0x0041_66f4, fake_4166f4, prev_cell(fake_4166f4));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1190,21 +1080,13 @@ mod tests {
     // Branches: leaf; every store at +0, +0x18 and +4..+0x14 on a prefilled (random) object.
     #[test]
     fn dnasauth_init_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s06::f_00256228__generated,
-            a_dnasauth_init,
-            32,
-            &setup_init,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(a_dnasauth_init, 32, &setup_init, fakes::kernel_map, &[]);
     }
 
     // Branches: leaf; returns to ra with no memory writes and no calls.
     #[test]
     fn dnas_auth_empty_hook_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00256250__generated,
             a_dnas_auth_empty_hook,
             32,
             &setup_empty_hook,
@@ -1220,36 +1102,21 @@ mod tests {
     // code charges no cycles).
     #[test]
     fn dnas_auth_run_blocking_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002560b0__generated,
-            a_dnas_auth_run_blocking,
-            96,
-            &setup_run_blocking,
-        );
+        fakes::boundary(a_dnas_auth_run_blocking, 96, &setup_run_blocking);
     }
 
     // Branches: EmptyHook always; delete called when bit 0 of the full 64-bit flags is set,
     // skipped otherwise (including high-word-only nonzero flags with bit 0 clear).
     #[test]
     fn dnas_auth_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002561e0__generated,
-            a_dnas_auth_dtor,
-            64,
-            &setup_dtor,
-        );
+        fakes::boundary(a_dnas_auth_dtor, 64, &setup_dtor);
     }
 
     // Branches: straight line; both calls (allocator and config load) with zero, full-width and
     // random answers, and every object field store.
     #[test]
     fn dnas_auth_start_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00256258__generated,
-            a_dnas_auth_start,
-            48,
-            &setup_start,
-        );
+        fakes::boundary(a_dnas_auth_start, 48, &setup_start);
     }
 
     // Branches: straight line; clears the request block (memset fake), copies the two header
@@ -1257,36 +1124,21 @@ mod tests {
     // (full-width answer) and the console id string from .rodata, and starts the release.
     #[test]
     fn dnas_auth_begin_auth_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002562d0__generated,
-            a_dnas_auth_begin_auth,
-            48,
-            &setup_begin_auth,
-        );
+        fakes::boundary(a_dnas_auth_begin_auth, 48, &setup_begin_auth);
     }
 
     // Branches: +0xc null/non-null and +4 null/non-null (all four combinations), each freed in
     // order and cleared.
     #[test]
     fn dnas_auth_free_buffers_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002563a8__generated,
-            a_dnas_auth_free_buffers,
-            48,
-            &setup_free_buffers,
-        );
+        fakes::boundary(a_dnas_auth_free_buffers, 48, &setup_free_buffers);
     }
 
     // Branches: state 0..5 through the jump table (0/3/5 no call, 1 overlay, 2 config, 4 auth),
     // and states >= 6 / negative / 0x80000000 skipping the dispatch.
     #[test]
     fn dnas_auth_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002563f8__generated,
-            a_dnas_auth_update,
-            96,
-            &setup_update,
-        );
+        fakes::boundary(a_dnas_auth_update, 96, &setup_update);
     }
 
     // Branches: load-not-done (0 and high-word-only value whose low word is 1), done with null
@@ -1295,7 +1147,6 @@ mod tests {
     #[test]
     fn dnas_auth_update_load_overlay_boundary() {
         fakes::boundary(
-            ssx3_ee::s06::f_00256460__generated,
             a_dnas_auth_update_load_overlay,
             80,
             &setup_update_load_overlay,
@@ -1309,7 +1160,6 @@ mod tests {
     #[test]
     fn dnas_auth_update_load_config_boundary() {
         fakes::boundary(
-            ssx3_ee::s06::f_00256510__generated,
             a_dnas_auth_update_load_config,
             64,
             &setup_update_load_config,
@@ -1321,11 +1171,6 @@ mod tests {
     // (zero, -1, high-word-only nonzero, random), then state 5.
     #[test]
     fn dnas_auth_update_auth_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002565e0__generated,
-            a_dnas_auth_update_auth,
-            64,
-            &setup_update_auth,
-        );
+        fakes::boundary(a_dnas_auth_update_auth, 64, &setup_update_auth);
     }
 }

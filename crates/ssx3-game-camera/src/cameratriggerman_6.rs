@@ -407,7 +407,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -416,7 +416,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open this machine's
             /// gate.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -452,14 +452,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), this
     /// module's fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -490,7 +484,6 @@ mod tests {
     #[test]
     fn camera_trigger_man_remove_trigger_regions_wrapper_boundary() {
         run(
-            ssx3_ee::s02::f_0016cea8__generated,
             a_camera_trigger_man_remove_trigger_regions_wrapper,
             ENTRY_REMOVE,
             &fix_man,
@@ -500,12 +493,7 @@ mod tests {
     /// Leaf with no calls and no branches; only `pc` leaves the function unchanged.
     #[test]
     fn camera_trigger_man_empty_stub_boundary() {
-        run(
-            ssx3_ee::s02::f_0016cf40__generated,
-            a_camera_trigger_man_empty_stub,
-            ENTRY_STUB,
-            &|_, _, _| {},
-        );
+        run(a_camera_trigger_man_empty_stub, ENTRY_STUB, &|_, _, _| {});
     }
 
     /// Straight-line single call with `a0 = man` and `a1 = 1`; the unwind branch after the call
@@ -513,7 +501,6 @@ mod tests {
     #[test]
     fn camera_trigger_man_update_triggers_mask1_boundary() {
         run(
-            ssx3_ee::s02::f_0016d1d8__generated,
             a_camera_trigger_man_update_triggers_mask1,
             ENTRY_UPDATE,
             &fix_man,
@@ -582,7 +569,6 @@ mod tests {
     #[test]
     fn camera_ellipse_bound_obj_clamp_point_boundary() {
         run(
-            ssx3_ee::s02::f_0016e560__generated,
             a_camera_ellipse_bound_obj_clamp_point,
             ENTRY_CLAMP,
             &fix_clamp,

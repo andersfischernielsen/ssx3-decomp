@@ -1059,7 +1059,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -1149,7 +1148,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1157,10 +1156,9 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    use std::ptr::addr_of_mut;
                     $(
                         hook(
-                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1723,67 +1721,44 @@ mod tests {
 
     #[test]
     fn crowd_audio_instance_play_trick_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a64a0__generated,
-            typed_trick,
-            96,
-            &|c, seed| instance_fixture(c, seed, 0x002a_64a0),
-        );
+        fakes::boundary(typed_trick, 96, &|c, seed| {
+            instance_fixture(c, seed, 0x002a_64a0)
+        });
     }
 
     #[test]
     fn crowd_audio_instance_play_fall_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a6648__generated,
-            typed_fall,
-            96,
-            &|c, seed| instance_fixture(c, seed, 0x002a_6648),
-        );
+        fakes::boundary(typed_fall, 96, &|c, seed| {
+            instance_fixture(c, seed, 0x002a_6648)
+        });
     }
 
     #[test]
     fn midi_banks_play_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a86b8__generated,
-            a_midi_banks_play,
-            160,
-            &|c, seed| midi_fixture(c, seed),
-        );
+        fakes::boundary(a_midi_banks_play, 160, &|c, seed| midi_fixture(c, seed));
     }
 
     #[test]
     fn ps2_sound_manager_alloc_spu_block_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a8fd8__generated,
-            a_ps2_sound_manager_alloc_spu_block,
-            64,
-            &|c, seed| alloc_fixture(c, seed),
-        );
+        fakes::boundary(a_ps2_sound_manager_alloc_spu_block, 64, &|c, seed| {
+            alloc_fixture(c, seed)
+        });
     }
 
     #[test]
     fn crowd_audio_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a6b50__generated,
-            a_crowd_audio_dtor,
-            40,
-            &|c, seed| dtor_fixture(c, seed),
-        );
+        fakes::boundary(a_crowd_audio_dtor, 40, &|c, seed| dtor_fixture(c, seed));
     }
 
     #[test]
     fn ssx_audio_system_rider_say_20bc_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a16b0__generated,
-            a_ssx_audio_system_rider_say_20bc,
-            80,
-            &|c, seed| rider_fixture(c, seed),
-        );
+        fakes::boundary(a_ssx_audio_system_rider_say_20bc, 80, &|c, seed| {
+            rider_fixture(c, seed)
+        });
     }
 
-    fn run_leaf(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
+    fn run_leaf(typed: fn(&mut Cpu), entry: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             16,
             &|c, seed| {
@@ -1799,7 +1774,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_update_ambience_loop_boundary() {
         run_leaf(
-            ssx3_ee::s07::f_00291430__generated,
             a_ssx_audio_system_update_ambience_loop_00291430,
             0x0029_1430,
         );
@@ -1807,17 +1781,12 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_update_wipeout_loop_boundary() {
-        run_leaf(
-            ssx3_ee::s08::f_00296e18__generated,
-            a_ssx_audio_system_update_wipeout_loop_00296e18,
-            0x0029_6e18,
-        );
+        run_leaf(a_ssx_audio_system_update_wipeout_loop_00296e18, 0x0029_6e18);
     }
 
     #[test]
     fn ssx_audio_system_update_wipeout_loop2_boundary() {
         run_leaf(
-            ssx3_ee::s08::f_00297430__generated,
             a_ssx_audio_system_update_wipeout_loop2_00297430,
             0x0029_7430,
         );
@@ -1825,10 +1794,6 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_update_boost_loop_boundary() {
-        run_leaf(
-            ssx3_ee::s08::f_00298d88__generated,
-            a_ssx_audio_system_update_boost_loop_00298d88,
-            0x0029_8d88,
-        );
+        run_leaf(a_ssx_audio_system_update_boost_loop_00298d88, 0x0029_8d88);
     }
 }

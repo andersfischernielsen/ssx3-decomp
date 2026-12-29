@@ -84,10 +84,8 @@ mod tests {
     /// path in `paths`, named by its cycle cost.
     fn compare(
         entry: u32,
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         seeds: u32,
-        paths: &[u64],
         fixture: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         let setup = |c: &mut Cpu, seed: u32| {
@@ -95,8 +93,8 @@ mod tests {
             c.pc = entry;
             fixture(c, &mut r, seed);
         };
-        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
-        require_paths(old, seeds, paths, &setup);
+        fakes::boundary_mapped(typed, seeds, &setup, fakes::kernel_map, &[]);
+        require_paths(seeds, &setup);
     }
 
     fn pick(seed: u32, of: &[u32]) -> u32 {
@@ -122,15 +120,10 @@ mod tests {
         compare(
             0x0014_7798,
             |c| {
-                ssx3_ee::s01::f_00147798__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_player_slot(c);
                 journal(c)
             },
             15,
-            &[6],
             &|c, r, seed| {
                 seat(c, r, seed);
             },
@@ -142,15 +135,10 @@ mod tests {
         compare(
             0x0014_a080,
             |c| {
-                ssx3_ee::s01::f_0014a080__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_rider_character(c);
                 journal(c)
             },
             60,
-            &[12],
             &|c, r, seed| {
                 let record = seat(c, r, seed);
                 let character = pick(seed, &[0, 0x7f, 0x80, 0xff]);
@@ -164,15 +152,10 @@ mod tests {
         compare(
             0x0014_a0e0,
             |c| {
-                ssx3_ee::s01::f_0014a0e0__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_rider_profile(c);
                 journal(c)
             },
             240,
-            &[16, 17],
             &|c, r, seed| {
                 let record = seat(c, r, seed);
                 let profile = pick(seed, &[u32::MAX, u32::MAX - 1, 0, 0x7fff_ffff]);

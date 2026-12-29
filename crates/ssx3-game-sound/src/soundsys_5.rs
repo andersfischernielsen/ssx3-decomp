@@ -130,7 +130,6 @@ mod tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -160,7 +159,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -176,39 +175,16 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_00317e98,
-                prev_cell(fake_00317e98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_00317e50,
-                prev_cell(fake_00317e50),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A6430),
-                fake_002a6430,
-                prev_cell(fake_002a6430),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A6848),
-                fake_002a6848,
-                prev_cell(fake_002a6848),
-            );
+            hook(0x0031_7e98, fake_00317e98, prev_cell(fake_00317e98));
+            hook(0x0031_7e50, fake_00317e50, prev_cell(fake_00317e50));
+            hook(0x002a_6430, fake_002a6430, prev_cell(fake_002a6430));
+            hook(0x002a_6848, fake_002a6848, prev_cell(fake_002a6848));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let _ = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -226,7 +202,6 @@ mod tests {
     #[test]
     fn crowd_audio_free_sample_list_boundary() {
         run(
-            ssx3_ee::s08::f_002a4cf8__generated,
             a_crowd_audio_free_sample_list,
             0x002a_4cf8,
             64,
@@ -262,7 +237,6 @@ mod tests {
     #[test]
     fn crowd_audio_destroy_instance_boundary() {
         run(
-            ssx3_ee::s08::f_002a4e38__generated,
             a_crowd_audio_destroy_instance,
             0x002a_4e38,
             48,

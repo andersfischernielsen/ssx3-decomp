@@ -3,7 +3,6 @@
 use crate::difftest::GAME_GP;
 use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
 use crate::row_fakes::{self, Look, active, answer, callees, heap, on_stack, stand_in};
-use crate::ssx3_ee;
 use Look::*;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -115,26 +114,22 @@ fn hash_directory(c: &mut Cpu) {
     if active("login") && !on_stack(c.g[A0][0]) {
         return answer(c, HASH_DIRECTORY, 1, &[]);
     }
-    fall_back(
-        c,
-        prev_cell(hash_directory),
-        ssx3_ee::s15::f_003fbbe0__generated,
-    );
+    fall_back(c, prev_cell(hash_directory));
 }
 
 // The installed key and hash producers are frameless. Use the original
 // frames for the reference caller at the injected unwind sites.
 fn key_char_frame(c: &mut Cpu) {
-    let body = ssx3_ee::s14::f_003f65f8__generated;
+    let body = ssx3_game_base::difftest::fakes::deleted_body;
     if active("login") && row_fakes::row().entry == 0x003f_6838 {
         body(c)
     } else {
-        fall_back(c, prev_cell(key_char_frame), body)
+        fall_back(c, prev_cell(key_char_frame))
     }
 }
 
 fn hash_frame(c: &mut Cpu) {
-    let body = ssx3_ee::s15::f_003fbb50__generated;
+    let body = ssx3_game_base::difftest::fakes::deleted_body;
     if active("login")
         && matches!(
             row_fakes::row().entry,
@@ -143,7 +138,7 @@ fn hash_frame(c: &mut Cpu) {
     {
         body(c)
     } else {
-        fall_back(c, prev_cell(hash_frame), body)
+        fall_back(c, prev_cell(hash_frame))
     }
 }
 
@@ -151,17 +146,9 @@ fn arm_all() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     arm();
     ONCE.call_once(|| {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FBB50),
-            hash_frame,
-            prev_cell(hash_frame),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F65F8),
-            key_char_frame,
-            prev_cell(key_char_frame),
-        );
-        let slot = std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FBBE0);
+        hook(0x003f_bb50, hash_frame, prev_cell(hash_frame));
+        hook(0x003f_65f8, key_char_frame, prev_cell(key_char_frame));
+        let slot = 0x003f_bbe0;
         hook(slot, hash_directory, prev_cell(hash_directory));
     });
 }

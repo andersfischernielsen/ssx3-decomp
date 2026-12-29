@@ -933,7 +933,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, GP, RA};
     use ssx3_ee_rt::cpu::sx;
 
@@ -950,11 +949,7 @@ mod tests {
 
     fn fake_ea_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_copy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -971,12 +966,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_ea_mem_copy,
-                prev_cell(fake_ea_mem_copy),
-            );
+            hook(0x003e_6574, fake_ea_mem_copy, prev_cell(fake_ea_mem_copy));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -989,128 +979,123 @@ mod tests {
     /// event-due path of the loop and a callee unwind are not reached by this 60 Hz fixture.
     #[test]
     fn surf_prop_cache_init_defaults_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c2f18__generated,
-            a_surf_prop_cache_init_defaults,
-            64,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002c_2f18, 0);
-                c.pc = 0x002c_2f18;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                elf_image(c);
-                // Populate GP-relative operands from the existing record fields.
-                crate::difftest::put_words(
-                    c,
-                    0x0049_ef88,
-                    &[
-                        ROW_DEFAULTS[10],
-                        CURVE_DEFAULTS[0].1,
-                        CURVE_DEFAULTS[1].1,
-                        CURVE_DEFAULTS[2].1,
-                        CURVE_DEFAULTS[3].1,
-                        ROW_DEFAULTS[11],
-                        ROW_DEFAULTS[3],
-                        ROW_DEFAULTS[9],
-                        TUNED_ROWS[0][2],
-                        ROW_DEFAULTS[10],
-                        TUNED_ROWS[1][8],
-                        TUNED_ROWS[0][0],
-                        TUNED_ROWS[0][4],
-                        TUNED_ROWS[0][6],
-                        TUNED_ROWS[0][7],
-                        TUNED_ROWS[0][9],
-                        TUNED_ROWS[0][3],
-                        TUNED_ROWS[0][8],
-                        TUNED_ROWS[1][2],
-                        TUNED_ROWS[1][3],
-                        TUNED_ROWS[2][0],
-                        TUNED_ROWS[2][2],
-                        TUNED_ROWS[2][3],
-                        TUNED_ROWS[2][4],
-                        TUNED_ROWS[2][5],
-                        TUNED_ROWS[2][6],
-                        TUNED_ROWS[2][7],
-                        TUNED_ROWS[2][8],
-                        TUNED_ROWS[2][9],
-                        TUNED_ROWS[2][15],
-                        TUNED_ROWS[2][16],
-                        TUNED_ROWS[3][0],
-                        TUNED_ROWS[3][2],
-                        TUNED_ROWS[3][3],
-                        TUNED_ROWS[3][4],
-                        TUNED_ROWS[3][5],
-                        TUNED_ROWS[3][6],
-                        TUNED_ROWS[3][7],
-                        TUNED_ROWS[3][8],
-                        TUNED_ROWS[3][9],
-                        TUNED_ROWS[3][15],
-                        TUNED_ROWS[5][3],
-                        TUNED_ROWS[4][0],
-                        TUNED_ROWS[4][2],
-                        TUNED_ROWS[4][3],
-                        TUNED_ROWS[4][4],
-                        TUNED_ROWS[4][6],
-                        TUNED_ROWS[4][7],
-                        TUNED_ROWS[5][2],
-                        TUNED_ROWS[4][8],
-                        TUNED_ROWS[4][9],
-                        TUNED_ROWS[4][13],
-                        TUNED_ROWS[3][16],
-                        TUNED_ROWS[7][0],
-                        TUNED_ROWS[7][2],
-                        TUNED_ROWS[7][3],
-                        TUNED_ROWS[7][4],
-                        TUNED_ROWS[7][6],
-                        TUNED_ROWS[7][8],
-                        TUNED_ROWS[7][9],
-                        ROW_DEFAULTS[3],
-                        ROW_DEFAULTS[9],
-                        TUNED_ROWS[13][0],
-                        TUNED_ROWS[13][8],
-                        TUNED_ROWS[13][7],
-                        TUNED_ROWS[13][9],
-                        TUNED_ROWS[13][2],
-                        TUNED_ROWS[13][3],
-                        TUNED_ROWS[13][4],
-                        TUNED_ROWS[13][5],
-                        TUNED_ROWS[13][6],
-                        ROW_DEFAULTS[3],
-                        ROW_DEFAULTS[9],
-                        ROW_DEFAULTS[3],
-                        ROW_DEFAULTS[9],
-                        ROW_DEFAULTS[3],
-                        ROW_DEFAULTS[9],
-                        ROW_DEFAULTS[3],
-                        ROW_DEFAULTS[9],
-                        TUNED_ROWS[0][26],
-                        TUNED_ROWS[0][31],
-                        TUNED_ROWS[0][32],
-                        TUNED_ROWS[1][19],
-                        TUNED_ROWS[1][29],
-                        TUNED_ROWS[1][26],
-                        TUNED_ROWS[1][31],
-                        TUNED_ROWS[2][29],
-                        TUNED_ROWS[3][19],
-                        TUNED_ROWS[1][32],
-                        TUNED_ROWS[8][27],
-                    ],
-                );
-                arm(c);
-                let cache = CACHE_BASE + 16 * ((seed % 4) as u32);
-                fill(c, &mut r, cache, CACHE_BYTES / 4);
-                for k in 0..ROWS {
-                    let src = SOURCE_BASE + SOURCE_STRIDE * k;
-                    fill(c, &mut r, src, 0x20 / 4);
-                    c.bus.write32(GAME_GP + SOURCE_TABLE_GP + 8 * k, src);
-                }
-                let hi = if seed % 3 == 0 {
-                    0u64
-                } else {
-                    (r.next_u32() as u64) << 32
-                };
-                c.g[GP][0] = GAME_GP as u64;
-                c.g[A0][0] = hi | cache as u64;
-            },
-        );
+        fakes::boundary(a_surf_prop_cache_init_defaults, 64, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002c_2f18, 0);
+            c.pc = 0x002c_2f18;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            elf_image(c);
+            // Populate GP-relative operands from the existing record fields.
+            crate::difftest::put_words(
+                c,
+                0x0049_ef88,
+                &[
+                    ROW_DEFAULTS[10],
+                    CURVE_DEFAULTS[0].1,
+                    CURVE_DEFAULTS[1].1,
+                    CURVE_DEFAULTS[2].1,
+                    CURVE_DEFAULTS[3].1,
+                    ROW_DEFAULTS[11],
+                    ROW_DEFAULTS[3],
+                    ROW_DEFAULTS[9],
+                    TUNED_ROWS[0][2],
+                    ROW_DEFAULTS[10],
+                    TUNED_ROWS[1][8],
+                    TUNED_ROWS[0][0],
+                    TUNED_ROWS[0][4],
+                    TUNED_ROWS[0][6],
+                    TUNED_ROWS[0][7],
+                    TUNED_ROWS[0][9],
+                    TUNED_ROWS[0][3],
+                    TUNED_ROWS[0][8],
+                    TUNED_ROWS[1][2],
+                    TUNED_ROWS[1][3],
+                    TUNED_ROWS[2][0],
+                    TUNED_ROWS[2][2],
+                    TUNED_ROWS[2][3],
+                    TUNED_ROWS[2][4],
+                    TUNED_ROWS[2][5],
+                    TUNED_ROWS[2][6],
+                    TUNED_ROWS[2][7],
+                    TUNED_ROWS[2][8],
+                    TUNED_ROWS[2][9],
+                    TUNED_ROWS[2][15],
+                    TUNED_ROWS[2][16],
+                    TUNED_ROWS[3][0],
+                    TUNED_ROWS[3][2],
+                    TUNED_ROWS[3][3],
+                    TUNED_ROWS[3][4],
+                    TUNED_ROWS[3][5],
+                    TUNED_ROWS[3][6],
+                    TUNED_ROWS[3][7],
+                    TUNED_ROWS[3][8],
+                    TUNED_ROWS[3][9],
+                    TUNED_ROWS[3][15],
+                    TUNED_ROWS[5][3],
+                    TUNED_ROWS[4][0],
+                    TUNED_ROWS[4][2],
+                    TUNED_ROWS[4][3],
+                    TUNED_ROWS[4][4],
+                    TUNED_ROWS[4][6],
+                    TUNED_ROWS[4][7],
+                    TUNED_ROWS[5][2],
+                    TUNED_ROWS[4][8],
+                    TUNED_ROWS[4][9],
+                    TUNED_ROWS[4][13],
+                    TUNED_ROWS[3][16],
+                    TUNED_ROWS[7][0],
+                    TUNED_ROWS[7][2],
+                    TUNED_ROWS[7][3],
+                    TUNED_ROWS[7][4],
+                    TUNED_ROWS[7][6],
+                    TUNED_ROWS[7][8],
+                    TUNED_ROWS[7][9],
+                    ROW_DEFAULTS[3],
+                    ROW_DEFAULTS[9],
+                    TUNED_ROWS[13][0],
+                    TUNED_ROWS[13][8],
+                    TUNED_ROWS[13][7],
+                    TUNED_ROWS[13][9],
+                    TUNED_ROWS[13][2],
+                    TUNED_ROWS[13][3],
+                    TUNED_ROWS[13][4],
+                    TUNED_ROWS[13][5],
+                    TUNED_ROWS[13][6],
+                    ROW_DEFAULTS[3],
+                    ROW_DEFAULTS[9],
+                    ROW_DEFAULTS[3],
+                    ROW_DEFAULTS[9],
+                    ROW_DEFAULTS[3],
+                    ROW_DEFAULTS[9],
+                    ROW_DEFAULTS[3],
+                    ROW_DEFAULTS[9],
+                    TUNED_ROWS[0][26],
+                    TUNED_ROWS[0][31],
+                    TUNED_ROWS[0][32],
+                    TUNED_ROWS[1][19],
+                    TUNED_ROWS[1][29],
+                    TUNED_ROWS[1][26],
+                    TUNED_ROWS[1][31],
+                    TUNED_ROWS[2][29],
+                    TUNED_ROWS[3][19],
+                    TUNED_ROWS[1][32],
+                    TUNED_ROWS[8][27],
+                ],
+            );
+            arm(c);
+            let cache = CACHE_BASE + 16 * ((seed % 4) as u32);
+            fill(c, &mut r, cache, CACHE_BYTES / 4);
+            for k in 0..ROWS {
+                let src = SOURCE_BASE + SOURCE_STRIDE * k;
+                fill(c, &mut r, src, 0x20 / 4);
+                c.bus.write32(GAME_GP + SOURCE_TABLE_GP + 8 * k, src);
+            }
+            let hi = if seed % 3 == 0 {
+                0u64
+            } else {
+                (r.next_u32() as u64) << 32
+            };
+            c.g[GP][0] = GAME_GP as u64;
+            c.g[A0][0] = hi | cache as u64;
+        });
     }
 }

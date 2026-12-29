@@ -1047,7 +1047,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, boundary_mapped, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, put_vec};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1229,14 +1228,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_body(c, $addr);
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1252,10 +1251,6 @@ mod tests {
         fk_entry_name s13 OVERRIDE_003B3D00 f_003b3d00__generated 0x003b_3d00;
         fk_get_tex s12 OVERRIDE_003696C8 f_003696c8__generated 0x0036_96c8;
         fk_free_blend s12 OVERRIDE_003698A0 f_003698a0__generated 0x0036_98a0;
-    }
-
-    fn old_setup(c: &mut Cpu) {
-        ssx3_ee::s10::f_0030dbd0__generated(c);
     }
 
     fn new_setup(c: &mut Cpu) {
@@ -1453,7 +1448,6 @@ mod tests {
     #[test]
     fn rider_model_setup_boundary() {
         boundary_mapped(
-            old_setup,
             new_setup,
             200,
             &|c, seed| {

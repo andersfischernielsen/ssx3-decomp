@@ -71,7 +71,6 @@ mod tests {
     #[test]
     fn eval_segment_boundary() {
         fakes::boundary_mapped(
-            |c| keep_result(c, ssx3_ee::s10::f_0031d5a8__generated),
             |c| keep_result(c, a_eval_segment),
             500,
             &|c, seed| {

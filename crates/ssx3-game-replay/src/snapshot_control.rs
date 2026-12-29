@@ -318,7 +318,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $addr);
                 }
@@ -327,20 +327,20 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(std::ptr::addr_of_mut!($slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gates! {
-        (fake_seek, RUN_LIST_SEEK, ssx3_ee::s07::OVERRIDE_0026D4D8, ssx3_ee::s07::f_0026d4d8__generated),
-        (fake_reset, STREAM_RESET, ssx3_ee::s07::OVERRIDE_0026D628, ssx3_ee::s07::f_0026d628__generated),
-        (fake_push_back, LIST_PUSH_BACK, ssx3_ee::s07::OVERRIDE_0026E5D0, ssx3_ee::s07::f_0026e5d0__generated),
-        (fake_remove, LIST_REMOVE, ssx3_ee::s07::OVERRIDE_0026E608, ssx3_ee::s07::f_0026e608__generated),
-        (fake_find, LIST_FIND_BY_FRAME, ssx3_ee::s07::OVERRIDE_0026E6A0, ssx3_ee::s07::f_0026e6a0__generated),
-        (fake_set_state, SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_ee::s07::f_0026f4a0__generated),
-        (fake_end_playback, END_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F980, ssx3_ee::s07::f_0026f980__generated),
+        (fake_seek, RUN_LIST_SEEK, ssx3_ee::s07::OVERRIDE_0026D4D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_reset, STREAM_RESET, ssx3_ee::s07::OVERRIDE_0026D628, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_push_back, LIST_PUSH_BACK, ssx3_ee::s07::OVERRIDE_0026E5D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_remove, LIST_REMOVE, ssx3_ee::s07::OVERRIDE_0026E608, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_find, LIST_FIND_BY_FRAME, ssx3_ee::s07::OVERRIDE_0026E6A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_set_state, SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_end_playback, END_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F980, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {
@@ -395,59 +395,38 @@ mod tests {
         }
     }
 
-    fn compare(
-        original: GuestFn,
-        typed: GuestFn,
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(original, typed, 2 * SEEDS, &scripted(entry, fix));
+    fn compare(typed: GuestFn, entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, 2 * SEEDS, &scripted(entry, fix));
     }
 
     #[test]
     fn add_snapshot_boundary() {
-        compare(
-            |c| keep(c, ssx3_ee::s07::f_0026d740__generated),
-            |c| keep(c, a_add_snapshot),
-            0x0026_d740,
-            &|c, r, seed| {
-                replay_and_snapshot(c, r, seed);
-                adopt_on_even(c, seed, &[SNAPSHOT]);
-            },
-        );
+        compare(|c| keep(c, a_add_snapshot), 0x0026_d740, &|c, r, seed| {
+            replay_and_snapshot(c, r, seed);
+            adopt_on_even(c, seed, &[SNAPSHOT]);
+        });
     }
 
     #[test]
     fn find_snapshot_boundary() {
-        compare(
-            |c| keep(c, ssx3_ee::s07::f_0026e448__generated),
-            |c| keep(c, a_find_snapshot),
-            0x0026_e448,
-            &|c, r, seed| {
-                replay_and_snapshot(c, r, seed);
-                adopt_on_even(c, seed, &[SNAPSHOT]);
-            },
-        );
+        compare(|c| keep(c, a_find_snapshot), 0x0026_e448, &|c, r, seed| {
+            replay_and_snapshot(c, r, seed);
+            adopt_on_even(c, seed, &[SNAPSHOT]);
+        });
     }
 
     #[test]
     fn free_snapshot_boundary() {
-        compare(
-            |c| keep(c, ssx3_ee::s07::f_00270238__generated),
-            |c| keep(c, a_free_snapshot),
-            0x0027_0238,
-            &|c, r, seed| {
-                replay_and_snapshot(c, r, seed);
-                adopt_on_even(c, seed, &[SNAPSHOT]);
-            },
-        );
+        compare(|c| keep(c, a_free_snapshot), 0x0027_0238, &|c, r, seed| {
+            replay_and_snapshot(c, r, seed);
+            adopt_on_even(c, seed, &[SNAPSHOT]);
+        });
     }
 
     /// Every state from 0 to 17 and words that only a wrong width takes for a playback state.
     #[test]
     fn stop_recording_boundary() {
         fakes::boundary_mapped(
-            |c| keep(c, ssx3_ee::s07::f_0026fa50__generated),
             |c| keep(c, a_stop_recording),
             SEEDS,
             &scripted(0x0026_fa50, &|c, r, seed| {
@@ -470,7 +449,6 @@ mod tests {
     #[test]
     fn seek_to_snapshot_boundary() {
         compare(
-            |c| keep(c, ssx3_ee::s07::f_002702f8__generated),
             |c| keep(c, a_seek_to_snapshot),
             0x0027_02f8,
             &|c, r, seed| {
@@ -503,7 +481,6 @@ mod tests {
         const RACE: u32 = DATA + 0x1_6000;
         const R_SAVED_FRAME: u32 = 0x3d0;
         fakes::boundary_mapped(
-            |c| keep(c, ssx3_ee::s07::f_00270628__generated),
             |c| keep(c, a_cancel_instant_replay),
             SEEDS,
             &scripted(0x0027_0628, &|c, r, seed| {
@@ -535,16 +512,11 @@ mod tests {
 
     #[test]
     fn finish_boundary() {
-        compare(
-            |c| keep(c, ssx3_ee::s07::f_002706f0__generated),
-            |c| keep(c, a_finish),
-            0x0027_06f0,
-            &|c, r, seed| {
-                replay_and_snapshot(c, r, seed);
-                let playing = pick(r, &[0, 1, 0x8000_0000]);
-                c.bus.write32(REPLAY + R_AUTO_REPLAY, playing);
-                adopt_on_even(c, seed, &[]);
-            },
-        );
+        compare(|c| keep(c, a_finish), 0x0027_06f0, &|c, r, seed| {
+            replay_and_snapshot(c, r, seed);
+            let playing = pick(r, &[0, 1, 0x8000_0000]);
+            c.bus.write32(REPLAY + R_AUTO_REPLAY, playing);
+            adopt_on_even(c, seed, &[]);
+        });
     }
 }

@@ -366,9 +366,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SPRINTF: u32 = 0x0041_7828;
@@ -446,10 +444,10 @@ mod tests {
                 .expect("missing producer entry")
         };
         match target {
-            SPRINTF => ee::s15::f_00417828__generated(c),
-            STR_HASH => ee::s10::f_00317670__generated(c),
-            SHOW_OBJECT => ee::s13::f_0039e948__generated(c),
-            HIDE_OBJECT => ee::s13::f_0039e8b8__generated(c),
+            SPRINTF => ssx3_game_base::difftest::fakes::deleted_body(c),
+            STR_HASH => ssx3_game_base::difftest::fakes::deleted_body(c),
+            SHOW_OBJECT => ssx3_game_base::difftest::fakes::deleted_body(c),
+            HIDE_OBJECT => ssx3_game_base::difftest::fakes::deleted_body(c),
             _ => unreachable!(),
         }
         let nested = ssx3_ee_rt::prof::trace::take_cycles().len();
@@ -489,11 +487,7 @@ mod tests {
     }
 
     macro_rules! composed_pair {
-        ($(($old:ident, $new:ident, $generated:path, $adapter:ident)),* $(,)?) => {$(
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                finish_trace(c);
-            }
+        ($(($new:ident, $adapter:ident)),* $(,)?) => {$(
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 finish_trace(c);
@@ -502,26 +496,11 @@ mod tests {
     }
 
     composed_pair!(
-        (
-            old_bio,
-            new_bio,
-            ee::s02::f_00191228__generated,
-            fill_bio_info_a
-        ),
-        (
-            old_image,
-            new_image,
-            ee::s02::f_00190cd8__generated,
-            show_rider_image_a
-        ),
-        (old_dna, new_dna, ee::s02::f_00190de0__generated, fill_dna_a),
-        (
-            old_faves,
-            new_faves,
-            ee::s02::f_00190f48__generated,
-            fill_faves_a
-        ),
-        (old_qna, new_qna, ee::s02::f_001910c0__generated, fill_qna_a),
+        (new_bio, fill_bio_info_a),
+        (new_image, show_rider_image_a),
+        (new_dna, fill_dna_a),
+        (new_faves, fill_faves_a),
+        (new_qna, fill_qna_a),
     );
 
     fn wide(seed: u32, value: u32) -> u64 {
@@ -566,8 +545,8 @@ mod tests {
         if matches!(target, HASH_ELF | VFPRINTF) {
             assert!(c.state::<ProducerTrace>().depth > 0);
             match target {
-                HASH_ELF => ee::s10::f_00317618__generated(c),
-                VFPRINTF => ee::s15::f_0041b658__generated(c),
+                HASH_ELF => ssx3_game_base::difftest::fakes::deleted_body(c),
+                VFPRINTF => ssx3_game_base::difftest::fakes::deleted_body(c),
                 _ => unreachable!(),
             }
             return;
@@ -747,13 +726,13 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, $generated);
+                        return fakes::fall_back(c, &$previous);
                     }
                     fake(c, $target);
                 }
             )*
             fn install() {
-                $(fakes::hook(addr_of_mut!($slot), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$previous);)*
             }
         };
     }
@@ -763,217 +742,217 @@ mod tests {
             hash,
             P_HASH,
             ee::s10::OVERRIDE_00317670,
-            ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STR_HASH
         ),
         (
             hash_elf,
             P_HASH_ELF,
             ee::s10::OVERRIDE_00317618,
-            ee::s10::f_00317618__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             HASH_ELF
         ),
         (
             vfprintf,
             P_VFPRINTF,
             ee::s15::OVERRIDE_0041B658,
-            ee::s15::f_0041b658__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             VFPRINTF
         ),
         (
             first,
             P_FIRST,
             ee::s13::OVERRIDE_00397840,
-            ee::s13::f_00397840__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LIST_FIRST
         ),
         (
             sentinel,
             P_SENTINEL,
             ee::s13::OVERRIDE_00397718,
-            ee::s13::f_00397718__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             IS_SENTINEL
         ),
         (
             visible,
             P_VISIBLE,
             ee::s13::OVERRIDE_003A4A88,
-            ee::s13::f_003a4a88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_VISIBLE
         ),
         (
             find,
             P_FIND,
             ee::s13::OVERRIDE_0039D860,
-            ee::s13::f_0039d860__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FIND_OBJECT
         ),
         (
             backend,
             P_BACKEND,
             ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_BE
         ),
         (
             interface,
             P_INTERFACE,
             ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_INTERFACE
         ),
         (
             name,
             P_NAME,
             ee::s01::OVERRIDE_0014EEC8,
-            ee::s01::f_0014eec8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             CHARACTER_NAME
         ),
         (
             format,
             P_FORMAT,
             ee::s15::OVERRIDE_00417828,
-            ee::s15::f_00417828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SPRINTF
         ),
         (
             clear,
             P_CLEAR,
             ee::s13::OVERRIDE_003A18C0,
-            ee::s13::f_003a18c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SCROLL_CLEAR
         ),
         (
             scroll_text,
             P_SCROLL_TEXT,
             ee::s13::OVERRIDE_003A1F18,
-            ee::s13::f_003a1f18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SCROLL_SET_TEXT
         ),
         (
             ctor,
             P_CTOR,
             ee::s13::OVERRIDE_0039E2A0,
-            ee::s13::f_0039e2a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STATE_CTOR
         ),
         (
             pad,
             P_PAD,
             ee::s03::OVERRIDE_001A1CD0,
-            ee::s03::f_001a1cd0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PLAYER_PAD_MASK
         ),
         (
             switch,
             P_SWITCH,
             ee::s13::OVERRIDE_0039F400,
-            ee::s13::f_0039f400__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SWITCH_STATE
         ),
         (
             add_screen,
             P_ADD_SCREEN,
             ee::s13::OVERRIDE_00397CC0,
-            ee::s13::f_00397cc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ADD_SCREEN
         ),
         (
             play,
             P_PLAY,
             ee::s13::OVERRIDE_0039C870,
-            ee::s13::f_0039c870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PLAY_FRAME
         ),
         (
             add_entry,
             P_ADD_ENTRY,
             ee::s13::OVERRIDE_0039A568,
-            ee::s13::f_0039a568__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ADD_ENTRY
         ),
         (
             character,
             P_CHARACTER,
             ee::s01::OVERRIDE_00147488,
-            ee::s01::f_00147488__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_CHARACTER
         ),
         (
             text,
             P_TEXT,
             ee::s13::OVERRIDE_003A1000,
-            ee::s13::f_003a1000__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_TEXT
         ),
         (
             previous,
             P_PREVIOUS,
             ee::s03::OVERRIDE_001A16C0,
-            ee::s03::f_001a16c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PREVIOUS_STATE
         ),
         (
             reset,
             P_RESET,
             ee::s01::OVERRIDE_00145B20,
-            ee::s01::f_00145b20__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             RESET_SLOTS
         ),
         (
             show,
             P_SHOW,
             ee::s13::OVERRIDE_0039E948,
-            ee::s13::f_0039e948__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SHOW_OBJECT
         ),
         (
             hide,
             P_HIDE,
             ee::s13::OVERRIDE_0039E8B8,
-            ee::s13::f_0039e8b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             HIDE_OBJECT
         ),
         (
             page,
             P_PAGE,
             ee::s02::OVERRIDE_00190A08,
-            ee::s02::f_00190a08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SHOW_PAGE
         ),
         (
             image,
             P_IMAGE,
             ee::s02::OVERRIDE_00190CD8,
-            ee::s02::f_00190cd8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SHOW_RIDER_IMAGE
         ),
         (
             dna,
             P_DNA,
             ee::s02::OVERRIDE_00190DE0,
-            ee::s02::f_00190de0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FILL_DNA
         ),
         (
             faves,
             P_FAVES,
             ee::s02::OVERRIDE_00190F48,
-            ee::s02::f_00190f48__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FILL_FAVES
         ),
         (
             qna,
             P_QNA,
             ee::s02::OVERRIDE_001910C0,
-            ee::s02::f_001910c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FILL_QNA
         ),
         (
             bio,
             P_BIO,
             ee::s02::OVERRIDE_00191228,
-            ee::s02::f_00191228__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FILL_BIO
         ),
     );
@@ -1036,16 +1015,27 @@ mod tests {
         c.g[A3][0] = wide(seed, 0x2468_0000 | seed);
     }
 
+    /// What the old bodies' real `sprintf` reads from the image: the C library state of its
+    /// format parser and its formats (the typed side formats natively).
+    fn formats(c: &mut Cpu) {
+        difftest::c_library(c);
+        difftest::put_c_str(c, 0x0045_f7d0, "kT_FULLBIO1%s");
+        difftest::put_c_str(c, 0x004a_1670, "%s_s");
+        difftest::put_c_str(c, 0x004a_1678, "DNA%d");
+        difftest::put_c_str(c, 0x004a_1680, "FAVES%d");
+        difftest::put_c_str(c, 0x004a_1688, "QNA%d");
+    }
+
     // Missing/found scroll widgets, wide interface/name results and callback changes to
     // the screen/rider fields. The formatted bytes are consumed by the real call boundary.
     #[test]
     fn fill_bio_info_boundary() {
         fakes::boundary_mapped(
-            old_bio,
             new_bio,
             24,
             &|c, seed| {
                 setup(c, seed, FILL_BIO);
+                formats(c);
                 let names: &[&[u8]] = &[b"", b"Rider", b"\x80\xff%A", b"First\0ignored"];
                 put_string(c, STRINGS, names[(seed % 4) as usize]);
             },
@@ -1058,23 +1048,13 @@ mod tests {
     // positive/negative this adjustments and an engine replaced by the virtual callback.
     #[test]
     fn on_widget_action_boundary() {
-        fakes::boundary(
-            ee::s02::f_001912d0__generated,
-            on_widget_action_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, 0x0019_12d0);
-                c.g[A2][0] = [6, 9, 0, 0x1234_5678_0000_0006][(seed % 4) as usize];
-                if seed % 7 == 0 {
-                    c.g[A1][0] = 0;
-                }
-            },
-        );
-    }
-
-    fn old_ctor(c: &mut Cpu) {
-        ee::s02::f_00191360__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        fakes::boundary(on_widget_action_a, 48, &|c, seed| {
+            setup(c, seed, 0x0019_12d0);
+            c.g[A2][0] = [6, 9, 0, 0x1234_5678_0000_0006][(seed % 4) as usize];
+            if seed % 7 == 0 {
+                c.g[A1][0] = 0;
+            }
+        });
     }
 
     fn new_ctor(c: &mut Cpu) {
@@ -1086,7 +1066,7 @@ mod tests {
     // truncation and the derived writes visible before querying that mask.
     #[test]
     fn rule_select_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 24, &|c, seed| {
+        fakes::boundary(new_ctor, 24, &|c, seed| {
             setup(c, seed, 0x0019_1360);
             c.g[A1][0] = wide(seed + 1, ENGINE);
         });
@@ -1096,8 +1076,14 @@ mod tests {
     // engine cached before hashing, live screen reads and a vtable replaced by lookup.
     #[test]
     fn init_boundary() {
-        fakes::boundary(ee::s02::f_001908c0__generated, init_a, 24, &|c, seed| {
+        fakes::boundary(init_a, 24, &|c, seed| {
             setup(c, seed, 0x0019_08c0);
+            // The screen, list and page-label names both sides hash.
+            put_string(c, BIO_SCREEN_NAME, b"14rid_prof");
+            put_string(c, BIO_LIST_NAME, b"ListBox0000");
+            for (k, label) in PAGE_LABELS.into_iter().enumerate() {
+                put_string(c, label, format!("kT_14Heading{}", k + 1).as_bytes());
+            }
         });
     }
 
@@ -1105,16 +1091,11 @@ mod tests {
     // checks the complete ordered nine-object visibility journal and its fill call.
     #[test]
     fn show_page_boundary() {
-        fakes::boundary(
-            ee::s02::f_00190a08__generated,
-            show_page_a,
-            28,
-            &|c, seed| {
-                setup(c, seed, SHOW_PAGE);
-                let pages = [0, 1, 2, 3, 4, u32::MAX, 0x8000_0000];
-                c.bus.write32(STATE + BIO_PAGE, pages[(seed % 7) as usize]);
-            },
-        );
+        fakes::boundary(show_page_a, 28, &|c, seed| {
+            setup(c, seed, SHOW_PAGE);
+            let pages = [0, 1, 2, 3, 4, u32::MAX, 0x8000_0000];
+            c.bus.write32(STATE + BIO_PAGE, pages[(seed % 7) as usize]);
+        });
     }
 
     // Both visibility arms, all ten names and empty/missing/found screen walks.
@@ -1122,11 +1103,11 @@ mod tests {
     #[test]
     fn show_rider_image_boundary() {
         fakes::boundary_mapped(
-            old_image,
             new_image,
             40,
             &|c, seed| {
                 setup(c, seed, SHOW_RIDER_IMAGE);
+                formats(c);
                 for index in 0..10 {
                     let name = STRINGS + 0x100 + index * 0x10;
                     let mut bytes = format!("Rider{index}").into_bytes();
@@ -1150,6 +1131,7 @@ mod tests {
 
     fn setup_rows(c: &mut Cpu, seed: u32, entry: u32, table: u32, rows: u32) {
         setup(c, seed, entry);
+        formats(c);
         for index in 0..10 * rows {
             let name = STRINGS + 0x100 + index * 12;
             put_string(c, name, format!("Text{index}").as_bytes());
@@ -1188,7 +1170,6 @@ mod tests {
     #[test]
     fn fill_dna_boundary() {
         fakes::boundary_mapped(
-            old_dna,
             new_dna,
             20,
             &|c, seed| {
@@ -1204,7 +1185,6 @@ mod tests {
     #[test]
     fn fill_faves_boundary() {
         fakes::boundary_mapped(
-            old_faves,
             new_faves,
             20,
             &|c, seed| {
@@ -1220,7 +1200,6 @@ mod tests {
     #[test]
     fn fill_qna_boundary() {
         fakes::boundary_mapped(
-            old_qna,
             new_qna,
             20,
             &|c, seed| {

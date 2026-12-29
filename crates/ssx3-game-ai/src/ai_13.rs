@@ -879,7 +879,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -890,7 +890,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -976,15 +976,8 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed with scripts of random words, the stack
     /// window zeroed (the old body reads stack words it never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1098,22 +1091,16 @@ mod tests {
     // typed body gives `Math_SinCos`.
     #[test]
     fn rider_gate_sub_enter_boundary() {
-        run(
-            ssx3_ee::s00::f_0012be20__generated,
-            a_rider_gate_sub_enter,
-            0x0012_be20,
-            SEEDS,
-            &|c, r, _| {
-                rider_fixture(c, r);
-                let t = pick(r, &[0, 0, 1, 0xffff_ffff, 7]);
-                put32(c, RIDER + RIDER_TRICK_B, t);
-                fill(c, r, SELF, 8);
-                put32(c, SELF + GATE_RIDER, RIDER);
-                put32(c, SELF + GATE_MODE, pick(r, &[0, 1, 2, 2, 3]));
-                stale_vbase(c, r, SELF + GATE_RIDER);
-                args(c, &[SELF]);
-            },
-        );
+        run(a_rider_gate_sub_enter, 0x0012_be20, SEEDS, &|c, r, _| {
+            rider_fixture(c, r);
+            let t = pick(r, &[0, 0, 1, 0xffff_ffff, 7]);
+            put32(c, RIDER + RIDER_TRICK_B, t);
+            fill(c, r, SELF, 8);
+            put32(c, SELF + GATE_RIDER, RIDER);
+            put32(c, SELF + GATE_MODE, pick(r, &[0, 1, 2, 2, 3]));
+            stale_vbase(c, r, SELF + GATE_RIDER);
+            args(c, &[SELF]);
+        });
     }
 
     // --- RiderGateSub_HandleInput. --------------------------------------------------------------
@@ -1123,7 +1110,6 @@ mod tests {
     #[test]
     fn rider_gate_sub_handle_input_boundary() {
         run(
-            ssx3_ee::s00::f_0012bf68__generated,
             a_rider_gate_sub_handle_input,
             0x0012_bf68,
             SEEDS,
@@ -1153,7 +1139,6 @@ mod tests {
     #[test]
     fn rider_gate_sub_update_charge_boundary() {
         run(
-            ssx3_ee::s00::f_0012c230__generated,
             a_rider_gate_sub_update_charge,
             0x0012_c230,
             SEEDS_BIG,
@@ -1220,7 +1205,6 @@ mod tests {
     #[test]
     fn rider_wipeout_sub_update_phase1_boundary() {
         run(
-            ssx3_ee::s00::f_0012d4e8__generated,
             a_rider_wipeout_sub_update_phase1,
             0x0012_d4e8,
             SEEDS_BIG,
@@ -1248,7 +1232,6 @@ mod tests {
     #[test]
     fn rider_natural_air_sub_handle_input_boundary() {
         run(
-            ssx3_ee::s00::f_0012f730__generated,
             a_rider_natural_air_sub_handle_input,
             0x0012_f730,
             SEEDS_BIG,

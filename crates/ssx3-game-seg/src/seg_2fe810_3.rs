@@ -882,11 +882,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::vectors::{self, Digest};
     use crate::difftest::{DATA, Rng, SP, elf_image, fill, fresh};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::Once;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_2fe810_3`).
@@ -976,7 +975,7 @@ mod tests {
         ($name:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if !armed(c) {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 answer(c, 0);
             }
@@ -987,7 +986,7 @@ mod tests {
         ($name:ident, $gen:ident, $scr:expr) => {
             fn $name(c: &mut Cpu) {
                 if !armed(c) {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = script_next(c, $scr);
                 answer(c, v);
@@ -1017,11 +1016,7 @@ mod tests {
 
     fn fake_decode_picture(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_decode_picture),
-                ssx3_ee::s15::f_00403098__generated,
-            );
+            return fall_back(c, prev_cell(fake_decode_picture));
         }
         let n = c.bus.read32(SCR_DECODE_PICTURE);
         let mpeg = c.g[A0][0] as u32;
@@ -1036,11 +1031,7 @@ mod tests {
 
     fn fake_dispatch_callback(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_dispatch_callback),
-                ssx3_ee::s15::f_00402c30__generated,
-            );
+            return fall_back(c, prev_cell(fake_dispatch_callback));
         }
         let ptr = c.g[A1][0] as u32;
         let w0 = c.bus.read32(ptr);
@@ -1052,11 +1043,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_error),
-                ssx3_ee::s15::f_004034a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_error));
         }
         let ptr = c.g[A1][0] as u32;
         let w = if ptr != 0 { c.bus.read32(ptr) } else { 0 };
@@ -1076,7 +1063,7 @@ mod tests {
         answer(c, 0);
     }
 
-    /// The owned `sprintf` the typed `libmpeg_Errorf` runs natively, as the old side's callee.
+    /// The owned `sprintf`, run natively for a guest `sprintf` call when `CFG_REAL_SPRINTF` is set.
     fn real_sprintf(c: &mut Cpu) {
         let (dest, fmt) = (arg(c, 0), arg(c, 1));
         let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32;
@@ -1088,11 +1075,7 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_sprintf));
         }
         if c.bus.read32(CFG_REAL_SPRINTF) != 0 {
             return fakes::fold(c, real_sprintf);
@@ -1110,11 +1093,7 @@ mod tests {
 
     fn fake_dintr(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_dintr),
-                ssx3_ee::s15::f_0042c078__generated,
-            );
+            return fall_back(c, prev_cell(fake_dintr));
         }
         let v = c.bus.read64(CFG_DINTR);
         answer(c, v);
@@ -1123,121 +1102,61 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
+            hook(0x0040_3470, fake_errorf, prev_cell(fake_errorf));
+            hook(0x0040_7520, fake_get_header, prev_cell(fake_get_header));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403470),
-                fake_errorf,
-                prev_cell(fake_errorf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407520),
-                fake_get_header,
-                prev_cell(fake_get_header),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403240),
+                0x0040_3240,
                 fake_flush_pending,
                 prev_cell(fake_flush_pending),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403098),
+                0x0040_3098,
                 fake_decode_picture,
                 prev_cell(fake_decode_picture),
             );
+            hook(0x0040_2f80, fake_decode_frame, prev_cell(fake_decode_frame));
+            hook(0x0040_30e0, fake_decode_field, prev_cell(fake_decode_field));
+            hook(0x0040_7f20, fake_setup_ref, prev_cell(fake_setup_ref));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402F80),
-                fake_decode_frame,
-                prev_cell(fake_decode_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004030E0),
-                fake_decode_field,
-                prev_cell(fake_decode_field),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407F20),
-                fake_setup_ref,
-                prev_cell(fake_setup_ref),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407DC0),
+                0x0040_7dc0,
                 fake_decode_slices,
                 prev_cell(fake_decode_slices),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407E90),
+                0x0040_7e90,
                 fake_output_picture,
                 prev_cell(fake_output_picture),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C80),
+                0x0040_2c80,
                 fake_callback_nodata,
                 prev_cell(fake_callback_nodata),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C30),
+                0x0040_2c30,
                 fake_dispatch_callback,
                 prev_cell(fake_dispatch_callback),
             );
+            hook(0x0040_86c0, fake_output_frame, prev_cell(fake_output_frame));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004086C0),
-                fake_output_frame,
-                prev_cell(fake_output_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004087D0),
+                0x0040_87d0,
                 fake_output_field_pair,
                 prev_cell(fake_output_field_pair),
             );
+            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
+            hook(0x0040_32b8, fake_output_last, prev_cell(fake_output_last));
+            hook(0x0040_5b48, fake_set_ipu, prev_cell(fake_set_ipu));
+            hook(0x0042_c078, fake_dintr, prev_cell(fake_dintr));
+            hook(0x0042_c0c0, fake_eintr, prev_cell(fake_eintr));
+            hook(0x0040_9638, fake_sce_ipu_sync, prev_cell(fake_sce_ipu_sync));
+            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
+            hook(0x0042_5c60, fake_sce_printf, prev_cell(fake_sce_printf));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-                fake_error,
-                prev_cell(fake_error),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004032B8),
-                fake_output_last,
-                prev_cell(fake_output_last),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00405B48),
-                fake_set_ipu,
-                prev_cell(fake_set_ipu),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C078),
-                fake_dintr,
-                prev_cell(fake_dintr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0C0),
-                fake_eintr,
-                prev_cell(fake_eintr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00409638),
-                fake_sce_ipu_sync,
-                prev_cell(fake_sce_ipu_sync),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424020),
-                fake_flush_cache,
-                prev_cell(fake_flush_cache),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425C60),
-                fake_sce_printf,
-                prev_cell(fake_sce_printf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403460),
+                0x0040_3460,
                 fake_default_error_print,
                 prev_cell(fake_default_error_print),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-                prev_cell(fake_sprintf),
-            );
+            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1251,37 +1170,24 @@ mod tests {
         r
     }
 
-    fn check_hw(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        setup: &dyn Fn(&mut Cpu, u32),
-        regs: &[u32],
-    ) {
+    fn check_hw(typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32), regs: &[u32]) {
         for seed in 0..seeds {
-            let mut a = fresh();
-            setup(&mut a, seed);
-            old(&mut a);
+            // The typed side's registers are the seed's outcome (the harness's RAM digest does
+            // not see them).
             let mut b = fresh();
             setup(&mut b, seed);
             typed(&mut b);
+            let mut d = Digest::default();
             for &reg in regs {
-                assert_eq!(
-                    a.bus.read32(reg),
-                    b.bus.read32(reg),
-                    "seed {seed}: hardware register {reg:#x}"
-                );
+                let value = b.bus.read32(reg);
+                d.u64((reg as u64) << 32 | value as u64);
             }
+            vectors::check_outcome(seed, &d);
         }
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1291,10 +1197,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1309,12 +1212,7 @@ mod tests {
     // exit through dec[0x820] set by the decoder and through dec[0] set by case 0. Not reached:
     // event back-edge delivery (native code charges no cycles, so no event is due).
 
-    pair_u64!(
-        old_get_picture_common,
-        new_get_picture_common,
-        ssx3_ee::s15::f_00402e10__generated,
-        a_libmpeg_get_picture_common
-    );
+    pair_u64!(new_get_picture_common, a_libmpeg_get_picture_common);
 
     #[test]
     fn libmpeg_get_picture_common_boundary() {
@@ -1401,7 +1299,7 @@ mod tests {
             }
             c.g[A0][0] = high_bits(&mut r, seed) | MPEG as u64;
         };
-        fakes::boundary(old_get_picture_common, new_get_picture_common, 48, &setup);
+        fakes::boundary(new_get_picture_common, 48, &setup);
     }
 
     // --- libmpeg_DecodeFramePic. ---------------------------------------------------------------
@@ -1412,12 +1310,7 @@ mod tests {
     // dec[0x120] for non-skipped non-3, with dec[0x120] both zero and nonzero; counter advance
     // only when dec[0x120] is zero.
 
-    pair_u64!(
-        old_decode_frame_pic,
-        new_decode_frame_pic,
-        ssx3_ee::s15::f_00402f80__generated,
-        a_libmpeg_decode_frame_pic
-    );
+    pair_u64!(new_decode_frame_pic, a_libmpeg_decode_frame_pic);
 
     #[test]
     fn libmpeg_decode_frame_pic_boundary() {
@@ -1487,19 +1380,14 @@ mod tests {
             c.g[A1][0] = a1;
             c.g[A2][0] = a2;
         };
-        fakes::boundary(old_decode_frame_pic, new_decode_frame_pic, 64, &setup);
+        fakes::boundary(new_decode_frame_pic, 64, &setup);
     }
 
     // --- libmpeg_DecodePicture. -----------------------------------------------------------------
     // Reached: structure 3 (frame) and other structures (field), forwarding whole a0/a1/a2 lanes
     // and returning the chosen callee's whole v0.
 
-    pair_u64!(
-        old_decode_picture,
-        new_decode_picture,
-        ssx3_ee::s15::f_00403098__generated,
-        a_libmpeg_decode_picture
-    );
+    pair_u64!(new_decode_picture, a_libmpeg_decode_picture);
 
     #[test]
     fn libmpeg_decode_picture_boundary() {
@@ -1520,7 +1408,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
         };
-        fakes::boundary(old_decode_picture, new_decode_picture, 64, &setup);
+        fakes::boundary(new_decode_picture, 64, &setup);
     }
 
     // --- libmpeg_DecodeFieldPic. ---------------------------------------------------------------
@@ -1531,12 +1419,7 @@ mod tests {
     // d4 = 0/1/2; setup2 result zero/nonzero; second slices result zero/nonzero; output picture
     // and counter stores; missing callback only when over the limit.
 
-    pair_u64!(
-        old_decode_field_pic,
-        new_decode_field_pic,
-        ssx3_ee::s15::f_004030e0__generated,
-        a_libmpeg_decode_field_pic
-    );
+    pair_u64!(new_decode_field_pic, a_libmpeg_decode_field_pic);
 
     #[test]
     fn libmpeg_decode_field_pic_boundary() {
@@ -1633,19 +1516,14 @@ mod tests {
             c.g[A1][0] = a1;
             c.g[A2][0] = a2;
         };
-        fakes::boundary(old_decode_field_pic, new_decode_field_pic, 192, &setup);
+        fakes::boundary(new_decode_field_pic, 192, &setup);
     }
 
     // --- libmpeg_ResetMpeg1Flag. ---------------------------------------------------------------
     // Reached: the single straight-line path (clear +0x848, tail-call SetIpuMpeg1Bit(1)); incoming
     // high bits ignored.
 
-    pair_void!(
-        old_reset_mpeg1,
-        new_reset_mpeg1,
-        ssx3_ee::s15::f_004032a8__generated,
-        a_libmpeg_reset_mpeg1_flag
-    );
+    pair_void!(new_reset_mpeg1, a_libmpeg_reset_mpeg1_flag);
 
     #[test]
     fn libmpeg_reset_mpeg1_flag_boundary() {
@@ -1655,19 +1533,14 @@ mod tests {
             put32(c, DEC + DEC_MPEG1, r.next_u32() | 1);
             c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
         };
-        fakes::boundary(old_reset_mpeg1, new_reset_mpeg1, 32, &setup);
+        fakes::boundary(new_reset_mpeg1, 32, &setup);
     }
 
     // --- libmpeg_OutputLastPicture. ------------------------------------------------------------
     // Reached: pending-error report path; frame output (structure 3); field-pair output (all other
     // structures); flag (+0x120) cleared after every path; whole dec lane forwarded.
 
-    pair_void!(
-        old_output_last,
-        new_output_last,
-        ssx3_ee::s15::f_004032b8__generated,
-        a_libmpeg_output_last_picture
-    );
+    pair_void!(new_output_last, a_libmpeg_output_last_picture);
 
     #[test]
     fn libmpeg_output_last_picture_boundary() {
@@ -1699,19 +1572,14 @@ mod tests {
             c.bus.write64(JOURNAL_ERR, 0);
             c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
         };
-        fakes::boundary(old_output_last, new_output_last, 48, &setup);
+        fakes::boundary(new_output_last, 48, &setup);
     }
 
     // --- libmpeg_InitSprBuffers. ---------------------------------------------------------------
     // Reached: the single straight-line path (SetIpuMpeg1Bit(1) then the four scratchpad slots
     // and +0x810 cleared); incoming high bits ignored.
 
-    pair_void!(
-        old_init_spr,
-        new_init_spr,
-        ssx3_ee::s15::f_00403338__generated,
-        a_libmpeg_init_spr_buffers
-    );
+    pair_void!(new_init_spr, a_libmpeg_init_spr_buffers);
 
     #[test]
     fn libmpeg_init_spr_buffers_boundary() {
@@ -1721,19 +1589,14 @@ mod tests {
             fill(c, &mut r, DEC, 0x850 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
         };
-        fakes::boundary(old_init_spr, new_init_spr, 32, &setup);
+        fakes::boundary(new_init_spr, 32, &setup);
     }
 
     // --- libmpeg_FlushPendingPicture. ----------------------------------------------------------
     // Reached: dec[4] zero (no call, returns 0); dec[4] nonzero and dec[8] zero (no call, returns
     // 0); both nonzero (calls output-held, stores mpeg frame number and clears dec[4], returns 1).
 
-    pair_u64!(
-        old_flush_pending,
-        new_flush_pending,
-        ssx3_ee::s15::f_00403240__generated,
-        a_libmpeg_flush_pending_picture
-    );
+    pair_u64!(new_flush_pending, a_libmpeg_flush_pending_picture);
 
     #[test]
     fn libmpeg_flush_pending_picture_boundary() {
@@ -1762,7 +1625,7 @@ mod tests {
             put32(c, DEC + DEC_AC, r.next_u32());
             c.g[A0][0] = high_bits(&mut r, seed) | MPEG as u64;
         };
-        fakes::boundary(old_flush_pending, new_flush_pending, 48, &setup);
+        fakes::boundary(new_flush_pending, 48, &setup);
     }
 
     // --- libmpeg_FetchRefBlocks. ---------------------------------------------------------------
@@ -1772,12 +1635,7 @@ mod tests {
     // EIntr tail only when nonzero. Not reached: event back-edge delivery (native no cycles).
     // Hardware registers D9_SADR/D9_TADR/D9_QWC/D9_CHCR are compared explicitly after the run.
 
-    pair_void!(
-        old_fetch_ref,
-        new_fetch_ref,
-        ssx3_ee::s15::f_00408988__generated,
-        a_libmpeg_fetch_ref_blocks
-    );
+    pair_void!(new_fetch_ref, a_libmpeg_fetch_ref_blocks);
 
     #[test]
     fn libmpeg_fetch_ref_blocks_boundary() {
@@ -1797,9 +1655,8 @@ mod tests {
             }
             c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
         };
-        fakes::boundary(old_fetch_ref, new_fetch_ref, 96, &setup);
+        fakes::boundary(new_fetch_ref, 96, &setup);
         check_hw(
-            old_fetch_ref,
             new_fetch_ref,
             96,
             &setup,
@@ -1812,12 +1669,7 @@ mod tests {
     // results including low-word-zero high-only; hardware writes to D_ENABLEW, D3/D4/D9 CHCR,
     // D3/D4/D9 QWC and IPU_CTRL, compared explicitly after the run; tail sceIpuSync(0,0).
 
-    pair_void!(
-        old_reset_ipu,
-        new_reset_ipu,
-        ssx3_ee::s15::f_00403398__generated,
-        a_libmpeg_reset_ipu
-    );
+    pair_void!(new_reset_ipu, a_libmpeg_reset_ipu);
 
     #[test]
     fn libmpeg_reset_ipu_boundary() {
@@ -1836,9 +1688,8 @@ mod tests {
             }
             c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
         };
-        fakes::boundary(old_reset_ipu, new_reset_ipu, 32, &setup);
+        fakes::boundary(new_reset_ipu, 32, &setup);
         check_hw(
-            old_reset_ipu,
             new_reset_ipu,
             32,
             &setup,
@@ -1852,12 +1703,7 @@ mod tests {
     // Reached: the single tail call to scePrintf with the MPEG error format and the whole message
     // lane (including high-only and zero message values).
 
-    pair_void!(
-        old_default_error_print,
-        new_default_error_print,
-        ssx3_ee::s15::f_00403460__generated,
-        a_libmpeg_default_error_print
-    );
+    pair_void!(new_default_error_print, a_libmpeg_default_error_print);
 
     #[test]
     fn libmpeg_default_error_print_boundary() {
@@ -1872,23 +1718,18 @@ mod tests {
             };
             c.g[A0][0] = message;
         };
-        fakes::boundary(old_default_error_print, new_default_error_print, 32, &setup);
+        fakes::boundary(new_default_error_print, 32, &setup);
     }
 
     // --- libmpeg_Errorf. -----------------------------------------------------------------------
-    // Reached: formats with the owned `sprintf` (folded on the old side) from a guest format with
+    // Reached: formats with the owned `sprintf` from a guest format with
     // `%d`, `%s`, `%x`, `%u`, `%c` and `%%` directives over the forwarded a2/a3/t0..t3 lanes
     // (a null `%s` pointer, an empty format, a message of about 0xe0 bytes), then
     // `libmpeg_Error(m, buffer)` with the whole `a0` lane; the Error fake journals the buffer's
     // text. Not reproduced: reading the stack slots past the sixth vararg (both sides read the
     // frame start, which the fixtures never reach).
 
-    pair_void!(
-        old_errorf,
-        new_errorf,
-        ssx3_ee::s15::f_00403470__generated,
-        a_libmpeg_errorf
-    );
+    pair_void!(new_errorf, a_libmpeg_errorf);
 
     #[test]
     fn libmpeg_errorf_boundary() {
@@ -1943,7 +1784,7 @@ mod tests {
             c.g[T2][0] = 0x41 + (ints[3] % 26);
             c.g[T3][0] = str_ptr;
         };
-        fakes::boundary(old_errorf, new_errorf, 36, &setup);
+        fakes::boundary(new_errorf, 36, &setup);
     }
 
     // --- libmpeg_Error. ------------------------------------------------------------------------
@@ -1952,12 +1793,7 @@ mod tests {
     // with the 8-byte stack callback block, journaled by the DispatchCallback fake); whole
     // message lane forwarded to the fallback printer.
 
-    pair_void!(
-        old_error,
-        new_error,
-        ssx3_ee::s15::f_004034a8__generated,
-        a_libmpeg_error
-    );
+    pair_void!(new_error, a_libmpeg_error);
 
     #[test]
     fn libmpeg_error_boundary() {
@@ -1983,7 +1819,7 @@ mod tests {
             c.g[A0][0] = mpeg_full;
             c.g[A1][0] = full64(&mut r);
         };
-        fakes::boundary(old_error, new_error, 64, &setup);
+        fakes::boundary(new_error, 64, &setup);
     }
 
     // --- libmpeg_AddBsDmaChain. ----------------------------------------------------------------
@@ -1993,12 +1829,7 @@ mod tests {
     // EIntr tail. Not reached: event back-edge delivery (native no cycles). Hardware registers
     // D4_TADR/D4_QWC/D4_CHCR are compared explicitly after the run; tags are in RAM.
 
-    pair_void!(
-        old_bs_dma,
-        new_bs_dma,
-        ssx3_ee::s15::f_00403500__generated,
-        a_libmpeg_add_bs_dma_chain
-    );
+    pair_void!(new_bs_dma, a_libmpeg_add_bs_dma_chain);
 
     #[test]
     fn libmpeg_add_bs_dma_chain_boundary() {
@@ -2028,26 +1859,15 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = n;
         };
-        fakes::boundary(old_bs_dma, new_bs_dma, 128, &setup);
-        check_hw(
-            old_bs_dma,
-            new_bs_dma,
-            128,
-            &setup,
-            &[D4_TADR, D4_QWC, D4_CHCR],
-        );
+        fakes::boundary(new_bs_dma, 128, &setup);
+        check_hw(new_bs_dma, 128, &setup, &[D4_TADR, D4_QWC, D4_CHCR]);
     }
 
     // --- libmpeg_SetPictureSize. ---------------------------------------------------------------
     // Reached: the single leaf path (four stores and return 1); no calls; whole width/height low
     // words and high bits ignored.
 
-    pair_u64!(
-        old_set_picture_size,
-        new_set_picture_size,
-        ssx3_ee::s15::f_00403600__generated,
-        a_libmpeg_set_picture_size
-    );
+    pair_u64!(new_set_picture_size, a_libmpeg_set_picture_size);
 
     #[test]
     fn libmpeg_set_picture_size_boundary() {
@@ -2059,13 +1879,6 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
         };
-        fakes::boundary_mapped(
-            old_set_picture_size,
-            new_set_picture_size,
-            64,
-            &setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_set_picture_size, 64, &setup, fakes::kernel_map, &[]);
     }
 }

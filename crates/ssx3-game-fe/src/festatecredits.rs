@@ -279,9 +279,7 @@ fn init_a(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f038;
@@ -312,9 +310,10 @@ mod tests {
     const AFTER_DOWN_SPEED: u32 = BASE + 0x2b3c;
     const LOOKUP_ANSWERS: u32 = BASE + 0x2c00;
     const JOURNAL: u32 = BASE + 0x3000;
-    const FE_INPUT_VTABLE: u32 = 0x0046_d1d0;
-    const TEXT_SCROLL_VTABLE: u32 = 0x0049_4278;
-    const FE_CUSTOM_VTABLE: u32 = 0x0046_d810;
+    // The fakes stand in for the real virtual targets: cFEInput's vtable (0x46d1d0)
+    // holds Up/Down in its 0x88/0x90 slots, cTextScroll's (0x494278) SetVisible in
+    // 0x48, the custom table (0x46d810) NextState in 0x28. The fixtures write their
+    // own tables, so nothing reads those image words.
     const UP: u32 = 0x0018_0040;
     const DOWN: u32 = 0x0018_0060;
     const SET_VISIBLE: u32 = 0x003a_4a88;
@@ -363,7 +362,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -373,7 +372,7 @@ mod tests {
     fake!(
         update,
         PREV_UPDATE,
-        ee::s13::f_0039e510__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, UPDATE_STATE, 2);
             let scroll = c.bus.read32(field(args[0], CREDITS_SCROLL));
@@ -384,7 +383,7 @@ mod tests {
     fake!(
         create,
         PREV_CREATE,
-        ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CREATE_SCREEN, 4);
             c.g[V0][0] = c.bus.read64(SCREEN_ANSWER);
@@ -396,7 +395,7 @@ mod tests {
     fake!(
         start,
         PREV_START,
-        ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, START_SCREEN, 3);
             let stored_screen = c.bus.read32(STATE + STATE_SCREEN);
@@ -409,7 +408,7 @@ mod tests {
     fake!(
         visible,
         PREV_VISIBLE,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SET_VISIBLE, 3);
             let marker = c.bus.read32(STATE + CREDITS_MARKER);
@@ -425,7 +424,7 @@ mod tests {
     fake!(
         hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, HASH, 1);
             c.g[V0][0] = 0x9876_5432_0000_0000 | args[0].wrapping_mul(3) as u32 as u64;
@@ -438,7 +437,7 @@ mod tests {
     fake!(
         first,
         PREV_FIRST,
-        ee::s13::f_00397840__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIRST_SCREEN, 1);
             c.g[V0][0] = c.bus.read64(FIRST_ANSWER);
@@ -447,7 +446,7 @@ mod tests {
     fake!(
         lookup,
         PREV_LOOKUP,
-        ee::s13::f_0039d860__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_WIDGET, 2);
             let n = c.bus.read32(LOOKUP_INDEX);
@@ -464,7 +463,7 @@ mod tests {
     fake!(
         selection,
         PREV_SELECTION,
-        ee::s03::f_001a0708__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SET_SELECTION, 3);
         }
@@ -472,7 +471,7 @@ mod tests {
     fake!(
         base_ctor,
         PREV_BASE_CTOR,
-        ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, STATE_CTOR, 2);
             let this = args[0] as u32;
@@ -485,7 +484,7 @@ mod tests {
     fake!(
         embedded_ctor,
         PREV_EMBEDDED_CTOR,
-        ee::s05::f_002006b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             // This currently ignores its object argument, but the caller supplies it.
             record(c, EVENT_SELECT_CTOR, 1);
@@ -499,7 +498,7 @@ mod tests {
     fake!(
         next_state,
         PREV_NEXT_STATE,
-        ee::s03::f_001a16c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, NEXT_STATE, 4);
             c.g[V0][0] = c.bus.read64(NEXT_ANSWER);
@@ -511,7 +510,7 @@ mod tests {
     fake!(
         switch,
         PREV_SWITCH,
-        ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SWITCH_STATE, 2);
         }
@@ -520,7 +519,7 @@ mod tests {
     fake!(
         up,
         PREV_UP,
-        ee::s02::f_00180040__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, UP, 1);
             c.g[V0][0] = c.bus.read64(UP_ANSWER);
@@ -534,7 +533,7 @@ mod tests {
     fake!(
         down,
         PREV_DOWN,
-        ee::s02::f_00180060__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, DOWN, 1);
             c.g[V0][0] = c.bus.read64(DOWN_ANSWER);
@@ -573,13 +572,9 @@ mod tests {
     // preservation of one authored scroll step per 60 Hz frame at 120 Hz.
     #[test]
     fn update_boundary() {
-        fakes::boundary(ee::s02::f_001863b8__generated, update_a, 36, &|c, seed| {
+        fakes::boundary(update_a, 36, &|c, seed| {
             base(c, seed, 0x0018_63b8);
-            fakes::hook(
-                addr_of_mut!(ee::s13::OVERRIDE_0039E510),
-                update,
-                &PREV_UPDATE,
-            );
+            fakes::hook(0x0039_e510, update, &PREV_UPDATE);
             c.bus.write32(ssx3_game_base::tick::APPMAN_PTR, 0);
             c.bus.write32(
                 STATE + CREDITS_SCROLL,
@@ -597,11 +592,7 @@ mod tests {
             let position = |hz: u32, ticks: u32| {
                 let mut c = difftest::fresh();
                 base(&mut c, 0, 0x0018_63b8);
-                fakes::hook(
-                    addr_of_mut!(ee::s13::OVERRIDE_0039E510),
-                    update,
-                    &PREV_UPDATE,
-                );
+                fakes::hook(0x0039_e510, update, &PREV_UPDATE);
                 let app = BASE + 0x2800;
                 c.bus.write32(ssx3_game_base::tick::APPMAN_PTR, app);
                 c.bus.write32(app + ssx3_game_base::tick::APPMAN_RATE, hz);
@@ -618,11 +609,6 @@ mod tests {
         }
     }
 
-    fn input_old(c: &mut Cpu) {
-        ee::s02::f_001863e8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn input_native(c: &mut Cpu) {
         input_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -632,12 +618,10 @@ mod tests {
     // wide truthy results; negative this deltas; speed/table changes during callbacks.
     #[test]
     fn input_boundary() {
-        fakes::boundary(input_old, input_native, 48, &|c, seed| {
+        fakes::boundary(input_native, 48, &|c, seed| {
             base(c, seed, 0x0018_63e8);
-            fakes::hook(addr_of_mut!(ee::s02::OVERRIDE_00180040), up, &PREV_UP);
-            fakes::hook(addr_of_mut!(ee::s02::OVERRIDE_00180060), down, &PREV_DOWN);
-            assert_eq!(c.bus.read32(FE_INPUT_VTABLE + INPUT_UP_SLOT + 4), UP);
-            assert_eq!(c.bus.read32(FE_INPUT_VTABLE + INPUT_DOWN_SLOT + 4), DOWN);
+            fakes::hook(0x0018_0040, up, &PREV_UP);
+            fakes::hook(0x0018_0060, down, &PREV_DOWN);
             let case = seed as usize % 8;
             c.g[A1][0] = wide(seed + 1, PAD);
             c.bus.write32(PAD + OBJECT_VTABLE, TABLE);
@@ -660,11 +644,6 @@ mod tests {
         });
     }
 
-    fn notify_old(c: &mut Cpu) {
-        ee::s02::f_00186478__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn notify_native(c: &mut Cpu) {
         notify_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -674,7 +653,6 @@ mod tests {
     #[test]
     fn notify_boundary() {
         fakes::boundary_mapped(
-            notify_old,
             notify_native,
             32,
             &|c, seed| {
@@ -691,22 +669,10 @@ mod tests {
     // item/result checks, real virtual-slot targets/deltas, and a live engine reload.
     #[test]
     fn action_boundary() {
-        fakes::boundary(ee::s02::f_001864b0__generated, action_a, 40, &|c, seed| {
+        fakes::boundary(action_a, 40, &|c, seed| {
             base(c, seed, 0x0018_64b0);
-            fakes::hook(
-                addr_of_mut!(ee::s03::OVERRIDE_001A16C0),
-                next_state,
-                &PREV_NEXT_STATE,
-            );
-            fakes::hook(
-                addr_of_mut!(ee::s13::OVERRIDE_0039F400),
-                switch,
-                &PREV_SWITCH,
-            );
-            assert_eq!(
-                c.bus.read32(FE_CUSTOM_VTABLE + CUSTOM_NEXT_STATE_SLOT + 4),
-                NEXT_STATE
-            );
+            fakes::hook(0x001a_16c0, next_state, &PREV_NEXT_STATE);
+            fakes::hook(0x0039_f400, switch, &PREV_SWITCH);
             c.bus.write32(ENGINE + ENGINE_CUSTOM, CUSTOM);
             c.bus.write32(CUSTOM + CUSTOM_VTABLE, TABLE);
             slot(c, TABLE, CUSTOM_NEXT_STATE_SLOT, -16, NEXT_STATE);
@@ -741,57 +707,39 @@ mod tests {
     // The lookup mutates both fields to require their post-call reload.
     #[test]
     fn deactivate_boundary() {
-        fakes::boundary(
-            ee::s02::f_001865a8__generated,
-            deactivate_a,
-            36,
-            &|c, seed| {
-                base(c, seed, 0x0018_65a8);
-                fakes::hook(addr_of_mut!(ee::s13::OVERRIDE_00397840), first, &PREV_FIRST);
-                fakes::hook(addr_of_mut!(ee::s10::OVERRIDE_00317670), hash, &PREV_HASH);
-                fakes::hook(
-                    addr_of_mut!(ee::s13::OVERRIDE_0039D860),
-                    lookup,
-                    &PREV_LOOKUP,
-                );
-                fakes::hook(
-                    addr_of_mut!(ee::s03::OVERRIDE_001A0708),
-                    selection,
-                    &PREV_SELECTION,
-                );
-                c.bus.write64(
-                    FIRST_ANSWER,
-                    if seed % 3 == 0 {
-                        0
-                    } else {
-                        wide(seed + 1, SCREEN)
-                    },
-                );
-                c.bus.write64(
-                    LOOKUP_ANSWERS,
-                    if seed % 3 == 1 {
-                        0
-                    } else {
-                        wide(seed + 2, WIDGET)
-                    },
-                );
-                c.bus
-                    .write8(STATE + STATE_KIND, [0, 0x7f, 0x80, 0xff][seed as usize % 4]);
-                c.bus.write8(
-                    WIDGET + WIDGET_SELECTION,
-                    [0xff, 0x80, 0x7f, 0][seed as usize / 4 % 4],
-                );
-                c.bus.write32(MUTATE, (seed / 3) % 2);
-                if seed >= 30 {
-                    c.bus.write32(UNWIND_AT, seed % 4);
-                }
-            },
-        );
-    }
-
-    fn event_ctor_old(c: &mut Cpu) {
-        ee::s02::f_00186610__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        fakes::boundary(deactivate_a, 36, &|c, seed| {
+            base(c, seed, 0x0018_65a8);
+            fakes::hook(0x0039_7840, first, &PREV_FIRST);
+            fakes::hook(0x0031_7670, hash, &PREV_HASH);
+            fakes::hook(0x0039_d860, lookup, &PREV_LOOKUP);
+            fakes::hook(0x001a_0708, selection, &PREV_SELECTION);
+            c.bus.write64(
+                FIRST_ANSWER,
+                if seed % 3 == 0 {
+                    0
+                } else {
+                    wide(seed + 1, SCREEN)
+                },
+            );
+            c.bus.write64(
+                LOOKUP_ANSWERS,
+                if seed % 3 == 1 {
+                    0
+                } else {
+                    wide(seed + 2, WIDGET)
+                },
+            );
+            c.bus
+                .write8(STATE + STATE_KIND, [0, 0x7f, 0x80, 0xff][seed as usize % 4]);
+            c.bus.write8(
+                WIDGET + WIDGET_SELECTION,
+                [0xff, 0x80, 0x7f, 0][seed as usize / 4 % 4],
+            );
+            c.bus.write32(MUTATE, (seed / 3) % 2);
+            if seed >= 30 {
+                c.bus.write32(UNWIND_AT, seed % 4);
+            }
+        });
     }
 
     fn event_ctor_native(c: &mut Cpu) {
@@ -803,28 +751,15 @@ mod tests {
     // embedded construction observes both installed compatibility fields.
     #[test]
     fn event_ctor_boundary() {
-        fakes::boundary(event_ctor_old, event_ctor_native, 24, &|c, seed| {
+        fakes::boundary(event_ctor_native, 24, &|c, seed| {
             base(c, seed, 0x0018_6610);
-            fakes::hook(
-                addr_of_mut!(ee::s13::OVERRIDE_0039E2A0),
-                base_ctor,
-                &PREV_BASE_CTOR,
-            );
-            fakes::hook(
-                addr_of_mut!(ee::s05::OVERRIDE_002006B8),
-                embedded_ctor,
-                &PREV_EMBEDDED_CTOR,
-            );
+            fakes::hook(0x0039_e2a0, base_ctor, &PREV_BASE_CTOR);
+            fakes::hook(0x0020_06b8, embedded_ctor, &PREV_EMBEDDED_CTOR);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             if seed >= 18 {
                 c.bus.write32(UNWIND_AT, seed % 2);
             }
         });
-    }
-
-    fn credits_ctor_old(c: &mut Cpu) {
-        ee::s04::f_001de4b0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn credits_ctor_native(c: &mut Cpu) {
@@ -836,13 +771,9 @@ mod tests {
     // whole receiver as the result, regardless of the base constructor's return value.
     #[test]
     fn credits_ctor_boundary() {
-        fakes::boundary(credits_ctor_old, credits_ctor_native, 24, &|c, seed| {
+        fakes::boundary(credits_ctor_native, 24, &|c, seed| {
             base(c, seed, 0x001d_e4b0);
-            fakes::hook(
-                addr_of_mut!(ee::s13::OVERRIDE_0039E2A0),
-                base_ctor,
-                &PREV_BASE_CTOR,
-            );
+            fakes::hook(0x0039_e2a0, base_ctor, &PREV_BASE_CTOR);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             if seed >= 18 {
                 c.bus.write32(UNWIND_AT, 0);
@@ -855,30 +786,13 @@ mod tests {
     // A flags word aliases STATE_SCREEN, requiring the next lookup's live reload.
     #[test]
     fn init_boundary() {
-        fakes::boundary(ee::s02::f_00185a98__generated, init_a, 64, &|c, seed| {
+        fakes::boundary(init_a, 64, &|c, seed| {
             base(c, seed, 0x0018_5a98);
-            fakes::hook(addr_of_mut!(ee::s10::OVERRIDE_00317670), hash, &PREV_HASH);
-            fakes::hook(
-                addr_of_mut!(ee::s13::OVERRIDE_00397CC0),
-                create,
-                &PREV_CREATE,
-            );
-            fakes::hook(addr_of_mut!(ee::s13::OVERRIDE_0039C870), start, &PREV_START);
-            fakes::hook(
-                addr_of_mut!(ee::s13::OVERRIDE_0039D860),
-                lookup,
-                &PREV_LOOKUP,
-            );
-            fakes::hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003A4A88),
-                visible,
-                &PREV_VISIBLE,
-            );
-            assert_eq!(
-                c.bus
-                    .read32(TEXT_SCROLL_VTABLE + WIDGET_VISIBLE_SLOT + VIRTUAL_FUNCTION),
-                SET_VISIBLE
-            );
+            fakes::hook(0x0031_7670, hash, &PREV_HASH);
+            fakes::hook(0x0039_7cc0, create, &PREV_CREATE);
+            fakes::hook(0x0039_c870, start, &PREV_START);
+            fakes::hook(0x0039_d860, lookup, &PREV_LOOKUP);
+            fakes::hook(0x003a_4a88, visible, &PREV_VISIBLE);
             c.bus.write32(WIDGET + OBJECT_VTABLE, TABLE);
             c.bus.write32(FLAGS_WIDGET + OBJECT_VTABLE, TABLE2);
             slot(c, TABLE, WIDGET_VISIBLE_SLOT, -12, SET_VISIBLE);

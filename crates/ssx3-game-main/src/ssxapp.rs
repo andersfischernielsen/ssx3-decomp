@@ -1019,7 +1019,6 @@ mod tests {
             PATCH_SECTION, SECTION_STATE,
         },
     };
-    use crate::ssx3_ee;
     use crate::ssxapp_2::NASH_SECTION_HOLDER;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_game_base::world::World;
@@ -1131,7 +1130,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1142,7 +1141,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1258,7 +1257,7 @@ mod tests {
             // The installed port owns a library copy of the manager. Write its ring count
             // back and drop that copy before either caller resumes changing the timers.
             let man = c.g[A0][0] as u32;
-            fall_back(c, prev_cell(add_sprite), ssx3_ee::s05::f_00229738__generated);
+            fall_back(c, prev_cell(add_sprite));
             c.release_object(man);
         };
         fake_audio_reaction s08 OVERRIDE_002A77C8 f_002a77c8__generated |c| {
@@ -1271,10 +1270,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1282,12 +1278,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1334,16 +1325,11 @@ mod tests {
     // comm null/nonzero; keyboard null/nonzero; both pad iterations; event check kept but not due
     // at 60 Hz. Whole 64-bit status/data answers are forwarded to InputPadUpdate.
 
-    pair_result!(
-        old_next_tick,
-        new_next_tick,
-        ssx3_ee::s05::f_00227e98__generated,
-        a_ssx_app_next_tick
-    );
+    pair_result!(new_next_tick, a_ssx_app_next_tick);
 
     #[test]
     fn ssx_app_next_tick_boundary() {
-        fakes::boundary(old_next_tick, new_next_tick, 48, &|c, seed| {
+        fakes::boundary(new_next_tick, 48, &|c, seed| {
             let mut r = machine(c, seed, 0x0022_7e98);
             fill(c, &mut r, APP_NT, 0x100 / 4);
             put32(c, APP_NT + SSXAPP_PADS, PAD0);
@@ -1406,16 +1392,11 @@ mod tests {
     // Branches: none; the singleton getter is called once and its whole 64-bit answer returned.
     // The callee takes no arguments.
 
-    pair_result!(
-        old_mc_manager_get,
-        new_mc_manager_get,
-        ssx3_ee::s05::f_00227f80__generated,
-        a_mc_manager_get
-    );
+    pair_result!(new_mc_manager_get, a_mc_manager_get);
 
     #[test]
     fn mc_manager_get_boundary() {
-        fakes::boundary(old_mc_manager_get, new_mc_manager_get, 32, &|c, seed| {
+        fakes::boundary(new_mc_manager_get, 32, &|c, seed| {
             let mut r = machine(c, seed, 0x0022_7f80);
             let v = match seed % 5 {
                 0 => 0,
@@ -1436,62 +1417,47 @@ mod tests {
     // Branches: none; four calls in order (alloc, ctor, set-next, get game mode manager), with
     // whole 64-bit alloc/module answers and high bits on the app argument.
 
-    pair_void!(
-        old_start_game_module,
-        new_start_game_module,
-        ssx3_ee::s05::f_002281d8__generated,
-        a_ssx_app_start_game_module
-    );
+    pair_void!(new_start_game_module, a_ssx_app_start_game_module);
 
     #[test]
     fn ssx_app_start_game_module_boundary() {
-        fakes::boundary(
-            old_start_game_module,
-            new_start_game_module,
-            32,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0022_81d8);
-                fill(c, &mut r, APP_SG, 0x100 / 4);
-                let alloc = match seed % 4 {
-                    0 => 0,
-                    1 => 0x1_0000_0abc,
-                    2 => 0xdead_beef_1234_0000,
-                    _ => full64(&mut r),
-                };
-                let module = match seed % 3 {
-                    0 => 0,
-                    1 => 0x2_0000_def0,
-                    _ => full64(&mut r),
-                };
-                let gm = full64(&mut r);
-                put64(c, CFG_RET_ALLOC, alloc);
-                put64(c, CFG_RET_GAME_CTOR, module);
-                put64(c, CFG_RET_GM, gm);
-                let hi = if seed % 5 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | APP_SG as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_start_game_module, 32, &|c, seed| {
+            let mut r = machine(c, seed, 0x0022_81d8);
+            fill(c, &mut r, APP_SG, 0x100 / 4);
+            let alloc = match seed % 4 {
+                0 => 0,
+                1 => 0x1_0000_0abc,
+                2 => 0xdead_beef_1234_0000,
+                _ => full64(&mut r),
+            };
+            let module = match seed % 3 {
+                0 => 0,
+                1 => 0x2_0000_def0,
+                _ => full64(&mut r),
+            };
+            let gm = full64(&mut r);
+            put64(c, CFG_RET_ALLOC, alloc);
+            put64(c, CFG_RET_GAME_CTOR, module);
+            put64(c, CFG_RET_GM, gm);
+            let hi = if seed % 5 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | APP_SG as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- SSXApp_StartFEModule. ----------------------------------------------------------------
     // Branches: self+0x60 nonzero (front end module: 0xb5ae0, 0x1a1ce8, +0x7c) and zero (debug
     // menu: 0x238, 0x17f7b8, +0x80); the global at gp-0x10b4 is cleared before the call.
 
-    pair_void!(
-        old_start_fe_module,
-        new_start_fe_module,
-        ssx3_ee::s05::f_00228238__generated,
-        a_ssx_app_start_fe_module
-    );
+    pair_void!(new_start_fe_module, a_ssx_app_start_fe_module);
 
     #[test]
     fn ssx_app_start_fe_module_boundary() {
-        fakes::boundary(old_start_fe_module, new_start_fe_module, 32, &|c, seed| {
+        fakes::boundary(new_start_fe_module, 32, &|c, seed| {
             let mut r = machine(c, seed, 0x0022_8238);
             fill(c, &mut r, APP_SF, 0x100 / 4);
             let use_fe = match seed % 4 {
@@ -1524,48 +1490,38 @@ mod tests {
     // low flag bit zero/one (including high bits only); calls RemoveAll, operator_delete(anim),
     // crowd-render dtor (render, 3) and operator_delete(self).
 
-    pair_void!(
-        old_crowd_man2d_dtor,
-        new_crowd_man2d_dtor,
-        ssx3_ee::s05::f_00229278__generated,
-        a_crowd_man2d_dtor
-    );
+    pair_void!(new_crowd_man2d_dtor, a_crowd_man2d_dtor);
 
     #[test]
     fn crowd_man2d_dtor_boundary() {
-        fakes::boundary(
-            old_crowd_man2d_dtor,
-            new_crowd_man2d_dtor,
-            48,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0022_9278);
-                fill(c, &mut r, MAN_DTOR, 0x100 / 4);
-                let anim = match seed % 3 {
-                    0 => 0,
-                    1 => 0x8000_0001,
-                    _ => FIX + 0x1a00,
-                };
-                let render = if (seed / 2) % 2 == 0 { 0 } else { 0xdead_beef };
-                put32(c, MAN_DTOR + CROWD_ANIM, anim);
-                put32(c, MAN_DTOR + CROWD_RENDER, render);
-                let flags = match seed % 7 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x1_0000_0000,
-                    5 => 0x1_0000_0001,
-                    _ => full64(&mut r),
-                };
-                let hi = if seed % 4 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | MAN_DTOR as u64;
-                c.g[A1][0] = flags;
-            },
-        );
+        fakes::boundary(new_crowd_man2d_dtor, 48, &|c, seed| {
+            let mut r = machine(c, seed, 0x0022_9278);
+            fill(c, &mut r, MAN_DTOR, 0x100 / 4);
+            let anim = match seed % 3 {
+                0 => 0,
+                1 => 0x8000_0001,
+                _ => FIX + 0x1a00,
+            };
+            let render = if (seed / 2) % 2 == 0 { 0 } else { 0xdead_beef };
+            put32(c, MAN_DTOR + CROWD_ANIM, anim);
+            put32(c, MAN_DTOR + CROWD_RENDER, render);
+            let flags = match seed % 7 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0x1_0000_0000,
+                5 => 0x1_0000_0001,
+                _ => full64(&mut r),
+            };
+            let hi = if seed % 4 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | MAN_DTOR as u64;
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- CrowdMan2d_Reset. --------------------------------------------------------------------
@@ -1573,85 +1529,65 @@ mod tests {
     // signed/unsigned random answers including 0x80000000 and 0xffffffff for divu remainder;
     // self with high bits; event check kept but not due at 60 Hz.
 
-    pair_void!(
-        old_crowd_man2d_reset,
-        new_crowd_man2d_reset,
-        ssx3_ee::s05::f_002292e0__generated,
-        a_crowd_man2d_reset
-    );
+    pair_void!(new_crowd_man2d_reset, a_crowd_man2d_reset);
 
     #[test]
     fn crowd_man2d_reset_boundary() {
-        fakes::boundary(
-            old_crowd_man2d_reset,
-            new_crowd_man2d_reset,
-            24,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0022_92e0);
-                fill(c, &mut r, MAN_RESET, 0x2720 / 4);
-                let seq = [
-                    0u32,
-                    1,
-                    299,
-                    300,
-                    301,
-                    0xffff_ffff,
-                    0x8000_0000,
-                    0x7fff_ffff,
-                ];
-                for (i, v) in seq.iter().enumerate() {
-                    put32(c, CFG_RAND_SEQ + 4 * i as u32, *v);
-                }
-                put32(c, CFG_RAND_SALT, fakes::mix(seed as u64) as u32);
-                let hi = if seed % 4 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | MAN_RESET as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_crowd_man2d_reset, 24, &|c, seed| {
+            let mut r = machine(c, seed, 0x0022_92e0);
+            fill(c, &mut r, MAN_RESET, 0x2720 / 4);
+            let seq = [
+                0u32,
+                1,
+                299,
+                300,
+                301,
+                0xffff_ffff,
+                0x8000_0000,
+                0x7fff_ffff,
+            ];
+            for (i, v) in seq.iter().enumerate() {
+                put32(c, CFG_RAND_SEQ + 4 * i as u32, *v);
+            }
+            put32(c, CFG_RAND_SALT, fakes::mix(seed as u64) as u32);
+            let hi = if seed % 4 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | MAN_RESET as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan2d_RemoveAll. ----------------------------------------------------------------
     // Branches: each of the 128 slots empty (-1) vs occupied (including 0x80000000 and random
     // words); ClearSlot is called with the full self and the slot index; event check not due.
 
-    pair_void!(
-        old_crowd_man2d_remove_all,
-        new_crowd_man2d_remove_all,
-        ssx3_ee::s05::f_00229398__generated,
-        a_crowd_man2d_remove_all
-    );
+    pair_void!(new_crowd_man2d_remove_all, a_crowd_man2d_remove_all);
 
     #[test]
     fn crowd_man2d_remove_all_boundary() {
-        fakes::boundary(
-            old_crowd_man2d_remove_all,
-            new_crowd_man2d_remove_all,
-            32,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0022_9398);
-                fill(c, &mut r, MAN_REMALL, 0x220 / 4);
-                for i in 0..CROWD_SLOT_COUNT {
-                    let word = match (i + seed) % 4 {
-                        0 => 0xffff_ffff,
-                        1 => 0x8000_0000,
-                        2 => 0x0000_0000,
-                        _ => fakes::mix(((seed as u64) << 32) ^ i as u64) as u32,
-                    };
-                    put32(c, MAN_REMALL + CROWD_SLOTS + 4 * i, word);
-                }
-                let hi = if seed % 4 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
+        fakes::boundary(new_crowd_man2d_remove_all, 32, &|c, seed| {
+            let mut r = machine(c, seed, 0x0022_9398);
+            fill(c, &mut r, MAN_REMALL, 0x220 / 4);
+            for i in 0..CROWD_SLOT_COUNT {
+                let word = match (i + seed) % 4 {
+                    0 => 0xffff_ffff,
+                    1 => 0x8000_0000,
+                    2 => 0x0000_0000,
+                    _ => fakes::mix(((seed as u64) << 32) ^ i as u64) as u32,
                 };
-                c.g[A0][0] = hi | MAN_REMALL as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+                put32(c, MAN_REMALL + CROWD_SLOTS + 4 * i, word);
+            }
+            let hi = if seed % 4 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | MAN_REMALL as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan2d_RemoveByType. -------------------------------------------------------------
@@ -1659,76 +1595,56 @@ mod tests {
     // byte (only when the 64-bit kind argument has no high bits); kind with high bits nonzero
     // never matches; slot index and full self forwarded to ClearSlot.
 
-    pair_void!(
-        old_crowd_man2d_remove_by_type,
-        new_crowd_man2d_remove_by_type,
-        ssx3_ee::s05::f_00229408__generated,
-        a_crowd_man2d_remove_by_type
-    );
+    pair_void!(new_crowd_man2d_remove_by_type, a_crowd_man2d_remove_by_type);
 
     #[test]
     fn crowd_man2d_remove_by_type_boundary() {
-        fakes::boundary(
-            old_crowd_man2d_remove_by_type,
-            new_crowd_man2d_remove_by_type,
-            48,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0022_9408);
-                fill(c, &mut r, MAN_REMTYPE, 0x220 / 4);
-                let kind_low = (seed % 5) as u32;
-                let kind_high = match seed % 3 {
-                    0 => 0u64,
-                    1 => 0x1_0000_0000,
-                    _ => 0xdead_beef_0000_0000,
-                };
-                for i in 0..CROWD_SLOT_COUNT {
-                    let word = if (i + seed) % 4 == 0 {
-                        0xffff_ffff
-                    } else {
-                        let ty = ((i + seed) % 6) as u32;
-                        ((i as u32).wrapping_mul(0x0101_0101) & 0xffff_ff00) | ty
-                    };
-                    put32(c, MAN_REMTYPE + CROWD_SLOTS + 4 * i, word);
-                }
-                let hi = if seed % 5 == 0 {
-                    0xdead_beef_0000_0000u64
+        fakes::boundary(new_crowd_man2d_remove_by_type, 48, &|c, seed| {
+            let mut r = machine(c, seed, 0x0022_9408);
+            fill(c, &mut r, MAN_REMTYPE, 0x220 / 4);
+            let kind_low = (seed % 5) as u32;
+            let kind_high = match seed % 3 {
+                0 => 0u64,
+                1 => 0x1_0000_0000,
+                _ => 0xdead_beef_0000_0000,
+            };
+            for i in 0..CROWD_SLOT_COUNT {
+                let word = if (i + seed) % 4 == 0 {
+                    0xffff_ffff
                 } else {
-                    0
+                    let ty = ((i + seed) % 6) as u32;
+                    ((i as u32).wrapping_mul(0x0101_0101) & 0xffff_ff00) | ty
                 };
-                c.g[A0][0] = hi | MAN_REMTYPE as u64;
-                c.g[A1][0] = kind_high | kind_low as u64;
-            },
-        );
+                put32(c, MAN_REMTYPE + CROWD_SLOTS + 4 * i, word);
+            }
+            let hi = if seed % 5 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | MAN_REMTYPE as u64;
+            c.g[A1][0] = kind_high | kind_low as u64;
+        });
     }
 
     // --- CrowdMan2d_Clear. --------------------------------------------------------------------
     // Branches: none; RemoveAll then Reset with the whole self (high bits preserved in the calls).
 
-    pair_void!(
-        old_crowd_man2d_clear,
-        new_crowd_man2d_clear,
-        ssx3_ee::s05::f_00229498__generated,
-        a_crowd_man2d_clear
-    );
+    pair_void!(new_crowd_man2d_clear, a_crowd_man2d_clear);
 
     #[test]
     fn crowd_man2d_clear_boundary() {
-        fakes::boundary(
-            old_crowd_man2d_clear,
-            new_crowd_man2d_clear,
-            16,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0022_9498);
-                fill(c, &mut r, MAN_CLEAR, 0x40 / 4);
-                let hi = if seed % 2 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | MAN_CLEAR as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_crowd_man2d_clear, 16, &|c, seed| {
+            let mut r = machine(c, seed, 0x0022_9498);
+            fill(c, &mut r, MAN_CLEAR, 0x40 / 4);
+            let hi = if seed % 2 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | MAN_CLEAR as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan2d_Update. -------------------------------------------------------------------
@@ -1736,56 +1652,46 @@ mod tests {
     // unchanged; each of the 40 sprite lifetimes positive (decremented), zero and negative
     // (skipped); SpawnSprites called with the full self; event check not due.
 
-    pair_void!(
-        old_crowd_man2d_update,
-        new_crowd_man2d_update,
-        ssx3_ee::s05::f_002294c8__generated,
-        a_crowd_man2d_update
-    );
+    pair_void!(new_crowd_man2d_update, a_crowd_man2d_update);
 
     #[test]
     fn crowd_man2d_update_boundary() {
-        fakes::boundary(
-            old_crowd_man2d_update,
-            new_crowd_man2d_update,
-            32,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x0022_94c8);
-                fill(c, &mut r, MAN_UPDATE, 0x2740 / 4);
-                fill(c, &mut r, ANIM_A, 0x20 / 4);
-                fill(c, &mut r, ANIM_B, 0x20 / 4);
-                put32(c, MAN_UPDATE + CROWD_ANIM, ANIM_A);
-                put32(c, ANIM_A + 0x10, r.next_u32());
-                put32(c, ANIM_B + 0x10, r.next_u32());
-                put32(c, CFG_MUT_ADDR, 0);
-                if seed % 2 == 0 {
-                    put32(c, CFG_MUT_ADDR, MAN_UPDATE + CROWD_ANIM);
-                    put32(c, CFG_MUT_VAL, ANIM_B);
-                }
-                for i in 0..40u32 {
-                    let v = match (i + seed as u32) % 6 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0x8000_0000,
-                        3 => 0xffff_ffff,
-                        4 => 0x7fff_ffff,
-                        _ => r.next_u32(),
-                    };
-                    put32(
-                        c,
-                        MAN_UPDATE + CROWD_RING_LIFETIME + i * CROWD_RING_STRIDE,
-                        v,
-                    );
-                }
-                let hi = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
+        fakes::boundary(new_crowd_man2d_update, 32, &|c, seed| {
+            let mut r = machine(c, seed, 0x0022_94c8);
+            fill(c, &mut r, MAN_UPDATE, 0x2740 / 4);
+            fill(c, &mut r, ANIM_A, 0x20 / 4);
+            fill(c, &mut r, ANIM_B, 0x20 / 4);
+            put32(c, MAN_UPDATE + CROWD_ANIM, ANIM_A);
+            put32(c, ANIM_A + 0x10, r.next_u32());
+            put32(c, ANIM_B + 0x10, r.next_u32());
+            put32(c, CFG_MUT_ADDR, 0);
+            if seed % 2 == 0 {
+                put32(c, CFG_MUT_ADDR, MAN_UPDATE + CROWD_ANIM);
+                put32(c, CFG_MUT_VAL, ANIM_B);
+            }
+            for i in 0..40u32 {
+                let v = match (i + seed as u32) % 6 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0x8000_0000,
+                    3 => 0xffff_ffff,
+                    4 => 0x7fff_ffff,
+                    _ => r.next_u32(),
                 };
-                c.g[A0][0] = hi | MAN_UPDATE as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+                put32(
+                    c,
+                    MAN_UPDATE + CROWD_RING_LIFETIME + i * CROWD_RING_STRIDE,
+                    v,
+                );
+            }
+            let hi = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | MAN_UPDATE as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     /// Typed only: a second takes an emitter's timer down by 60 * 4 at any rate, and a flash lives
@@ -1825,16 +1731,11 @@ mod tests {
     // emitter loop; event check not due. The installed AddSprite writes the manager ring,
     // so its RAM is compared.
 
-    pair_void!(
-        old_spawn_sprites,
-        new_spawn_sprites,
-        ssx3_ee::s05::f_00229530__generated,
-        a_crowd_man2d_spawn_sprites
-    );
+    pair_void!(new_spawn_sprites, a_crowd_man2d_spawn_sprites);
 
     #[test]
     fn crowd_man2d_spawn_sprites_boundary() {
-        fakes::boundary(old_spawn_sprites, new_spawn_sprites, 64, &|c, seed| {
+        fakes::boundary(new_spawn_sprites, 64, &|c, seed| {
             let mut r = machine(c, seed, 0x0022_9530);
             fill(c, &mut r, MAN_SPAWN, 0x2740 / 4);
             put32(c, MAN_SPAWN + CROWD_ANIM, ANIM_SPAWN);
@@ -1909,17 +1810,11 @@ mod tests {
     // 0xffffffff, 0x80000000, 0x7fffffff and random; sprite quad aligned down to 16 and value
     // low word stored; whole 64-bit arguments.
 
-    pair_result!(
-        old_add_sprite,
-        new_add_sprite,
-        ssx3_ee::s05::f_00229738__generated,
-        a_crowd_man_2d_add_sprite
-    );
+    pair_result!(new_add_sprite, a_crowd_man_2d_add_sprite);
 
     #[test]
     fn crowd_man2d_add_sprite_boundary() {
         fakes::boundary_mapped(
-            old_add_sprite,
             new_add_sprite,
             48,
             &|c, seed| {
@@ -1966,16 +1861,11 @@ mod tests {
     // zero, small and high-bit values; event unwind path kept (not due at 60 Hz; resumable via
     // Cpu::state at 0x2297a8). The init-slot call gets full self, index and whole mode.
 
-    pair_void!(
-        old_crowd_man2d_add,
-        new_crowd_man2d_add,
-        ssx3_ee::s05::f_00229788__generated,
-        a_crowd_man2d_add
-    );
+    pair_void!(new_crowd_man2d_add, a_crowd_man2d_add);
 
     #[test]
     fn crowd_man2d_add_boundary() {
-        fakes::boundary(old_crowd_man2d_add, new_crowd_man2d_add, 40, &|c, seed| {
+        fakes::boundary(new_crowd_man2d_add, 40, &|c, seed| {
             let mut r = machine(c, seed, CROWD_ADD_ENTRY);
             fill(c, &mut r, MAN_ADD, 0x220 / 4);
             for i in 0..64u32 {
@@ -2006,17 +1896,11 @@ mod tests {
     // Branches: none; 32-bit slot/index address arithmetic with low words of both arguments
     // (high bits ignored) and all-ones stored.
 
-    pair_void!(
-        old_clear_slot,
-        new_clear_slot,
-        ssx3_ee::s05::f_00229b90__generated,
-        a_crowd_man2d_clear_slot
-    );
+    pair_void!(new_clear_slot, a_crowd_man2d_clear_slot);
 
     #[test]
     fn crowd_man2d_clear_slot_boundary() {
         fakes::boundary_mapped(
-            old_clear_slot,
             new_clear_slot,
             32,
             &|c, seed| {
@@ -2045,17 +1929,11 @@ mod tests {
     // --- Nash_EmptyHook. ----------------------------------------------------------------------
     // Branches: none; makes no calls and touches no guest memory.
 
-    pair_void!(
-        old_nash_empty_hook,
-        new_nash_empty_hook,
-        ssx3_ee::s05::f_00229f80__generated,
-        a_nash_empty_hook
-    );
+    pair_void!(new_nash_empty_hook, a_nash_empty_hook);
 
     #[test]
     fn nash_empty_hook_boundary() {
         fakes::boundary_mapped(
-            old_nash_empty_hook,
             new_nash_empty_hook,
             16,
             &|c, seed| {
@@ -2071,11 +1949,6 @@ mod tests {
     // VI1 = index*5+0x50 (post-incrementing VI1). The wrappers snapshot the whole VU0 data
     // memory, all VF registers and all VI registers into fixture RAM for comparison.
 
-    fn old_vu0_upload(c: &mut Cpu) {
-        ssx3_ee::s05::f_00229f88__generated(c);
-        snapshot_vu(c, VU_SNAP_OC);
-    }
-
     fn new_vu0_upload(c: &mut Cpu) {
         a_vu0_upload_occluder(c);
         snapshot_vu(c, VU_SNAP_OC);
@@ -2084,7 +1957,6 @@ mod tests {
     #[test]
     fn vu0_upload_occluder_boundary() {
         fakes::boundary_mapped(
-            old_vu0_upload,
             new_vu0_upload,
             24,
             &|c, seed| {
@@ -2153,11 +2025,6 @@ mod tests {
     // list B and no-op handles, items on every side of both volumes and of the occluders.
     // Wrappers snapshot the answer and VU0's data into fixture RAM.
 
-    fn old_classify_instance(c: &mut Cpu) {
-        ssx3_ee::s05::f_00229fc8__generated(c);
-        snapshot_class(c);
-    }
-
     fn new_classify_instance(c: &mut Cpu) {
         a_nash_classify_instance(c);
         snapshot_class(c);
@@ -2166,7 +2033,6 @@ mod tests {
     #[test]
     fn nash_classify_instance_boundary() {
         fakes::boundary_mapped(
-            old_classify_instance,
             new_classify_instance,
             384,
             &|c, seed| {
@@ -2333,11 +2199,6 @@ mod tests {
     // valid classify with old head null/nonzero for list A/B and no-op handles, items as for the
     // instances. Wrappers snapshot the answer and VU0's data.
 
-    fn old_classify_patch(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022a128__generated(c);
-        snapshot_class(c);
-    }
-
     fn new_classify_patch(c: &mut Cpu) {
         a_nash_classify_patch(c);
         snapshot_class(c);
@@ -2346,7 +2207,6 @@ mod tests {
     #[test]
     fn nash_classify_patch_boundary() {
         fakes::boundary_mapped(
-            old_classify_patch,
             new_classify_patch,
             384,
             &|c, seed| {
@@ -2519,22 +2379,14 @@ mod tests {
 
     fn fake_load_remove_all(c: &mut Cpu) {
         if c.bus.read32(IDS_CFG + 0x400) == 0 {
-            return fall_back(
-                c,
-                prev_cell(fake_load_remove_all),
-                ssx3_ee::s05::f_00229398__generated,
-            );
+            return fall_back(c, prev_cell(fake_load_remove_all));
         }
         answer(c, 0);
     }
 
     fn fake_load_reset(c: &mut Cpu) {
         if c.bus.read32(IDS_CFG + 0x400) == 0 {
-            return fall_back(
-                c,
-                prev_cell(fake_load_reset),
-                ssx3_ee::s05::f_002292e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_load_reset));
         }
         answer(c, 0);
     }
@@ -2543,15 +2395,11 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229398),
+                0x0022_9398,
                 fake_load_remove_all,
                 prev_cell(fake_load_remove_all),
             );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_002292E0),
-                fake_load_reset,
-                prev_cell(fake_load_reset),
-            );
+            hook(0x0022_92e0, fake_load_reset, prev_cell(fake_load_reset));
         });
     }
 
@@ -2572,7 +2420,6 @@ mod tests {
     #[test]
     fn crowd_man2d_load_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s05::f_00229e58__generated,
             a_crowd_man2d_load_state,
             48,
             &|c, seed| {

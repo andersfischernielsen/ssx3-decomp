@@ -480,7 +480,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -574,14 +573,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc as u64;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -599,11 +591,7 @@ mod tests {
     /// bodies when the module gate is not armed (other modules' tests in the same process).
     fn fake_malloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_malloc),
-                ssx3_ee::s15::f_004188c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_malloc));
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC);
         c.pc = c.g[RA][0] as u32;
@@ -611,7 +599,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s15::f_00418910__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -619,35 +607,18 @@ mod tests {
 
     fn fake_abort(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_abort),
-                ssx3_ee::s15::f_00418790__generated,
-            );
+            return fall_back(c, prev_cell(fake_abort));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004188C0),
-                fake_malloc,
-                prev_cell(fake_malloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418910),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418790),
-                fake_abort,
-                prev_cell(fake_abort),
-            );
+            hook(0x0041_88c0, fake_malloc, prev_cell(fake_malloc));
+            hook(0x0041_8910, fake_free, prev_cell(fake_free));
+            hook(0x0041_8790, fake_abort, prev_cell(fake_abort));
         });
     }
 
@@ -778,12 +749,7 @@ mod tests {
         c.g[A3][0] = hi_loc | LOC as u64;
     }
 
-    pair!(
-        old_execute_cfa_insn,
-        new_execute_cfa_insn,
-        ssx3_ee::s15::f_00414338__generated,
-        a_execute_cfa_insn
-    );
+    pair!(new_execute_cfa_insn, a_execute_cfa_insn);
 
     /// Branches reached: advance_loc primary bytes 0x40/0x41/0x7f and the 0xc0/0xc1/0xff advance
     /// classification; offsets 0x80/0x81/0xbf including 5-byte ULEB and negative data_align;
@@ -799,12 +765,9 @@ mod tests {
     #[test]
     fn execute_cfa_insn_boundary() {
         let seeds = 4 * EXEC_CASES.len() as u32;
-        fakes::boundary(
-            old_execute_cfa_insn,
-            new_execute_cfa_insn,
-            seeds,
-            &|c, seed| execute_setup(c, seed),
-        );
+        fakes::boundary(new_execute_cfa_insn, seeds, &|c, seed| {
+            execute_setup(c, seed)
+        });
     }
 
     // --- eofread fixtures. ---------------------------------------------------------------------
@@ -817,18 +780,12 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair!(
-        old_eofread,
-        new_eofread,
-        ssx3_ee::s15::f_004178a8__generated,
-        a_eofread
-    );
+    pair!(new_eofread, a_eofread);
 
     /// Leaf: return value 0 and the return pc; no branches.
     #[test]
     fn eofread_boundary() {
         fakes::boundary_mapped(
-            old_eofread,
             new_eofread,
             8,
             &|c, seed| eofread_setup(c, seed),
@@ -890,12 +847,7 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    pair!(
-        old_floor,
-        new_floor,
-        ssx3_ee::s15::f_0041ed60__generated,
-        a_floor
-    );
+    pair!(new_floor, a_floor);
 
     /// Branches reached: s1 >= 52 with s1 != 0x400 (returns x) and s1 == 0x400 (inf/NaN,
     /// __adddf3(x, x)); 20 <= s1 < 52 with zero and nonzero masked fraction, cmp <= 0 and > 0,
@@ -906,8 +858,6 @@ mod tests {
     /// 0x49a7f8 varied across 1e300, 0, -1e300 and +inf. Not reached: no opcode branch.
     #[test]
     fn floor_boundary() {
-        fakes::boundary(old_floor, new_floor, 23 * 4 * 2, &|c, seed| {
-            floor_setup(c, seed)
-        });
+        fakes::boundary(new_floor, 23 * 4 * 2, &|c, seed| floor_setup(c, seed));
     }
 }

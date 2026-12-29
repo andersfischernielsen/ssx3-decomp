@@ -855,7 +855,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ps2f::FpuF32;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     const MUSIC_TRIGGER_IG: [u32; 2] = [IG_MUSIC_TRIGGER_TYPE, IG_MUSIC_TRIGGER_VALUE];
@@ -945,11 +944,7 @@ mod tests {
 
     fn fake_quad_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_quad_init),
-                ssx3_ee::s08::f_002c17c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_quad_init));
         }
         let n = c.bus.read32(CTRL_COUNT);
         c.bus.write32(CTRL_COUNT, n.wrapping_add(1));
@@ -965,16 +960,13 @@ mod tests {
             c.pc = UNWIND_PC;
             return;
         }
-        ssx3_ee::s08::f_002c17c0__generated(c);
+        // The callee's port (the slot the fake was hooked over), so that a replay runs it too.
+        fall_back(c, prev_cell(fake_quad_init));
     }
 
     fn fake_wp_data_relocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_wp_data_relocate),
-                ssx3_ee::s08::f_002baf08__generated,
-            );
+            return fall_back(c, prev_cell(fake_wp_data_relocate));
         }
         let n = c.bus.read32(CTRL_COUNT);
         c.bus.write32(CTRL_COUNT, n.wrapping_add(1));
@@ -996,11 +988,7 @@ mod tests {
 
     fn fake_ea_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_free));
         }
         let n = c.bus.read32(CTRL_COUNT);
         c.bus.write32(CTRL_COUNT, n.wrapping_add(1));
@@ -1021,21 +1009,13 @@ mod tests {
     }
 
     fn arm() {
+        hook(0x002c_17c0, fake_quad_init, prev_cell(fake_quad_init));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C17C0),
-            fake_quad_init,
-            prev_cell(fake_quad_init),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BAF08),
+            0x002b_af08,
             fake_wp_data_relocate,
             prev_cell(fake_wp_data_relocate),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
     }
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
@@ -1066,12 +1046,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1081,13 +1056,7 @@ mod tests {
     }
 
     macro_rules! pair_record {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                c.release_object(A);
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1170,17 +1139,11 @@ mod tests {
     // Straight line; the old body writes only its own 0x80-byte frame below `sp` (excluded from
     // the RAM comparison) and leaves `v0` untouched.
 
-    pair_u64!(
-        old_audio_debug_printf,
-        new_audio_debug_printf,
-        ssx3_ee::s08::f_002b9100__generated,
-        a_audio_debug_printf
-    );
+    pair_u64!(new_audio_debug_printf, a_audio_debug_printf);
 
     #[test]
     fn audio_debug_printf_boundary() {
         fakes::boundary_mapped(
-            old_audio_debug_printf,
             new_audio_debug_printf,
             48,
             &|c, seed| {
@@ -1204,16 +1167,13 @@ mod tests {
     // ignored, high halves of the incoming registers irrelevant.
 
     pair_u64!(
-        old_speech_category,
         new_speech_category,
-        ssx3_ee::s08::f_002bacf0__generated,
         a_speech_host_base_get_speech_category_002bacf0
     );
 
     #[test]
     fn speech_host_base_get_speech_category_002bacf0_boundary() {
         fakes::boundary_mapped(
-            old_speech_category,
             new_speech_category,
             48,
             &|c, seed| {
@@ -1229,16 +1189,13 @@ mod tests {
     }
 
     pair_u64!(
-        old_speech_volume,
         new_speech_volume,
-        ssx3_ee::s08::f_002bacf8__generated,
         a_speech_host_base_get_speech_category_volume_002bacf8
     );
 
     #[test]
     fn speech_host_base_get_speech_category_volume_002bacf8_boundary() {
         fakes::boundary_mapped(
-            old_speech_volume,
             new_speech_volume,
             48,
             &|c, seed| {
@@ -1260,18 +1217,12 @@ mod tests {
     // early with the head already stored and the array not yet stored. Not reached: the old
     // loop's cycle-driven event back edge (60 Hz fixtures never make an event due).
 
-    pair_u64!(
-        old_wp_data_relocate,
-        new_wp_data_relocate,
-        ssx3_ee::s08::f_002baf08__generated,
-        a_wp_data_relocate
-    );
+    pair_u64!(new_wp_data_relocate, a_wp_data_relocate);
 
     #[test]
     fn wp_data_relocate_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_wp_data_relocate,
             new_wp_data_relocate,
             140,
             &|c, seed| {
@@ -1334,18 +1285,12 @@ mod tests {
     // WPData_Relocate (both return before the state-3 store). Not reached: the old loop's
     // cycle-driven event back edge (60 Hz fixtures never make an event due).
 
-    pair_u64!(
-        old_wp_file_relocate,
-        new_wp_file_relocate,
-        ssx3_ee::s08::f_002bb5f0__generated,
-        a_wp_file_relocate
-    );
+    pair_u64!(new_wp_file_relocate, a_wp_file_relocate);
 
     #[test]
     fn wp_file_relocate_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_wp_file_relocate,
             new_wp_file_relocate,
             280,
             &|c, seed| {
@@ -1418,17 +1363,11 @@ mod tests {
     // (seed % (fields + 1) == fields), with edge floats (zeros, denormals, exponent 255, NaN,
     // max), word edge values, and noncanonical pointer high halves ignored.
 
-    pair_record!(
-        old_music_trigger_is_equal,
-        new_music_trigger_is_equal,
-        ssx3_ee::s08::f_002bda98__generated,
-        a_wp_igd_music_trigger_is_equal
-    );
+    pair_record!(new_music_trigger_is_equal, a_wp_igd_music_trigger_is_equal);
 
     #[test]
     fn wp_igd_music_trigger_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_music_trigger_is_equal,
             new_music_trigger_is_equal,
             96,
             &|c, seed| {
@@ -1446,17 +1385,11 @@ mod tests {
         );
     }
 
-    pair_record!(
-        old_camera_is_equal,
-        new_camera_is_equal,
-        ssx3_ee::s08::f_002bdb10__generated,
-        a_camera_is_equal
-    );
+    pair_record!(new_camera_is_equal, a_camera_is_equal);
 
     #[test]
     fn camera_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_camera_is_equal,
             new_camera_is_equal,
             96,
             &|c, seed| {
@@ -1474,17 +1407,11 @@ mod tests {
         );
     }
 
-    pair_record!(
-        old_fog_is_equal,
-        new_fog_is_equal,
-        ssx3_ee::s08::f_002bdb38__generated,
-        a_twpin_fog_is_equal
-    );
+    pair_record!(new_fog_is_equal, a_twpin_fog_is_equal);
 
     #[test]
     fn twpin_fog_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_fog_is_equal,
             new_fog_is_equal,
             168,
             &|c, seed| record_setup(c, seed, &FOG_FIELDS, &FOG_IG, 0x002b_db38, adopt::<WpFog>),
@@ -1493,17 +1420,11 @@ mod tests {
         );
     }
 
-    pair_record!(
-        old_light_glow_is_equal,
-        new_light_glow_is_equal,
-        ssx3_ee::s08::f_002bdbd0__generated,
-        a_light_glow_is_equal
-    );
+    pair_record!(new_light_glow_is_equal, a_light_glow_is_equal);
 
     #[test]
     fn light_glow_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_light_glow_is_equal,
             new_light_glow_is_equal,
             160,
             &|c, seed| {
@@ -1521,17 +1442,11 @@ mod tests {
         );
     }
 
-    pair_record!(
-        old_screen_tint_is_equal,
-        new_screen_tint_is_equal,
-        ssx3_ee::s08::f_002bdc78__generated,
-        a_twpin_screen_tint_is_equal
-    );
+    pair_record!(new_screen_tint_is_equal, a_twpin_screen_tint_is_equal);
 
     #[test]
     fn twpin_screen_tint_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_screen_tint_is_equal,
             new_screen_tint_is_equal,
             168,
             &|c, seed| {
@@ -1549,17 +1464,11 @@ mod tests {
         );
     }
 
-    pair_record!(
-        old_sky_box_is_equal,
-        new_sky_box_is_equal,
-        ssx3_ee::s08::f_002bdd10__generated,
-        a_sky_box_is_equal
-    );
+    pair_record!(new_sky_box_is_equal, a_sky_box_is_equal);
 
     #[test]
     fn sky_box_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_sky_box_is_equal,
             new_sky_box_is_equal,
             96,
             &|c, seed| {
@@ -1577,17 +1486,11 @@ mod tests {
         );
     }
 
-    pair_record!(
-        old_sun_is_equal,
-        new_sun_is_equal,
-        ssx3_ee::s08::f_002bdd38__generated,
-        a_twpin_sun_is_equal
-    );
+    pair_record!(new_sun_is_equal, a_twpin_sun_is_equal);
 
     #[test]
     fn twpin_sun_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_sun_is_equal,
             new_sun_is_equal,
             220,
             &|c, seed| record_setup(c, seed, &SUN_FIELDS, &SUN_IG, 0x002b_dd38, adopt::<WpSun>),
@@ -1596,17 +1499,11 @@ mod tests {
         );
     }
 
-    pair_record!(
-        old_surface_is_equal,
-        new_surface_is_equal,
-        ssx3_ee::s08::f_002bde08__generated,
-        a_surface_is_equal
-    );
+    pair_record!(new_surface_is_equal, a_surface_is_equal);
 
     #[test]
     fn surface_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_surface_is_equal,
             new_surface_is_equal,
             96,
             &|c, seed| {
@@ -1624,17 +1521,11 @@ mod tests {
         );
     }
 
-    pair_record!(
-        old_weather_is_equal,
-        new_weather_is_equal,
-        ssx3_ee::s08::f_002bdee0__generated,
-        a_twpin_weather_is_equal
-    );
+    pair_record!(new_weather_is_equal, a_twpin_weather_is_equal);
 
     #[test]
     fn twpin_weather_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_weather_is_equal,
             new_weather_is_equal,
             400,
             &|c, seed| {
@@ -1652,17 +1543,11 @@ mod tests {
         );
     }
 
-    pair_record!(
-        old_danger_is_equal,
-        new_danger_is_equal,
-        ssx3_ee::s08::f_002be078__generated,
-        a_wp_igd_danger_is_equal
-    );
+    pair_record!(new_danger_is_equal, a_wp_igd_danger_is_equal);
 
     #[test]
     fn wp_igd_danger_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_danger_is_equal,
             new_danger_is_equal,
             96,
             &|c, seed| {
@@ -1686,15 +1571,7 @@ mod tests {
     // aligned plain swc1/sw stores), and high pointer halves are ignored.
 
     macro_rules! pair_defaults {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                for k in 0..8 {
-                    c.release_object(FIX + 0x1000 + 4 * k);
-                }
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1703,17 +1580,11 @@ mod tests {
         };
     }
 
-    pair_defaults!(
-        old_lighting_set_defaults,
-        new_lighting_set_defaults,
-        ssx3_ee::s08::f_002be1f8__generated,
-        a_tw_ingame_lighting_set_defaults
-    );
+    pair_defaults!(new_lighting_set_defaults, a_tw_ingame_lighting_set_defaults);
 
     #[test]
     fn tw_ingame_lighting_set_defaults_boundary() {
         fakes::boundary_mapped(
-            old_lighting_set_defaults,
             new_lighting_set_defaults,
             96,
             &|c, seed| {
@@ -1743,17 +1614,11 @@ mod tests {
     // target is seeded with random words, the base is 4-byte aligned in both modulo-8
     // alignments, and high pointer halves are ignored.
 
-    pair_defaults!(
-        old_weather_set_defaults,
-        new_weather_set_defaults,
-        ssx3_ee::s08::f_002be258__generated,
-        a_wp_in_game_weather_set_defaults
-    );
+    pair_defaults!(new_weather_set_defaults, a_wp_in_game_weather_set_defaults);
 
     #[test]
     fn wp_in_game_weather_set_defaults_boundary() {
         fakes::boundary_mapped(
-            old_weather_set_defaults,
             new_weather_set_defaults,
             96,
             &|c, seed| {

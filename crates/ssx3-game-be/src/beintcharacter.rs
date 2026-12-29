@@ -321,7 +321,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -414,11 +413,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_character),
-                ssx3_ee::s01::f_0014a080__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_character));
         }
         if check_unwind(c) {
             return;
@@ -430,11 +425,7 @@ mod tests {
 
     fn fake_get_alt_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_alt_character),
-                ssx3_ee::s01::f_0014a0b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_alt_character));
         }
         if check_unwind(c) {
             return;
@@ -445,11 +436,7 @@ mod tests {
 
     fn fake_get_be(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_be),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_be));
         }
         if check_unwind(c) {
             return;
@@ -460,11 +447,7 @@ mod tests {
 
     fn fake_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_interface));
         }
         if check_unwind(c) {
             return;
@@ -475,11 +458,7 @@ mod tests {
 
     fn fake_is_sharing(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_sharing),
-                ssx3_ee::s01::f_001477e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_sharing));
         }
         if check_unwind(c) {
             return;
@@ -491,42 +470,28 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_character,
                 prev_cell(fake_get_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0B0),
+                0x0014_a0b0,
                 fake_get_alt_character,
                 prev_cell(fake_get_alt_character),
             );
+            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_get_be,
-                prev_cell(fake_get_be),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_get_interface,
                 prev_cell(fake_get_interface),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001477E8),
-                fake_is_sharing,
-                prev_cell(fake_is_sharing),
-            );
+            hook(0x0014_77e8, fake_is_sharing, prev_cell(fake_is_sharing));
         });
     }
 
     macro_rules! pair_u32 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -536,12 +501,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let f = c.f[0];
-                c.bus.write32(RESULT, f);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let f = c.f[0];
@@ -555,16 +515,11 @@ mod tests {
     // return, and the weight word read at the selected record's `+0x40` (zero, positive,
     // negative and random words; all 16 character indices seeded).
 
-    pair_u32!(
-        old_weight,
-        new_weight,
-        ssx3_ee::s01::f_0014ef30__generated,
-        a_be_get_rider_char_db_weight
-    );
+    pair_u32!(new_weight, a_be_get_rider_char_db_weight);
 
     #[test]
     fn be_get_rider_char_db_weight_boundary() {
-        fakes::boundary(old_weight, new_weight, 96, &|c, seed| {
+        fakes::boundary(new_weight, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_ef30);
             let ch = r.next_u32() % 16;
             put32(c, CFG_CHARACTER, ch);
@@ -593,16 +548,11 @@ mod tests {
     // five callee positions. GP-relative literals are seeded with the real values; the jump
     // table is the real 20-word table at 0x45a660.
 
-    pair_f0!(
-        old_size_scale,
-        new_size_scale,
-        ssx3_ee::s01::f_0014efa8__generated,
-        a_be_get_rider_size_scale
-    );
+    pair_f0!(new_size_scale, a_be_get_rider_size_scale);
 
     #[test]
     fn be_get_rider_size_scale_boundary() {
-        fakes::boundary(old_size_scale, new_size_scale, 320, &|c, seed| {
+        fakes::boundary(new_size_scale, 320, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_efa8);
             for (k, v) in [0.98f32, 0.85, 0.7, 1.2, 1.3, 0.9, 0.01, 0.8]
                 .into_iter()
@@ -726,16 +676,11 @@ mod tests {
     // arithmetic with signed-byte-derived character indices (0, 15, 0x7f, 0x80, 0xff and
     // random bytes, so negative/out-of-table character indices wrap in 32 bits).
 
-    pair_u32!(
-        old_field_1c,
-        new_field_1c,
-        ssx3_ee::s01::f_0014f108__generated,
-        a_be_get_rider_char_db_field_1c
-    );
+    pair_u32!(new_field_1c, a_be_get_rider_char_db_field_1c);
 
     #[test]
     fn be_get_rider_char_db_field_1c_boundary() {
-        fakes::boundary(old_field_1c, new_field_1c, 64, &|c, seed| {
+        fakes::boundary(new_field_1c, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_f108);
             let byte = match (seed / 4) % 6 {
                 0 => 0,
@@ -761,16 +706,11 @@ mod tests {
     // zero (returns 0) or positive/negative/nonzero (returns 1; the old unsigned compare on
     // the sign-extended `lw` is nonzero), all 16 character indices.
 
-    pair_u32!(
-        old_flag_2c,
-        new_flag_2c,
-        ssx3_ee::s01::f_0014f138__generated,
-        a_be_get_rider_char_db_flag_2c
-    );
+    pair_u32!(new_flag_2c, a_be_get_rider_char_db_flag_2c);
 
     #[test]
     fn be_get_rider_char_db_flag_2c_boundary() {
-        fakes::boundary(old_flag_2c, new_flag_2c, 96, &|c, seed| {
+        fakes::boundary(new_flag_2c, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_f138);
             let ch = r.next_u32() % 16;
             put32(c, CFG_CHARACTER, ch);
@@ -794,16 +734,11 @@ mod tests {
     // Branches: the character call (whole 64-bit `a0`, unwind return) and the `+0x60` word
     // read/sign extension (zero, positive, negative, extreme and random words; 16 characters).
 
-    pair_u32!(
-        old_age,
-        new_age,
-        ssx3_ee::s01::f_0014f170__generated,
-        a_be_char_get_age
-    );
+    pair_u32!(new_age, a_be_char_get_age);
 
     #[test]
     fn be_char_get_age_boundary() {
-        fakes::boundary(old_age, new_age, 96, &|c, seed| {
+        fakes::boundary(new_age, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_f170);
             let ch = r.next_u32() % 16;
             put32(c, CFG_CHARACTER, ch);
@@ -828,16 +763,11 @@ mod tests {
     // address arithmetic with signed-byte character indices (including 0x80/0xff and random
     // bytes wrapping in 32 bits).
 
-    pair_u32!(
-        old_height,
-        new_height,
-        ssx3_ee::s01::f_0014f1b0__generated,
-        a_be_char_get_height
-    );
+    pair_u32!(new_height, a_be_char_get_height);
 
     #[test]
     fn be_char_get_height_boundary() {
-        fakes::boundary(old_height, new_height, 64, &|c, seed| {
+        fakes::boundary(new_height, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_f1b0);
             let byte = match (seed / 4) % 6 {
                 0 => 0,
@@ -863,16 +793,11 @@ mod tests {
     // nationality-table address arithmetic with signed-byte character indices (including
     // 0x80/0xff and random bytes wrapping in 32 bits).
 
-    pair_u32!(
-        old_nationality,
-        new_nationality,
-        ssx3_ee::s01::f_0014f1e0__generated,
-        a_be_char_get_nationality
-    );
+    pair_u32!(new_nationality, a_be_char_get_nationality);
 
     #[test]
     fn be_char_get_nationality_boundary() {
-        fakes::boundary(old_nationality, new_nationality, 64, &|c, seed| {
+        fakes::boundary(new_nationality, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_f1e0);
             let byte = match (seed / 4) % 6 {
                 0 => 0,
@@ -897,16 +822,11 @@ mod tests {
     // Branches: the character call (whole 64-bit `a0`, unwind return) and the `+0x84` word
     // read/sign extension (zero, positive, negative, extreme and random words; 16 characters).
 
-    pair_u32!(
-        old_voice_id,
-        new_voice_id,
-        ssx3_ee::s01::f_0014f210__generated,
-        a_be_char_get_voice_id
-    );
+    pair_u32!(new_voice_id, a_be_char_get_voice_id);
 
     #[test]
     fn be_char_get_voice_id_boundary() {
-        fakes::boundary(old_voice_id, new_voice_id, 96, &|c, seed| {
+        fakes::boundary(new_voice_id, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_f210);
             let ch = r.next_u32() % 16;
             put32(c, CFG_CHARACTER, ch);

@@ -125,7 +125,7 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fakes, fill, fresh};
     use crate::lensfx_state::{FlareSet, halt_message, live_lens};
-    use crate::ssx3_ee::{s00, s09};
+
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP, V0};
     use ssx3_game_base::tick;
 
@@ -161,7 +161,6 @@ mod tests {
     #[test]
     fn hud_fx_update_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s00::f_00116fb8__generated),
             |c| run(c, a_hud_update),
             64,
             &|c, seed| {
@@ -234,7 +233,6 @@ mod tests {
 
     fn clear_sources_boundary(typed: GuestFn) {
         fakes::boundary_mapped(
-            |c| run(c, s09::f_002e2f98__generated),
             typed,
             16,
             &|c, seed| {
@@ -319,7 +317,6 @@ mod tests {
 
     fn add_source_boundary(typed: GuestFn, cases: &[(u32, i32)]) {
         fakes::boundary_mapped(
-            |c| run(c, s09::f_002e2fa8__generated),
             typed,
             cases.len() as u32 * 2,
             &|c, seed| {

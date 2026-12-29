@@ -210,16 +210,8 @@ mod tests {
         c.bus.write_bytes(SPR_DUMP, &spr);
     }
 
-    fn old_memcpy(c: &mut Cpu) {
-        wrapped(c, ssx3_ee::s15::f_0041605c__generated)
-    }
-
     fn new_memcpy(c: &mut Cpu) {
         wrapped(c, memcpy_a)
-    }
-
-    fn old_strlen(c: &mut Cpu) {
-        wrapped(c, ssx3_ee::s15::f_00416810__generated)
     }
 
     fn new_strlen(c: &mut Cpu) {
@@ -306,7 +298,6 @@ mod tests {
 
     fn run_memcpy(cases: &[Job]) {
         fakes::boundary_mapped(
-            old_memcpy,
             new_memcpy,
             cases.len() as u32,
             &|c, seed| memcpy_setup(c, seed, &cases[seed as usize]),
@@ -512,7 +503,6 @@ mod tests {
 
     fn run_strlen(cases: &[Str]) {
         fakes::boundary_mapped(
-            old_strlen,
             new_strlen,
             cases.len() as u32,
             &|c, seed| strlen_setup(c, seed, &cases[seed as usize]),

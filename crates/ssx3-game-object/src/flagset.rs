@@ -1077,7 +1077,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1189,11 +1188,7 @@ mod tests {
 
     fn fake_build_mesh(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_build_mesh),
-                ssx3_ee::s11::f_0034b228__generated,
-            );
+            return fall_back(c, prev_cell(fake_build_mesh));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = 0;
@@ -1202,11 +1197,7 @@ mod tests {
 
     fn fake_game_process_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_process_ctor),
-                ssx3_ee::s11::f_00354648__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_process_ctor));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = 0;
@@ -1215,11 +1206,7 @@ mod tests {
 
     fn fake_group_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_group_ctor),
-                ssx3_ee::s11::f_0034af38__generated,
-            );
+            return fall_back(c, prev_cell(fake_group_ctor));
         }
         journal(c, &[c.g[A0][0]]);
         c.g[V0][0] = 0;
@@ -1228,11 +1215,7 @@ mod tests {
 
     fn fake_game_process_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_process_dtor),
-                ssx3_ee::s11::f_003546c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_process_dtor));
         }
         journal(c, &[(c.g[A0][0] as u32) as u64, c.g[A1][0]]);
         c.g[V0][0] = 0;
@@ -1241,11 +1224,7 @@ mod tests {
 
     fn fake_group_matches(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_group_matches),
-                ssx3_ee::s11::f_0034afe8__generated,
-            );
+            return fall_back(c, prev_cell(fake_group_matches));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1259,11 +1238,7 @@ mod tests {
 
     fn fake_group_add_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_group_add_flag),
-                ssx3_ee::s11::f_0034b038__generated,
-            );
+            return fall_back(c, prev_cell(fake_group_add_flag));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         c.g[V0][0] = 0;
@@ -1272,11 +1247,7 @@ mod tests {
 
     fn fake_group_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_group_load),
-                ssx3_ee::s11::f_0034c378__generated,
-            );
+            return fall_back(c, prev_cell(fake_group_load));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = 0;
@@ -1285,11 +1256,7 @@ mod tests {
 
     fn fake_fence_add_impulse(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fence_add_impulse),
-                ssx3_ee::s11::f_0034d6f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_fence_add_impulse));
         }
         journal(c, &[c.g[A0][0], c.f[12] as u64, c.f[13] as u64, 0]);
         c.g[V0][0] = 0;
@@ -1298,11 +1265,7 @@ mod tests {
 
     fn fake_fence_propagate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fence_propagate),
-                ssx3_ee::s11::f_0034cc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_fence_propagate));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         c.g[V0][0] = 0;
@@ -1311,11 +1274,7 @@ mod tests {
 
     fn fake_fence_update_verts(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fence_update_verts),
-                ssx3_ee::s11::f_0034cf98__generated,
-            );
+            return fall_back(c, prev_cell(fake_fence_update_verts));
         }
         journal(c, &[c.g[A0][0]]);
         c.g[V0][0] = 0;
@@ -1323,54 +1282,41 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0034_b228, fake_build_mesh, prev_cell(fake_build_mesh));
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B228),
-            fake_build_mesh,
-            prev_cell(fake_build_mesh),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354648),
+            0x0035_4648,
             fake_game_process_ctor,
             prev_cell(fake_game_process_ctor),
         );
+        hook(0x0034_af38, fake_group_ctor, prev_cell(fake_group_ctor));
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034AF38),
-            fake_group_ctor,
-            prev_cell(fake_group_ctor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_003546C8),
+            0x0035_46c8,
             fake_game_process_dtor,
             prev_cell(fake_game_process_dtor),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034AFE8),
+            0x0034_afe8,
             fake_group_matches,
             prev_cell(fake_group_matches),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B038),
+            0x0034_b038,
             fake_group_add_flag,
             prev_cell(fake_group_add_flag),
         );
+        hook(0x0034_c378, fake_group_load, prev_cell(fake_group_load));
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C378),
-            fake_group_load,
-            prev_cell(fake_group_load),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034D6F0),
+            0x0034_d6f0,
             fake_fence_add_impulse,
             prev_cell(fake_fence_add_impulse),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034CC80),
+            0x0034_cc80,
             fake_fence_propagate,
             prev_cell(fake_fence_propagate),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034CF98),
+            0x0034_cf98,
             fake_fence_update_verts,
             prev_cell(fake_fence_update_verts),
         );
@@ -1389,12 +1335,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1404,10 +1345,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1486,15 +1424,9 @@ mod tests {
         a_cflag_manager_group_load(c);
     }
 
-    fn old_group_load(c: &mut Cpu) {
-        // The old body reads the block: it gets the live group's bytes.
-        c.release_object(SELF);
-        ssx3_ee::s11::f_0034c378__generated(c);
-    }
-
     #[test]
     fn cflag_manager_group_load_boundary() {
-        fakes::boundary(old_group_load, new_group_load, 72, &|c, seed| {
+        fakes::boundary(new_group_load, 72, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_GROUP_LOAD);
             let group = SELF;
             let stream = STREAM;
@@ -1668,16 +1600,11 @@ mod tests {
     // and the final constants; whole incoming self is passed to GameProcess_ctor and returned,
     // and the whole incoming a1 is forwarded to it.
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s11::f_0034c428__generated,
-        a_c_flag_manager_ctor
-    );
+    pair!(new_ctor, a_c_flag_manager_ctor);
 
     #[test]
     fn c_flag_manager_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
+        fakes::boundary(new_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CTOR);
             let this = SELF;
             fill(c, &mut r, this, 0x20 / 4);
@@ -1693,16 +1620,11 @@ mod tests {
     // and signed delta, target alternating between two miss-fake addresses, a1 = 0), then
     // GameProcess_dtor with the sign-extended self and the whole 64-bit flags word.
 
-    pair_void!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s11::f_0034c4b8__generated,
-        a_c_flag_manager_dtor
-    );
+    pair_void!(new_dtor, a_c_flag_manager_dtor);
 
     #[test]
     fn c_flag_manager_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 64, &|c, seed| {
+        fakes::boundary(new_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_DTOR);
             let this = SELF;
             let vt_base = VT;
@@ -1733,16 +1655,11 @@ mod tests {
     // in the second scan, and all groups active so the second scan finds no free group. Arguments
     // `desc`/`node` are forwarded in whole 64-bit lanes in swapped order.
 
-    pair_void!(
-        old_add_flag,
-        new_add_flag,
-        ssx3_ee::s11::f_0034c548__generated,
-        a_cflag_manager_add_flag
-    );
+    pair_void!(new_add_flag, a_cflag_manager_add_flag);
 
     #[test]
     fn cflag_manager_add_flag_boundary() {
-        fakes::boundary(old_add_flag, new_add_flag, 80, &|c, seed| {
+        fakes::boundary(new_add_flag, 80, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_ADD_FLAG);
             let this = SELF;
             fill(c, &mut r, this, 0x1740 / 4);
@@ -1785,16 +1702,11 @@ mod tests {
     // Branches: the fixed fifteen-iteration load loop, with the advancing sign-extended group
     // pointer and the whole incoming a1 forwarded to every GroupLoad call.
 
-    pair_void!(
-        old_load,
-        new_load,
-        ssx3_ee::s11::f_0034c898__generated,
-        a_c_flag_manager_load
-    );
+    pair_void!(new_load, a_c_flag_manager_load);
 
     #[test]
     fn c_flag_manager_load_boundary() {
-        fakes::boundary(old_load, new_load, 64, &|c, seed| {
+        fakes::boundary(new_load, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_LOAD);
             let this = SELF;
             fill(c, &mut r, this, 0x20 / 4);
@@ -1810,16 +1722,11 @@ mod tests {
     // high-half-only values, and each timer already nonzero (left untouched) vs zero (armed with
     // the 60 Hz delay 4); Fence_AddImpulse gets the whole self and the incoming f12/f13.
 
-    pair_void!(
-        old_kick,
-        new_kick,
-        ssx3_ee::s11::f_0034cde8__generated,
-        a_fence_kick_from_neighbour
-    );
+    pair_void!(new_kick, a_fence_kick_from_neighbour);
 
     #[test]
     fn fence_kick_from_neighbour_boundary() {
-        fakes::boundary(old_kick, new_kick, 64, &|c, seed| {
+        fakes::boundary(new_kick, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_KICK);
             let this = SELF;
             fill(c, &mut r, this, 0x80 / 4);
@@ -1852,16 +1759,11 @@ mod tests {
     // taken/skipped, down clamp taken/skipped, bounce storing/not storing velocity, and
     // UpdateVerts; the sway cases use exact PS2 FPU additions/multiplications.
 
-    pair_void!(
-        old_update,
-        new_update,
-        ssx3_ee::s11::f_0034ce48__generated,
-        a_fence_update
-    );
+    pair_void!(new_update, a_fence_update);
 
     #[test]
     fn fence_update_boundary() {
-        fakes::boundary(old_update, new_update, 81, &|c, seed| {
+        fakes::boundary(new_update, 81, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_UPDATE);
             let this = SELF;
             let vt = VT;
@@ -1930,16 +1832,11 @@ mod tests {
     // (VU dot product with edge/random lanes, scalar scale from obj+0x30, Fence_AddImpulse with
     // the whole self and computed f12); each timer zero (armed with delay 4) vs nonzero (kept).
 
-    pair_void!(
-        old_v40,
-        new_v40,
-        ssx3_ee::s11::f_0034d650__generated,
-        a_fence_v40
-    );
+    pair_void!(new_v40, a_fence_v40);
 
     #[test]
     fn fence_v40_boundary() {
-        fakes::boundary(old_v40, new_v40, 64, &|c, seed| {
+        fakes::boundary(new_v40, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_V40);
             let this = SELF;
             let obj = OBJ;
@@ -1998,17 +1895,11 @@ mod tests {
     // 0 in the zero-speed branch, velocity < 0 vs >= 0 in the nonzero branch, and edge/random
     // floats. The three gp-relative factors have distinct values so a wrong offset shows in RAM.
 
-    pair_void!(
-        old_add_impulse,
-        new_add_impulse,
-        ssx3_ee::s11::f_0034d6f0__generated,
-        a_fence_add_impulse
-    );
+    pair_void!(new_add_impulse, a_fence_add_impulse);
 
     #[test]
     fn fence_add_impulse_boundary() {
         fakes::boundary_mapped(
-            old_add_impulse,
             new_add_impulse,
             64,
             &|c, seed| {
@@ -2075,7 +1966,7 @@ mod tests {
         ($name:ident $shard:ident $gen:ident |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE2) != MAGIC2 {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body;
             }
@@ -2134,34 +2025,17 @@ mod tests {
     });
 
     fn arm2(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x002d_1cb0, fake_world_wind, prev_cell(fake_world_wind));
+            hook(0x002d_1c98, fake_world_frame, prev_cell(fake_world_frame));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1CB0),
-                fake_world_wind,
-                prev_cell(fake_world_wind),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1C98),
-                fake_world_frame,
-                prev_cell(fake_world_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034BCA0),
+                0x0034_bca0,
                 fake_compute_verts,
                 prev_cell(fake_compute_verts),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B168),
-                fake_cull,
-                prev_cell(fake_cull),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C2E0),
-                fake_draw,
-                prev_cell(fake_draw),
-            );
+            hook(0x0034_b168, fake_cull, prev_cell(fake_cull));
+            hook(0x0034_c2e0, fake_draw, prev_cell(fake_draw));
         });
         c.bus.write32(GATE2, MAGIC2);
     }
@@ -2192,16 +2066,11 @@ mod tests {
     // u, both; v and u wrapping past 1.0); signed slot deltas; high bits in the incoming self.
     // Not reached: nothing known.
 
-    pair_void!(
-        old_group_update,
-        new_group_update,
-        ssx3_ee::s11::f_0034b818__generated,
-        a_cflag_manager_group_update
-    );
+    pair_void!(new_group_update, a_cflag_manager_group_update);
 
     #[test]
     fn cflag_manager_group_update_boundary() {
-        fakes::boundary(old_group_update, new_group_update, 120, &|c, seed| {
+        fakes::boundary(new_group_update, 120, &|c, seed| {
             let mut r = prepare2(c, seed, ENTRY_GROUP_UPDATE);
             let group = SELF;
             let mesh = OBJ;
@@ -2319,16 +2188,11 @@ mod tests {
     // 1); the draw handler present (slot 7 with the model position, the draw argument and the
     // matrix) and absent (context slot 96); signed slot deltas; high bits in the group pointer.
 
-    pair_void!(
-        old_group_render,
-        new_group_render,
-        ssx3_ee::s11::f_0034b9b0__generated,
-        a_cflag_manager_group_render
-    );
+    pair_void!(new_group_render, a_cflag_manager_group_render);
 
     #[test]
     fn cflag_manager_group_render_boundary() {
-        fakes::boundary(old_group_render, new_group_render, 120, &|c, seed| {
+        fakes::boundary(new_group_render, 120, &|c, seed| {
             let mut r = prepare2(c, seed, ENTRY_GROUP_RENDER);
             fill(c, &mut r, R_STATES, 0x80 / 4);
             fill(c, &mut r, 0x0050_1420, 5);

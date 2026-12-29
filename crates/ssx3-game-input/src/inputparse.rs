@@ -4305,7 +4305,6 @@ mod tests {
     }
 
     fn run_with(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -4313,7 +4312,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -4327,14 +4325,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_with(old, typed, entry, seeds, fakes::kernel_map, fix)
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_with(typed, entry, seeds, fakes::kernel_map, fix)
     }
 
     /// A code buffer at `start` (`len` bytes, a noted block so the code helpers find it), adopted
@@ -4386,7 +4378,7 @@ mod tests {
 
     fn fake_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new), ssx3_ee::s10::f_00317e30__generated);
+            return fall_back(c, prev_cell(fake_new));
         }
         let v = c.bus.read32(NEW_ANSWER);
         answer(c, v);
@@ -4394,18 +4386,14 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s10::f_00317e98__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         answer(c, 0);
     }
 
     fn fake_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_create),
-                ssx3_ee::s10::f_00326d60__generated,
-            );
+            return fall_back(c, prev_cell(fake_create));
         }
         let v = c.bus.read32(CREATE_ANSWER);
         answer(c, v);
@@ -4413,11 +4401,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_error),
-                ssx3_ee::s10::f_00321500__generated,
-            );
+            return fall_back(c, prev_cell(fake_error));
         }
         answer(c, 0);
     }
@@ -4425,7 +4409,7 @@ mod tests {
     /// The node emitter: the word counts of the script, by call index.
     fn fake_emit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_emit), ssx3_ee::s10::f_00324678__generated);
+            return fall_back(c, prev_cell(fake_emit));
         }
         let n = c.bus.read32(COMPILE_N);
         c.bus.write32(COMPILE_N, n + 1);
@@ -4436,11 +4420,7 @@ mod tests {
     /// `sprintf`: writes the fixture's text into the buffer (`a0`).
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_sprintf));
         }
         let dst = c.g[A0][0] as u32;
         let mut i = 0;
@@ -4458,7 +4438,7 @@ mod tests {
     /// Math fakes: `f0 = f12 ^ constant`.
     fn fake_atan(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_atan), ssx3_ee::s10::f_0031c228__generated);
+            return fall_back(c, prev_cell(fake_atan));
         }
         c.f[0] = c.f[12] ^ 0x11111111;
         c.pc = c.g[RA][0] as u32;
@@ -4466,7 +4446,7 @@ mod tests {
 
     fn fake_sin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sin), ssx3_ee::s10::f_0031bf60__generated);
+            return fall_back(c, prev_cell(fake_sin));
         }
         c.f[0] = c.f[12] ^ 0x22222222;
         c.pc = c.g[RA][0] as u32;
@@ -4474,7 +4454,7 @@ mod tests {
 
     fn fake_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_cos), ssx3_ee::s10::f_0031c040__generated);
+            return fall_back(c, prev_cell(fake_cos));
         }
         c.f[0] = c.f[12] ^ 0x4444444;
         c.pc = c.g[RA][0] as u32;
@@ -4482,7 +4462,7 @@ mod tests {
 
     fn fake_logf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_logf), ssx3_ee::s15::f_0040da10__generated);
+            return fall_back(c, prev_cell(fake_logf));
         }
         c.f[0] = c.f[12] ^ 0x5555555;
         c.pc = c.g[RA][0] as u32;
@@ -4490,7 +4470,7 @@ mod tests {
 
     fn fake_expf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_expf), ssx3_ee::s15::f_0040d758__generated);
+            return fall_back(c, prev_cell(fake_expf));
         }
         c.f[0] = c.f[12] ^ 0x6666666;
         c.pc = c.g[RA][0] as u32;
@@ -4498,30 +4478,15 @@ mod tests {
 
     /// The maths callees as fakes answering `f0` from `f12` (no nested soft-float calls).
     fn arm_math(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 5] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C228),
-                fake_atan,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BF60),
-                fake_sin,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C040),
-                fake_cos,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040DA10),
-                fake_logf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D758),
-                fake_expf,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 5] = [
+            (0x0031_c228, fake_atan, prev_cell(fake_atan)),
+            (0x0031_bf60, fake_sin, prev_cell(fake_sin)),
+            (0x0031_c040, fake_cos, prev_cell(fake_cos)),
+            (0x0040_da10, fake_logf, prev_cell(fake_logf)),
+            (0x0040_d758, fake_expf, prev_cell(fake_expf)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -4529,34 +4494,16 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 6] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326D60),
-                fake_create,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321500),
-                fake_error,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324678),
-                fake_emit,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 6] = [
+            (0x0031_7e30, fake_new, prev_cell(fake_new)),
+            (0x0031_7e98, fake_free, prev_cell(fake_free)),
+            (0x0032_6d60, fake_create, prev_cell(fake_create)),
+            (0x0032_1500, fake_error, prev_cell(fake_error)),
+            (0x0032_4678, fake_emit, prev_cell(fake_emit)),
+            (0x0041_7828, fake_sprintf, prev_cell(fake_sprintf)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -4567,9 +4514,8 @@ mod tests {
     /// names that are none of them (6).
     #[test]
     fn lookup_modifier_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003217d0__generated);
         store_v0!(t, a_lookup_modifier);
-        run_with(o, t, 0x0032_17d0, SEEDS, str_map, &|c, r, _| {
+        run_with(t, 0x0032_17d0, SEEDS, str_map, &|c, r, _| {
             elf_image(c);
             let name = match r.next_u32() % 4 {
                 0 | 1 => MODIFIER_NAMES[r.next_u32() as usize % 5],
@@ -4624,9 +4570,8 @@ mod tests {
     /// name in a string of its own or in the token text; typed and raw parsers.
     #[test]
     fn find_identifier_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00321a40__generated);
         store_v0!(t, a_find_identifier);
-        run_with(o, t, 0x0032_1a40, SEEDS, str_map, &|c, r, seed| {
+        run_with(t, 0x0032_1a40, SEEDS, str_map, &|c, r, seed| {
             elf_image(c);
             let name = parser_fixture(c, r, seed % 2 == 0);
             args(c, &[PARSER, name]);
@@ -4635,9 +4580,8 @@ mod tests {
 
     #[test]
     fn builtin_operand_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00321ad0__generated);
         store_v0!(t, a_builtin_operand);
-        run(o, t, 0x0032_1ad0, 40, &|c, r, _| {
+        run(t, 0x0032_1ad0, 40, &|c, r, _| {
             let (a, b) = (r.next_u32(), r.next_u32());
             args(c, &[a, b]);
         });
@@ -4645,9 +4589,8 @@ mod tests {
 
     #[test]
     fn pad_channel_operand_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00321ad8__generated);
         store_v0!(t, a_pad_channel_operand);
-        run(o, t, 0x0032_1ad8, 60, &|c, r, _| {
+        run(t, 0x0032_1ad8, 60, &|c, r, _| {
             let (a, b, d) = (
                 r.next_u32(),
                 pick_of(r, &[0, 1, 5, 0xffff_ffff]),
@@ -4661,9 +4604,8 @@ mod tests {
     /// (error) or are more than the room (error); counts 0..4.
     #[test]
     fn compile_identifier_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003245a8__generated);
         store_v0!(t, a_compile_identifier);
-        run_with(o, t, 0x0032_45a8, 400, str_map, &|c, r, seed| {
+        run_with(t, 0x0032_45a8, 400, str_map, &|c, r, seed| {
             elf_image(c);
             arm(c);
             let name = parser_fixture(c, r, (seed >> 1) % 2 == 0);
@@ -4682,9 +4624,8 @@ mod tests {
 
     #[test]
     fn vm_init_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00325250__generated);
         store_v0!(t, a_vm_init);
-        run(o, t, 0x0032_5250, 40, &|c, r, _| {
+        run(t, 0x0032_5250, 40, &|c, r, _| {
             let v = r.next_u32();
             put32(c, VM, v);
             args(c, &[VM]);
@@ -4693,9 +4634,8 @@ mod tests {
 
     #[test]
     fn vm_get_reg_ptr_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003252e8__generated);
         store_v0!(t, a_vm_get_reg_ptr);
-        run(o, t, 0x0032_52e8, 60, &|c, r, _| {
+        run(t, 0x0032_52e8, 60, &|c, r, _| {
             let (a, b) = (r.next_u32(), pick_of(r, &[0, 1, 63, 0x3ff, 0xffff_ffff]));
             args(c, &[a, b]);
         });
@@ -4715,9 +4655,8 @@ mod tests {
     /// Index 0 (0.0) and others.
     #[test]
     fn vm_read_builtin_boundary() {
-        store_f0!(o, ssx3_ee::s10::f_00325430__generated);
         store_f0!(t, a_vm_read_builtin);
-        run(o, t, 0x0032_5430, 100, &|c, r, _| {
+        run(t, 0x0032_5430, 100, &|c, r, _| {
             vm_fixture(c, r);
             let idx = pick_of(r, &[0, 1, 2, 31, 5]);
             args(c, &[VM, idx]);
@@ -4728,9 +4667,8 @@ mod tests {
     /// remainders 0..5), ids just past the end, and negative ids.
     #[test]
     fn vm_read_operand_boundary() {
-        store_f0!(o, ssx3_ee::s10::f_00325260__generated);
         store_f0!(t, a_vm_read_operand);
-        run_with(o, t, 0x0032_5260, 400, vm_map, &|c, r, _| {
+        run_with(t, 0x0032_5260, 400, vm_map, &|c, r, _| {
             elf_image(c);
             vm_fixture(c, r);
             const IDS: [u32; 22] = [
@@ -4806,9 +4744,8 @@ mod tests {
     /// 0 (the stored float). The code is an interior pointer of a code block, typed on even seeds.
     #[test]
     fn vm_execute_boundary() {
-        store_f0!(o, ssx3_ee::s10::f_00325450__generated);
         store_f0!(t, a_vm_execute);
-        run_with(o, t, 0x0032_5450, 600, vm_map, &|c, r, seed| {
+        run_with(t, 0x0032_5450, 600, vm_map, &|c, r, seed| {
             elf_image(c);
             // Stack words the nested soft-float code reads but never writes: zero them, so the
             // two frame layouts read the same thing.
@@ -4830,66 +4767,53 @@ mod tests {
     /// 0x1000 (grown, copied, freed); characters including negative ones.
     #[test]
     fn preproc_write_boundary() {
-        run(
-            ssx3_ee::s10::f_00326360__generated,
-            a_preproc_write,
-            0x0032_6360,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                put32(c, NEW_ANSWER, NEWMEM);
-                let cap = pick_of(r, &[0, 4, 0x40, 0x400, 0x1000]);
-                let len = if cap > 0 && r.next_u32() % 3 == 0 {
-                    pick_of(r, &[0, 1, 3]).min(cap - 1)
-                } else {
-                    cap
-                };
-                put32(c, PP + PP_LEN, len);
-                put32(c, PP + PP_CAP, cap);
-                put32(c, PP + PP_BUF, if cap == 0 { 0 } else { BUF });
-                for i in 0..(cap / 4) {
-                    let v = r.next_u32();
-                    put32(c, BUF + 4 * i, v);
-                }
-                args(
-                    c,
-                    &[PP, pick_of(r, &[0x41, 0x0a, 0x80, 0xff, 0x1234_5678, 0])],
-                );
-            },
-        );
+        run(a_preproc_write, 0x0032_6360, SEEDS, &|c, r, _| {
+            arm(c);
+            put32(c, NEW_ANSWER, NEWMEM);
+            let cap = pick_of(r, &[0, 4, 0x40, 0x400, 0x1000]);
+            let len = if cap > 0 && r.next_u32() % 3 == 0 {
+                pick_of(r, &[0, 1, 3]).min(cap - 1)
+            } else {
+                cap
+            };
+            put32(c, PP + PP_LEN, len);
+            put32(c, PP + PP_CAP, cap);
+            put32(c, PP + PP_BUF, if cap == 0 { 0 } else { BUF });
+            for i in 0..(cap / 4) {
+                let v = r.next_u32();
+                put32(c, BUF + 4 * i, v);
+            }
+            args(
+                c,
+                &[PP, pick_of(r, &[0x41, 0x0a, 0x80, 0xff, 0x1234_5678, 0])],
+            );
+        });
     }
 
     /// The empty string, a short one, and one with a character above 0x7f.
     #[test]
     fn preproc_write_string_boundary() {
-        run(
-            ssx3_ee::s10::f_00326308__generated,
-            a_preproc_write_string,
-            0x0032_6308,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                put32(c, NEW_ANSWER, NEWMEM);
-                let cap = pick_of(r, &[0, 2, 0x400]);
-                put32(c, PP + PP_LEN, 0);
-                put32(c, PP + PP_CAP, cap);
-                put32(c, PP + PP_BUF, if cap == 0 { 0 } else { BUF });
-                let s = ["", "ab", "x y\n"][r.next_u32() as usize % 3];
-                put_str(c, TEXT, s);
-                if r.next_u32() % 4 == 0 {
-                    c.bus.write8(TEXT, 0xe9);
-                    c.bus.write8(TEXT + 1, 0);
-                }
-                args(c, &[PP, TEXT]);
-            },
-        );
+        run(a_preproc_write_string, 0x0032_6308, SEEDS, &|c, r, _| {
+            arm(c);
+            put32(c, NEW_ANSWER, NEWMEM);
+            let cap = pick_of(r, &[0, 2, 0x400]);
+            put32(c, PP + PP_LEN, 0);
+            put32(c, PP + PP_CAP, cap);
+            put32(c, PP + PP_BUF, if cap == 0 { 0 } else { BUF });
+            let s = ["", "ab", "x y\n"][r.next_u32() as usize % 3];
+            put_str(c, TEXT, s);
+            if r.next_u32() % 4 == 0 {
+                c.bus.write8(TEXT, 0xe9);
+                c.bus.write8(TEXT + 1, 0);
+            }
+            args(c, &[PP, TEXT]);
+        });
     }
 
     /// The marker text written through the real `WriteString` and `Write`.
     #[test]
     fn preproc_emit_line_marker_boundary() {
         run(
-            ssx3_ee::s10::f_00326430__generated,
             a_preproc_emit_line_marker,
             0x0032_6430,
             SEEDS,
@@ -4927,9 +4851,8 @@ mod tests {
     /// A byte inside, a byte at the end (-1), a high byte.
     #[test]
     fn preproc_next_char_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00326478__generated);
         store_v0!(t, a_preproc_next_char);
-        run(o, t, 0x0032_6478, SEEDS, &|c, r, _| {
+        run(t, 0x0032_6478, SEEDS, &|c, r, _| {
             let text = ["", "a", "ab\n", "x", "hello"][r.next_u32() as usize % 5];
             cursor_fixture(c, r, text);
             if r.next_u32() % 4 == 0 && !text.is_empty() {
@@ -4944,7 +4867,6 @@ mod tests {
     #[test]
     fn preproc_skip_line_comment_boundary() {
         run(
-            ssx3_ee::s10::f_003265c0__generated,
             a_preproc_skip_line_comment,
             0x0032_65c0,
             SEEDS,
@@ -4965,18 +4887,12 @@ mod tests {
 
     #[test]
     fn preproc_skip_line_boundary() {
-        run(
-            ssx3_ee::s10::f_00326678__generated,
-            a_preproc_skip_line,
-            0x0032_6678,
-            SEEDS,
-            &|c, r, _| {
-                let text =
-                    ["", "x", "abc\nd", "\n", "ab\ncd\n", "no newline"][r.next_u32() as usize % 6];
-                cursor_fixture(c, r, text);
-                args(c, &[PP, CUR]);
-            },
-        );
+        run(a_preproc_skip_line, 0x0032_6678, SEEDS, &|c, r, _| {
+            let text =
+                ["", "x", "abc\nd", "\n", "ab\ncd\n", "no newline"][r.next_u32() as usize % 6];
+            cursor_fixture(c, r, text);
+            args(c, &[PP, CUR]);
+        });
     }
 
     // --- The pad queue. -------------------------------------------------------------------------
@@ -4984,59 +4900,46 @@ mod tests {
     /// Any number of pads created.
     #[test]
     fn pad_queue_init_boundary() {
-        run(
-            ssx3_ee::s10::f_00326a28__generated,
-            a_pad_queue_init,
-            0x0032_6a28,
-            60,
-            &|c, r, _| {
-                arm(c);
-                put32(c, CREATE_ANSWER, pick_of(r, &[0, 1, 2, 4, 0xffff_ffff]));
-                let (a, b) = (r.next_u32(), r.next_u32());
-                put32(c, QUEUE + PQ_COUNT, a);
-                put32(c, QUEUE + PQ_CURSOR, b);
-                args(c, &[QUEUE]);
-            },
-        );
+        run(a_pad_queue_init, 0x0032_6a28, 60, &|c, r, _| {
+            arm(c);
+            put32(c, CREATE_ANSWER, pick_of(r, &[0, 1, 2, 4, 0xffff_ffff]));
+            let (a, b) = (r.next_u32(), r.next_u32());
+            put32(c, QUEUE + PQ_COUNT, a);
+            put32(c, QUEUE + PQ_CURSOR, b);
+            args(c, &[QUEUE]);
+        });
     }
 
     /// No pads, negative, one and several; null entries are skipped; the destructors answer.
     #[test]
     fn pad_queue_shutdown_boundary() {
-        run(
-            ssx3_ee::s10::f_00326a68__generated,
-            a_pad_queue_shutdown,
-            0x0032_6a68,
-            SEEDS,
-            &|c, r, _| {
-                let n = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
-                put32(c, QUEUE + PQ_PADS_LEN, n);
-                for i in 0..4 {
-                    let pad = if r.next_u32() % 4 == 0 {
-                        0
-                    } else {
-                        DEVICE + 0x40 * i
-                    };
-                    put32(c, QUEUE + PQ_PADS + 4 * i, pad);
-                    if pad != 0 {
-                        // The pad's vtable: a destructor with a `this` adjustment.
-                        put32(c, pad, VTABLE);
-                    }
+        run(a_pad_queue_shutdown, 0x0032_6a68, SEEDS, &|c, r, _| {
+            let n = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
+            put32(c, QUEUE + PQ_PADS_LEN, n);
+            for i in 0..4 {
+                let pad = if r.next_u32() % 4 == 0 {
+                    0
+                } else {
+                    DEVICE + 0x40 * i
+                };
+                put32(c, QUEUE + PQ_PADS + 4 * i, pad);
+                if pad != 0 {
+                    // The pad's vtable: a destructor with a `this` adjustment.
+                    put32(c, pad, VTABLE);
                 }
-                let delta = pick_of(r, &[0, 4, 0xfffc]);
-                c.bus.write16(VTABLE + VT_DTOR_DELTA, delta as u16);
-                put32(c, VTABLE + VT_DTOR_FN, FAKE_DTOR);
-                args(c, &[QUEUE]);
-            },
-        );
+            }
+            let delta = pick_of(r, &[0, 4, 0xfffc]);
+            c.bus.write16(VTABLE + VT_DTOR_DELTA, delta as u16);
+            put32(c, VTABLE + VT_DTOR_FN, FAKE_DTOR);
+            args(c, &[QUEUE]);
+        });
     }
 
     /// Cursors and counts from 0..29 (the wrap), and arbitrary words.
     #[test]
     fn pad_queue_flush_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00326c60__generated);
         store_v0!(t, a_pad_queue_flush);
-        run(o, t, 0x0032_6c60, SEEDS, &|c, r, _| {
+        run(t, 0x0032_6c60, SEEDS, &|c, r, _| {
             let (cursor, count) = if r.next_u32() % 3 == 0 {
                 (r.next_u32(), r.next_u32())
             } else {
@@ -5061,7 +4964,6 @@ mod tests {
     #[test]
     fn pad_device_stop_actuators_boundary() {
         run_with(
-            ssx3_ee::s10::f_00326cf0__generated,
             a_pad_device_stop_actuators,
             0x0032_6cf0,
             SEEDS,
@@ -5123,7 +5025,7 @@ mod tests {
         ($name:ident, $gen:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE2) != MAGIC2 {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 ($body)(c);
             }
@@ -5310,372 +5212,272 @@ mod tests {
 
     fake2!(
         f2_alloc_named,
-        ssx3_ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_ALLOC_NAMED)
     );
     fake2!(
         f2_free,
-        ssx3_ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_FREE)
     );
     fake2!(
         f2_delete,
-        ssx3_ee::s10::f_00317e50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_DELETE)
     );
     fake2!(
         f2_ctor,
-        ssx3_ee::s10::f_00326df0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_CTOR)
     );
     fake2!(
         f2_error,
-        ssx3_ee::s10::f_00321500__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_ERROR)
     );
     fake2!(
         f2_lookup_button,
-        ssx3_ee::s10::f_003216e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_LOOKUP_BUTTON)
     );
     fake2!(
         f2_lookup_modifier,
-        ssx3_ee::s10::f_003217d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_LOOKUP_MODIFIER)
     );
     fake2!(
         f2_lookup_builtin,
-        ssx3_ee::s10::f_00321880__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_LOOKUP_BUILTIN)
     );
     fake2!(
         f2_find_identifier,
-        ssx3_ee::s10::f_00321a40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_FIND_IDENTIFIER)
     );
     fake2!(
         f2_parse_conditional,
-        ssx3_ee::s10::f_00323268__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_CONDITIONAL)
     );
     fake2!(
         f2_parse_additive,
-        ssx3_ee::s10::f_00323900__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_ADDITIVE)
     );
     fake2!(
         f2_parse_mult,
-        ssx3_ee::s10::f_00323a68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_MULT)
     );
     fake2!(
         f2_parse_unary,
-        ssx3_ee::s10::f_00323bd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_UNARY)
     );
     fake2!(
         f2_parse_func2,
-        ssx3_ee::s10::f_00324138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_FUNC2)
     );
     fake2!(
         f2_parse_func1,
-        ssx3_ee::s10::f_00324398__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_FUNC1)
     );
     fake2!(
         f2_emit_binary,
-        ssx3_ee::s10::f_00324ec8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_EMIT_BINARY)
     );
     fake2!(
         f2_emit_unary,
-        ssx3_ee::s10::f_003250d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_EMIT_UNARY)
     );
     fake2!(
         f2_skip_statement,
-        ssx3_ee::s10::f_00321590__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_SKIP_STATEMENT)
     );
     fake2!(
         f2_free_node,
-        ssx3_ee::s10::f_00321638__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_FREE_NODE)
     );
     fake2!(
         f2_next_token,
-        ssx3_ee::s10::f_00321af0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_next_token_body(c)
     );
     fake2!(
         f2_alloc_node,
-        ssx3_ee::s10::f_003215f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_alloc_node_body(c)
     );
     fake2!(
         f2_emit_node,
-        ssx3_ee::s10::f_00324678__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_emit_node_body(c)
     );
     fake2!(
         f2_port_close,
-        ssx3_ee::s15::f_003ff8f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PORT_CLOSE)
     );
     fake2!(
         f2_strcpy,
-        ssx3_ee::s15::f_004166f4__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_strcpy_body(c)
     );
     fake2!(
         f2_sscanf,
-        ssx3_ee::s15::f_004178b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_sscanf_body(c)
     );
     fake2!(
         f2_dintr,
-        ssx3_ee::s15::f_0042c078__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_DINTR)
     );
     fake2!(
         f2_eintr,
-        ssx3_ee::s15::f_0042c0c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_EINTR)
     );
     fake2!(
         f2_dma_buffer,
-        ssx3_ee::s15::f_003ff9a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_DMA_BUFFER)
     );
     fake2!(
         f2_memcpy,
-        ssx3_ee::s15::f_0041605c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_memcpy_body(c)
     );
     fake2!(
         f2_port_open,
-        ssx3_ee::s15::f_003ff708__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PORT_OPEN)
     );
     fake2!(
         f2_get_state,
-        ssx3_ee::s15::f_003ffbc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_GET_STATE)
     );
     fake2!(
         f2_get_req_state,
-        ssx3_ee::s15::f_003ffcd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_GET_REQ_STATE)
     );
     fake2!(
         f2_info_act,
-        ssx3_ee::s15::f_003ffd60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_INFO_ACT)
     );
     fake2!(
         f2_info_mode,
-        ssx3_ee::s15::f_003fffa0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_INFO_MODE)
     );
     fake2!(
         f2_set_main_mode,
-        ssx3_ee::s15::f_004000d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_SET_MAIN_MODE)
     );
     fake2!(
         f2_set_act_direct,
-        ssx3_ee::s15::f_00400190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_SET_ACT_DIRECT)
     );
     fake2!(
         f2_set_act_align,
-        ssx3_ee::s15::f_00400250__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_SET_ACT_ALIGN)
     );
     fake2!(
         f2_info_press_mode,
-        ssx3_ee::s15::f_00400490__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_INFO_PRESS_MODE)
     );
     fake2!(
         f2_enter_press_mode,
-        ssx3_ee::s15::f_004004f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_ENTER_PRESS_MODE)
     );
     fake2!(
         f2_pad_read,
-        ssx3_ee::s15::f_003ffa58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_pad_read_body(c)
     );
 
     /// Hook the second list's fakes into the override slots (once per process) and gate them on
     /// for this machine.
     fn arm2(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 40] = [
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 40] = [
+            (0x0031_7d70, f2_alloc_named, prev_cell(f2_alloc_named)),
+            (0x0031_7e98, f2_free, prev_cell(f2_free)),
+            (0x0031_7e50, f2_delete, prev_cell(f2_delete)),
+            (0x0032_6df0, f2_ctor, prev_cell(f2_ctor)),
+            (0x0032_1500, f2_error, prev_cell(f2_error)),
+            (0x0032_16e8, f2_lookup_button, prev_cell(f2_lookup_button)),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                f2_alloc_named,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                f2_free,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                f2_delete,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326DF0),
-                f2_ctor,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321500),
-                f2_error,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003216E8),
-                f2_lookup_button,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003217D0),
+                0x0032_17d0,
                 f2_lookup_modifier,
+                prev_cell(f2_lookup_modifier),
             ),
+            (0x0032_1880, f2_lookup_builtin, prev_cell(f2_lookup_builtin)),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321880),
-                f2_lookup_builtin,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321A40),
+                0x0032_1a40,
                 f2_find_identifier,
+                prev_cell(f2_find_identifier),
             ),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323268),
+                0x0032_3268,
                 f2_parse_conditional,
+                prev_cell(f2_parse_conditional),
             ),
+            (0x0032_3900, f2_parse_additive, prev_cell(f2_parse_additive)),
+            (0x0032_3a68, f2_parse_mult, prev_cell(f2_parse_mult)),
+            (0x0032_3bd8, f2_parse_unary, prev_cell(f2_parse_unary)),
+            (0x0032_4138, f2_parse_func2, prev_cell(f2_parse_func2)),
+            (0x0032_4398, f2_parse_func1, prev_cell(f2_parse_func1)),
+            (0x0032_4ec8, f2_emit_binary, prev_cell(f2_emit_binary)),
+            (0x0032_50d8, f2_emit_unary, prev_cell(f2_emit_unary)),
+            (0x0032_1590, f2_skip_statement, prev_cell(f2_skip_statement)),
+            (0x0032_1638, f2_free_node, prev_cell(f2_free_node)),
+            (0x0032_1af0, f2_next_token, prev_cell(f2_next_token)),
+            (0x0032_15f8, f2_alloc_node, prev_cell(f2_alloc_node)),
+            (0x0032_4678, f2_emit_node, prev_cell(f2_emit_node)),
+            (0x003f_f8f0, f2_port_close, prev_cell(f2_port_close)),
+            (0x0041_66f4, f2_strcpy, prev_cell(f2_strcpy)),
+            (0x0041_78b0, f2_sscanf, prev_cell(f2_sscanf)),
+            (0x0042_c078, f2_dintr, prev_cell(f2_dintr)),
+            (0x0042_c0c0, f2_eintr, prev_cell(f2_eintr)),
+            (0x003f_f9a8, f2_dma_buffer, prev_cell(f2_dma_buffer)),
+            (0x0041_605c, f2_memcpy, prev_cell(f2_memcpy)),
+            (0x003f_f708, f2_port_open, prev_cell(f2_port_open)),
+            (0x003f_fbc0, f2_get_state, prev_cell(f2_get_state)),
+            (0x003f_fcd8, f2_get_req_state, prev_cell(f2_get_req_state)),
+            (0x003f_fd60, f2_info_act, prev_cell(f2_info_act)),
+            (0x003f_ffa0, f2_info_mode, prev_cell(f2_info_mode)),
+            (0x0040_00d8, f2_set_main_mode, prev_cell(f2_set_main_mode)),
+            (0x0040_0190, f2_set_act_direct, prev_cell(f2_set_act_direct)),
+            (0x0040_0250, f2_set_act_align, prev_cell(f2_set_act_align)),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323900),
-                f2_parse_additive,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323A68),
-                f2_parse_mult,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323BD8),
-                f2_parse_unary,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324138),
-                f2_parse_func2,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324398),
-                f2_parse_func1,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324EC8),
-                f2_emit_binary,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003250D8),
-                f2_emit_unary,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321590),
-                f2_skip_statement,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321638),
-                f2_free_node,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321AF0),
-                f2_next_token,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003215F8),
-                f2_alloc_node,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324678),
-                f2_emit_node,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FF8F0),
-                f2_port_close,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                f2_strcpy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004178B0),
-                f2_sscanf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C078),
-                f2_dintr,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0C0),
-                f2_eintr,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FF9A8),
-                f2_dma_buffer,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                f2_memcpy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FF708),
-                f2_port_open,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFBC0),
-                f2_get_state,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFCD8),
-                f2_get_req_state,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFD60),
-                f2_info_act,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFFA0),
-                f2_info_mode,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004000D8),
-                f2_set_main_mode,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00400190),
-                f2_set_act_direct,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00400250),
-                f2_set_act_align,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00400490),
+                0x0040_0490,
                 f2_info_press_mode,
+                prev_cell(f2_info_press_mode),
             ),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004004F0),
+                0x0040_04f0,
                 f2_enter_press_mode,
+                prev_cell(f2_enter_press_mode),
             ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFA58),
-                f2_pad_read,
-            ),
+            (0x003f_fa58, f2_pad_read, prev_cell(f2_pad_read)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE2, MAGIC2);
     }
@@ -5686,27 +5488,20 @@ mod tests {
     /// constructor answers end up in `out`.
     #[test]
     fn ps2_pad_create_boundary() {
-        run(
-            ssx3_ee::s10::f_00326d60__generated,
-            a_ps2_pad_create,
-            0x0032_6d60,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                fill_script(c, r, F2_ALLOC_NAMED, &[0x90_0000, 0x90_1000, 0x90_2000]);
-                fill_script(c, r, F2_CTOR, &[0x90_0000, 0x90_1000, 0x90_2000, 0x90_3000]);
-                let n = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 7]);
-                args(c, &[PAD_OUT, n]);
-            },
-        );
+        run(a_ps2_pad_create, 0x0032_6d60, SEEDS, &|c, r, _| {
+            arm2(c);
+            fill_script(c, r, F2_ALLOC_NAMED, &[0x90_0000, 0x90_1000, 0x90_2000]);
+            fill_script(c, r, F2_CTOR, &[0x90_0000, 0x90_1000, 0x90_2000, 0x90_3000]);
+            let n = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 7]);
+            args(c, &[PAD_OUT, n]);
+        });
     }
 
     /// Random pad words; port and slot; the real `memset`.
     #[test]
     fn ps2_pad_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00326df0__generated);
         store_v0!(t, a_ps2_pad_ctor);
-        run(o, t, 0x0032_6df0, SEEDS, &|c, r, _| {
+        run(t, 0x0032_6df0, SEEDS, &|c, r, _| {
             for i in 0..0x30 {
                 let v = r.next_u32();
                 put32(c, PADO + 4 * i, v);
@@ -5719,84 +5514,65 @@ mod tests {
     /// Flags 0..3: delete or keep.
     #[test]
     fn ps2_pad_dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_00326e50__generated,
-            a_ps2_pad_dtor,
-            0x0032_6e50,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                for i in 0..8 {
-                    let v = r.next_u32();
-                    put32(c, PADO + 4 * i, v);
-                }
-                let flags = pick_of(r, &[0, 1, 2, 3]);
-                args(c, &[PADO, flags]);
-            },
-        );
+        run(a_ps2_pad_dtor, 0x0032_6e50, SEEDS, &|c, r, _| {
+            arm2(c);
+            for i in 0..8 {
+                let v = r.next_u32();
+                put32(c, PADO + 4 * i, v);
+            }
+            let flags = pick_of(r, &[0, 1, 2, 3]);
+            args(c, &[PADO, flags]);
+        });
     }
 
     /// Mode 1 (on/off) and the scaled mode: zero, small, large (clamped to 255), negative (clamped
     /// to 50), a denormal (zero for the PS2 compare), NaN and arbitrary bits.
     #[test]
     fn ps2pad_set_actuator_boundary() {
-        run(
-            ssx3_ee::s10::f_00327740__generated,
-            a_ps2pad_set_actuator,
-            0x0032_7740,
-            SEEDS,
-            &|c, r, _| {
-                for i in 0..0x20 {
-                    let v = r.next_u32();
-                    put32(c, PADO + 4 * i, v);
-                }
-                const STRENGTH: [u32; 12] = [
-                    0,
-                    0x8000_0000,
-                    0x3f80_0000,
-                    0x3f00_0000,
-                    0x3dcc_cccd,
-                    0x4000_0000,
-                    0xbf80_0000,
-                    0x0000_0001,
-                    0x7fc0_0000,
-                    0x7f80_0000,
-                    0x3f4c_cccd,
-                    0x3c23_d70a,
-                ];
-                c.f[12] = if r.next_u32() % 5 == 0 {
-                    r.next_u32()
-                } else {
-                    pick_of(r, &STRENGTH)
-                };
-                let mode = pick_of(r, &[1, 1, 0, 2, 5]);
-                args(c, &[PADO, mode]);
-            },
-        );
+        run(a_ps2pad_set_actuator, 0x0032_7740, SEEDS, &|c, r, _| {
+            for i in 0..0x20 {
+                let v = r.next_u32();
+                put32(c, PADO + 4 * i, v);
+            }
+            const STRENGTH: [u32; 12] = [
+                0,
+                0x8000_0000,
+                0x3f80_0000,
+                0x3f00_0000,
+                0x3dcc_cccd,
+                0x4000_0000,
+                0xbf80_0000,
+                0x0000_0001,
+                0x7fc0_0000,
+                0x7f80_0000,
+                0x3f4c_cccd,
+                0x3c23_d70a,
+            ];
+            c.f[12] = if r.next_u32() % 5 == 0 {
+                r.next_u32()
+            } else {
+                pick_of(r, &STRENGTH)
+            };
+            let mode = pick_of(r, &[1, 1, 0, 2, 5]);
+            args(c, &[PADO, mode]);
+        });
     }
 
     #[test]
     fn pad_device_dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_003277d0__generated,
-            a_pad_device_dtor,
-            0x0032_77d0,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                let v = r.next_u32();
-                put32(c, PADO, v);
-                let flags = pick_of(r, &[0, 1, 2, 3]);
-                args(c, &[PADO, flags]);
-            },
-        );
+        run(a_pad_device_dtor, 0x0032_77d0, SEEDS, &|c, r, _| {
+            arm2(c);
+            let v = r.next_u32();
+            put32(c, PADO, v);
+            let flags = pick_of(r, &[0, 1, 2, 3]);
+            args(c, &[PADO, flags]);
+        });
     }
 
     #[test]
     fn ai_fwd_diff_cache_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00327810__generated);
         store_v0!(t, a_ai_fwd_diff_cache_ctor);
-        run(o, t, 0x0032_7810, 40, &|c, r, _| {
+        run(t, 0x0032_7810, 40, &|c, r, _| {
             for i in 0..6 {
                 let v = r.next_u32();
                 put32(c, PADO + 4 * i, v);
@@ -5808,21 +5584,15 @@ mod tests {
     /// Both blocks, one, none; flag set or clear.
     #[test]
     fn ai_fwd_diff_cache_dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_00327828__generated,
-            a_ai_fwd_diff_cache_dtor,
-            0x0032_7828,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                let first = pick_of(r, &[0, 0x90_0000]);
-                let second = pick_of(r, &[0, 0x90_1000]);
-                put32(c, PADO, first);
-                put32(c, PADO + 8, second);
-                let flags = pick_of(r, &[0, 1, 2, 3]);
-                args(c, &[PADO, flags]);
-            },
-        );
+        run(a_ai_fwd_diff_cache_dtor, 0x0032_7828, SEEDS, &|c, r, _| {
+            arm2(c);
+            let first = pick_of(r, &[0, 0x90_0000]);
+            let second = pick_of(r, &[0, 0x90_1000]);
+            put32(c, PADO, first);
+            put32(c, PADO + 8, second);
+            let flags = pick_of(r, &[0, 1, 2, 3]);
+            args(c, &[PADO, flags]);
+        });
     }
 
     /// The channel list: kinds 0..4 (the float, the unsigned words with and without the top bit),
@@ -5830,9 +5600,8 @@ mod tests {
     /// count.
     #[test]
     fn input_vm_read_pad_channel_boundary() {
-        store_f0!(o, ssx3_ee::s10::f_003252f8__generated);
         store_f0!(t, a_input_vm_read_pad_channel);
-        run(o, t, 0x0032_52f8, 500, &|c, r, _| {
+        run(t, 0x0032_52f8, 500, &|c, r, _| {
             elf_image(c);
             let def = pick_of(r, &[0, 1, 2, 3, 4, 6, 9]);
             put32(c, VM + VM_DEF_KIND, def);
@@ -5857,31 +5626,25 @@ mod tests {
     /// Any number of devices (none, negative, one to four); the read answers.
     #[test]
     fn pad_queue_poll_boundary() {
-        run(
-            ssx3_ee::s10::f_00326b88__generated,
-            a_pad_queue_poll,
-            0x0032_6b88,
-            SEEDS,
-            &|c, r, _| {
-                let n = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
-                put32(c, QUEUE + PQ_PADS_LEN, n);
-                let cursor = if r.next_u32() % 4 == 0 {
-                    29
-                } else {
-                    r.next_u32() % 30
-                };
-                put32(c, QUEUE + PQ_CURSOR, cursor);
-                put32(c, QUEUE + PQ_COUNT, 7);
-                for i in 0..4 {
-                    put32(c, QUEUE + PQ_PADS + 4 * i, DEVICE + 0x40 * i);
-                    put32(c, DEVICE + 0x40 * i, VTABLE);
-                }
-                let delta = pick_of(r, &[0, 4, 0xfff8]);
-                c.bus.write16(VTABLE + 0x10, delta as u16);
-                put32(c, VTABLE + 0x14, FAKE_READ);
-                args(c, &[QUEUE]);
-            },
-        );
+        run(a_pad_queue_poll, 0x0032_6b88, SEEDS, &|c, r, _| {
+            let n = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
+            put32(c, QUEUE + PQ_PADS_LEN, n);
+            let cursor = if r.next_u32() % 4 == 0 {
+                29
+            } else {
+                r.next_u32() % 30
+            };
+            put32(c, QUEUE + PQ_CURSOR, cursor);
+            put32(c, QUEUE + PQ_COUNT, 7);
+            for i in 0..4 {
+                put32(c, QUEUE + PQ_PADS + 4 * i, DEVICE + 0x40 * i);
+                put32(c, DEVICE + 0x40 * i, VTABLE);
+            }
+            let delta = pick_of(r, &[0, 4, 0xfff8]);
+            c.bus.write16(VTABLE + 0x10, delta as u16);
+            put32(c, VTABLE + 0x14, FAKE_READ);
+            args(c, &[QUEUE]);
+        });
     }
 
     /// libpad's port table: a closed port (0) or an open one.
@@ -5897,9 +5660,8 @@ mod tests {
     /// A closed port; interrupts on and off around the copy; lengths 0 to 0x60.
     #[test]
     fn sce_pad_read_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_003ffa58__generated);
         store_v0!(t, a_sce_pad_read);
-        run(o, t, 0x003f_fa58, SEEDS, &|c, r, _| {
+        run(t, 0x003f_fa58, SEEDS, &|c, r, _| {
             arm2(c);
             let (port, slot) = (r.next_u32() % 2, r.next_u32() % 3);
             libpad_fixture(c, r, port, slot);
@@ -5920,9 +5682,8 @@ mod tests {
     /// Closed port (99); state bytes 0, 2, 5, 6, 7 and, when stable, a running request or not.
     #[test]
     fn sce_pad_get_state_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_003ffbc0__generated);
         store_v0!(t, a_sce_pad_get_state);
-        run(o, t, 0x003f_fbc0, SEEDS, &|c, r, _| {
+        run(t, 0x003f_fbc0, SEEDS, &|c, r, _| {
             arm2(c);
             let (port, slot) = (r.next_u32() % 2, r.next_u32() % 3);
             libpad_fixture(c, r, port, slot);
@@ -5940,9 +5701,8 @@ mod tests {
     /// that changed or not.
     #[test]
     fn ps2_pad_update_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00326eb0__generated);
         store_v0!(t, a_ps2_pad_update);
-        run(o, t, 0x0032_6eb0, 800, &|c, r, _| {
+        run(t, 0x0032_6eb0, 800, &|c, r, _| {
             elf_image(c);
             arm2(c);
             put32(c, PADO + PD_PORT, r.next_u32() % 2);
@@ -6023,111 +5783,103 @@ mod tests {
     /// (also malformed ones, a long file name), stray characters and the end of the input.
     #[test]
     fn input_parser_next_token_boundary() {
-        run_with(
-            ssx3_ee::s10::f_00321af0__generated,
-            a_next_token,
-            0x0032_1af0,
-            800,
-            str_map,
-            &|c, r, seed| {
-                elf_image(c);
-                arm2(c);
-                const PIECES: &[&str] = &[
-                    "foo",
-                    "Bar_9",
-                    "12",
-                    "3.5",
-                    "0.25f",
-                    "1e5",
-                    "2E-3",
-                    "7e",
-                    "1.5e+",
-                    "max",
-                    "SQRT",
-                    "minradian",
-                    "atan2",
-                    "atan",
-                    "log",
-                    "!=",
-                    "==",
-                    "<=",
-                    ">=",
-                    "&&",
-                    "||",
-                    "&",
-                    "|",
-                    "++",
-                    "-+",
-                    "--",
-                    "+-",
-                    "(",
-                    ")",
-                    ",",
-                    "?",
-                    ";",
-                    ":",
-                    "=",
-                    "<",
-                    ">",
-                    "!",
-                    "+",
-                    "-",
-                    "*",
-                    "/",
-                    ".",
-                    "// comment\n",
-                    "\n",
-                    " ",
-                    "\t",
-                    "#",
-                    "# 12 \"file.txt\"\n",
-                    "# x\n",
-                    "# 5 name\n",
-                    "# 7 \"unterminated",
-                    "@",
-                    "$",
-                    "Min",
-                    "pow",
-                    "sin",
-                    "COS",
-                    "exp",
-                    "floor",
-                    "ceil",
-                    "abs",
-                    "5f",
-                ];
-                let mut text: Vec<u8> = Vec::new();
-                let parts = 1 + r.next_u32() % 4;
-                for _ in 0..parts {
-                    match r.next_u32() % 24 {
-                        0 => text.extend_from_slice(&[b'a'; 70]),
-                        1 => text.extend_from_slice(&[b'7'; 70]),
-                        2 => {
-                            text.extend_from_slice(b"# 3 \"");
-                            text.extend_from_slice(&[b'f'; 200]);
-                            text.extend_from_slice(b"\"\n");
-                        }
-                        3 => text.push(0xe9),
-                        4 => text.extend_from_slice(b"1.5e"),
-                        _ => {
-                            let piece = PIECES[r.next_u32() as usize % PIECES.len()];
-                            text.extend_from_slice(piece.as_bytes());
-                        }
+        run_with(a_next_token, 0x0032_1af0, 800, str_map, &|c, r, seed| {
+            elf_image(c);
+            arm2(c);
+            const PIECES: &[&str] = &[
+                "foo",
+                "Bar_9",
+                "12",
+                "3.5",
+                "0.25f",
+                "1e5",
+                "2E-3",
+                "7e",
+                "1.5e+",
+                "max",
+                "SQRT",
+                "minradian",
+                "atan2",
+                "atan",
+                "log",
+                "!=",
+                "==",
+                "<=",
+                ">=",
+                "&&",
+                "||",
+                "&",
+                "|",
+                "++",
+                "-+",
+                "--",
+                "+-",
+                "(",
+                ")",
+                ",",
+                "?",
+                ";",
+                ":",
+                "=",
+                "<",
+                ">",
+                "!",
+                "+",
+                "-",
+                "*",
+                "/",
+                ".",
+                "// comment\n",
+                "\n",
+                " ",
+                "\t",
+                "#",
+                "# 12 \"file.txt\"\n",
+                "# x\n",
+                "# 5 name\n",
+                "# 7 \"unterminated",
+                "@",
+                "$",
+                "Min",
+                "pow",
+                "sin",
+                "COS",
+                "exp",
+                "floor",
+                "ceil",
+                "abs",
+                "5f",
+            ];
+            let mut text: Vec<u8> = Vec::new();
+            let parts = 1 + r.next_u32() % 4;
+            for _ in 0..parts {
+                match r.next_u32() % 24 {
+                    0 => text.extend_from_slice(&[b'a'; 70]),
+                    1 => text.extend_from_slice(&[b'7'; 70]),
+                    2 => {
+                        text.extend_from_slice(b"# 3 \"");
+                        text.extend_from_slice(&[b'f'; 200]);
+                        text.extend_from_slice(b"\"\n");
                     }
-                    if r.next_u32() % 2 == 0 {
-                        text.push(pick_of(
-                            r,
-                            &[b' ' as u32, b'\n' as u32, b'\t' as u32, b'\r' as u32],
-                        ) as u8);
+                    3 => text.push(0xe9),
+                    4 => text.extend_from_slice(b"1.5e"),
+                    _ => {
+                        let piece = PIECES[r.next_u32() as usize % PIECES.len()];
+                        text.extend_from_slice(piece.as_bytes());
                     }
                 }
-                let start = pick_of(r, &[0, 0, 0, 1, 2]);
-                lexer_fixture(c, r, &text, start);
-                fill_script(c, r, F2_ERROR, &[0]);
-                parser_block(c, PP2, seed % 2 == 0);
-                args(c, &[PP2]);
-            },
-        );
+                if r.next_u32() % 2 == 0 {
+                    text.push(
+                        pick_of(r, &[b' ' as u32, b'\n' as u32, b'\t' as u32, b'\r' as u32]) as u8,
+                    );
+                }
+            }
+            let start = pick_of(r, &[0, 0, 0, 1, 2]);
+            lexer_fixture(c, r, &text, start);
+            fill_script(c, r, F2_ERROR, &[0]);
+            parser_block(c, PP2, seed % 2 == 0);
+            args(c, &[PP2]);
+        });
     }
 
     // --- The parser. ---------------------------------------------------------------------------
@@ -6144,7 +5896,6 @@ mod tests {
     #[test]
     fn input_parser_parse_statement_boundary() {
         run_with(
-            ssx3_ee::s10::f_003230e0__generated,
             a_parse_statement,
             0x0032_30e0,
             SEEDS,
@@ -6216,9 +5967,8 @@ mod tests {
     /// parsers.
     #[test]
     fn input_parser_parse_additive_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00323900__generated);
         store_v0!(t, a_parse_additive);
-        run(o, t, 0x0032_3900, 800, &|c, r, seed| {
+        run(t, 0x0032_3900, 800, &|c, r, seed| {
             level_fixture(c, r, F2_PARSE_MULT, &[0x14, 0x15, 0x14, 0x15, 0x16, 0]);
             parser_block(c, PP2, seed % 2 == 0);
         });
@@ -6228,9 +5978,8 @@ mod tests {
     /// reciprocal for a division).
     #[test]
     fn input_parser_parse_multiplicative_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00323a68__generated);
         store_v0!(t, a_parse_multiplicative);
-        run(o, t, 0x0032_3a68, 800, &|c, r, seed| {
+        run(t, 0x0032_3a68, 800, &|c, r, seed| {
             level_fixture(c, r, F2_PARSE_UNARY, &[0x16, 0x17, 0x16, 0x17, 0x14, 0]);
             parser_block(c, PP2, seed % 2 == 0);
         });
@@ -6240,9 +5989,8 @@ mod tests {
     /// side, a failing operand, a token that is no comparison.
     #[test]
     fn input_parser_parse_comparison_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003236d8__generated);
         store_v0!(t, a_parse_comparison);
-        run(o, t, 0x0032_36d8, 800, &|c, r, seed| {
+        run(t, 0x0032_36d8, 800, &|c, r, seed| {
             elf_image(c);
             level_fixture(
                 c,
@@ -6266,9 +6014,8 @@ mod tests {
     /// typed and raw parsers (the nodes and entries are the parser's own).
     #[test]
     fn input_parser_parse_unary_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00323bd8__generated);
         store_v0!(t, a_parse_unary);
-        run(o, t, 0x0032_3bd8, 800, &|c, r, seed| {
+        run(t, 0x0032_3bd8, 800, &|c, r, seed| {
             elf_image(c);
             arm2(c);
             node_fixture(c, r);
@@ -6329,9 +6076,8 @@ mod tests {
     /// a letter or `_`, long numbers (the 32-bit wrap), other letter cases, and none of them.
     #[test]
     fn input_parser_lookup_builtin_name_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00321880__generated);
         store_v0!(t, a_lookup_builtin_name);
-        run_with(o, t, 0x0032_1880, 500, str_map, &|c, r, _| {
+        run_with(t, 0x0032_1880, 500, str_map, &|c, r, _| {
             elf_image(c);
             const NAMES: &[&str] = &[
                 "padtype",
@@ -6384,9 +6130,8 @@ mod tests {
     /// parsers (the node, the entry and the pool are the parser's own).
     #[test]
     fn input_parser_emit_node_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00324678__generated);
         store_v0!(t, a_emit_node);
-        run(o, t, 0x0032_4678, 1500, &|c, r, seed| {
+        run(t, 0x0032_4678, 1500, &|c, r, seed| {
             elf_image(c);
             arm2(c);
             let kind = if r.next_u32() % 4 == 0 {
@@ -6476,7 +6221,7 @@ mod tests {
         ($name:ident, $gen:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE3) != MAGIC3 {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 ($body)(c);
             }
@@ -6638,219 +6383,152 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    fake3!(f3_or, ssx3_ee::s10::f_003233b8__generated, |c: &mut Cpu| {
-        scripted3(c, F3_OR)
-    });
+    fake3!(
+        f3_or,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| { scripted3(c, F3_OR) }
+    );
     fake3!(
         f3_and,
-        ssx3_ee::s10::f_00323540__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted3(c, F3_AND)
     );
     fake3!(
         f3_cmp,
-        ssx3_ee::s10::f_003236d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted3(c, F3_CMP)
     );
     fake3!(
         f3_statement,
-        ssx3_ee::s10::f_003230e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_next_token_body(c)
     );
     fake3!(
         f3_directive,
-        ssx3_ee::s10::f_003266e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_directive_body(c)
     );
     fake3!(
         f3_process_file,
-        ssx3_ee::s10::f_00326078__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_process_file_body(c)
     );
     fake3!(
         f3_process_text,
-        ssx3_ee::s10::f_00326150__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted3(c, F3_PROCESS_TEXT)
     );
     fake3!(
         f3_marker,
-        ssx3_ee::s10::f_00326430__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| answer(c, 0)
     );
     fake3!(
         f3_new,
-        ssx3_ee::s10::f_00317e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted3(c, F3_NEW)
     );
     fake3!(
         f3_free,
-        ssx3_ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| answer(c, 0)
     );
     fake3!(
         f3_stop,
-        ssx3_ee::s10::f_00326cf0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_stop_body(c)
     );
     fake3!(
         f3_load,
-        ssx3_ee::s14::f_003e1a10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_load_body(c)
     );
     fake3!(
         f3_sprintf,
-        ssx3_ee::s15::f_00417828__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_sprintf_body(c)
     );
     fake3!(
         f3_strcmp,
-        ssx3_ee::s15::f_004165a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_strcmp_body(c)
     );
     fake3!(
         f3_strrchr,
-        ssx3_ee::s15::f_0041acc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_strrchr_body(c)
     );
     fake3!(
         f3_strncpy,
-        ssx3_ee::s15::f_00416ce0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_strncpy_body(c)
     );
     fake3!(
         f3_strcpy,
-        ssx3_ee::s15::f_004166f4__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_strcpy_body(c)
     );
     fake3!(
         f3_memcpy,
-        ssx3_ee::s15::f_0041605c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_memcpy_body(c)
     );
     fake3!(
         f3_atan,
-        ssx3_ee::s10::f_0031c228__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_math(c, 0x1111_1111)
     );
     fake3!(
         f3_sin,
-        ssx3_ee::s10::f_0031bf60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_math(c, 0x2222_2222)
     );
     fake3!(
         f3_cos,
-        ssx3_ee::s10::f_0031c040__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_math(c, 0x0444_4444)
     );
     fake3!(
         f3_log,
-        ssx3_ee::s15::f_0040da10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_math(c, 0x0555_5555)
     );
     fake3!(
         f3_exp,
-        ssx3_ee::s15::f_0040d758__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_math(c, 0x0666_6666)
     );
 
     /// Hook this list's fakes into the override slots (once per process) and gate them on for
     /// this machine.
     fn arm3(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 23] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003233B8),
-                f3_or,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323540),
-                f3_and,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003236D8),
-                f3_cmp,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003230E0),
-                f3_statement,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003266E8),
-                f3_directive,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326078),
-                f3_process_file,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326150),
-                f3_process_text,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326430),
-                f3_marker,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                f3_new,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                f3_free,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326CF0),
-                f3_stop,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E1A10),
-                f3_load,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                f3_sprintf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
-                f3_strcmp,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041ACC0),
-                f3_strrchr,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416CE0),
-                f3_strncpy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                f3_strcpy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                f3_memcpy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C228),
-                f3_atan,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BF60),
-                f3_sin,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C040),
-                f3_cos,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040DA10),
-                f3_log,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D758),
-                f3_exp,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 23] = [
+            (0x0032_33b8, f3_or, prev_cell(f3_or)),
+            (0x0032_3540, f3_and, prev_cell(f3_and)),
+            (0x0032_36d8, f3_cmp, prev_cell(f3_cmp)),
+            (0x0032_30e0, f3_statement, prev_cell(f3_statement)),
+            (0x0032_66e8, f3_directive, prev_cell(f3_directive)),
+            (0x0032_6078, f3_process_file, prev_cell(f3_process_file)),
+            (0x0032_6150, f3_process_text, prev_cell(f3_process_text)),
+            (0x0032_6430, f3_marker, prev_cell(f3_marker)),
+            (0x0031_7e30, f3_new, prev_cell(f3_new)),
+            (0x0031_7e98, f3_free, prev_cell(f3_free)),
+            (0x0032_6cf0, f3_stop, prev_cell(f3_stop)),
+            (0x003e_1a10, f3_load, prev_cell(f3_load)),
+            (0x0041_7828, f3_sprintf, prev_cell(f3_sprintf)),
+            (0x0041_65a8, f3_strcmp, prev_cell(f3_strcmp)),
+            (0x0041_acc0, f3_strrchr, prev_cell(f3_strrchr)),
+            (0x0041_6ce0, f3_strncpy, prev_cell(f3_strncpy)),
+            (0x0041_66f4, f3_strcpy, prev_cell(f3_strcpy)),
+            (0x0041_605c, f3_memcpy, prev_cell(f3_memcpy)),
+            (0x0031_c228, f3_atan, prev_cell(f3_atan)),
+            (0x0031_bf60, f3_sin, prev_cell(f3_sin)),
+            (0x0031_c040, f3_cos, prev_cell(f3_cos)),
+            (0x0040_da10, f3_log, prev_cell(f3_log)),
+            (0x0040_d758, f3_exp, prev_cell(f3_exp)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE3, MAGIC3);
     }
@@ -6876,9 +6554,8 @@ mod tests {
     /// non-constant one (the select node).
     #[test]
     fn input_parser_parse_conditional_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00323268__generated);
         store_v0!(t, a_parse_conditional);
-        run(o, t, 0x0032_3268, 800, &|c, r, seed| {
+        run(t, 0x0032_3268, 800, &|c, r, seed| {
             parse3_fixture(c, r);
             let of = node_answers(&[0, 1, 2, 3, 4, 5, 6, 7]);
             fill3(c, r, F3_OR, &of);
@@ -6896,9 +6573,8 @@ mod tests {
     /// operand, no operator at all.
     #[test]
     fn input_parser_parse_logical_or_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003233b8__generated);
         store_v0!(t, a_parse_logical_or);
-        run(o, t, 0x0032_33b8, 1000, &|c, r, seed| {
+        run(t, 0x0032_33b8, 1000, &|c, r, seed| {
             parse3_fixture(c, r);
             let of = node_answers(&[0, 1, 2, 3, 4, 5, 6, 7]);
             fill3(c, r, F3_AND, &of);
@@ -6914,9 +6590,8 @@ mod tests {
     /// out and turns a constant left into 1.0).
     #[test]
     fn input_parser_parse_logical_and_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00323540__generated);
         store_v0!(t, a_parse_logical_and);
-        run(o, t, 0x0032_3540, 1000, &|c, r, seed| {
+        run(t, 0x0032_3540, 1000, &|c, r, seed| {
             parse3_fixture(c, r);
             let of = node_answers(&[0, 1, 2, 3, 4, 5, 6, 7]);
             fill3(c, r, F3_CMP, &of);
@@ -6942,9 +6617,8 @@ mod tests {
     /// three errors and the failing operands; typed and raw parsers.
     #[test]
     fn input_parser_parse_function_2_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00324138__generated);
         store_v0!(t, a_parse_function_2);
-        run_with(o, t, 0x0032_4138, 2000, free_node_map, &|c, r, seed| {
+        run_with(t, 0x0032_4138, 2000, free_node_map, &|c, r, seed| {
             parse3_fixture(c, r);
             let of = node_answers(&[0, 2, 4, 6, 0, 2, 4, 6, 1, 3]);
             fill_script(c, r, F2_PARSE_CONDITIONAL, &of);
@@ -6971,9 +6645,8 @@ mod tests {
     /// nothing, non-constants (the unary node), the missing `(` and `)`, a failing operand.
     #[test]
     fn input_parser_parse_function_1_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00324398__generated);
         store_v0!(t, a_parse_function_1);
-        run(o, t, 0x0032_4398, 2500, &|c, r, seed| {
+        run(t, 0x0032_4398, 2500, &|c, r, seed| {
             parse3_fixture(c, r);
             let of = node_answers(&[0, 2, 4, 6, 0, 2, 4, 6, 1, 3]);
             fill_script(c, r, F2_PARSE_CONDITIONAL, &of);
@@ -7024,9 +6697,8 @@ mod tests {
     /// left in the pool, no room (`cap` <= 0 after the operands), and the emitted word.
     #[test]
     fn input_parser_emit_binary_op_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00324ec8__generated);
         store_v0!(t, a_emit_binary_op);
-        run(o, t, 0x0032_4ec8, 2000, &|c, r, seed| {
+        run(t, 0x0032_4ec8, 2000, &|c, r, seed| {
             emit3_fixture(c, r);
             code_block(c, CODEB - 0x20, 0x120, seed);
             parser_block(c, PP2, (seed >> 1) % 2 == 0);
@@ -7039,9 +6711,8 @@ mod tests {
     /// As the binary emitter, for the one operand.
     #[test]
     fn input_parser_emit_unary_op_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003250d8__generated);
         store_v0!(t, a_emit_unary_op);
-        run(o, t, 0x0032_50d8, 2000, &|c, r, seed| {
+        run(t, 0x0032_50d8, 2000, &|c, r, seed| {
             emit3_fixture(c, r);
             code_block(c, CODEB - 0x20, 0x120, seed);
             parser_block(c, PP2, (seed >> 1) % 2 == 0);
@@ -7055,19 +6726,13 @@ mod tests {
     /// is 0).
     #[test]
     fn input_parser_parse_all_boundary() {
-        run(
-            ssx3_ee::s10::f_00323098__generated,
-            a_parse_all,
-            0x0032_3098,
-            SEEDS,
-            &|c, r, seed| {
-                arm2(c);
-                arm3(c);
-                fill_tokens(c, r, &[2, 2, 5, 0, 3, 9]);
-                parser_block(c, PP2, seed % 2 == 0);
-                args(c, &[PP2]);
-            },
-        );
+        run(a_parse_all, 0x0032_3098, SEEDS, &|c, r, seed| {
+            arm2(c);
+            arm3(c);
+            fill_tokens(c, r, &[2, 2, 5, 0, 3, 9]);
+            parser_block(c, PP2, seed % 2 == 0);
+            args(c, &[PP2]);
+        });
     }
 
     /// The preprocessor object with a roomy output buffer (nothing grows).
@@ -7082,9 +6747,8 @@ mod tests {
     /// point); the directive answers with a new current character.
     #[test]
     fn input_preproc_process_text_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00326150__generated);
         store_v0!(t, a_process_text);
-        run(o, t, 0x0032_6150, 1000, &|c, r, _| {
+        run(t, 0x0032_6150, 1000, &|c, r, _| {
             arm3(c);
             pp3_fixture(c);
             const TEXTS: &[&str] = &[
@@ -7135,46 +6799,34 @@ mod tests {
     /// the end of the input inside the comment (the stub).
     #[test]
     fn input_preproc_skip_block_comment_boundary() {
-        run(
-            ssx3_ee::s10::f_003264b0__generated,
-            a_skip_block_comment,
-            0x0032_64b0,
-            SEEDS,
-            &|c, r, _| {
-                pp3_fixture(c);
-                const TEXTS: &[&str] = &[
-                    "",
-                    "*/",
-                    "x*/",
-                    "ab\ncd*/",
-                    "a * b */ z",
-                    "**/",
-                    "no end",
-                    "\n\n*/",
-                    "*",
-                    "/",
-                    "a\n",
-                    "*x*/",
-                ];
-                let text = TEXTS[r.next_u32() as usize % TEXTS.len()];
-                cursor_fixture(c, r, text);
-                let ch = pick_of(r, &[0x41, 0xa, 0xffff_ffff, 0x2a, 0x2f, 0xe9]);
-                put32(c, PP + PP_CHAR, ch);
-                let (a, b) = (r.next_u32(), r.next_u32());
-                args(c, &[PP, CUR, a, b]);
-            },
-        );
+        run(a_skip_block_comment, 0x0032_64b0, SEEDS, &|c, r, _| {
+            pp3_fixture(c);
+            const TEXTS: &[&str] = &[
+                "",
+                "*/",
+                "x*/",
+                "ab\ncd*/",
+                "a * b */ z",
+                "**/",
+                "no end",
+                "\n\n*/",
+                "*",
+                "/",
+                "a\n",
+                "*x*/",
+            ];
+            let text = TEXTS[r.next_u32() as usize % TEXTS.len()];
+            cursor_fixture(c, r, text);
+            let ch = pick_of(r, &[0x41, 0xa, 0xffff_ffff, 0x2a, 0x2f, 0xe9]);
+            put32(c, PP + PP_CHAR, ch);
+            let (a, b) = (r.next_u32(), r.next_u32());
+            args(c, &[PP, CUR, a, b]);
+        });
     }
 
     #[test]
     fn input_preproc_empty_stub_boundary() {
-        run(
-            ssx3_ee::s10::f_00326a20__generated,
-            a_empty_stub,
-            0x0032_6a20,
-            20,
-            &|_c, _r, _| {},
-        );
+        run(a_empty_stub, 0x0032_6a20, 20, &|_c, _r, _| {});
     }
 
     /// The cursor of a directive: `text`, read up to its first character (the current one).
@@ -7196,69 +6848,57 @@ mod tests {
     #[test]
     fn input_preproc_directive_boundary() {
         // `Directive` is void: `v0` is a leftover of its last callee, not an output.
-        run(
-            ssx3_ee::s10::f_003266e8__generated,
-            a_directive,
-            0x0032_66e8,
-            1200,
-            &|c, r, _| {
-                elf_image(c);
-                arm3(c);
-                pp3_fixture(c);
-                put_str(c, STR_INCLUDE, "include");
-                const TEXTS: &[&str] = &[
-                    "include \"a.txt\"\n",
-                    " include \"a.txt\"",
-                    "include \"a.txt\" x\n",
-                    "include a\n",
-                    "include \"unterminated",
-                    "include \"a\nb\"\n",
-                    "define x\n",
-                    "",
-                    "   ",
-                    "x",
-                    "includeeeeeeeeeeeeeeeeeee \"a\"",
-                    "include\t\"b/c.txt\"  \r\n",
-                    "include \"\"\n",
-                    "include \"a.txt\"",
-                    "1abc",
-                    "\n",
-                    "includ \"a\"\n",
-                    "include",
-                ];
-                let text = TEXTS[r.next_u32() as usize % TEXTS.len()];
-                directive_fixture(c, r, text);
-                put_str(c, NAME, "dir/");
-                put_str(c, NAME + 0x40, "main.txt");
-                fill3(c, r, F3_PROCESS_FILE, &[0, 5, 0x40]);
-                args(c, &[PP, CUR, NAME, NAME + 0x40]);
-            },
-        );
+        run(a_directive, 0x0032_66e8, 1200, &|c, r, _| {
+            elf_image(c);
+            arm3(c);
+            pp3_fixture(c);
+            put_str(c, STR_INCLUDE, "include");
+            const TEXTS: &[&str] = &[
+                "include \"a.txt\"\n",
+                " include \"a.txt\"",
+                "include \"a.txt\" x\n",
+                "include a\n",
+                "include \"unterminated",
+                "include \"a\nb\"\n",
+                "define x\n",
+                "",
+                "   ",
+                "x",
+                "includeeeeeeeeeeeeeeeeeee \"a\"",
+                "include\t\"b/c.txt\"  \r\n",
+                "include \"\"\n",
+                "include \"a.txt\"",
+                "1abc",
+                "\n",
+                "includ \"a\"\n",
+                "include",
+            ];
+            let text = TEXTS[r.next_u32() as usize % TEXTS.len()];
+            directive_fixture(c, r, text);
+            put_str(c, NAME, "dir/");
+            put_str(c, NAME + 0x40, "main.txt");
+            fill3(c, r, F3_PROCESS_FILE, &[0, 5, 0x40]);
+            args(c, &[PP, CUR, NAME, NAME + 0x40]);
+        });
     }
 
     /// The loaded data empty or not (the free), the lines processed until the scripted 0.
     #[test]
     fn input_preproc_process_file_boundary() {
-        run(
-            ssx3_ee::s10::f_00326078__generated,
-            a_process_file,
-            0x0032_6078,
-            500,
-            &|c, r, _| {
-                arm3(c);
-                pp3_fixture(c);
-                put_str(c, NAME, "dir/");
-                put_str(c, NAME + 0x40, "file.txt");
-                put_str(c, TEXT, "abc");
-                let (ptr, size) = pick_of_pair(r, &[(0, 0), (TEXT, 3), (TEXT, 0), (TEXT, 3)]);
-                put32(c, G3_LOAD, ptr);
-                put32(c, G3_LOAD + 4, size);
-                fill3(c, r, F3_PROCESS_TEXT, &[1, 1, 0]);
-                // Whatever the row holds, the eighth answer ends the loop.
-                put32(c, G3_ANS + 0x20 * F3_PROCESS_TEXT + 4 * 7, 0);
-                args(c, &[PP, NAME, NAME + 0x40]);
-            },
-        );
+        run(a_process_file, 0x0032_6078, 500, &|c, r, _| {
+            arm3(c);
+            pp3_fixture(c);
+            put_str(c, NAME, "dir/");
+            put_str(c, NAME + 0x40, "file.txt");
+            put_str(c, TEXT, "abc");
+            let (ptr, size) = pick_of_pair(r, &[(0, 0), (TEXT, 3), (TEXT, 0), (TEXT, 3)]);
+            put32(c, G3_LOAD, ptr);
+            put32(c, G3_LOAD + 4, size);
+            fill3(c, r, F3_PROCESS_TEXT, &[1, 1, 0]);
+            // Whatever the row holds, the eighth answer ends the loop.
+            put32(c, G3_ANS + 0x20 * F3_PROCESS_TEXT + 4 * 7, 0);
+            args(c, &[PP, NAME, NAME + 0x40]);
+        });
     }
 
     fn pick_of_pair(r: &mut Rng, of: &[(u32, u32)]) -> (u32, u32) {
@@ -7269,9 +6909,8 @@ mod tests {
     /// the output lengths from 0 up to the copy's limit.
     #[test]
     fn input_preproc_run_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00325f48__generated);
         store_v0!(t, a_run);
-        run(o, t, 0x0032_5f48, 600, &|c, r, _| {
+        run(t, 0x0032_5f48, 600, &|c, r, _| {
             arm3(c);
             const PATHS: &[&str] = &["dir/sub/file.txt", "file.txt", "/x", "dir/", ""];
             let path = PATHS[r.next_u32() as usize % PATHS.len()];
@@ -7296,29 +6935,22 @@ mod tests {
     /// No devices, negative, several; the count answered anew by each call (shrinking it).
     #[test]
     fn pad_queue_stop_all_actuators_boundary() {
-        run(
-            ssx3_ee::s10::f_00326ae0__generated,
-            a_stop_all_actuators,
-            0x0032_6ae0,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c);
-                let n = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
-                put32(c, QUEUE + PQ_PADS_LEN, n);
-                for i in 0..4 {
-                    put32(c, QUEUE + PQ_PADS + 4 * i, DEVICE + 0x40 * i);
-                }
-                fill3(c, r, F3_STOP, &[0, 1, 2, 3, 4, 4, 0xffff_ffff]);
-                args(c, &[QUEUE]);
-            },
-        );
+        run(a_stop_all_actuators, 0x0032_6ae0, SEEDS, &|c, r, _| {
+            arm3(c);
+            let n = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
+            put32(c, QUEUE + PQ_PADS_LEN, n);
+            for i in 0..4 {
+                put32(c, QUEUE + PQ_PADS + 4 * i, DEVICE + 0x40 * i);
+            }
+            fill3(c, r, F3_STOP, &[0, 1, 2, 3, 4, 4, 0xffff_ffff]);
+            args(c, &[QUEUE]);
+        });
     }
 
     #[test]
     fn pad_device_get_num_actuators_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00327800__generated);
         store_v0!(t, a_get_num_actuators);
-        run(o, t, 0x0032_7800, 20, &|c, r, _| {
+        run(t, 0x0032_7800, 20, &|c, r, _| {
             let a = r.next_u32();
             args(c, &[a]);
         });
@@ -7326,24 +6958,17 @@ mod tests {
 
     #[test]
     fn pad_device_set_actuator_boundary() {
-        run(
-            ssx3_ee::s10::f_00327808__generated,
-            a_set_actuator,
-            0x0032_7808,
-            20,
-            &|c, r, _| {
-                let (a, b) = (r.next_u32(), r.next_u32());
-                args(c, &[a, b]);
-                c.f[12] = rf(r);
-            },
-        );
+        run(a_set_actuator, 0x0032_7808, 20, &|c, r, _| {
+            let (a, b) = (r.next_u32(), r.next_u32());
+            args(c, &[a, b]);
+            c.f[12] = rf(r);
+        });
     }
 
     #[test]
     fn ps2_pad_get_num_actuators_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00327738__generated);
         store_v0!(t, a_ps2_pad_get_num_actuators);
-        run(o, t, 0x0032_7738, 20, &|c, r, _| {
+        run(t, 0x0032_7738, 20, &|c, r, _| {
             let a = r.next_u32();
             args(c, &[a]);
         });

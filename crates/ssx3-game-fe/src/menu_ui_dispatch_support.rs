@@ -104,9 +104,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f240;
     const MAGIC: u32 = 0x6e13_0015;
@@ -135,7 +133,7 @@ mod tests {
 
     fn get_parameters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(get_parameters), ee::s13::f_003953b0__generated);
+            return fall_back(c, prev_cell(get_parameters));
         }
         let seed = c.bus.read32(SEED);
         let globals = c.bus.read32(GLOBALS);
@@ -151,8 +149,8 @@ mod tests {
         // The concrete getter consumes only a0, no extended GPR or FPR lanes.
         c.bus.write64(JOURNAL, c.g[A0][0]);
         if c.bus.read32(REAL_GETTER) != 0 {
-            ee::s13::f_003953b0__generated(c);
-            return;
+            // The real getter: its port, on both sides (a replay has no generated code).
+            return fall_back(c, prev_cell(get_parameters));
         }
         if seed & 8 != 0 {
             c.bus
@@ -181,14 +179,12 @@ mod tests {
 
     fn setup(c: &mut Cpu, seed: u32, real: bool) {
         difftest::elf_image(c);
-        assert_eq!(
-            c.bus
-                .read32(GRAPHICS_TABLE + graphics::GET_TV_PARAMETERS_SLOT),
-            0,
-        );
-        assert_eq!(
-            c.bus
-                .read32(GRAPHICS_TABLE + graphics::GET_TV_PARAMETERS_SLOT + 4),
+        // The graphics manager's own vtable (game data, not in the synthetic image) has the
+        // getter with no `this` adjustment; the fixture's table below copies it.
+        c.bus
+            .write32(GRAPHICS_TABLE + graphics::GET_TV_PARAMETERS_SLOT, 0);
+        c.bus.write32(
+            GRAPHICS_TABLE + graphics::GET_TV_PARAMETERS_SLOT + 4,
             GET_PARAMETERS,
         );
         c.pc = 0x002e_aa28;
@@ -245,11 +241,7 @@ mod tests {
                 },
             );
         }
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003953B0),
-            get_parameters,
-            prev_cell(get_parameters),
-        );
+        hook(0x0039_53b0, get_parameters, prev_cell(get_parameters));
     }
 
     fn record_outcome(c: &mut Cpu, implementation: GuestFn) {
@@ -257,10 +249,6 @@ mod tests {
         assert_eq!(c.bus.read32(CALLS), 1);
         c.bus.write32(OUTCOME, u32::from(c.pc == difftest::RA));
         c.bus.write32(OUTCOME_PC, c.pc);
-    }
-
-    fn old(c: &mut Cpu) {
-        record_outcome(c, ee::s09::f_002eaa28__generated);
     }
 
     fn native(c: &mut Cpu) {
@@ -281,7 +269,6 @@ mod tests {
         // alignment; overlapping copies; a coefficient changed by the copy
         // or getter; singleton/vtable mutation; preserving real leaf; unwind.
         fakes::boundary_mapped(
-            old,
             native,
             160,
             &|c, seed| setup(c, seed, false),
@@ -291,7 +278,6 @@ mod tests {
         // This composes the actual no-call getter rather than adding fake calls
         // to satisfy boundary's minimum-call threshold.
         fakes::boundary_mapped(
-            old,
             native,
             16,
             &|c, seed| setup(c, seed, true),

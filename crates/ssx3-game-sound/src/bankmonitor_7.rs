@@ -765,9 +765,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{self, OBJECT, OTHER, Returns, Row, Script, pick, rand64};
+    use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script, pick, rand64};
     use crate::path_fakes::{self, HISTORY, MAP, NODES, OTHER_TRACK, TRACK, node_at};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `bankmonitor_7`).
@@ -838,17 +837,16 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                use std::ptr::addr_of_mut;
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }
@@ -895,28 +893,14 @@ mod tests {
     }
 
     // Old/typed wrappers journal the returned v0 into RESULT (the boundary compares RAM).
-    fn old_base_ctor(c: &mut Cpu) {
-        ssx3_ee::s08::f_002ad9c8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_base_ctor(c: &mut Cpu) {
         a_bank_monitor_base_ctor(c);
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s08::f_002acd08__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_ctor(c: &mut Cpu) {
         a_bank_monitor_ctor(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
-    fn old_install_tick(c: &mut Cpu) {
-        ssx3_ee::s08::f_002adbf0__generated(c);
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
@@ -945,7 +929,7 @@ mod tests {
     // nonzero. The loop's event-due back edge is not reached (native body charges no cycles).
     #[test]
     fn bank_monitor_base_ctor_boundary() {
-        fakes::boundary(old_base_ctor, new_base_ctor, 128, &|c, seed| {
+        fakes::boundary(new_base_ctor, 128, &|c, seed| {
             let mut r = common_fixture(c, seed, 0x002a_d9c8);
             fill_bytes(c, &mut r, OBJ, 0x900);
             fill_bytes(c, &mut r, VBASE, 0x40);
@@ -986,7 +970,7 @@ mod tests {
     // loop's event-due back edge is not reached (native body charges no cycles).
     #[test]
     fn bank_monitor_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 128, &|c, seed| {
+        fakes::boundary(new_ctor, 128, &|c, seed| {
             let mut r = common_fixture(c, seed, 0x002a_cd08);
             fill_bytes(c, &mut r, OBJ, 0x900);
             fill_bytes(c, &mut r, VBASE, 0x40);
@@ -1024,7 +1008,7 @@ mod tests {
     // tick callback 0x2ad998.
     #[test]
     fn bank_monitor_install_tick_callback_boundary() {
-        fakes::boundary(old_install_tick, new_install_tick, 48, &|c, seed| {
+        fakes::boundary(new_install_tick, 48, &|c, seed| {
             common_fixture(c, seed, 0x002a_dbf0);
             c.bus
                 .write32(CFG_UNWIND, if seed % 3 == 0 { 0 } else { u32::MAX });
@@ -1131,9 +1115,7 @@ mod tests {
         const E: u32 = DOUBLE_TO_INT;
         driver_fakes::check(Row {
             entry: 0x003d_41a8,
-            old: ssx3_ee::s14::f_003d41a8__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 6000,
             unwind_seeds: 200,
             fixture: submit_fixture,
@@ -1213,9 +1195,7 @@ mod tests {
         const E: u32 = STRRCHR;
         driver_fakes::check(Row {
             entry: 0x002a_f960,
-            old: ssx3_ee::s08::f_002af960__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 300,
             unwind_seeds: 24,
             fixture: speech_bank_fixture,

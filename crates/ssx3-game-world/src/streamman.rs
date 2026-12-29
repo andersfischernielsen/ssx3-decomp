@@ -946,10 +946,8 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `streamman`).
     const GATE: u32 = DATA + 0x42c0;
@@ -1078,11 +1076,7 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_sprintf));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         // The text, over the whole buffer.
@@ -1095,11 +1089,7 @@ mod tests {
 
     fn fake_ea_mem_free(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_free));
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -1107,11 +1097,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -1119,11 +1105,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         let v = script_next(c, SCR_NEW);
@@ -1132,11 +1114,7 @@ mod tests {
 
     fn fake_reset(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_reset),
-                ssx3_ee::s13::f_003a6ed8__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset));
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -1144,11 +1122,7 @@ mod tests {
 
     fn fake_free_buffers(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_free_buffers),
-                ssx3_ee::s13::f_003a6f38__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_buffers));
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -1156,11 +1130,7 @@ mod tests {
 
     fn fake_set_rate(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_set_rate),
-                ssx3_ee::s13::f_003a7058__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_rate));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -1168,11 +1138,7 @@ mod tests {
 
     fn fake_queue_range(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_queue_range),
-                ssx3_ee::s14::f_003e0c88__generated,
-            );
+            return fall_back(c, prev_cell(fake_queue_range));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         let name = c.g[A1][0] as u32;
@@ -1186,11 +1152,7 @@ mod tests {
 
     fn fake_get_chunk(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_get_chunk),
-                ssx3_ee::s14::f_003e12e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_chunk));
         }
         journal(c, &[c.g[A0][0]]);
         let v = script_next(c, SCR_GET_CHUNK);
@@ -1199,11 +1161,7 @@ mod tests {
 
     fn fake_release_chunk(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_release_chunk),
-                ssx3_ee::s14::f_003e13e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_release_chunk));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -1211,11 +1169,7 @@ mod tests {
 
     fn fake_is_idle(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_is_idle),
-                ssx3_ee::s14::f_003e1530__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_idle));
         }
         journal(c, &[c.g[A0][0]]);
         let v = script_next(c, SCR_IDLE);
@@ -1224,11 +1178,7 @@ mod tests {
 
     fn fake_parse_chunks(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_parse_chunks),
-                ssx3_ee::s13::f_003a7238__generated,
-            );
+            return fall_back(c, prev_cell(fake_parse_chunks));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let v = script_next(c, SCR_PARSE_UPDATE);
@@ -1237,11 +1187,7 @@ mod tests {
 
     fn fake_decompress(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_decompress),
-                ssx3_ee::s13::f_003a7218__generated,
-            );
+            return fall_back(c, prev_cell(fake_decompress));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         let v = script_next(c, SCR_DECOMP);
@@ -1250,11 +1196,7 @@ mod tests {
 
     fn fake_set_hull_resident(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_set_hull_resident),
-                ssx3_ee::s13::f_003a8650__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_hull_resident));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -1262,11 +1204,7 @@ mod tests {
 
     fn fake_alloc_resource(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_resource),
-                ssx3_ee::s13::f_003a8a90__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_resource));
         }
         journal(
             c,
@@ -1278,11 +1216,7 @@ mod tests {
 
     fn fake_resolve_resource(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_resolve_resource),
-                ssx3_ee::s13::f_003a8cd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_resolve_resource));
         }
         journal(
             c,
@@ -1293,11 +1227,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_copy));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         answer(c, 0);
@@ -1305,11 +1235,7 @@ mod tests {
 
     fn fake_eac_unpack(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_eac_unpack),
-                ssx3_ee::s13::f_003b47f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_eac_unpack));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         let v = c.bus.read64(CFG_EAC_RET);
@@ -1318,11 +1244,7 @@ mod tests {
 
     fn fake_calc_mem_size(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_calc_mem_size),
-                ssx3_ee::s14::f_003e06b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_calc_mem_size));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let v = c.bus.read64(CFG_CALC_RET);
@@ -1331,11 +1253,7 @@ mod tests {
 
     fn fake_stream_file_create(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_stream_file_create),
-                ssx3_ee::s14::f_003e06d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_stream_file_create));
         }
         journal(
             c,
@@ -1347,11 +1265,7 @@ mod tests {
 
     fn fake_stream_file_destroy(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_stream_file_destroy),
-                ssx3_ee::s14::f_003e0a28__generated,
-            );
+            return fall_back(c, prev_cell(fake_stream_file_destroy));
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -1359,11 +1273,7 @@ mod tests {
 
     fn fake_cancel_request(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_cancel_request),
-                ssx3_ee::s14::f_003e0e90__generated,
-            );
+            return fall_back(c, prev_cell(fake_cancel_request));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -1372,116 +1282,64 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
+            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-                prev_cell(fake_sprintf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ea_mem_free,
-                prev_cell(fake_ea_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+            hook(0x003a_6ed8, fake_reset, prev_cell(fake_reset));
+            hook(0x003a_6f38, fake_free_buffers, prev_cell(fake_free_buffers));
+            hook(0x003a_7058, fake_set_rate, prev_cell(fake_set_rate));
+            hook(0x003a_7238, fake_parse_chunks, prev_cell(fake_parse_chunks));
+            hook(0x003a_7218, fake_decompress, prev_cell(fake_decompress));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6ED8),
-                fake_reset,
-                prev_cell(fake_reset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6F38),
-                fake_free_buffers,
-                prev_cell(fake_free_buffers),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7058),
-                fake_set_rate,
-                prev_cell(fake_set_rate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7238),
-                fake_parse_chunks,
-                prev_cell(fake_parse_chunks),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7218),
-                fake_decompress,
-                prev_cell(fake_decompress),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8650),
+                0x003a_8650,
                 fake_set_hull_resident,
                 prev_cell(fake_set_hull_resident),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8A90),
+                0x003a_8a90,
                 fake_alloc_resource,
                 prev_cell(fake_alloc_resource),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8CD0),
+                0x003a_8cd0,
                 fake_resolve_resource,
                 prev_cell(fake_resolve_resource),
             );
+            hook(0x003b_47f8, fake_eac_unpack, prev_cell(fake_eac_unpack));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B47F8),
-                fake_eac_unpack,
-                prev_cell(fake_eac_unpack),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E06B0),
+                0x003e_06b0,
                 fake_calc_mem_size,
                 prev_cell(fake_calc_mem_size),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E06D8),
+                0x003e_06d8,
                 fake_stream_file_create,
                 prev_cell(fake_stream_file_create),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E0A28),
+                0x003e_0a28,
                 fake_stream_file_destroy,
                 prev_cell(fake_stream_file_destroy),
             );
+            hook(0x003e_0c88, fake_queue_range, prev_cell(fake_queue_range));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E0C88),
-                fake_queue_range,
-                prev_cell(fake_queue_range),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E0E90),
+                0x003e_0e90,
                 fake_cancel_request,
                 prev_cell(fake_cancel_request),
             );
+            hook(0x003e_12e0, fake_get_chunk, prev_cell(fake_get_chunk));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E12E0),
-                fake_get_chunk,
-                prev_cell(fake_get_chunk),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E13E8),
+                0x003e_13e8,
                 fake_release_chunk,
                 prev_cell(fake_release_chunk),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E1530),
-                fake_is_idle,
-                prev_cell(fake_is_idle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
+            hook(0x003e_1530, fake_is_idle, prev_cell(fake_is_idle));
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1512,12 +1370,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1527,10 +1380,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1541,17 +1391,12 @@ mod tests {
     // Branches: allocation null; size null; key byte != 0xff; all three satisfied (free); flags
     // bit 0 clear/set with high bits; whole incoming `self` forwarded to Reset/FreeBuffers/Delete.
 
-    pair_void!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s13::f_003a6e20__generated,
-        a_c_stream_man_dtor
-    );
+    pair_void!(new_dtor, a_c_stream_man_dtor);
 
     #[test]
     fn c_stream_man_dtor_boundary() {
         const ENTRY: u32 = 0x003a_6e20;
-        fakes::boundary(old_dtor, new_dtor, 64, &|c, seed| {
+        fakes::boundary(new_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, OBJ, 0x100 / 4);
             let scenario = seed % 4;
@@ -1594,17 +1439,12 @@ mod tests {
     // Straight line: owner word stored (low 32 bits), whole name lane to sprintf with the two
     // format words, return 1.
 
-    pair_u64!(
-        old_init,
-        new_init,
-        ssx3_ee::s13::f_003a6e98__generated,
-        a_stream_man_init
-    );
+    pair_u64!(new_init, a_stream_man_init);
 
     #[test]
     fn stream_man_init_boundary() {
         const ENTRY: u32 = 0x003a_6e98;
-        fakes::boundary(old_init, new_init, 48, &|c, seed| {
+        fakes::boundary(new_init, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, OBJ, 0x40 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -1618,17 +1458,12 @@ mod tests {
     // Straight line: word/byte field clears, `-1` hull, default rate 0x19000, whole incoming
     // `self` to SetRate.
 
-    pair_void!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s13::f_003a6ed8__generated,
-        a_c_stream_man_reset
-    );
+    pair_void!(new_reset, a_c_stream_man_reset);
 
     #[test]
     fn c_stream_man_reset_boundary() {
         const ENTRY: u32 = 0x003a_6ed8;
-        fakes::boundary(old_reset, new_reset, 32, &|c, seed| {
+        fakes::boundary(new_reset, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, OBJ, 0x100 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -1641,17 +1476,12 @@ mod tests {
     // Branches: +0x84 and +0x8c each null/nonnull (four combinations); the file handle is always
     // destroyed; sign-extended handle/buffers reach the fakes.
 
-    pair_void!(
-        old_free_buffers,
-        new_free_buffers,
-        ssx3_ee::s13::f_003a6f38__generated,
-        a_c_stream_man_free_buffers
-    );
+    pair_void!(new_free_buffers, a_c_stream_man_free_buffers);
 
     #[test]
     fn c_stream_man_free_buffers_boundary() {
         const ENTRY: u32 = 0x003a_6f38;
-        fakes::boundary(old_free_buffers, new_free_buffers, 48, &|c, seed| {
+        fakes::boundary(new_free_buffers, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, OBJ, 0x100 / 4);
             put32(c, OBJ + FILE, 0x9000_0010u32 | ((seed as u32) & 0xff0));
@@ -1683,17 +1513,12 @@ mod tests {
     // return 0); not busy with whole non-zero answers 1, high-word-only non-zero and random
     // (fields cleared/recorded, return 1); whole incoming a3 lane and sign-extended handle.
 
-    pair_u64!(
-        old_queue,
-        new_queue,
-        ssx3_ee::s13::f_003a6f88__generated,
-        a_c_stream_man_queue_read
-    );
+    pair_u64!(new_queue, a_c_stream_man_queue_read);
 
     #[test]
     fn c_stream_man_queue_read_boundary() {
         const ENTRY: u32 = 0x003a_6f88;
-        fakes::boundary(old_queue, new_queue, 64, &|c, seed| {
+        fakes::boundary(new_queue, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, OBJ, 0x100 / 4);
             let scenario = seed % 6;
@@ -1721,18 +1546,12 @@ mod tests {
     // float conversion for edge rates, PS2 mul/div result bits. Not covered: a clock that shares
     // the reader's memory.
 
-    pair_void!(
-        old_set_rate,
-        new_set_rate,
-        ssx3_ee::s13::f_003a7058__generated,
-        a_cstream_man_set_rate
-    );
+    pair_void!(new_set_rate, a_cstream_man_set_rate);
 
     #[test]
     fn cstream_man_set_rate_boundary() {
         const ENTRY: u32 = 0x003a_7058;
         fakes::boundary_mapped(
-            old_set_rate,
             new_set_rate,
             72,
             &|c, seed| {
@@ -1783,12 +1602,7 @@ mod tests {
     // idle zero/non-zero with a high-only non-zero word; whole incoming this/chunk lanes and
     // sign-extended handles/destinations recorded by the fakes.
 
-    pair_void!(
-        old_update,
-        new_update,
-        ssx3_ee::s13::f_003a7098__generated,
-        a_c_stream_man_update
-    );
+    pair_void!(new_update, a_c_stream_man_update);
 
     fn update_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, 0x003a_7098);
@@ -1896,7 +1710,7 @@ mod tests {
 
     #[test]
     fn c_stream_man_update_boundary() {
-        fakes::boundary(old_update, new_update, 110, &update_fixture);
+        fakes::boundary(new_update, 110, &update_fixture);
     }
 
     /// The wait of the next round is the interval from before the event at the loop's head.
@@ -1907,7 +1721,7 @@ mod tests {
             update_fixture(c, 7 + 11 * seed);
             write_at_event(c, UPDATE_CHUNK_HEAD, INTERVAL, 5.0f32.to_bits());
         };
-        fakes::boundary(old_update, new_update, 8, &setup);
+        fakes::boundary(new_update, 8, &setup);
         let mut c = crate::difftest::fresh();
         setup(&mut c, 0);
         new_update(&mut c);
@@ -1919,17 +1733,12 @@ mod tests {
     // Straight line: a0 is replaced by a3, a1/a2/a3 are forwarded in their lanes, and the whole
     // 64-bit EAC_Unpack result is returned.
 
-    pair_u64!(
-        old_decompress,
-        new_decompress,
-        ssx3_ee::s13::f_003a7218__generated,
-        a_cstream_man_decompress
-    );
+    pair_u64!(new_decompress, a_cstream_man_decompress);
 
     #[test]
     fn cstream_man_decompress_boundary() {
         const ENTRY: u32 = 0x003a_7218;
-        fakes::boundary(old_decompress, new_decompress, 48, &|c, seed| {
+        fakes::boundary(new_decompress, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             c.bus.write64(CFG_EAC_RET, full64(&mut r));
             c.g[A0][0] = full64(&mut r);
@@ -1950,12 +1759,7 @@ mod tests {
     // all five/five/three arguments including t0 and whole lanes; their memory-copy side effect
     // is not part of this fixture (distinct destinations).
 
-    pair_u64!(
-        old_parse_chunks,
-        new_parse_chunks,
-        ssx3_ee::s13::f_003a7238__generated,
-        a_cstreamman_parse_chunks
-    );
+    pair_u64!(new_parse_chunks, a_cstreamman_parse_chunks);
 
     fn make_header(id: u8, size: u32, key: u32) -> [u8; 8] {
         let s = size.to_le_bytes();
@@ -2116,7 +1920,7 @@ mod tests {
 
     #[test]
     fn cstreamman_parse_chunks_boundary() {
-        fakes::boundary(old_parse_chunks, new_parse_chunks, 64, &parse_fixture);
+        fakes::boundary(new_parse_chunks, 64, &parse_fixture);
     }
 
     /// Only a split header clears the length of its first part.
@@ -2126,7 +1930,7 @@ mod tests {
             parse_fixture(c, 16 * seed);
             write_at_event(c, PARSE_WHOLE_HEAD, PARTIAL, 3);
         };
-        fakes::boundary(old_parse_chunks, new_parse_chunks, 4, &setup);
+        fakes::boundary(new_parse_chunks, 4, &setup);
         let mut c = crate::difftest::fresh();
         setup(&mut c, 0);
         new_parse_chunks(&mut c);
@@ -2138,17 +1942,12 @@ mod tests {
     // buffer pointer returned by operator_new forwarded as a3 and its low word stored; five-arg
     // StreamFile_Create including t0 size; whole incoming self returned.
 
-    pair_u64!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s13::f_003a6d50__generated,
-        a_c_stream_man_ctor
-    );
+    pair_u64!(new_ctor, a_c_stream_man_ctor);
 
     #[test]
     fn c_stream_man_ctor_boundary() {
         const ENTRY: u32 = 0x003a_6d50;
-        fakes::boundary(old_ctor, new_ctor, 48, &|c, seed| {
+        fakes::boundary(new_ctor, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, OBJ, 0x100 / 4);
             let calc = match seed % 6 {
@@ -2176,17 +1975,12 @@ mod tests {
     // Branches: inactive (no call, no stores); active (cancel call with sign-extended file and
     // request, then active 0 / hull -1); whole incoming self high bits ignored.
 
-    pair_void!(
-        old_cancel,
-        new_cancel,
-        ssx3_ee::s13::f_003a7010__generated,
-        a_stream_man_cancel
-    );
+    pair_void!(new_cancel, a_stream_man_cancel);
 
     #[test]
     fn stream_man_cancel_boundary() {
         const ENTRY: u32 = 0x003a_7010;
-        fakes::boundary(old_cancel, new_cancel, 40, &|c, seed| {
+        fakes::boundary(new_cancel, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, OBJ, 0x100 / 4);
             let active = if seed % 2 == 0 {

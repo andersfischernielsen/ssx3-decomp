@@ -972,7 +972,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -983,7 +983,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1042,15 +1042,8 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed with scripts of random words, the stack
     /// window zeroed (the old body reads stack words it never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1203,7 +1196,6 @@ mod tests {
     #[test]
     fn rider_wipeout_sub_update_phase0_boundary() {
         run(
-            ssx3_ee::s00::f_0012cd20__generated,
             a_rider_wipeout_sub_update_phase0,
             0x0012_cd20,
             SEEDS_PHASE0,
@@ -1239,7 +1231,6 @@ mod tests {
     #[test]
     fn rider_wipeout_sub_update_recover_boundary() {
         run(
-            ssx3_ee::s00::f_0012d848__generated,
             a_rider_wipeout_sub_update_recover,
             0x0012_d848,
             SEEDS,
@@ -1257,7 +1248,6 @@ mod tests {
 
     // --- RiderWipeoutSub_UpdateAnimSpeed. -------------------------------------------------------
 
-    wrapped!(old_anim_speed, ssx3_ee::s00::f_0012e528__generated, f0);
     wrapped!(new_anim_speed, a_rider_wipeout_sub_update_anim_speed, f0);
 
     // Branches: the rate below 0.5 (or a NaN: 0.5), in range, above 2 (2); entry 0x1d or 0x19
@@ -1266,27 +1256,21 @@ mod tests {
     // `f0`) is the clamped rate.
     #[test]
     fn rider_wipeout_sub_update_anim_speed_boundary() {
-        run(
-            old_anim_speed,
-            new_anim_speed,
-            0x0012_e528,
-            SEEDS,
-            &|c, r, seed| {
-                rider_fixture(c, r);
-                fill(c, r, SELF, 0x30);
-                put32(c, SELF + WIPEOUT_RIDER, RIDER);
-                let v = fpick(r, &[0.0, 0.5, 1.0, 1.5, 0.99, -0.0]);
-                put32(c, SELF + WIPEOUT_TIMER, v);
-                // A velocity that puts the rate on both sides of the clamp.
-                let scale = [0.01f32, 0.5, 1.0, 4.0, 40.0][r.next_u32() as usize % 5];
-                for i in 0..4 {
-                    let v = (r.next_u32() as f32 / u32::MAX as f32 * scale).to_bits();
-                    put32(c, OWNER + OWNER_VELOCITY + 4 * i, v);
-                }
-                args(c, &[SELF]);
-                stale_rider_word(c, seed, SELF + WIPEOUT_RIDER);
-            },
-        );
+        run(new_anim_speed, 0x0012_e528, SEEDS, &|c, r, seed| {
+            rider_fixture(c, r);
+            fill(c, r, SELF, 0x30);
+            put32(c, SELF + WIPEOUT_RIDER, RIDER);
+            let v = fpick(r, &[0.0, 0.5, 1.0, 1.5, 0.99, -0.0]);
+            put32(c, SELF + WIPEOUT_TIMER, v);
+            // A velocity that puts the rate on both sides of the clamp.
+            let scale = [0.01f32, 0.5, 1.0, 4.0, 40.0][r.next_u32() as usize % 5];
+            for i in 0..4 {
+                let v = (r.next_u32() as f32 / u32::MAX as f32 * scale).to_bits();
+                put32(c, OWNER + OWNER_VELOCITY + 4 * i, v);
+            }
+            args(c, &[SELF]);
+            stale_rider_word(c, seed, SELF + WIPEOUT_RIDER);
+        });
     }
 
     // --- RiderBumpSub_HandleInput. --------------------------------------------------------------
@@ -1299,7 +1283,6 @@ mod tests {
     #[test]
     fn rider_bump_sub_handle_input_boundary() {
         run(
-            ssx3_ee::s00::f_0012e778__generated,
             a_rider_bump_sub_handle_input,
             0x0012_e778,
             SEEDS,
@@ -1316,7 +1299,6 @@ mod tests {
 
     // --- RiderSpinSub_TryReverse. ---------------------------------------------------------------
 
-    wrapped!(old_try_reverse, ssx3_ee::s01::f_00135be0__generated, v0);
     wrapped!(new_try_reverse, a_rider_spin_sub_try_reverse, v0);
 
     // Branches: the rider cannot reverse (0); reverses (1) with the turns below, at and above
@@ -1324,31 +1306,24 @@ mod tests {
     // reverse animation played with blend -1.
     #[test]
     fn rider_spin_sub_try_reverse_boundary() {
-        run(
-            old_try_reverse,
-            new_try_reverse,
-            0x0013_5be0,
-            SEEDS,
-            &|c, r, seed| {
-                rider_fixture(c, r);
-                fill(c, r, SELF, 0x30);
-                put32(c, SELF + SPIN_RIDER, RIDER);
-                for off in [SPIN_F10, SPIN_F18, SPIN_RATE, SPIN_F2C] {
-                    let v = fpick(r, &[0.0, -0.0, 0.5, -1.5, 3.0]);
-                    put32(c, SELF + off, v);
-                }
-                let v = fpick(
-                    r,
-                    &[
-                        0.0, -0.0, 1.0, -1.0, 3.0, -3.0, 6.0, -6.0, 9.4, -9.4, 100.0, -0.1, 3.14,
-                        -3.14,
-                    ],
-                );
-                put32(c, SELF + SPIN_ANGLE, v);
-                args(c, &[SELF]);
-                stale_rider_word(c, seed, SELF + SPIN_RIDER);
-            },
-        );
+        run(new_try_reverse, 0x0013_5be0, SEEDS, &|c, r, seed| {
+            rider_fixture(c, r);
+            fill(c, r, SELF, 0x30);
+            put32(c, SELF + SPIN_RIDER, RIDER);
+            for off in [SPIN_F10, SPIN_F18, SPIN_RATE, SPIN_F2C] {
+                let v = fpick(r, &[0.0, -0.0, 0.5, -1.5, 3.0]);
+                put32(c, SELF + off, v);
+            }
+            let v = fpick(
+                r,
+                &[
+                    0.0, -0.0, 1.0, -1.0, 3.0, -3.0, 6.0, -6.0, 9.4, -9.4, 100.0, -0.1, 3.14, -3.14,
+                ],
+            );
+            put32(c, SELF + SPIN_ANGLE, v);
+            args(c, &[SELF]);
+            stale_rider_word(c, seed, SELF + SPIN_RIDER);
+        });
     }
 
     // --- AI_SaveState. --------------------------------------------------------------------------
@@ -1396,44 +1371,31 @@ mod tests {
     // entries, the count read again after every call), the frame's `Write` slot, the view state.
     #[test]
     fn ai_save_state_boundary() {
-        run(
-            ssx3_ee::s00::f_0012b7f0__generated,
-            a_ai_save_state,
-            0x0012_b7f0,
-            SEEDS,
-            &|c, r, seed| {
-                save_fixture(c, r);
-                args(c, &[SELF, FRAME]);
-                for k in 0..8u32 {
-                    stale_rider_word(c, seed, ACTORS + 0x40 * k + ACTOR_RIDER);
-                }
-            },
-        );
+        run(a_ai_save_state, 0x0012_b7f0, SEEDS, &|c, r, seed| {
+            save_fixture(c, r);
+            args(c, &[SELF, FRAME]);
+            for k in 0..8u32 {
+                stale_rider_word(c, seed, ACTORS + 0x40 * k + ACTOR_RIDER);
+            }
+        });
     }
 
     // --- RiderGateSub_SaveState. ----------------------------------------------------------------
 
-    wrapped!(old_gate_save, ssx3_ee::s00::f_0012c558__generated, v0);
     wrapped!(new_gate_save, a_rider_gate_sub_save_state, v0);
 
     // The slot-1 call with the size 0x14 and the stream in `a3`; the callee's answer in `v0`
     // (stored for the oracle).
     #[test]
     fn rider_gate_sub_save_state_boundary() {
-        run(
-            old_gate_save,
-            new_gate_save,
-            0x0012_c558,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, SELF, 0x10);
-                put32(c, STREAM, VT_STREAM);
-                fill(c, r, VT_STREAM, 0x10);
-                let d = delta(r);
-                c.bus.write16(VT_STREAM + 8 * STREAM_WRITE_SLOT, d);
-                put32(c, VT_STREAM + 8 * STREAM_WRITE_SLOT + 4, VMETH);
-                args(c, &[SELF, STREAM]);
-            },
-        );
+        run(new_gate_save, 0x0012_c558, SEEDS, &|c, r, _| {
+            fill(c, r, SELF, 0x10);
+            put32(c, STREAM, VT_STREAM);
+            fill(c, r, VT_STREAM, 0x10);
+            let d = delta(r);
+            c.bus.write16(VT_STREAM + 8 * STREAM_WRITE_SLOT, d);
+            put32(c, VT_STREAM + 8 * STREAM_WRITE_SLOT + 4, VMETH);
+            args(c, &[SELF, STREAM]);
+        });
     }
 }

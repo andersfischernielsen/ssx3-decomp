@@ -374,8 +374,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uitext_3`).
     const GATE: u32 = DATA + 0x40e0;
@@ -486,34 +484,22 @@ mod tests {
 
     fn fake_draw_quad_uv(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_quad_uv),
-                ssx3_ee::s12::f_0038e5e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_quad_uv));
         }
         fake_draw(c, DRAW_QUAD_UV);
     }
 
     fn fake_draw_quad_uv_rot90(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_quad_uv_rot90),
-                ssx3_ee::s12::f_0038e738__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_quad_uv_rot90));
         }
         fake_draw(c, DRAW_QUAD_UV_ROT90);
     }
 
     fn arm() {
+        fakes::hook(0x0038_e5e8, fake_draw_quad_uv, prev_cell(fake_draw_quad_uv));
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E5E8),
-            fake_draw_quad_uv,
-            prev_cell(fake_draw_quad_uv),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E738),
+            0x0038_e738,
             fake_draw_quad_uv_rot90,
             prev_cell(fake_draw_quad_uv_rot90),
         );
@@ -526,12 +512,6 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
         arm();
         r
-    }
-
-    fn old_body(c: &mut Cpu) {
-        ssx3_ee::s13::f_003a23b8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
     }
 
     fn new_body(c: &mut Cpu) {
@@ -549,7 +529,7 @@ mod tests {
     /// `ih < 0` arm inside `ih != 0` (ty > 0 makes `(int)ty >= 0`).
     #[test]
     fn render2d_draw_tiled_sprite_boundary() {
-        fakes::boundary(old_body, new_body, 192, &|c, seed| {
+        fakes::boundary(new_body, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             c.bus.write32(JOURNAL_N, 0);
             c.bus.write64(RESULT, 0);

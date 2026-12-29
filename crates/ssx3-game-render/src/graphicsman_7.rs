@@ -585,10 +585,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP as SP_REG, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row
     /// `graphicsman_7`).
@@ -617,11 +615,7 @@ mod tests {
     /// fixture range, unique per block (calls alternate Begin, End).
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin_block),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin_block));
         }
         let n = next_call(c);
         let block = F + 0x2000 + ((n / 2) % 16) * 0x400;
@@ -633,11 +627,7 @@ mod tests {
     /// `SprStream_EndBlockAligned` gated fake: returns the next handle word.
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_end_block_aligned),
-                ssx3_ee::s12::f_0038f668__generated,
-            );
+            return fall_back(c, prev_cell(fake_end_block_aligned));
         }
         let n = next_call(c);
         let next = F + 0x800 + ((n / 2) % 16) * 8;
@@ -649,13 +639,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
-                fake_begin_block,
-                prev_cell(fake_begin_block),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
+                0x0038_f668,
                 fake_end_block_aligned,
                 prev_cell(fake_end_block_aligned),
             );
@@ -675,20 +661,8 @@ mod tests {
         r
     }
 
-    /// Boundary pair: run the generated twin or the typed adapter, then publish `v0` so
-    /// the RAM comparison includes the function's live return word.
-    fn old_blur(c: &mut Cpu) {
-        ssx3_ee::s12::f_0036b9d8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_blur(c: &mut Cpu) {
         a_ps2_graphics_man_emit_blur_downsample(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
-    fn old_fill(c: &mut Cpu) {
-        ssx3_ee::s12::f_0036c188__generated(c);
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
@@ -712,7 +686,7 @@ mod tests {
     fn ps2_graphics_man_emit_blur_downsample_boundary() {
         install_fakes();
         const PASSES: [u32; 8] = [0, 1, 2, 3, 4, 5, 4, 3];
-        fakes::boundary(old_blur, new_blur, 96, &|c, seed| {
+        fakes::boundary(new_blur, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_BLUR);
             let dw_class = seed % 12;
             let passes = PASSES[((seed / 12) % 8) as usize];
@@ -786,7 +760,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_emit_blended_fill_boundary() {
         install_fakes();
-        fakes::boundary(old_fill, new_fill, 100, &|c, seed| {
+        fakes::boundary(new_fill, 100, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FILL);
             let w = match seed % 10 {
                 0 => 0,

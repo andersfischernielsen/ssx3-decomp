@@ -1017,11 +1017,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x2530;
     const MAGIC: u32 = 0x5e20_0044;
@@ -1133,7 +1131,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let a = ANS + 16 * $idx;
                     c.g[V0][0] = c.bus.read64(a);
@@ -1142,7 +1140,7 @@ mod tests {
                 }
             )*
             fn arm_generic(_c: &mut Cpu) {
-                $( hook(addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
             }
         };
     }
@@ -1180,7 +1178,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor), ee::s07::f_00284c68__generated);
+            return fall_back(c, prev_cell(fake_ctor));
         }
         for (i, reg) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
             c.bus.write64(CTOR_JOURNAL + 8 * i as u32, c.g[reg][0]);
@@ -1193,11 +1191,7 @@ mod tests {
 
     fn fake_get_channel_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_channel_volume),
-                ee::s07::f_00287920__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_channel_volume));
         }
         let n = c.bus.read32(GVC);
         c.bus.write32(GVC, n.wrapping_add(1));
@@ -1208,11 +1202,7 @@ mod tests {
 
     fn fake_track_sound(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_track_sound),
-                ee::s08::f_00295628__generated,
-            );
+            return fall_back(c, prev_cell(fake_track_sound));
         }
         for (i, reg) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
             c.bus.write64(TRACK_JOURNAL + 8 * i as u32, c.g[reg][0]);
@@ -1224,21 +1214,13 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0028_4c68, fake_ctor, prev_cell(fake_ctor));
         hook(
-            addr_of_mut!(ee::s07::OVERRIDE_00284C68),
-            fake_ctor,
-            prev_cell(fake_ctor),
-        );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_00287920),
+            0x0028_7920,
             fake_get_channel_volume,
             prev_cell(fake_get_channel_volume),
         );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_00295628),
-            fake_track_sound,
-            prev_cell(fake_track_sound),
-        );
+        hook(0x0029_5628, fake_track_sound, prev_cell(fake_track_sound));
         arm_generic(c);
         c.bus.write32(GATE, MAGIC);
     }
@@ -1258,12 +1240,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $shard:ident, $gen:ident, $adapter:ident, $finish:ident) => {
-            fn $old(c: &mut Cpu) {
-                let r = c.g[RA][0] as u32;
-                ee::$shard::$gen(c);
-                $finish(c, r);
-            }
+        ($new:ident, $adapter:ident, $finish:ident) => {
             fn $new(c: &mut Cpu) {
                 let r = c.g[RA][0] as u32;
                 $adapter(c);
@@ -1272,171 +1249,80 @@ mod tests {
         };
     }
 
+    pair!(new_create, a_ssx_audio_system_create, finish_void);
+    pair!(new_destroy, a_ssx_audio_system_destroy, finish_void);
     pair!(
-        old_create,
-        new_create,
-        s07,
-        f_00284bb0__generated,
-        a_ssx_audio_system_create,
-        finish_void
-    );
-    pair!(
-        old_destroy,
-        new_destroy,
-        s07,
-        f_00284c28__generated,
-        a_ssx_audio_system_destroy,
-        finish_void
-    );
-    pair!(
-        old_set_output_mode,
         new_set_output_mode,
-        s07,
-        f_002854a8__generated,
         a_ssx_audio_system_set_output_mode,
         finish_v0
     );
     pair!(
-        old_compute_3d_pan,
         new_compute_3d_pan,
-        s07,
-        f_00285930__generated,
         a_ssx_audio_system_compute_3d_pan,
         finish_f0
     );
+    pair!(new_set_mode, a_ssx_audio_system_set_mode, finish_void);
+    pair!(new_stop_all_sounds, a_audio_stop_all_sounds, finish_void);
     pair!(
-        old_set_mode,
-        new_set_mode,
-        s07,
-        f_00285be0__generated,
-        a_ssx_audio_system_set_mode,
-        finish_void
-    );
-    pair!(
-        old_stop_all_sounds,
-        new_stop_all_sounds,
-        s07,
-        f_00285f48__generated,
-        a_audio_stop_all_sounds,
-        finish_void
-    );
-    pair!(
-        old_unload_world_banks,
         new_unload_world_banks,
-        s07,
-        f_00286c00__generated,
         a_ssx_audio_system_unload_world_banks,
         finish_void
     );
     pair!(
-        old_load_memory_bank,
         new_load_memory_bank,
-        s07,
-        f_00286ca8__generated,
         a_ssx_audio_system_load_memory_bank,
         finish_void
     );
     pair!(
-        old_enter_game_init,
         new_enter_game_init,
-        s07,
-        f_00286e20__generated,
         a_ssx_audio_system_enter_game_init,
         finish_void
     );
     pair!(
-        old_on_reset_race,
         new_on_reset_race,
-        s07,
-        f_00287108__generated,
         a_ssx_audio_system_on_reset_race,
         finish_void
     );
     pair!(
-        old_level_to_volume,
         new_level_to_volume,
-        s07,
-        f_002873d8__generated,
         a_ssx_audio_system_level_to_volume,
         finish_f0
     );
     pair!(
-        old_set_music_volume,
         new_set_music_volume,
-        s07,
-        f_00287410__generated,
         a_ssx_audio_system_set_music_volume,
         finish_void
     );
     pair!(
-        old_set_sfx_volume,
         new_set_sfx_volume,
-        s07,
-        f_00287488__generated,
         a_ssx_audio_system_set_sfx_volume,
         finish_void
     );
     pair!(
-        old_set_speech_volume,
         new_set_speech_volume,
-        s07,
-        f_00287520__generated,
         a_audio_set_speech_volume,
         finish_void
     );
     pair!(
-        old_set_sub_channels,
         new_set_sub_channels,
-        s07,
-        f_002875d0__generated,
         a_ssx_audio_system_set_sfx_sub_channels_enabled,
         finish_void
     );
+    pair!(new_get_music_level, a_get_music_volume_level, finish_v0);
+    pair!(new_get_sfx_level, a_get_sfx_volume_level, finish_v0);
+    pair!(new_get_speech_level, a_get_speech_volume_level, finish_v0);
     pair!(
-        old_get_music_level,
-        new_get_music_level,
-        s07,
-        f_00287670__generated,
-        a_get_music_volume_level,
-        finish_v0
-    );
-    pair!(
-        old_get_sfx_level,
-        new_get_sfx_level,
-        s07,
-        f_002876a0__generated,
-        a_get_sfx_volume_level,
-        finish_v0
-    );
-    pair!(
-        old_get_speech_level,
-        new_get_speech_level,
-        s07,
-        f_002876d0__generated,
-        a_get_speech_volume_level,
-        finish_v0
-    );
-    pair!(
-        old_get_channel_gain,
         new_get_channel_gain,
-        s07,
-        f_00287930__generated,
         a_ssx_audio_system_get_channel_gain,
         finish_f0
     );
     pair!(
-        old_set_fade_gain,
         new_set_fade_gain,
-        s07,
-        f_00287a10__generated,
         a_ssx_audio_system_set_fade_gain,
         finish_void
     );
     pair!(
-        old_get_preset_gain,
         new_get_preset_gain,
-        s07,
-        f_00288370__generated,
         a_ssx_audio_system_get_preset_gain,
         finish_f0
     );
@@ -1448,7 +1334,6 @@ mod tests {
         // Branches: singleton existing (no allocate/construct) and absent (EA_MemAllocNamed,
         // constructor with t0 = incoming a0, store v0); the bank monitor chain is read after.
         fakes::boundary_mapped(
-            old_create,
             new_create,
             48,
             &|c, seed| {
@@ -1481,7 +1366,6 @@ mod tests {
         // Branches: no singleton; singleton with a vtable delta (positive/negative) and a fake
         // target; the singleton is cleared only after the call returns.
         fakes::boundary_mapped(
-            old_destroy,
             new_destroy,
             48,
             &|c, seed| {
@@ -1511,7 +1395,6 @@ mod tests {
         // Branches: callee result equal to 2 (store mode), high-bit-only 2 (no store), 0 and
         // random results; the mode register is forwarded as a1 and stored at +0x62b0.
         fakes::boundary_mapped(
-            old_set_output_mode,
             new_set_output_mode,
             64,
             &|c, seed| {
@@ -1545,7 +1428,6 @@ mod tests {
     fn ssx_audio_system_set_mode_boundary() {
         // Branches: equal mode (no store), low-word change, whole-64 comparison variants.
         fakes::boundary_mapped(
-            old_set_mode,
             new_set_mode,
             48,
             &|c, seed| {
@@ -1592,14 +1474,7 @@ mod tests {
         // with x>0, x<0/y>0, x<0/y<0, x<0/y==0; elevation with horizontal ==0 and y ==0, >0, <0,
         // and horizontal !=0; random matrices/positions. The elevation x<0 pi branches are
         // unreachable because sqrt(rx^2 + rz^2) is never negative.
-        fakes::boundary_mapped(
-            old_compute_3d_pan,
-            new_compute_3d_pan,
-            96,
-            &pan_fixture,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_compute_3d_pan, 96, &pan_fixture, fakes::kernel_map, &[]);
     }
 
     /// The cases of [`ssx_audio_system_compute_3d_pan_boundary`], by seed.
@@ -1720,11 +1595,6 @@ mod tests {
     /// distance and angles, and `None` exactly where the pointer form leaves the record alone.
     #[test]
     fn compute_3d_pan_value_matches_pointer() {
-        fn pointer(c: &mut Cpu) {
-            let (this, emitter, out) = (arg(c, 0), arg(c, 1), arg(c, 2));
-            let distance = ssx_audio_system_compute_3d_pan(c, this, emitter, out).unwrap();
-            put32(c, RESULT, distance.0);
-        }
         fn owned(c: &mut Cpu) {
             let (this, emitter, out) = (arg(c, 0), arg(c, 1), arg(c, 2));
             let placement = ssx_audio_system_compute_3d_pan_value(c, this, emitter).unwrap();
@@ -1738,7 +1608,7 @@ mod tests {
             fakes::may_not_return();
             pan_fixture(c, seed)
         };
-        fakes::boundary_mapped(pointer, owned, 96, &fixture, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(owned, 96, &fixture, fakes::kernel_map, &[]);
     }
 
     // --- StopAllSounds / UnloadWorldBanks / LoadMemoryBank. --------------------------------
@@ -1747,7 +1617,6 @@ mod tests {
     fn audio_stop_all_sounds_boundary() {
         // No branches; both callee calls and the monitor chain at (*[self+0x118])+0x1d8.
         fakes::boundary_mapped(
-            old_stop_all_sounds,
             new_stop_all_sounds,
             32,
             &|c, seed| {
@@ -1768,7 +1637,6 @@ mod tests {
         // The fixed loop over 0..17 skipping 13: unloads, two bank frees (3 and 12), queue
         // flush and unload-grunt calls; the chain is reread for each call.
         fakes::boundary_mapped(
-            old_unload_world_banks,
             new_unload_world_banks,
             16,
             &|c, seed| {
@@ -1789,7 +1657,6 @@ mod tests {
         // Branches: null data (no call or writes); non-null data including high-bit-only
         // non-zero; bank indexes 0..12 and low bytes; writes to +0x6c70/+0x6c78.
         fakes::boundary_mapped(
-            old_load_memory_bank,
             new_load_memory_bank,
             64,
             &|c, seed| {
@@ -1822,7 +1689,6 @@ mod tests {
         // Branches: byte 0x535c11 equal to 1 or 2 (say 20BB) and every other value (no call);
         // module id stored at +0x582c and the BE library lookups.
         fakes::boundary_mapped(
-            old_enter_game_init,
             new_enter_game_init,
             64,
             &|c, seed| {
@@ -1858,7 +1724,6 @@ mod tests {
         // current >= target; tracked sound playing; track sound called (with a3=-1, t0=t1=0);
         // signed 32-bit boundary values (including negative words) in the compare.
         fakes::boundary_mapped(
-            old_on_reset_race,
             new_on_reset_race,
             96,
             &|c, seed| {
@@ -1920,7 +1785,6 @@ mod tests {
         // Branches: negative scaled level (zero), in-range scaled level, level above 1.0;
         // varied `.lit4` scale (including zero/negative) and signed-low32 level values.
         fakes::boundary_mapped(
-            old_level_to_volume,
             new_level_to_volume,
             64,
             &|c, seed| {
@@ -1959,7 +1823,6 @@ mod tests {
         // Branches: no music at +0x62b8; music in alternative mode (+0x608c == 2); music in
         // another mode (channel 2 also set). The converted volume is forwarded in f12.
         fakes::boundary_mapped(
-            old_set_music_volume,
             new_set_music_volume,
             64,
             &|c, seed| {
@@ -1992,7 +1855,6 @@ mod tests {
         // Branches: no extra bank (+0x62b4 == 0 -> channels 5,3,6,7); extra bank (also 9,10).
         // The converted volume is forwarded in f12 to every channel call.
         fakes::boundary_mapped(
-            old_set_sfx_volume,
             new_set_sfx_volume,
             64,
             &|c, seed| {
@@ -2022,7 +1884,6 @@ mod tests {
     fn audio_set_speech_volume_boundary() {
         // No branches: convert the level and apply it to speech channel 4, forwarding f12.
         fakes::boundary_mapped(
-            old_set_speech_volume,
             new_set_speech_volume,
             32,
             &|c, seed| {
@@ -2049,7 +1910,6 @@ mod tests {
         // volume read twice and copied to 9 and 10, with alternating answers); low-word-zero
         // high-bit-nonzero `on` takes the nonzero branch but stores 0 at +0x62b4.
         fakes::boundary_mapped(
-            old_set_sub_channels,
             new_set_sub_channels,
             64,
             &|c, seed| {
@@ -2078,7 +1938,6 @@ mod tests {
     fn ssx_audio_system_get_music_volume_level_boundary() {
         // No branches: channel 1 volume * 11.0 truncated by cvt.w.s; edge float bits.
         fakes::boundary_mapped(
-            old_get_music_level,
             new_get_music_level,
             48,
             &|c, seed| {
@@ -2101,7 +1960,6 @@ mod tests {
     fn ssx_audio_system_get_sfx_volume_level_boundary() {
         // No branches: channel 5 volume * 11.0 truncated; edge float bits.
         fakes::boundary_mapped(
-            old_get_sfx_level,
             new_get_sfx_level,
             48,
             &|c, seed| {
@@ -2124,7 +1982,6 @@ mod tests {
     fn ssx_audio_system_get_speech_volume_level_boundary() {
         // No branches: channel 4 volume * 11.0 truncated; edge float bits.
         fakes::boundary_mapped(
-            old_get_speech_level,
             new_get_speech_level,
             48,
             &|c, seed| {
@@ -2149,7 +2006,6 @@ mod tests {
         // with signed-64 sub < 10 (including -1 and i64::MIN) and sub >= 10 (including
         // nonnegative full-64 with negative low word).
         fakes::boundary_mapped(
-            old_get_channel_gain,
             new_get_channel_gain,
             80,
             &|c, seed| {
@@ -2184,7 +2040,6 @@ mod tests {
         // every mask bit 0..9 selected singly/all/random, including the master block; and
         // nonzero time (fade path) with zero rate (v == current) and nonzero rate (active set).
         fakes::boundary_mapped(
-            old_set_fade_gain,
             new_set_fade_gain,
             200,
             &|c, seed| {
@@ -2262,7 +2117,6 @@ mod tests {
         // 0..8; nonnegative whole-64 pct with low-word signed conversion (i32::MIN, 0, -1,
         // positive), with varied `.lit4` scale.
         fakes::boundary_mapped(
-            old_get_preset_gain,
             new_get_preset_gain,
             64,
             &|c, seed| {

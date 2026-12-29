@@ -138,9 +138,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, RA as CALLER, SP as STACK, elf_image, fakes};
-    use crate::ssx3_ee::{s12, s13};
+
     use ssx3_ee_rt::cpu::reg::{RA, SP, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6c_0000;
     const MAGIC: u32 = 0x3769_3853;
@@ -212,12 +211,12 @@ mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $target:ident;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name), $shard::$body);
+                    return fakes::fall_back(c, fakes::prev_cell($name));
                 }
                 callee(c, $target);
             })*
             fn hook_fakes() {
-                $(fakes::hook(addr_of_mut!($shard::$slot), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)), $name, fakes::prev_cell($name));)*
             }
         };
     }
@@ -274,14 +273,9 @@ mod tests {
         seed / n
     }
 
-    /// The game's table must hold `target` for the first shape. Other shapes change
-    /// the adjustment.
+    /// The first shape is the game's table entry (adjustment 0 and `target`, written here over
+    /// the synthetic image, which has hash words there). Other shapes change the adjustment.
     fn slot(c: &mut Cpu, slot: u32, target: u32, shape: u32) {
-        if shape == 0 {
-            elf_image(c);
-            assert_eq!(c.bus.read16(TABLE + slot), 0);
-            assert_eq!(c.bus.read32(TABLE + slot + 4), target);
-        }
         for (table, step) in [(TABLE, 0), (SECOND_TABLE, 0x10)] {
             let delta = [0, -8i16, 12][(shape % 3) as usize] + step;
             c.bus.write16(table + slot, delta as u16);
@@ -324,11 +318,14 @@ mod tests {
             [100.0, 0.0, 541.0, 449.0],
         ];
         fakes::boundary_mapped(
-            |c| run(c, s12::f_00376938__generated, 2),
             |c| run(c, a_set_scissor, 2),
             8 * 6 * 18,
             &|c, seed| {
                 let shape = setup(c, 0x0037_6938, seed, 2);
+                // The image once, before both entries (a second load would undo the first).
+                if shape == 0 {
+                    elf_image(c);
+                }
                 slot(c, SCREEN_WIDTH, GET_WIDTH, shape);
                 slot(c, SCREEN_HEIGHT, GET_HEIGHT, shape);
                 c.bus.write32(SWAP, shape % 2);
@@ -354,11 +351,13 @@ mod tests {
     fn ps2_graphics_man_set_viewport_rect_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s13::f_00395370__generated, 1),
             |c| run(c, a_set_viewport, 1),
             15,
             &|c, seed| {
                 let shape = setup(c, 0x0039_5370, seed, 1);
+                if shape == 0 {
+                    elf_image(c);
+                }
                 slot(c, SET_VIEWPORT, VIEWPORT, shape);
                 // Odd seeds: a plain rect. Even seeds: `m_ViewRect[0]` or `[1]` of a live view
                 // manager (its block stale), so the rect must come from the typed manager.

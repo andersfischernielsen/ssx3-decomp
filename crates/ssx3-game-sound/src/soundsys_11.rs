@@ -607,7 +607,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -617,7 +617,7 @@ mod tests {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
                     $(hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );)*
@@ -672,14 +672,8 @@ mod tests {
         };
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -748,7 +742,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_on_race_position_change_boundary() {
         run(
-            ssx3_ee::s08::f_00299e28__generated,
             a_ssx_audio_system_on_race_position_change,
             0x0029_9e28,
             240,
@@ -834,7 +827,6 @@ mod tests {
             150,
         ];
         run(
-            ssx3_ee::s08::f_002974a0__generated,
             a_ssx_audio_system_play_object_sound,
             0x0029_74a0,
             240,
@@ -870,7 +862,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_grab_trick_sound_boundary() {
         run(
-            ssx3_ee::s08::f_0029a530__generated,
             a_ssx_audio_system_play_grab_trick_sound,
             0x0029_a530,
             240,

@@ -970,11 +970,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintecon`).
     const GATE: u32 = DATA + 0x3090;
@@ -1044,11 +1042,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         c.g[V0][0] = (F + 0x3_0000) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1056,7 +1050,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s10::f_00317e98__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1064,11 +1058,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let a0 = c.g[A0][0];
         c.g[V0][0] = fakes::mix(a0 ^ MAGIC as u64);
@@ -1077,11 +1067,7 @@ mod tests {
 
     fn fake_bolt_equipped(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bolt_equipped),
-                ssx3_ee::s01::f_00151c90__generated,
-            );
+            return fall_back(c, prev_cell(fake_bolt_equipped));
         }
         let id = (c.g[A1][0] as u32) & 7;
         let answer = c.bus.read32(CFG_BOLT_ANS + 4 * id);
@@ -1091,11 +1077,7 @@ mod tests {
 
     fn fake_apply_deps(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_apply_deps),
-                ssx3_ee::s01::f_00151ef0__generated,
-            );
+            return fall_back(c, prev_cell(fake_apply_deps));
         }
         let id = (c.g[A1][0] as u32) & 7;
         let on = c.g[A2][0] != 0;
@@ -1107,11 +1089,7 @@ mod tests {
 
     fn fake_first_child(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_first_child),
-                ssx3_ee::s01::f_0014d558__generated,
-            );
+            return fall_back(c, prev_cell(fake_first_child));
         }
         let key = (c.g[A2][0] as u32) & 7;
         let answer = c.bus.read32(CFG_FIRST_PTR + 4 * key);
@@ -1121,11 +1099,7 @@ mod tests {
 
     fn fake_count_children(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_count_children),
-                ssx3_ee::s01::f_0014d4c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_count_children));
         }
         let key = (c.g[A2][0] as u32) & 7;
         let answer = c.bus.read32(CFG_COUNT + 4 * key);
@@ -1136,38 +1110,18 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151C90),
+                0x0015_1c90,
                 fake_bolt_equipped,
                 prev_cell(fake_bolt_equipped),
             );
+            hook(0x0015_1ef0, fake_apply_deps, prev_cell(fake_apply_deps));
+            hook(0x0014_d558, fake_first_child, prev_cell(fake_first_child));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151EF0),
-                fake_apply_deps,
-                prev_cell(fake_apply_deps),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D558),
-                fake_first_child,
-                prev_cell(fake_first_child),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D4C8),
+                0x0014_d4c8,
                 fake_count_children,
                 prev_cell(fake_count_children),
             );
@@ -1180,12 +1134,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1195,10 +1144,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1241,16 +1187,11 @@ mod tests {
     // +8 = 0, +0xc = 0x45ac78 and links the singleton) and nonzero (returns the sign-extended
     // loaded word: positive, negative and u32::MAX).
 
-    pair!(
-        old_get_instance,
-        new_get_instance,
-        ssx3_ee::s01::f_001508d8__generated,
-        a_be_econ_int_get_instance
-    );
+    pair!(new_get_instance, a_be_econ_int_get_instance);
 
     #[test]
     fn be_econ_int_get_instance_boundary() {
-        fakes::boundary(old_get_instance, new_get_instance, 64, &|c, seed| {
+        fakes::boundary(new_get_instance, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_08d8);
             arm(c);
             let global = GAME_GP.wrapping_sub(GP_ECON_INSTANCE_OFFSET);
@@ -1273,17 +1214,11 @@ mod tests {
     // negative-with-low-1 against 2; character 0..4 with nonzero high word ignored; money
     // word sign extension.
 
-    pair!(
-        old_get_money,
-        new_get_money,
-        ssx3_ee::s01::f_00150928__generated,
-        a_be_econ_int_get_money
-    );
+    pair!(new_get_money, a_be_econ_int_get_money);
 
     #[test]
     fn be_econ_int_get_money_boundary() {
         fakes::boundary_mapped(
-            old_get_money,
             new_get_money,
             100,
             &|c, seed| {
@@ -1307,16 +1242,11 @@ mod tests {
     // characters 0..4; whole 64-bit rider forwarded to BE_GetRiderProfile and
     // BE_GetRiderCharacter with upper garbage; money word at the computed record address.
 
-    pair!(
-        old_get_rider_money,
-        new_get_rider_money,
-        ssx3_ee::s01::f_00150960__generated,
-        a_be_econ_int_get_rider_money
-    );
+    pair!(new_get_rider_money, a_be_econ_int_get_rider_money);
 
     #[test]
     fn be_econ_int_get_rider_money_boundary() {
-        fakes::boundary(old_get_rider_money, new_get_rider_money, 64, &|c, seed| {
+        fakes::boundary(new_get_rider_money, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_0960);
             seed_rider_lookups(c);
             let rider_low = (seed % 8) as u32;
@@ -1349,17 +1279,11 @@ mod tests {
     // --- BEEconInt_GetTotalEarned. ------------------------------------------------------------
     // Leaf. Branches: same rider/character cases as GetMoney, reading the +0xac8 word.
 
-    pair!(
-        old_get_total_earned,
-        new_get_total_earned,
-        ssx3_ee::s01::f_001509c0__generated,
-        a_be_econ_int_get_total_earned
-    );
+    pair!(new_get_total_earned, a_be_econ_int_get_total_earned);
 
     #[test]
     fn be_econ_int_get_total_earned_boundary() {
         fakes::boundary_mapped(
-            old_get_total_earned,
             new_get_total_earned,
             100,
             &|c, seed| {
@@ -1381,16 +1305,11 @@ mod tests {
     // --- BEEconInt_GetRiderTotalEarned. -------------------------------------------------------
     // Branches: same rider lookup cases as GetRiderMoney, reading +0xac8.
 
-    pair!(
-        old_get_rider_total,
-        new_get_rider_total,
-        ssx3_ee::s01::f_001509f8__generated,
-        a_be_econ_int_get_rider_total_earned
-    );
+    pair!(new_get_rider_total, a_be_econ_int_get_rider_total_earned);
 
     #[test]
     fn be_econ_int_get_rider_total_earned_boundary() {
-        fakes::boundary(old_get_rider_total, new_get_rider_total, 64, &|c, seed| {
+        fakes::boundary(new_get_rider_total, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_09f8);
             seed_rider_lookups(c);
             let rider_low = (seed % 8) as u32;
@@ -1425,17 +1344,11 @@ mod tests {
     // low 32 bits of amount added to both words with upper amount bits ignored; stored +0xac4
     // and +0xac8; returned sign-extended new money.
 
-    pair!(
-        old_add_money,
-        new_add_money,
-        ssx3_ee::s01::f_00150a90__generated,
-        a_be_econ_int_add_money
-    );
+    pair!(new_add_money, a_be_econ_int_add_money);
 
     #[test]
     fn be_econ_int_add_money_boundary() {
         fakes::boundary_mapped(
-            old_add_money,
             new_add_money,
             100,
             &|c, seed| {
@@ -1459,16 +1372,11 @@ mod tests {
     // BEEconInt_AddMoney called by address with the whole profile/character answers and amount;
     // v0 left as AddMoney's answer.
 
-    pair!(
-        old_add_rider_money,
-        new_add_rider_money,
-        ssx3_ee::s01::f_00150ae0__generated,
-        a_be_econ_int_add_rider_money
-    );
+    pair!(new_add_rider_money, a_be_econ_int_add_rider_money);
 
     #[test]
     fn be_econ_int_add_rider_money_boundary() {
-        fakes::boundary(old_add_rider_money, new_add_rider_money, 64, &|c, seed| {
+        fakes::boundary(new_add_rider_money, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_0ae0);
             seed_rider_lookups(c);
             let rider_low = (seed % 8) as u32;
@@ -1502,17 +1410,11 @@ mod tests {
     // Leaf. Branches: rider signed 64-bit <2 vs >=2; subtracted low word of amount with upper
     // bits ignored; money store with total-earned word untouched; sign-extended new value.
 
-    pair!(
-        old_spend_money,
-        new_spend_money,
-        ssx3_ee::s01::f_00150b48__generated,
-        a_be_econ_int_spend_money
-    );
+    pair!(new_spend_money, a_be_econ_int_spend_money);
 
     #[test]
     fn be_econ_int_spend_money_boundary() {
         fakes::boundary_mapped(
-            old_spend_money,
             new_spend_money,
             100,
             &|c, seed| {
@@ -1537,17 +1439,11 @@ mod tests {
     // upper-word-only); bit set/clear in the 64-bit word at +0x278; return 1 (including peak
     // other) vs 0.
 
-    pair!(
-        old_cheat,
-        new_cheat,
-        ssx3_ee::s01::f_00150b88__generated,
-        a_be_set_char_state_flag_cheat
-    );
+    pair!(new_cheat, a_be_set_char_state_flag_cheat);
 
     #[test]
     fn be_set_char_state_flag_cheat_boundary() {
         fakes::boundary_mapped(
-            old_cheat,
             new_cheat,
             360,
             &|c, seed| {
@@ -1576,17 +1472,11 @@ mod tests {
     // Leaf. Branches: attributes 0..7 (table entries), high bits of a1 ignored by the 32-bit
     // shift, sign-extended loaded cost word.
 
-    pair!(
-        old_attr_cost,
-        new_attr_cost,
-        ssx3_ee::s01::f_00150e50__generated,
-        a_be_econ_int_get_attribute_cost
-    );
+    pair!(new_attr_cost, a_be_econ_int_get_attribute_cost);
 
     #[test]
     fn be_econ_int_get_attribute_cost_boundary() {
         fakes::boundary_mapped(
-            old_attr_cost,
             new_attr_cost,
             72,
             &|c, seed| {
@@ -1608,17 +1498,11 @@ mod tests {
     // Leaf. Branches: whole 64-bit level 1, 2, signed <2 other (0, -1, u64::MAX), >=2 other
     // (3, 9, high-word variants of 1 and 2).
 
-    pair!(
-        old_collect_points,
-        new_collect_points,
-        ssx3_ee::s01::f_00151178__generated,
-        a_be_reward_get_collect_item_points
-    );
+    pair!(new_collect_points, a_be_reward_get_collect_item_points);
 
     #[test]
     fn be_reward_get_collect_item_points_boundary() {
         fakes::boundary_mapped(
-            old_collect_points,
             new_collect_points,
             96,
             &|c, seed| {
@@ -1648,17 +1532,11 @@ mod tests {
     // Leaf. Branches: whole 64-bit level 2, 3, signed <3 other (0, 1, -1), >=3 other (4, high
     // word variants).
 
-    pair!(
-        old_mission_points,
-        new_mission_points,
-        ssx3_ee::s01::f_001511b0__generated,
-        a_be_reward_get_mission_points
-    );
+    pair!(new_mission_points, a_be_reward_get_mission_points);
 
     #[test]
     fn be_reward_get_mission_points_boundary() {
         fakes::boundary_mapped(
-            old_mission_points,
             new_mission_points,
             96,
             &|c, seed| {
@@ -1689,16 +1567,11 @@ mod tests {
     // u32::MAX); whole 64-bit self with upper garbage forwarded to operator delete; flags bit 0
     // clear (no delete, v0 = 0) vs set (delete answer in v0) with upper flags bits ignored.
 
-    pair!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s01::f_00151368__generated,
-        a_be_char_profile_dtor
-    );
+    pair!(new_dtor, a_be_char_profile_dtor);
 
     #[test]
     fn be_char_profile_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 96, &|c, seed| {
+        fakes::boundary(new_dtor, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_1368);
             arm(c);
             let self_low = F + 0x1000 + 4 * (seed % 8);
@@ -1730,17 +1603,11 @@ mod tests {
     // when bit 2 is set and clearing it otherwise; upper bits of self ignored; surrounding item
     // words and extra items past count untouched.
 
-    pair_void!(
-        old_restore_flags,
-        new_restore_flags,
-        ssx3_ee::s01::f_001515b8__generated,
-        a_be_restore_char_profile_equip_flags
-    );
+    pair_void!(new_restore_flags, a_be_restore_char_profile_equip_flags);
 
     #[test]
     fn be_restore_char_profile_equip_flags_boundary() {
         fakes::boundary_mapped(
-            old_restore_flags,
             new_restore_flags,
             140,
             &|c, seed| {
@@ -1772,17 +1639,11 @@ mod tests {
     // bytes), table2 match distinct/same (3,2 bytes), no match values -1/out of range; all ten
     // 3-byte records written; high bits of self/index ignored.
 
-    pair_void!(
-        old_rivalries,
-        new_rivalries,
-        ssx3_ee::s01::f_001519e0__generated,
-        a_be_reset_char_rivalries
-    );
+    pair_void!(new_rivalries, a_be_reset_char_rivalries);
 
     #[test]
     fn be_reset_char_rivalries_boundary() {
         fakes::boundary_mapped(
-            old_rivalries,
             new_rivalries,
             240,
             &|c, seed| {
@@ -1828,17 +1689,11 @@ mod tests {
     // only); flags bit 1 set/clear with bit 15 set to check zero-extended return; high bits of
     // profile/id ignored; the lookup typed (seeds 80..159) or guest halfwords.
 
-    pair!(
-        old_bolt_owned,
-        new_bolt_owned,
-        ssx3_ee::s01::f_00151c48__generated,
-        a_be_set_char_profile_bolt_owned
-    );
+    pair!(new_bolt_owned, a_be_set_char_profile_bolt_owned);
 
     #[test]
     fn be_set_char_profile_bolt_owned_boundary() {
         fakes::boundary_mapped(
-            old_bolt_owned,
             new_bolt_owned,
             240,
             &|c, seed| {
@@ -1889,16 +1744,11 @@ mod tests {
     // prof/id/on lanes forwarded; nested call returns to the caller; the lookup typed (half of
     // the seeds) or guest halfwords.
 
-    pair!(
-        old_bolt_equipped,
-        new_bolt_equipped,
-        ssx3_ee::s01::f_00151c90__generated,
-        a_be_set_char_profile_bolt_equipped
-    );
+    pair!(new_bolt_equipped, a_be_set_char_profile_bolt_equipped);
 
     #[test]
     fn be_set_char_profile_bolt_equipped_boundary() {
-        fakes::boundary(old_bolt_equipped, new_bolt_equipped, 300, &|c, seed| {
+        fakes::boundary(new_bolt_equipped, 300, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_1c90);
             arm(c);
             let prof = BOLT_PROF;
@@ -2020,16 +1870,11 @@ mod tests {
     // the rest; whole self forwarded to the bolt calls; the lookup typed (half of the seeds) or
     // guest halfwords.
 
-    pair_void!(
-        old_apply_defaults,
-        new_apply_defaults,
-        ssx3_ee::s01::f_001513b8__generated,
-        a_be_apply_default_char_profile_bolts
-    );
+    pair_void!(new_apply_defaults, a_be_apply_default_char_profile_bolts);
 
     #[test]
     fn be_apply_default_char_profile_bolts_boundary() {
-        fakes::boundary(old_apply_defaults, new_apply_defaults, 240, &|c, seed| {
+        fakes::boundary(new_apply_defaults, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_13b8);
             arm(c);
             let prof = BOLT_PROF;

@@ -294,9 +294,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f250;
@@ -489,7 +487,7 @@ mod tests {
 
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $old);
+                    return fakes::fall_back(c, &$previous);
                 }
                 let (first, index) = record(c, $target, $arguments);
                 mutate(c, $target, first, index);
@@ -501,112 +499,112 @@ mod tests {
         fake_remove,
         PREV_REMOVE,
         BANK_REMOVE,
-        ee::s13::f_003b6300__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_free,
         PREV_FREE,
         MEMMAN_FREE,
-        ee::s06::f_002523a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_stream,
         PREV_STREAM,
         STREAM_BUFFER_STOP,
-        ee::s08::f_002aa408__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_poll,
         PREV_POLL,
         INSTANCE_POLL_FREE,
-        ee::s08::f_002abb80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_pitch,
         PREV_PITCH,
         INSTANCE_SET_PITCH,
-        ee::s08::f_002abe78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2
     );
     fake!(
         fake_midi,
         PREV_MIDI,
         MIDI_RESUME,
-        ee::s13::f_003b9dc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_pause,
         PREV_PAUSE,
         INSTANCE_PAUSE,
-        ee::s08::f_002acac8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_timer,
         PREV_TIMER,
         TIMER_KILL,
-        ee::s08::f_002ad940__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_cancel,
         PREV_CANCEL,
         CANCEL_BANK,
-        ee::s07::f_0028a728__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2
     );
     fake!(
         fake_tracks,
         PREV_TRACKS,
         PATH_STOP_TRACKS,
-        ee::s14::f_003d2a68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_ea_free,
         PREV_EA_FREE,
         EA_MEM_FREE,
-        ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_delete,
         PREV_DELETE,
         BUILTIN_DELETE,
-        ee::s10::f_00317e50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_lock,
         PREV_LOCK,
         SND_LOCK,
-        ee::s13::f_003b58a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0
     );
     fake!(
         fake_handle,
         PREV_HANDLE,
         STREAM_HANDLE,
-        ee::s08::f_002b2488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0
     );
     fake!(
         fake_fade,
         PREV_FADE,
         STREAM_FADE_VOLUME,
-        ee::s13::f_003b7eb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         3
     );
     fake!(
         fake_unlock,
         PREV_UNLOCK,
         SND_UNLOCK,
-        ee::s13::f_003b58d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0
     );
 
@@ -665,7 +663,11 @@ mod tests {
 
         macro_rules! hook {
             ($shard:ident, $slot:ident, $fake:ident, $previous:ident) => {
-                fakes::hook(addr_of_mut!(ee::$shard::$slot), $fake, &$previous);
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
+                    $fake,
+                    &$previous,
+                );
             };
         }
         hook!(s13, OVERRIDE_003B6300, fake_remove, PREV_REMOVE);
@@ -701,13 +703,7 @@ mod tests {
     }
 
     macro_rules! oracle {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                let return_address = c.g[RA][0] as u32;
-                $generated(c);
-                finish(c, return_address);
-            }
-
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 let return_address = c.g[RA][0] as u32;
                 $adapter(c);
@@ -716,19 +712,13 @@ mod tests {
         };
     }
 
-    oracle!(
-        old_bank,
-        new_bank,
-        ee::s07::f_0028b528__generated,
-        unload_bank_adapter
-    );
+    oracle!(new_bank, unload_bank_adapter);
 
     #[test]
     fn unload_bank_boundary() {
         // Not loaded, already unloaded, each owner, callback changes to
         // allocation/data/loaded state, and both unwind sites.
         fakes::boundary_mapped(
-            old_bank,
             new_bank,
             144,
             &|c, seed| {
@@ -759,19 +749,13 @@ mod tests {
         );
     }
 
-    oracle!(
-        old_stream,
-        new_stream,
-        ee::s08::f_002aae40__generated,
-        stop_stream_adapter
-    );
+    oracle!(new_stream, stop_stream_adapter);
 
     #[test]
     fn stop_stream_boundary() {
         // Null/live slots, wrapping indices with noncanonical upper words,
         // callback mutation of the list and stream, and unwind.
         fakes::boundary_mapped(
-            old_stream,
             new_stream,
             48,
             &|c, seed| {
@@ -791,12 +775,6 @@ mod tests {
         );
     }
 
-    fn old_resume(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        c.release_object(INSTANCE);
-        ee::s08::f_002acb30__generated(c);
-        finish(c, return_address);
-    }
     fn new_resume(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         resume_instance_adapter(c);
@@ -807,7 +785,7 @@ mod tests {
     fn resume_instance_boundary() {
         // Full-width free/nonfree poll, MIDI/non-MIDI kinds changed by the pitch
         // callback, sign-extended handles, and every unwind site.
-        fakes::boundary(old_resume, new_resume, 96, &|c, seed| {
+        fakes::boundary(new_resume, 96, &|c, seed| {
             setup(c, seed, 0x002a_cb30, INSTANCE);
             let free = seed & 1 != 0;
             let kind = [0, 2, 3, 0x8000_0000][(seed / 2 % 4) as usize];
@@ -834,18 +812,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_pause,
-        new_pause,
-        ee::s08::f_002ad2a8__generated,
-        pause_all_adapter
-    );
+    oracle!(new_pause, pause_all_adapter);
 
     #[test]
     fn pause_all_boundary() {
         // All 64 callbacks; root/flag changes after each call; initial,
         // middle and final unwind, without committing later callbacks.
-        fakes::boundary(old_pause, new_pause, 16, &|c, seed| {
+        fakes::boundary(new_pause, 16, &|c, seed| {
             setup(c, seed, 0x002a_d2a8, MONITOR);
             c.bus.write32(MUTATE, (seed / 4) & 1);
             c.bus
@@ -854,18 +827,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_timers,
-        new_timers,
-        ee::s08::f_002adda0__generated,
-        kill_all_timers_adapter
-    );
+    oracle!(new_timers, kill_all_timers_adapter);
 
     #[test]
     fn kill_all_timers_boundary() {
         // Every one of the 48 ascending slots, callback mutation of later
         // timers, and first/middle/last unwind. No guest timer is a kernel alarm.
-        fakes::boundary(old_timers, new_timers, 16, &|c, seed| {
+        fakes::boundary(new_timers, 16, &|c, seed| {
             setup(c, seed, 0x002a_dda0, MONITOR);
             c.bus.write32(MUTATE, (seed / 4) & 1);
             c.bus
@@ -874,12 +842,7 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_callback,
-        new_callback,
-        ee::s08::f_002adde0__generated,
-        kill_timers_by_callback_adapter
-    );
+    oracle!(new_callback, kill_timers_by_callback_adapter);
 
     #[test]
     fn kill_timers_by_callback_boundary() {
@@ -887,7 +850,6 @@ mod tests {
         // full-word matches/mismatches; callback enabling a later timer;
         // first/middle/last unwind and no-call exits.
         fakes::boundary_mapped(
-            old_callback,
             new_callback,
             96,
             &|c, seed| {
@@ -931,18 +893,13 @@ mod tests {
         );
     }
 
-    oracle!(
-        old_song,
-        new_song,
-        ee::s08::f_002b1f78__generated,
-        destroy_song_adapter
-    );
+    oracle!(new_song, destroy_song_adapter);
 
     #[test]
     fn destroy_song_boundary() {
         // Optional track and both buffers independently, full-width this
         // and flags, live config/buffer replacement, each of six unwind sites.
-        fakes::boundary(old_song, new_song, 224, &|c, seed| {
+        fakes::boundary(new_song, 224, &|c, seed| {
             setup(c, seed, 0x002b_1f78, SONG);
             let mode = seed % 32;
             let mutate = mode & 16 != 0;
@@ -979,19 +936,14 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_fade,
-        new_fade,
-        ee::s08::f_002b2418__generated,
-        fade_out_song_adapter
-    );
+    oracle!(new_fade, fade_out_song_adapter);
 
     #[test]
     fn fade_out_song_boundary() {
         // Signed-wide valid/invalid handles; PS2 multiply/truncate for
         // fractional, negative, denormal and saturating durations; callbacks
         // mutating the faded flag; all four unwind sites.
-        fakes::boundary(old_fade, new_fade, 180, &|c, seed| {
+        fakes::boundary(new_fade, 180, &|c, seed| {
             setup(c, seed, 0x002b_2418, SONG);
             let stream = [
                 u64::MAX,

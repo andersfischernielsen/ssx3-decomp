@@ -844,7 +844,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -853,7 +853,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1068,11 +1068,6 @@ mod tests {
     // ----------------------------------------------------------------------------------------
     // Rider_TryStartHandplant.
 
-    fn old_handplant(c: &mut Cpu) {
-        ssx3_ee::s00::f_00107578__generated(c);
-        store_v0(c);
-    }
-
     fn new_handplant(c: &mut Cpu) {
         a_rider_try_start_handplant(c);
         store_v0(c);
@@ -1090,7 +1085,6 @@ mod tests {
     #[test]
     fn rider_try_start_handplant_boundary() {
         fakes::boundary_mapped(
-            old_handplant,
             new_handplant,
             1500,
             &|c, seed| {
@@ -1160,10 +1154,6 @@ mod tests {
     // ----------------------------------------------------------------------------------------
     // Rider_ResolveRiderCollision.
 
-    fn old_collision(c: &mut Cpu) {
-        ssx3_ee::s00::f_00107e70__generated(c);
-    }
-
     fn new_collision(c: &mut Cpu) {
         a_rider_resolve_rider_collision(c);
     }
@@ -1182,7 +1172,6 @@ mod tests {
     #[test]
     fn rider_resolve_rider_collision_boundary() {
         fakes::boundary_mapped(
-            old_collision,
             new_collision,
             2400,
             &|c, seed| {
@@ -1284,10 +1273,6 @@ mod tests {
     // ----------------------------------------------------------------------------------------
     // Rider_PlayBumpAnim.
 
-    fn old_bump(c: &mut Cpu) {
-        ssx3_ee::s00::f_00108388__generated(c);
-    }
-
     fn new_bump(c: &mut Cpu) {
         a_rider_play_bump_anim(c);
     }
@@ -1305,7 +1290,6 @@ mod tests {
     #[test]
     fn rider_play_bump_anim_boundary() {
         fakes::boundary_mapped(
-            old_bump,
             new_bump,
             2400,
             &|c, seed| {

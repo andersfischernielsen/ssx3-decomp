@@ -391,10 +391,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintnewrace_2`).
@@ -451,11 +449,7 @@ mod tests {
 
     fn fake_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_instance),
-                ssx3_ee::s01::f_00145970__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_instance));
         }
         if check_unwind(c) {
             return;
@@ -472,11 +466,7 @@ mod tests {
 
     fn fake_get_human_rider(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_human_rider),
-                ssx3_ee::s01::f_00146e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_human_rider));
         }
         if check_unwind(c) {
             return;
@@ -487,11 +477,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_character),
-                ssx3_ee::s01::f_00147398__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_character));
         }
         if check_unwind(c) {
             return;
@@ -502,11 +488,7 @@ mod tests {
 
     fn fake_get_track_peak(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_track_peak),
-                ssx3_ee::s01::f_00144c78__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_track_peak));
         }
         if check_unwind(c) {
             return;
@@ -517,11 +499,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         if check_unwind(c) {
             return;
@@ -538,11 +516,7 @@ mod tests {
 
     fn fake_game_rand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_rand),
-                ssx3_ee::s06::f_00237cd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_rand));
         }
         if check_unwind(c) {
             return;
@@ -554,36 +528,28 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0014_5970, fake_get_instance, prev_cell(fake_get_instance));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145970),
-                fake_get_instance,
-                prev_cell(fake_get_instance),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00146E98),
+                0x0014_6e98,
                 fake_get_human_rider,
                 prev_cell(fake_get_human_rider),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147398),
+                0x0014_7398,
                 fake_get_character,
                 prev_cell(fake_get_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144C78),
+                0x0014_4c78,
                 fake_get_track_peak,
                 prev_cell(fake_get_track_peak),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00237CD8),
-                fake_game_rand,
-                prev_cell(fake_game_rand),
-            );
+            hook(0x0023_7cd8, fake_game_rand, prev_cell(fake_game_rand));
         });
     }
 
@@ -613,14 +579,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                if c.pc == c.g[RA][0] as u32 {
-                    let v = c.g[V0][0];
-                    c.bus.write64(RESULT, v);
-                }
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 if c.pc == c.g[RA][0] as u32 {
@@ -639,16 +598,13 @@ mod tests {
     // invalid low-word check.
 
     pair!(
-        old_event_record_target,
         new_event_record_target,
-        ssx3_ee::s01::f_001456a0__generated,
         a_benew_race_int_get_event_record_target
     );
 
     #[test]
     fn benew_race_int_get_event_record_target_boundary() {
         fakes::boundary_mapped(
-            old_event_record_target,
             new_event_record_target,
             360,
             &|c, seed| {
@@ -718,16 +674,11 @@ mod tests {
     // selected-track word read after the earlier calls; unwinds at each of the five call
     // positions.
 
-    pair!(
-        old_peak_rival,
-        new_peak_rival,
-        ssx3_ee::s01::f_00145750__generated,
-        a_benew_race_int_get_peak_rival_character
-    );
+    pair!(new_peak_rival, a_benew_race_int_get_peak_rival_character);
 
     #[test]
     fn benew_race_int_get_peak_rival_character_boundary() {
-        fakes::boundary(old_peak_rival, new_peak_rival, 240, &|c, seed| {
+        fakes::boundary(new_peak_rival, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_5750);
             let peaks = [0u64, 1, 2, 3, u64::MAX, 0x1_0000_0000, 0x1_0000_0002];
             let chars = [
@@ -777,16 +728,11 @@ mod tests {
     // afterwards (low word only, next word intact); the callee's whole 64-bit v0 left live; a
     // callee unwind leaves the slot as the callee wrote it.
 
-    pair!(
-        old_destroy,
-        new_destroy,
-        ssx3_ee::s01::f_0015bb20__generated,
-        a_be_new_race_int_destroy_instance
-    );
+    pair!(new_destroy, a_be_new_race_int_destroy_instance);
 
     #[test]
     fn be_new_race_int_destroy_instance_boundary() {
-        fakes::boundary(old_destroy, new_destroy, 48, &|c, seed| {
+        fakes::boundary(new_destroy, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_bb20);
             let gp_hi = if seed % 5 == 0 {
                 0xdead_beef_0000_0000u64
@@ -820,17 +766,11 @@ mod tests {
     // base/local words; the low-word stores to +0x38 and +0x30 and sign-extended sum return;
     // surrounding and following words stay untouched.
 
-    pair!(
-        old_extra_riders,
-        new_extra_riders,
-        ssx3_ee::s01::f_00144af8__generated,
-        a_be_new_race_int_set_num_extra_riders
-    );
+    pair!(new_extra_riders, a_be_new_race_int_set_num_extra_riders);
 
     #[test]
     fn be_new_race_int_set_num_extra_riders_boundary() {
         fakes::boundary_mapped(
-            old_extra_riders,
             new_extra_riders,
             64,
             &|c, seed| {
@@ -861,12 +801,7 @@ mod tests {
     // argument lanes preserved); out-of-range kinds 17, 0x11, u64::MAX, a high-word-only kind,
     // and 0xffff_ffff_ffff_ffff. The old body's jump_out call is compared in the fake log.
 
-    pair!(
-        old_map_event,
-        new_map_event,
-        ssx3_ee::s01::f_00145870__generated,
-        a_be_new_race_int_map_event_type
-    );
+    pair!(new_map_event, a_be_new_race_int_map_event_type);
 
     #[test]
     fn be_new_race_int_map_event_type_boundary() {
@@ -890,7 +825,6 @@ mod tests {
             0x0014_5894,
         ];
         fakes::boundary_mapped(
-            old_map_event,
             new_map_event,
             160,
             &|c, seed| {
@@ -933,16 +867,11 @@ mod tests {
     // -32768, random); random low-word values around the 200 modulus with high words set;
     // callee unwind at the random call. Event back-edges are not reached at 60 Hz.
 
-    pair!(
-        old_target_score,
-        new_target_score,
-        ssx3_ee::s01::f_001453d0__generated,
-        a_be_new_race_int_get_target_score
-    );
+    pair!(new_target_score, a_be_new_race_int_get_target_score);
 
     #[test]
     fn be_new_race_int_get_target_score_boundary() {
-        fakes::boundary(old_target_score, new_target_score, 240, &|c, seed| {
+        fakes::boundary(new_target_score, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_53d0);
             c.pc = 0x0014_53d0;
             // The old body reads its scale literals from the gp-relative `.lit4`

@@ -999,7 +999,6 @@ mod tests {
     use ssx3_game_base::splash::{SplashCrystal, SplashDrop};
     use ssx3_game_base::ui::TextureElement;
     use ssx3_game_base::view_man::GameViewMan;
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x01a0_0000;
     const GATE: u32 = 0x01a0_f000;
@@ -1105,88 +1104,72 @@ mod tests {
                 return;
             }
             i.set(true);
+            fakes::hook(0x0014_06c0, fake_get_ai, fakes::prev_cell(fake_get_ai));
+            fakes::hook(0x0014_06c8, fake_is_human, fakes::prev_cell(fake_is_human));
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_get_ai,
-                fakes::prev_cell(fake_get_ai),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_is_human,
-                fakes::prev_cell(fake_is_human),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F2810),
+                0x002f_2810,
                 fake_update_drop,
                 fakes::prev_cell(fake_update_drop),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F2C30),
+                0x002f_2c30,
                 fake_render_drop,
                 fakes::prev_cell(fake_render_drop),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F3030),
+                0x002f_3030,
                 fake_update_crystal,
                 fakes::prev_cell(fake_update_crystal),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F3418),
+                0x002f_3418,
                 fake_render_crystal,
                 fakes::prev_cell(fake_render_crystal),
             );
+            fakes::hook(0x002f_37a8, fake_add_drop, fakes::prev_cell(fake_add_drop));
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F37A8),
-                fake_add_drop,
-                fakes::prev_cell(fake_add_drop),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F3810),
+                0x002f_3810,
                 fake_emit_pending,
                 fakes::prev_cell(fake_emit_pending),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
+                0x0031_77f0,
                 fake_rand_next_main,
                 fakes::prev_cell(fake_rand_next_main),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003765B8),
+                0x0037_65b8,
                 fake_push_view,
                 fakes::prev_cell(fake_push_view),
             );
+            fakes::hook(0x0037_6768, fake_pop_view, fakes::prev_cell(fake_pop_view));
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00376768),
-                fake_pop_view,
-                fakes::prev_cell(fake_pop_view),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00376B90),
+                0x0037_6b90,
                 fake_get_viewport,
                 fakes::prev_cell(fake_get_viewport),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00377458),
+                0x0037_7458,
                 fake_set_ortho,
                 fakes::prev_cell(fake_set_ortho),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00379860),
+                0x0037_9860,
                 fake_draw_tri_strip,
                 fakes::prev_cell(fake_draw_tri_strip),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003956E8),
+                0x0039_56e8,
                 fake_push_matrix,
                 fakes::prev_cell(fake_push_matrix),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395730),
+                0x0039_5730,
                 fake_pop_matrix,
                 fakes::prev_cell(fake_pop_matrix),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395C38),
+                0x0039_5c38,
                 fake_load_matrix,
                 fakes::prev_cell(fake_load_matrix),
             );
@@ -1198,7 +1181,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     log_call(c, $address);
                 }
@@ -1209,59 +1192,59 @@ mod tests {
     simple_fakes!(
         (
             fake_update_drop,
-            ssx3_ee::s09::f_002f2810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002f_2810
         ),
         (
             fake_update_crystal,
-            ssx3_ee::s09::f_002f3030__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002f_3030
         ),
         (
             fake_add_drop,
-            ssx3_ee::s09::f_002f37a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002f_37a8
         ),
         (
             fake_emit_pending,
-            ssx3_ee::s09::f_002f3810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002f_3810
         ),
         (
             fake_push_view,
-            ssx3_ee::s12::f_003765b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PUSH_VIEW
         ),
-        (fake_pop_view, ssx3_ee::s12::f_00376768__generated, POP_VIEW),
+        (
+            fake_pop_view,
+            ssx3_game_base::difftest::fakes::deleted_body,
+            POP_VIEW
+        ),
         (
             fake_set_ortho,
-            ssx3_ee::s12::f_00377458__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_ORTHO
         ),
         (
             fake_push_matrix,
-            ssx3_ee::s13::f_003956e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PUSH_MATRIX
         ),
         (
             fake_pop_matrix,
-            ssx3_ee::s13::f_00395730__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             POP_MATRIX
         ),
         (
             fake_load_matrix,
-            ssx3_ee::s13::f_00395c38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LOAD_MATRIX
         ),
     );
 
     fn fake_get_ai(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_get_ai),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_get_ai));
         }
         log_call(c, GET_AI_INDEX);
         let me = c.bus.read32(ME_WORD);
@@ -1270,11 +1253,7 @@ mod tests {
 
     fn fake_is_human(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_is_human),
-                ssx3_ee::s01::f_001406c8__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_is_human));
         }
         let n = c.bus.read32(HUMAN_COUNT);
         c.bus.write32(HUMAN_COUNT, n.wrapping_add(1));
@@ -1286,11 +1265,7 @@ mod tests {
 
     fn fake_rand_next_main(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_rand_next_main),
-                ssx3_ee::s10::f_003177f0__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_rand_next_main));
         }
         let n = c.bus.read32(RNG_COUNT);
         c.bus.write32(RNG_COUNT, n.wrapping_add(1));
@@ -1301,24 +1276,16 @@ mod tests {
 
     fn fake_get_viewport(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_get_viewport),
-                ssx3_ee::s12::f_00376b90__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_get_viewport));
         }
         // The typed body calls the owned-result core directly: run the real getter folded, so
         // both sides do the same work and the RAM diff checks its effects.
-        fakes::fold(c, ssx3_ee::s12::f_00376b90__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_draw_tri_strip(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_draw_tri_strip),
-                ssx3_ee::s12::f_00379860__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_draw_tri_strip));
         }
         log_call(c, DRAW_TRI_STRIP);
         let n = c.bus.read32(STRIP_COUNT);
@@ -1349,11 +1316,7 @@ mod tests {
 
     fn fake_render_drop(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_render_drop),
-                ssx3_ee::s09::f_002f2c30__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_render_drop));
         }
         log_call(c, 0x002f_2c30);
         journal_camera(c);
@@ -1361,11 +1324,7 @@ mod tests {
 
     fn fake_render_crystal(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_render_crystal),
-                ssx3_ee::s09::f_002f3418__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_render_crystal));
         }
         log_call(c, 0x002f_3418);
         journal_camera(c);
@@ -1397,15 +1356,11 @@ mod tests {
         ($name:ident, $old:path, $adapter:path, $seeds:expr, $setup:path) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(old, typed, $seeds, &|c, seed| $setup(c, seed), keep, &[]);
+                fakes::boundary_mapped(typed, $seeds, &|c, seed| $setup(c, seed), keep, &[]);
             }
         };
     }
@@ -1569,7 +1524,7 @@ mod tests {
 
     boundary_test!(
         draw_progress_meter_mp_boundary,
-        ssx3_ee::s05::f_0020fb40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         draw_progress_meter_mp_a,
         96,
         setup_draw_mp
@@ -1594,7 +1549,7 @@ mod tests {
 
     boundary_test!(
         draw_progress_meter_mp_in_a_typed_hud,
-        ssx3_ee::s05::f_0020fb40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         draw_progress_meter_mp_a,
         96,
         setup_draw_mp_typed
@@ -1722,7 +1677,7 @@ mod tests {
 
     boundary_test!(
         splash_update_boundary,
-        ssx3_ee::s09::f_002f39e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_update_a,
         120,
         setup_splash_update
@@ -1806,7 +1761,7 @@ mod tests {
 
     boundary_test!(
         splash_render_boundary,
-        ssx3_ee::s09::f_002f3e28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_render_a,
         96,
         setup_splash_render

@@ -95,46 +95,29 @@ mod tests {
 
     /// Compare both bodies on [`links`]. The old one must take every path in
     /// `paths`, named by its cycle cost.
-    fn compare(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), paths: &[u64]) {
+    fn compare(entry: u32, typed: fn(&mut Cpu)) {
         let setup = |c: &mut Cpu, seed: u32| {
             links(c, seed);
             c.pc = entry;
         };
-        fakes::boundary_mapped(old, typed, SEEDS, &setup, fakes::kernel_map, &[]);
-        require_paths(old, SEEDS, paths, &setup);
+        fakes::boundary_mapped(typed, SEEDS, &setup, fakes::kernel_map, &[]);
+        require_paths(SEEDS, &setup);
     }
 
     #[test]
     fn is_sentinel_boundary() {
-        compare(
-            0x0039_7718,
-            |c| {
-                ssx3_ee::s13::f_00397718__generated(c);
-                journal(c)
-            },
-            |c| {
-                a_is_sentinel(c);
-                journal(c)
-            },
-            &[6, 8, 9],
-        );
+        compare(0x0039_7718, |c| {
+            a_is_sentinel(c);
+            journal(c)
+        });
     }
 
     #[test]
     fn unlink_boundary() {
-        compare(
-            0x0039_7740,
-            |c| {
-                ssx3_ee::s13::f_00397740__generated(c);
-                c.bus.write64(RESULT + 16, c.g[V1][0]);
-                journal(c)
-            },
-            |c| {
-                a_unlink(c);
-                c.bus.write64(RESULT + 16, c.g[V1][0]);
-                journal(c)
-            },
-            &[7, 9, 11, 12, 14, 15, 16],
-        );
+        compare(0x0039_7740, |c| {
+            a_unlink(c);
+            c.bus.write64(RESULT + 16, c.g[V1][0]);
+            journal(c)
+        });
     }
 }

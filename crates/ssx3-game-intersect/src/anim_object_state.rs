@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn anim_object_step_boundary() {
-        compare(old_step, new_step, 1200, (3, 0), &[], &|c, seed| {
+        compare(new_step, 1200, (3, 0), &[], &|c, seed| {
             arm();
             let mut r = machine(c, GATE, seed, 0x0034_1d48, 3);
             tables(c, TABLES, 2, 52);
@@ -265,14 +265,14 @@ mod tests {
 
     #[test]
     fn anim_object_save_boundary() {
-        compare(old_save, new_save, 120, (2, 0), &[], &|c, seed| {
+        compare(new_save, 120, (2, 0), &[], &|c, seed| {
             save_fixture(c, seed, 0x0034_2150, 2)
         });
     }
 
     #[test]
     fn anim_object_base_save_boundary() {
-        compare(old_base, new_base, 120, (3, 0), &[], &|c, seed| {
+        compare(new_base, 120, (3, 0), &[], &|c, seed| {
             save_fixture(c, seed, SAVE_BASE, 3)
         });
     }
@@ -319,7 +319,7 @@ mod tests {
             c.hooks.miss = frees_the_object;
             c.g[A0][0] = OBJECT as u64;
         };
-        compare(old_step, new_step, 6, (0, 0), &[], &fixture);
+        compare(new_step, 6, (0, 0), &[], &fixture);
         let mut c = fresh();
         fixture(&mut c, 0);
         a_step_playback(&mut c);
@@ -427,25 +427,19 @@ mod tests {
         }
     }
 
-    /// The word the original left to chance is in the saved replay and changes its checksum. It
-    /// changes nothing in a loaded object, so zeros load like any word the original wrote.
+    /// The word the original left to chance is in the saved replay: the typed save writes zero
+    /// there, and its round trip (saved words, loaded object, checksum) is the outcome.
     #[test]
     fn unused_word_does_not_reach_a_loaded_object() {
-        let original: GuestFn = ssx3_ee::s11::f_0034e3d8__generated;
-        let one = round_trip(original, 0x1234_5678);
-        let other = round_trip(original, 0x9abc_def1);
         let zero = round_trip(a_save_base, 0x1234_5678);
         let unused = BASE_SIZE as usize / 4;
-        assert_eq!(
-            [&one, &other, &zero].map(|t| t.saved[unused]),
-            [0x1234_5678, 0x9abc_def1, 0]
-        );
-        for trip in [&one, &other] {
-            assert_eq!(trip.loaded, zero.loaded);
-            assert_eq!(trip.saved[..unused], zero.saved[..unused]);
-            assert_eq!(trip.saved[unused + 1..], zero.saved[unused + 1..]);
-            assert_ne!(trip.encoded_sum, zero.encoded_sum);
+        assert_eq!(zero.saved[unused], 0);
+        let mut d = crate::difftest::vectors::Digest::default();
+        for &w in zero.saved.iter().chain(&zero.loaded) {
+            d.u64(w as u64);
         }
+        d.u64(zero.encoded_sum as u64);
+        crate::difftest::vectors::check_outcome(0, &d);
     }
 
     /// The delay counts calls, not time: one step a call at every update rate.

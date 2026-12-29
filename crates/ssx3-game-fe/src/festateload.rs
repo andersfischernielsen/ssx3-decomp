@@ -482,7 +482,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f008;
     const MAGIC: u32 = 0x6e11_0003;
@@ -525,14 +524,14 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }
@@ -541,175 +540,175 @@ mod tests {
         (
             fake_ui_activate,
             ssx3_ee::s13::OVERRIDE_0039E4C0,
-            ssx3_ee::s13::f_0039e4c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_ACTIVATE
         ),
         (
             fake_ui_shutdown,
             ssx3_ee::s13::OVERRIDE_0039E4A0,
-            ssx3_ee::s13::f_0039e4a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_SHUTDOWN
         ),
         (
             fake_ui_update,
             ssx3_ee::s13::OVERRIDE_0039E510,
-            ssx3_ee::s13::f_0039e510__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_UPDATE
         ),
         (
             fake_ui_post_input,
             ssx3_ee::s13::OVERRIDE_0039E508,
-            ssx3_ee::s13::f_0039e508__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_POST_INPUT
         ),
         (
             fake_ui_ctor,
             ssx3_ee::s13::OVERRIDE_0039E2A0,
-            ssx3_ee::s13::f_0039e2a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_CTOR
         ),
         (
             fake_ui_dtor,
             ssx3_ee::s13::OVERRIDE_0039E390,
-            ssx3_ee::s13::f_0039e390__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_DTOR
         ),
         (
             fake_panel_activate,
             ssx3_ee::s05::OVERRIDE_00200AC0,
-            ssx3_ee::s05::f_00200ac0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_ACTIVATE
         ),
         (
             fake_panel_shutdown,
             ssx3_ee::s05::OVERRIDE_00200AF0,
-            ssx3_ee::s05::f_00200af0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_SHUTDOWN
         ),
         (
             fake_panel_action,
             ssx3_ee::s05::OVERRIDE_002018A8,
-            ssx3_ee::s05::f_002018a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_ACTION
         ),
         (
             fake_panel_notify,
             ssx3_ee::s05::OVERRIDE_00202738,
-            ssx3_ee::s05::f_00202738__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_NOTIFY
         ),
         (
             fake_panel_input,
             ssx3_ee::s05::OVERRIDE_00202768,
-            ssx3_ee::s05::f_00202768__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_INPUT
         ),
         (
             fake_panel_post_input,
             ssx3_ee::s05::OVERRIDE_00202770,
-            ssx3_ee::s05::f_00202770__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_POST_INPUT
         ),
         (
             fake_panel_update,
             ssx3_ee::s05::OVERRIDE_00202828,
-            ssx3_ee::s05::f_00202828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_UPDATE
         ),
         (
             fake_panel_ctor,
             ssx3_ee::s05::OVERRIDE_002006B8,
-            ssx3_ee::s05::f_002006b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_CTOR
         ),
         (
             fake_widget_created,
             ssx3_ee::s05::OVERRIDE_002009D0,
-            ssx3_ee::s05::f_002009d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_WIDGET_CREATED
         ),
         (
             fake_transition_in,
             ssx3_ee::s05::OVERRIDE_00200A70,
-            ssx3_ee::s05::f_00200a70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_TRANSITION_IN
         ),
         (
             fake_panel_init,
             ssx3_ee::s05::OVERRIDE_00200700,
-            ssx3_ee::s05::f_00200700__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_INIT
         ),
         (
             fake_mem_card_base_ctor,
             ssx3_ee::s04::OVERRIDE_001D53B0,
-            ssx3_ee::s04::f_001d53b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MEM_CARD_BASE_CTOR
         ),
         (
             fake_mem_card_base_dtor,
             ssx3_ee::s04::OVERRIDE_001D5428,
-            ssx3_ee::s04::f_001d5428__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MEM_CARD_BASE_DTOR
         ),
         (
             fake_mem_card_manager,
             ssx3_ee::s05::OVERRIDE_00227F80,
-            ssx3_ee::s05::f_00227f80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MEM_CARD_MANAGER
         ),
         (
             fake_hash,
             ssx3_ee::s10::OVERRIDE_00317670,
-            ssx3_ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STR_HASH
         ),
         (
             fake_create_screen,
             ssx3_ee::s13::OVERRIDE_00397CC0,
-            ssx3_ee::s13::f_00397cc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             CREATE_SCREEN
         ),
         (
             fake_lookup_frame,
             ssx3_ee::s13::OVERRIDE_0039C778,
-            ssx3_ee::s13::f_0039c778__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LOOKUP_FRAME
         ),
         (
             fake_play_frame,
             ssx3_ee::s13::OVERRIDE_0039C870,
-            ssx3_ee::s13::f_0039c870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PLAY_FRAME
         ),
         (
             fake_close_states,
             ssx3_ee::s13::OVERRIDE_0039F190,
-            ssx3_ee::s13::f_0039f190__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             CLOSE_STATES
         ),
         (
             fake_switch_state,
             ssx3_ee::s13::OVERRIDE_0039F400,
-            ssx3_ee::s13::f_0039f400__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SWITCH_STATE
         ),
         (
             fake_next_state,
             ssx3_ee::s03::OVERRIDE_001A0830,
-            ssx3_ee::s03::f_001a0830__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             NEXT_METHOD
         ),
         (
             fake_previous_state,
             ssx3_ee::s03::OVERRIDE_001A16C0,
-            ssx3_ee::s03::f_001a16c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PREVIOUS_METHOD
         ),
         (
             fake_leaving_state,
             ssx3_ee::s13::OVERRIDE_003A5B40,
-            ssx3_ee::s13::f_003a5b40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LEAVING_METHOD
         ),
     );
@@ -916,15 +915,14 @@ mod tests {
             (flow::NEXT_STATE, NEXT_METHOD),
             (flow::PREVIOUS_STATE, PREVIOUS_METHOD),
         ] {
-            assert_eq!(c.bus.read32(REAL_FLOW_TABLE + slot + 4), target);
+            // The synthetic image has hash words in the real table: write its slot's target.
+            c.bus.write32(REAL_FLOW_TABLE + slot + 4, target);
             c.bus
                 .write16(FLOW_TABLE + slot, ((seed as i16 % 5 - 2) * 4) as u16);
             c.bus.write32(FLOW_TABLE + slot + 4, target);
         }
-        assert_eq!(
-            c.bus.read32(EVENT_SELECT_VTABLE + STATE_LEAVING_SLOT + 4),
-            LEAVING_METHOD
-        );
+        c.bus
+            .write32(EVENT_SELECT_VTABLE + STATE_LEAVING_SLOT + 4, LEAVING_METHOD);
         c.bus.write16(
             TOP_TABLE + STATE_LEAVING_SLOT,
             ((seed as i16 % 3 - 1) * 4) as u16,
@@ -1000,16 +998,12 @@ mod tests {
             .write32(UNWIND_AT, if seed < 40 { u32::MAX } else { seed % 8 });
     }
 
-    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    fn boundary(new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary(new, seeds, &|c, seed| setup(c, seed, entry));
     }
 
     macro_rules! return_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1017,68 +1011,23 @@ mod tests {
         };
     }
 
-    return_pair!(
-        old_notify,
-        new_notify,
-        ssx3_ee::s02::f_00186950__generated,
-        on_widget_notify_a
-    );
-    return_pair!(
-        old_input,
-        new_input,
-        ssx3_ee::s02::f_00186978__generated,
-        handle_input_a
-    );
-    return_pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s04::f_001de4e8__generated,
-        event_select_ctor_a
-    );
-    return_pair!(
-        old_created,
-        new_created,
-        ssx3_ee::s02::f_00186708__generated,
-        on_widget_created_a
-    );
-    return_pair!(
-        old_transition,
-        new_transition,
-        ssx3_ee::s02::f_00186728__generated,
-        transition_in_a
-    );
-    return_pair!(
-        old_mem_ctor,
-        new_mem_ctor,
-        ssx3_ee::s02::f_00186a08__generated,
-        mem_card_ctor_a
-    );
-    return_pair!(
-        old_mem_notify,
-        new_mem_notify,
-        ssx3_ee::s02::f_00186b48__generated,
-        mem_card_on_widget_notify_a
-    );
+    return_pair!(new_notify, on_widget_notify_a);
+    return_pair!(new_input, handle_input_a);
+    return_pair!(new_ctor, event_select_ctor_a);
+    return_pair!(new_created, on_widget_created_a);
+    return_pair!(new_transition, transition_in_a);
+    return_pair!(new_mem_ctor, mem_card_ctor_a);
+    return_pair!(new_mem_notify, mem_card_on_widget_notify_a);
 
     // Lifecycle fixtures clobber volatile arguments between calls and exercise early unwinds.
     #[test]
     fn event_select_on_activate_boundary() {
-        boundary(
-            ssx3_ee::s02::f_00186748__generated,
-            on_activate_a,
-            0x0018_6748,
-            24,
-        );
+        boundary(on_activate_a, 0x0018_6748, 24);
     }
 
     #[test]
     fn event_select_shutdown_boundary() {
-        boundary(
-            ssx3_ee::s02::f_00186778__generated,
-            shutdown_a,
-            0x0018_6778,
-            24,
-        );
+        boundary(shutdown_a, 0x0018_6778, 24);
     }
 
     // Accept/back and other (including noncanonical high-word) actions; panel answers 0/1/
@@ -1086,111 +1035,80 @@ mod tests {
     // intro and a noncanonical 0xffff answer. Mutating callees force every live reload.
     #[test]
     fn event_select_on_widget_action_boundary() {
-        boundary(
-            ssx3_ee::s02::f_001867a8__generated,
-            on_widget_action_a,
-            0x0018_67a8,
-            80,
-        );
+        boundary(on_widget_action_a, 0x0018_67a8, 80);
     }
 
     // The notify answer is tested whole: zero, nonzero, and nonzero with a zero low word.
     #[test]
     fn event_select_on_widget_notify_boundary() {
-        boundary(old_notify, new_notify, 0x0018_6950, 24);
+        boundary(new_notify, 0x0018_6950, 24);
     }
 
     #[test]
     fn event_select_handle_input_boundary() {
-        boundary(old_input, new_input, 0x0018_6978, 24);
+        boundary(new_input, 0x0018_6978, 24);
     }
 
     // The input and full original state pointer survive the panel's volatile clobbers.
     #[test]
     fn event_select_post_input_boundary() {
-        boundary(
-            ssx3_ee::s02::f_00186998__generated,
-            post_input_a,
-            0x0018_6998,
-            24,
-        );
+        boundary(post_input_a, 0x0018_6998, 24);
     }
 
     #[test]
     fn event_select_update_boundary() {
-        boundary(
-            ssx3_ee::s02::f_001869d8__generated,
-            update_a,
-            0x0018_69d8,
-            24,
-        );
+        boundary(update_a, 0x0018_69d8, 24);
     }
 
     // Both destructor fixtures journal the vtable (and current-state word) at the base call.
     #[test]
     fn mem_card_dtor_boundary() {
-        boundary(
-            ssx3_ee::s02::f_00186b18__generated,
-            mem_card_dtor_a,
-            0x0018_6b18,
-            24,
-        );
+        boundary(mem_card_dtor_a, 0x0018_6b18, 24);
     }
 
     #[test]
     fn event_select_dtor_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001de528__generated,
-            event_select_dtor_a,
-            0x001d_e528,
-            24,
-        );
+        boundary(event_select_dtor_a, 0x001d_e528, 24);
     }
 
     #[test]
     fn event_select_ctor_boundary() {
-        boundary(old_ctor, new_ctor, 0x001d_e4e8, 24);
+        boundary(new_ctor, 0x001d_e4e8, 24);
     }
 
     #[test]
     fn event_select_on_widget_created_boundary() {
-        boundary(old_created, new_created, 0x0018_6708, 24);
+        boundary(new_created, 0x0018_6708, 24);
     }
 
     // All four null/non-null resource combinations, wide non-null low-zero answers, cached
     // engines across hashing, a changed main screen, and unwinds at each load/start/init call.
     #[test]
     fn event_select_init_boundary() {
-        boundary(ssx3_ee::s02::f_00186658__generated, init_a, 0x0018_6658, 40);
+        boundary(init_a, 0x0018_6658, 40);
     }
 
     #[test]
     fn event_select_transition_in_boundary() {
-        boundary(old_transition, new_transition, 0x0018_6728, 24);
+        boundary(new_transition, 0x0018_6728, 24);
     }
 
     // The base can change the app global; the manager answer and constructor result are wide.
     // All state defaults, nine callbacks, and five manager flags remain visible in guest RAM.
     #[test]
     fn mem_card_ctor_boundary() {
-        boundary(old_mem_ctor, new_mem_ctor, 0x0018_6a08, 24);
+        boundary(new_mem_ctor, 0x0018_6a08, 24);
     }
 
     #[test]
     fn mem_card_on_widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_mem_notify,
             new_mem_notify,
             12,
             &|c, seed| setup(c, seed, 0x0018_6b48),
             fakes::kernel_map,
             &[],
         );
-    }
-
-    fn old_v13(c: &mut Cpu) {
-        ssx3_ee::s04::f_001de550__generated(c);
-        c.bus.write32(RESULT, c.pc);
     }
 
     fn new_v13(c: &mut Cpu) {
@@ -1201,7 +1119,6 @@ mod tests {
     #[test]
     fn event_select_v13_boundary() {
         fakes::boundary_mapped(
-            old_v13,
             new_v13,
             12,
             &|c, seed| {

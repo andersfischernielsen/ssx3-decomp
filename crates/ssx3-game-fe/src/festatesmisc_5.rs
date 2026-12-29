@@ -2143,9 +2143,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 5).
     const DATA: u32 = 0x0170_0000;
@@ -2213,7 +2211,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -2221,7 +2219,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -2818,6 +2816,9 @@ mod tests {
             // OnWidgetCreated: the flag widget, both title paths, the multiplayer widget with
             // each player, the ten digit keys and an unknown name.
             0x0018_1620 => {
+                // The digit key template (`"0"`, NUL-terminated): the old body copies its two
+                // bytes and replaces the digit; a suffix of hash bytes halts the typed side.
+                difftest::put_c_str(c, la(0x004a_0000, 0x13a0), "0");
                 let kind = seed % 18;
                 let hash = match kind {
                     0 => hash_of(c, la(0x0046_0000, -0x29f0)),
@@ -3021,22 +3022,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    keep,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), keep, &[]);
             }
         };
     }
@@ -3048,204 +3038,192 @@ mod tests {
     boundary_test!(
         charselect_init_boundary,
         0x0018_1148,
-        ee::s02::f_00181148__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         charselect_init_a,
         48
     );
     boundary_test!(
         charselect_shutdown_boundary,
         0x0018_1238,
-        ee::s02::f_00181238__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         charselect_shutdown_a,
         64
     );
     boundary_test!(
         charselect_on_activate_boundary,
         0x0018_1308,
-        ee::s02::f_00181308__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         charselect_on_activate_a,
         84
     );
     boundary_test!(
         charselect_update_boundary,
         0x0018_1420,
-        ee::s02::f_00181420__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         charselect_update_a,
         24
     );
     boundary_test!(
         charselect_on_widget_created_boundary,
         0x0018_1620,
-        ee::s02::f_00181620__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         charselect_on_widget_created_a,
         90
     );
     boundary_test!(
         select_profile_on_widget_action_boundary,
         0x0018_eb40,
-        ee::s02::f_0018eb40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_profile_on_widget_action_a,
         72
     );
     boundary_test!(
         lodge_rider_detail_on_widget_created_boundary,
         0x001f_4218,
-        ee::s04::f_001f4218__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lodge_rider_detail_on_widget_created_a,
         60
     );
     boundary_test!(
         hud1p_load_meter_assets_boundary,
         0x0020_eb50,
-        ee::s05::f_0020eb50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         hud1p_load_meter_assets_a,
         32
     );
     boundary_test!(
         hud1p_update_race_progress_boundary,
         0x0020_ed20,
-        ee::s05::f_0020ed20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         hud1p_update_race_progress_a,
         80
     );
     boundary_test!(
         race_progress_reset_rider_boundary,
         0x0021_05b0,
-        ee::s05::f_002105b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         race_progress_reset_rider_a,
         36
     );
     boundary_test!(
         race_progress_set_path_data_boundary,
         0x0021_05d0,
-        ee::s05::f_002105d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         race_progress_set_path_data_a,
         32
     );
     boundary_test!(
         race_progress_clear_path_data_boundary,
         0x0021_0608,
-        ee::s05::f_00210608__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         race_progress_clear_path_data_a,
         8
     );
     boundary_test!(
         race_progress_update_rider_boundary,
         0x0021_0618,
-        ee::s05::f_00210618__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         race_progress_update_rider_a,
         180
     );
     #[test]
     fn race_progress_project_rider_boundary() {
         // The projection's `f0` result is compared too.
-        fn old(c: &mut Cpu) {
-            ee::s05::f_00210820__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-            c.bus.write32(RESULT + 8, c.f[0]);
-        }
         fn new(c: &mut Cpu) {
             race_progress_project_rider_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
             c.bus.write32(RESULT + 8, c.f[0]);
         }
-        fakes::boundary_mapped(
-            old,
-            new,
-            64,
-            &|c, seed| setup(c, seed, 0x0021_0820),
-            keep,
-            &[],
-        );
+        fakes::boundary_mapped(new, 64, &|c, seed| setup(c, seed, 0x0021_0820), keep, &[]);
     }
     boundary_test!(
         race_progress_reset_all_boundary,
         0x0021_08f8,
-        ee::s05::f_002108f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         race_progress_reset_all_a,
         8
     );
     boundary_test!(
         autosave_ctor_boundary,
         0x0021_2138,
-        ee::s05::f_00212138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_ctor_a,
         24
     );
     boundary_test!(
         autosave_init_boundary,
         0x0021_2198,
-        ee::s05::f_00212198__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_init_a,
         32
     );
     boundary_test!(
         autosave_update_boundary,
         0x0021_2208,
-        ee::s05::f_00212208__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_update_a,
         100
     );
     boundary_test!(
         autosave_handle_input_boundary,
         0x0021_22e0,
-        ee::s05::f_002122e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_handle_input_a,
         8
     );
     boundary_test!(
         autosave_v26_boundary,
         0x0021_22e8,
-        ee::s05::f_002122e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_v26_a,
         36
     );
     boundary_test!(
         autosave_update_icon_boundary,
         0x0021_2360,
-        ee::s05::f_00212360__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_update_icon_a,
         96
     );
     boundary_test!(
         autosave_v33_boundary,
         0x0021_24c8,
-        ee::s05::f_002124c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_v33_a,
         24
     );
     boundary_test!(
         autosave_shutdown_boundary,
         0x0021_2508,
-        ee::s05::f_00212508__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_shutdown_a,
         84
     );
     boundary_test!(
         autosave_dtor_boundary,
         0x0022_2280,
-        ee::s05::f_00222280__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_dtor_a,
         24
     );
     boundary_test!(
         autosave_on_widget_action_boundary,
         0x0022_22a8,
-        ee::s05::f_002222a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_nop_a,
         8
     );
     boundary_test!(
         autosave_v37_boundary,
         0x0022_22b0,
-        ee::s05::f_002222b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_nop_a,
         8
     );
     boundary_test!(
         autosave_ctor_2_boundary,
         0x0022_22b8,
-        ee::s05::f_002222b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_ctor_2_a,
         24
     );
@@ -3257,7 +3235,6 @@ mod meter_tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x01b0_0000;
     const GATE: u32 = 0x01b0_f000;
@@ -3340,43 +3317,31 @@ mod meter_tests {
                 return;
             }
             installed.set(true);
+            fakes::hook(0x0014_06c0, fake_get_ai, fakes::prev_cell(fake_get_ai));
+            fakes::hook(0x0014_06c8, fake_is_human, fakes::prev_cell(fake_is_human));
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_get_ai,
-                fakes::prev_cell(fake_get_ai),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_is_human,
-                fakes::prev_cell(fake_is_human),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00379860),
+                0x0037_9860,
                 fake_draw_tri_strip,
                 fakes::prev_cell(fake_draw_tri_strip),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00392908),
+                0x0039_2908,
                 fake_draw_text,
                 fakes::prev_cell(fake_draw_text),
             );
+            fakes::hook(0x0041_7828, fake_sprintf, fakes::prev_cell(fake_sprintf));
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-                fakes::prev_cell(fake_sprintf),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003956E8),
+                0x0039_56e8,
                 fake_push_matrix,
                 fakes::prev_cell(fake_push_matrix),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395730),
+                0x0039_5730,
                 fake_pop_matrix,
                 fakes::prev_cell(fake_pop_matrix),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395C38),
+                0x0039_5c38,
                 fake_load_matrix,
                 fakes::prev_cell(fake_load_matrix),
             );
@@ -3388,7 +3353,7 @@ mod meter_tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     log_call(c, $address);
                 }
@@ -3399,28 +3364,24 @@ mod meter_tests {
     simple_fakes!(
         (
             fake_push_matrix,
-            ssx3_ee::s13::f_003956e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PUSH_MATRIX
         ),
         (
             fake_pop_matrix,
-            ssx3_ee::s13::f_00395730__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             POP_MATRIX
         ),
         (
             fake_load_matrix,
-            ssx3_ee::s13::f_00395c38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LOAD_MATRIX
         ),
     );
 
     fn fake_get_ai(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_get_ai),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_get_ai));
         }
         log_call(c, GET_AI_INDEX);
         let me = c.bus.read32(ME_WORD);
@@ -3429,11 +3390,7 @@ mod meter_tests {
 
     fn fake_is_human(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_is_human),
-                ssx3_ee::s01::f_001406c8__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_is_human));
         }
         let n = c.bus.read32(HUMAN_COUNT);
         c.bus.write32(HUMAN_COUNT, n.wrapping_add(1));
@@ -3445,11 +3402,7 @@ mod meter_tests {
     /// Journals the 44 words of the four vertices of every strip (u, v, 1.0, colour, position).
     fn fake_draw_tri_strip(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_draw_tri_strip),
-                ssx3_ee::s12::f_00379860__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_draw_tri_strip));
         }
         let ptr = c.g[A2][0] as u32;
         log_call(c, DRAW_TRI_STRIP);
@@ -3471,23 +3424,15 @@ mod meter_tests {
     /// nor its inner calls are recorded and its RAM effects stay in the diff.
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_sprintf));
         }
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     /// Journals the text (up to 31 bytes) the draw reads at `a1`.
     fn fake_draw_text(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_draw_text),
-                ssx3_ee::s12::f_00392908__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_draw_text));
         }
         let text = c.g[A1][0] as u32;
         log_call(c, 0x0039_2908);
@@ -3538,6 +3483,27 @@ mod meter_tests {
     fn setup_meter(c: &mut Cpu, seed: u32) {
         let mut r = machine(c, seed);
         difftest::elf_image(c);
+        // The percentage format and the C library state of the folded `sprintf` (on hash words
+        // its text runs over the old frame's saved `ra`), and the `.lit4` floats (own values: the
+        // slew steps, the window of +-5000 around the player the racer offsets are placed
+        // around, the text shrink, the arrow step, the bar and fill half widths, the side shift).
+        difftest::c_library(c);
+        difftest::put_c_str(c, PERCENT_FORMAT, "%d%%");
+        let lit4 = |offset: u32| difftest::GAME_GP.wrapping_sub(offset);
+        difftest::put_floats(
+            c,
+            &[
+                (lit4(0x54ec), -50.0),
+                (lit4(0x54e8), 50.0),
+                (lit4(0x54e4), 5000.0),
+                (lit4(0x54e0), 10000.0),
+                (lit4(0x54dc), 0.8),
+                (lit4(0x54d8), 4.0),
+                (lit4(0x54d4), 8.0),
+                (lit4(0x54d0), 6.0),
+                (lit4(0x54cc), 0.01),
+            ],
+        );
         let gp = c.g[GP][0] as u32;
         let at_gp = |offset: i32| gp.wrapping_add(offset as u32);
         c.bus.write32(at_gp(-0x990), (seed % 29 == 0) as u32);
@@ -3683,16 +3649,11 @@ mod meter_tests {
     /// Every early out, and the full meter (see [`setup_meter`]).
     #[test]
     fn hud1p_draw_progress_meter_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_0020eda0__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn typed(c: &mut Cpu) {
             hud1p_draw_progress_meter_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             192,
             &|c, seed| setup_meter(c, seed),

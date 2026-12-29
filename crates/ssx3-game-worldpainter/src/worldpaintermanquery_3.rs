@@ -353,7 +353,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world_painter::{
@@ -447,17 +446,13 @@ mod tests {
     // and noncanonical high halves on both arguments. Not reached: the call-return unwind early
     // exit (boundary fakes always return).
 
-    fn old_sun(c: &mut Cpu) {
-        ssx3_ee::s08::f_002bea38__generated(c);
-    }
-
     fn new_sun(c: &mut Cpu) {
         a_twpigd_sun_load_state(c);
     }
 
     #[test]
     fn twpigd_sun_load_state_boundary() {
-        fakes::boundary(old_sun, new_sun, 48, &|c, seed| {
+        fakes::boundary(new_sun, 48, &|c, seed| {
             replay_fixture::<WpSun>(c, seed, 0x002b_ea38, STREAM_READ_SLOT);
         });
     }
@@ -468,17 +463,13 @@ mod tests {
     // pointer and size 4), across the six delta variants, both fake targets and noncanonical
     // high halves. Not reached: the call-return unwind early exit (boundary fakes always return).
 
-    fn old_lighting(c: &mut Cpu) {
-        ssx3_ee::s08::f_002becc8__generated(c);
-    }
-
     fn new_lighting(c: &mut Cpu) {
         a_twpigd_lighting_load_state(c);
     }
 
     #[test]
     fn twpigd_lighting_load_state_boundary() {
-        fakes::boundary(old_lighting, new_lighting, 48, &|c, seed| {
+        fakes::boundary(new_lighting, 48, &|c, seed| {
             replay_fixture::<WpLighting>(c, seed, 0x002b_ecc8, STREAM_READ_SLOT);
         });
     }
@@ -489,17 +480,13 @@ mod tests {
     // fake targets and noncanonical high halves. Not reached: the call-return unwind early exit
     // (boundary fakes always return).
 
-    fn old_weather(c: &mut Cpu) {
-        ssx3_ee::s08::f_002bee48__generated(c);
-    }
-
     fn new_weather(c: &mut Cpu) {
         a_twpigd_weather_load_state(c);
     }
 
     #[test]
     fn twpigd_weather_load_state_boundary() {
-        fakes::boundary(old_weather, new_weather, 48, &|c, seed| {
+        fakes::boundary(new_weather, 48, &|c, seed| {
             replay_fixture::<WpWeather>(c, seed, 0x002b_ee48, STREAM_READ_SLOT);
         });
     }
@@ -510,17 +497,13 @@ mod tests {
     // noncanonical high halves. Not reached: the call-return unwind early exit (boundary fakes
     // always return).
 
-    fn old_danger(c: &mut Cpu) {
-        ssx3_ee::s08::f_002bf2a0__generated(c);
-    }
-
     fn new_danger(c: &mut Cpu) {
         a_twpigd_danger_load_state(c);
     }
 
     #[test]
     fn twpigd_danger_load_state_boundary() {
-        fakes::boundary(old_danger, new_danger, 48, &|c, seed| {
+        fakes::boundary(new_danger, 48, &|c, seed| {
             replay_fixture::<WpDanger>(c, seed, 0x002b_f2a0, STREAM_READ_SLOT);
         });
     }
@@ -531,17 +514,13 @@ mod tests {
     // variants, both fake targets and noncanonical high halves. Not reached: the call-return
     // unwind early exit (boundary fakes always return).
 
-    fn old_music_trigger(c: &mut Cpu) {
-        ssx3_ee::s08::f_002bf340__generated(c);
-    }
-
     fn new_music_trigger(c: &mut Cpu) {
         a_twpigd_music_trigger_save_state(c);
     }
 
     #[test]
     fn twpigd_music_trigger_save_state_boundary() {
-        fakes::boundary(old_music_trigger, new_music_trigger, 48, &|c, seed| {
+        fakes::boundary(new_music_trigger, 48, &|c, seed| {
             replay_fixture::<WpMusicTrigger>(c, seed, 0x002b_f340, STREAM_WRITE_SLOT);
         });
     }
@@ -552,17 +531,13 @@ mod tests {
     // variants, both fake targets and noncanonical high halves. Not reached: the call-return
     // unwind early exit (boundary fakes always return).
 
-    fn old_fog(c: &mut Cpu) {
-        ssx3_ee::s08::f_002bf580__generated(c);
-    }
-
     fn new_fog(c: &mut Cpu) {
         a_twpigd_fog_save_state(c);
     }
 
     #[test]
     fn twpigd_fog_save_state_boundary() {
-        fakes::boundary(old_fog, new_fog, 48, &|c, seed| {
+        fakes::boundary(new_fog, 48, &|c, seed| {
             replay_fixture::<WpFog>(c, seed, 0x002b_f580, STREAM_WRITE_SLOT);
         });
     }

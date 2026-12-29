@@ -584,7 +584,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::adopt_vbase;
@@ -676,7 +675,7 @@ mod tests {
         ($name:ident, $addr:expr, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -687,47 +686,43 @@ mod tests {
     gated_fake!(
         fake_rider_ctor,
         0x0011_b698,
-        ssx3_ee::s00::f_0011b698__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_gfx_config,
         0x0036_ccb8,
-        ssx3_ee::s12::f_0036ccb8__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_gfx_setup,
         0x0036_d008,
-        ssx3_ee::s12::f_0036d008__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_memset,
         0x0041_6210,
-        ssx3_ee::s15::f_00416210__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_reset,
         0x002d_aa78,
-        ssx3_ee::s09::f_002daa78__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_delete,
         0x0031_7e50,
-        ssx3_ee::s10::f_00317e50__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_rider_dtor,
         0x0011_b978,
-        ssx3_ee::s00::f_0011b978__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
 
     /// `cMemMan_alloc` fake: returns distinct fixture buffers, one per call.
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEM_MAN_ALLOC, ra);
@@ -739,11 +734,7 @@ mod tests {
     /// Emitter constructor fake: returns its argument.
     fn fake_emitter_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emitter_ctor),
-                ssx3_ee::s12::f_003714b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_emitter_ctor));
         }
         let a0 = c.g[A0][0];
         let ra = c.g[RA][0] as u32;
@@ -754,11 +745,7 @@ mod tests {
     /// Board-spark-emitter constructor fake: returns its argument.
     fn fake_board_spark_emitter_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_board_spark_emitter_ctor),
-                ssx3_ee::s09::f_002f7a68__generated,
-            );
+            return fall_back(c, prev_cell(fake_board_spark_emitter_ctor));
         }
         let a0 = c.g[A0][0];
         let ra = c.g[RA][0] as u32;
@@ -769,11 +756,7 @@ mod tests {
     /// `func_0036CBF8` fake: logs the call and journals `f14` (not part of the oracle log).
     fn fake_gfx_set_flags(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_gfx_set_flags),
-                ssx3_ee::s12::f_0036cbf8__generated,
-            );
+            return fall_back(c, prev_cell(fake_gfx_set_flags));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GFX_SET_FLAGS, ra);
@@ -784,11 +767,7 @@ mod tests {
     /// and dropped from the comparison. It clears the argument registers as the fake does.
     fn fake_gfx_set_scale(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_gfx_set_scale),
-                ssx3_ee::s12::f_0036ce00__generated,
-            );
+            return fall_back(c, prev_cell(fake_gfx_set_scale));
         }
         let d = c.g[A0][0] as u32;
         let v = [c.f[12], c.f[13], c.f[14]].map(f32::from_bits);
@@ -800,11 +779,7 @@ mod tests {
     /// `func_0036CE28` fake: the setter's effect (`curve_b` on f12/f13), logged and dropped.
     fn fake_gfx_set_fade(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_gfx_set_fade),
-                ssx3_ee::s12::f_0036ce28__generated,
-            );
+            return fall_back(c, prev_cell(fake_gfx_set_fade));
         }
         let d = c.g[A0][0] as u32;
         let v = [c.f[12], c.f[13]].map(f32::from_bits);
@@ -816,11 +791,7 @@ mod tests {
     /// `func_0036D3D8` fake: the setter's effect (`set_desc_time` on f12), logged and dropped.
     fn fake_gfx_set_alpha(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_gfx_set_alpha),
-                ssx3_ee::s12::f_0036d3d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_gfx_set_alpha));
         }
         let d = c.g[A0][0] as u32;
         let t = f32::from_bits(c.f[12]);
@@ -832,95 +803,44 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
+            hook(0x0037_14b8, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_rider_ctor,
-                prev_cell(fake_rider_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003714B8),
-                fake_emitter_ctor,
-                prev_cell(fake_emitter_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F7A68),
+                0x002f_7a68,
                 fake_board_spark_emitter_ctor,
                 prev_cell(fake_board_spark_emitter_ctor),
             );
+            hook(0x0036_ccb8, fake_gfx_config, prev_cell(fake_gfx_config));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036CCB8),
-                fake_gfx_config,
-                prev_cell(fake_gfx_config),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036CBF8),
+                0x0036_cbf8,
                 fake_gfx_set_flags,
                 prev_cell(fake_gfx_set_flags),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036CE00),
+                0x0036_ce00,
                 fake_gfx_set_scale,
                 prev_cell(fake_gfx_set_scale),
             );
+            hook(0x0036_ce28, fake_gfx_set_fade, prev_cell(fake_gfx_set_fade));
+            hook(0x0036_d008, fake_gfx_setup, prev_cell(fake_gfx_setup));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036CE28),
-                fake_gfx_set_fade,
-                prev_cell(fake_gfx_set_fade),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036D008),
-                fake_gfx_setup,
-                prev_cell(fake_gfx_setup),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036D3D8),
+                0x0036_d3d8,
                 fake_gfx_set_alpha,
                 prev_cell(fake_gfx_set_alpha),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DAA78),
-                fake_reset,
-                prev_cell(fake_reset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B978),
-                fake_rider_dtor,
-                prev_cell(fake_rider_dtor),
-            );
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x002d_aa78, fake_reset, prev_cell(fake_reset));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
         });
         c.bus.write32(GATE, MAGIC);
-    }
-
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002da390__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
     }
 
     fn new_ctor(c: &mut Cpu) {
         a_board_spark_fx_ctor(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
-    }
-
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002da8e8__generated(c);
     }
 
     fn new_dtor(c: &mut Cpu) {
@@ -950,7 +870,6 @@ mod tests {
     #[test]
     fn board_spark_fx_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             64,
             &|c, seed| {
@@ -1025,7 +944,7 @@ mod tests {
 
     #[test]
     fn board_spark_fx_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 64, &|c, seed| {
+        fakes::boundary(new_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, D_ENTRY);
             fill(c, &mut r, SELF, 0x1000 / 4);
             fill(c, &mut r, VBASE_ALT, 0x800 / 4);

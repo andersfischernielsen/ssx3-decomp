@@ -1043,15 +1043,8 @@ mod tests {
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), then `fix`, then
     /// [`maybe_adopt_vbase`].
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1094,7 +1087,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1103,7 +1096,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
                 for k in 0..16 {
                     c.bus.write32(CNT + 4 * k, 0);
@@ -1268,83 +1261,77 @@ mod tests {
     /// switch (the cursor's last word reset, the progress and look-ahead point re-read).
     #[test]
     fn rider_select_ai_path_boundary() {
-        run(
-            ssx3_ee::s00::f_00112a50__generated,
-            a_rider_select_ai_path,
-            0x0011_2a50,
-            3000,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, RIDER, 0x400);
-                fill(c, r, CURSOR, 0x10);
-                let pool = [0.0, 1.0, -1.0, 5.0, 100.0, -60.0, 300.0];
-                let velocity = if r.next_u32() % 4 == 0 {
-                    [0; 4]
-                } else {
-                    [rf(r), rf(r), rf(r), 0]
-                };
-                put_vec(c, RIDER + R_VELOCITY, velocity);
-                put_vec(
-                    c,
-                    RIDER + R_POSITION,
-                    [pickf(r, &pool), pickf(r, &pool), pickf(r, &pool), rf(r)],
-                );
-                put32(c, RIDER + R_IFACE, VT_RIDER);
-                put_vt(
-                    c,
-                    r,
-                    VT_RIDER,
-                    &[(SLOT_PATH_MODE, FN_MODE), (SLOT_PATH_WEIGHT, FN_WEIGHT)],
-                );
-                put32(c, RIDER + R_AI_PATH_CURSOR, CURSOR);
-                let paths = [PATHS, PATHS + 0x10, PATHS + 0x20, PATHS + 0x30];
+        run(a_rider_select_ai_path, 0x0011_2a50, 3000, &|c, r, _| {
+            arm(c);
+            fill(c, r, RIDER, 0x400);
+            fill(c, r, CURSOR, 0x10);
+            let pool = [0.0, 1.0, -1.0, 5.0, 100.0, -60.0, 300.0];
+            let velocity = if r.next_u32() % 4 == 0 {
+                [0; 4]
+            } else {
+                [rf(r), rf(r), rf(r), 0]
+            };
+            put_vec(c, RIDER + R_VELOCITY, velocity);
+            put_vec(
+                c,
+                RIDER + R_POSITION,
+                [pickf(r, &pool), pickf(r, &pool), pickf(r, &pool), rf(r)],
+            );
+            put32(c, RIDER + R_IFACE, VT_RIDER);
+            put_vt(
+                c,
+                r,
+                VT_RIDER,
+                &[(SLOT_PATH_MODE, FN_MODE), (SLOT_PATH_WEIGHT, FN_WEIGHT)],
+            );
+            put32(c, RIDER + R_AI_PATH_CURSOR, CURSOR);
+            let paths = [PATHS, PATHS + 0x10, PATHS + 0x20, PATHS + 0x30];
+            put32(
+                c,
+                RIDER + R_AI_PATH,
+                pick(r, &[PATHS, PATHS + 0x10, 0, 0x1234]),
+            );
+            for i in 0..6 {
+                put32(c, T_PATHS + 4 * i, pick(r, &paths));
+            }
+            put32(c, A_COUNT, pick(r, &[0, 1, 2, 3, 4, 6, 0xffff_ffff, 5]));
+            for i in 0..4 {
                 put32(
                     c,
-                    RIDER + R_AI_PATH,
-                    pick(r, &[PATHS, PATHS + 0x10, 0, 0x1234]),
+                    T_LEN + 4 * i,
+                    pickf(r, &[100.0, 199.0, 300.0, 1000.0, 5000.0]),
                 );
-                for i in 0..6 {
-                    put32(c, T_PATHS + 4 * i, pick(r, &paths));
-                }
-                put32(c, A_COUNT, pick(r, &[0, 1, 2, 3, 4, 6, 0xffff_ffff, 5]));
-                for i in 0..4 {
-                    put32(
-                        c,
-                        T_LEN + 4 * i,
-                        pickf(r, &[100.0, 199.0, 300.0, 1000.0, 5000.0]),
-                    );
-                    put32(
-                        c,
-                        T_ALONG + 4 * i,
-                        pickf(r, &[0.0, 50.0, 100.0, 500.0, 1000.0, 4000.0]),
-                    );
-                    put32(c, T_MODE + 4 * i, pick(r, &[0, 1, 1, 2]));
-                    put32(
-                        c,
-                        T_WEIGHT + 4 * i,
-                        pickf(r, &[-2.0, -0.5, 0.0, 1.0, 3.0, 7.0]),
-                    );
-                    for k in 0..4 {
-                        put32(c, T_OUT + 16 * i + 4 * k, rf(r));
-                    }
-                    for k in 0..3 {
-                        put32(c, T_POINT + 12 * i + 4 * k, rf(r));
-                    }
-                }
-                put32(c, A_CLOSEST_FROM, rf(r));
                 put32(
                     c,
-                    lit_at(LIT_BEST_DIST),
-                    pickf(r, &[1.0e37, 1.0e5, 1000.0, 1.0e38]),
+                    T_ALONG + 4 * i,
+                    pickf(r, &[0.0, 50.0, 100.0, 500.0, 1000.0, 4000.0]),
                 );
-                let keep = pick(r, &[0, 1, 5, 0xffff_ffff]);
-                args(c, &[RIDER, keep]);
-                if r.next_u32() % 5 == 0 {
-                    // A nonzero upper half with a zero lower half (the old body tests it whole).
-                    c.g[A1][0] = 0x1_0000_0000;
+                put32(c, T_MODE + 4 * i, pick(r, &[0, 1, 1, 2]));
+                put32(
+                    c,
+                    T_WEIGHT + 4 * i,
+                    pickf(r, &[-2.0, -0.5, 0.0, 1.0, 3.0, 7.0]),
+                );
+                for k in 0..4 {
+                    put32(c, T_OUT + 16 * i + 4 * k, rf(r));
                 }
-            },
-        );
+                for k in 0..3 {
+                    put32(c, T_POINT + 12 * i + 4 * k, rf(r));
+                }
+            }
+            put32(c, A_CLOSEST_FROM, rf(r));
+            put32(
+                c,
+                lit_at(LIT_BEST_DIST),
+                pickf(r, &[1.0e37, 1.0e5, 1000.0, 1.0e38]),
+            );
+            let keep = pick(r, &[0, 1, 5, 0xffff_ffff]);
+            args(c, &[RIDER, keep]);
+            if r.next_u32() % 5 == 0 {
+                // A nonzero upper half with a zero lower half (the old body tests it whole).
+                c.g[A1][0] = 0x1_0000_0000;
+            }
+        });
     }
 
     // --- ComputerActorRider_GetPathClassWeight. ---------------------------------------------------
@@ -1354,9 +1341,8 @@ mod tests {
     /// another value.
     #[test]
     fn get_path_class_weight_boundary() {
-        store_f0!(o, ssx3_ee::s00::f_0010d870__generated);
         store_f0!(t, a_computer_actor_rider_get_path_class_weight);
-        run(o, t, 0x0010_d870, 1200, &|c, r, _| {
+        run(t, 0x0010_d870, 1200, &|c, r, _| {
             fill(c, r, AI, 0x400);
             let class = pick(r, &[0, 1, 2, 3, 4, 0xffff, 0x8000, 0x7fff]);
             c.bus.write16(AI + AI_PATH_CLASS, class as u16);
@@ -1455,7 +1441,6 @@ mod tests {
     #[test]
     fn rider_base_exit_sub_state_boundary() {
         run(
-            ssx3_ee::s00::f_00111578__generated,
             a_rider_base_exit_sub_state,
             0x0011_1578,
             400,
@@ -1466,7 +1451,6 @@ mod tests {
     #[test]
     fn rider_base_enter_sub_state_boundary() {
         run(
-            ssx3_ee::s00::f_00111630__generated,
             a_rider_base_enter_sub_state,
             0x0011_1630,
             400,
@@ -1479,7 +1463,6 @@ mod tests {
     #[test]
     fn rider_base_trigger_dynamic_spray_boundary() {
         run(
-            ssx3_ee::s00::f_00111aa0__generated,
             a_rider_base_trigger_dynamic_spray,
             0x0011_1aa0,
             80,
@@ -1497,7 +1480,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_save_state_boundary() {
         run(
-            ssx3_ee::s00::f_0010a898__generated,
             a_computer_actor_rider_save_state,
             0x0010_a898,
             100,
@@ -1516,7 +1498,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_crouch_and_boost_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_0010c140__generated,
             a_computer_actor_rider_crouch_and_boost,
             1200,
             &|c, seed| {
@@ -1569,7 +1550,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_choose_trick_boundary() {
         run(
-            ssx3_ee::s00::f_0010cad8__generated,
             a_computer_actor_rider_choose_trick,
             0x0010_cad8,
             1500,
@@ -1655,7 +1635,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_pick_fitted_trick_boundary() {
         run(
-            ssx3_ee::s00::f_0010cd20__generated,
             a_computer_actor_rider_pick_fitted_trick,
             0x0010_cd20,
             3000,
@@ -1669,7 +1648,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_pick_uber_trick_boundary() {
         run(
-            ssx3_ee::s00::f_0010cf68__generated,
             a_computer_actor_rider_pick_uber_trick,
             0x0010_cf68,
             3000,

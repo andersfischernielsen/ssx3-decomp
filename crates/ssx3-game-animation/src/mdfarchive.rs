@@ -447,18 +447,11 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_mapped(old, typed, entry, seeds, fakes::kernel_map, fix);
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_mapped(typed, entry, seeds, fakes::kernel_map, fix);
     }
 
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -466,7 +459,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -494,14 +486,14 @@ mod tests {
 
     fn fk_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_new), ssx3_ee::s10::f_00317e30__generated);
+            return fall_back(c, prev_cell(fk_new));
         }
         finish(c, NEWMEM);
     }
 
     fn fk_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_delete), ssx3_ee::s10::f_00317e50__generated);
+            return fall_back(c, prev_cell(fk_delete));
         }
         finish(c, 0);
     }
@@ -509,11 +501,7 @@ mod tests {
     /// `StrHash`: FNV-1a over the string's bytes (at most 32).
     fn fk_str_hash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fk_str_hash),
-                ssx3_ee::s10::f_00317670__generated,
-            );
+            return fall_back(c, prev_cell(fk_str_hash));
         }
         let s = c.g[A0][0] as u32;
         let mut h: u32 = 0x811c_9dc5;
@@ -529,7 +517,7 @@ mod tests {
 
     fn fk_unpack(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fk_unpack), ssx3_ee::s13::f_003b47f8__generated);
+            return fall_back(c, prev_cell(fk_unpack));
         }
         finish(c, 0);
     }
@@ -537,11 +525,7 @@ mod tests {
     /// `EA_MemCopy`: copies `a2` bytes (at most 0x100).
     fn fk_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fk_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fk_mem_copy));
         }
         let (d, s, n) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         for k in 0..n.min(0x100) {
@@ -553,11 +537,7 @@ mod tests {
 
     fn fk_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fk_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fk_sprintf));
         }
         finish(c, 0);
     }
@@ -565,11 +545,7 @@ mod tests {
     /// `SetHandle`, for the two bank walkers (its own test leaves the gate off).
     fn fk_set_handle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fk_set_handle),
-                ssx3_ee::s10::f_00314ef0__generated,
-            );
+            return fall_back(c, prev_cell(fk_set_handle));
         }
         finish(c, 0);
     }
@@ -577,38 +553,17 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fk_new,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fk_delete,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-                fk_str_hash,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B47F8),
-                fk_unpack,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fk_mem_copy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fk_sprintf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00314EF0),
-                fk_set_handle,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = [
+            (0x0031_7e30, fk_new, prev_cell(fk_new)),
+            (0x0031_7e50, fk_delete, prev_cell(fk_delete)),
+            (0x0031_7670, fk_str_hash, prev_cell(fk_str_hash)),
+            (0x003b_47f8, fk_unpack, prev_cell(fk_unpack)),
+            (0x003e_6574, fk_mem_copy, prev_cell(fk_mem_copy)),
+            (0x0041_7828, fk_sprintf, prev_cell(fk_sprintf)),
+            (0x0031_4ef0, fk_set_handle, prev_cell(fk_set_handle)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -650,9 +605,8 @@ mod tests {
     /// unsigned compare), the same index on both sides.
     #[test]
     fn compare_name_index_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314d60__generated);
         store_v0!(t, a_compare_name_index);
-        run(o, t, 0x0031_4d60, SEEDS, &|c, r, _| {
+        run(t, 0x0031_4d60, SEEDS, &|c, r, _| {
             let table = DATA + 0x2000;
             put32(c, SORT_HASHES, table);
             for i in 0..8 {
@@ -668,9 +622,8 @@ mod tests {
     /// Any previous map; `this` comes back.
     #[test]
     fn ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314d98__generated);
         store_v0!(t, a_ctor);
-        run(o, t, 0x0031_4d98, SEEDS, &|c, r, _| {
+        run(t, 0x0031_4d98, SEEDS, &|c, r, _| {
             put32(c, GAME_ANIM_MAP, r.next_u32());
             args(c, &[MAP]);
         });
@@ -679,18 +632,12 @@ mod tests {
     /// Flag bit 0 clear (no delete) and set (delete with `this` and 1), other bits set or not.
     #[test]
     fn dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_00314db0__generated,
-            a_dtor,
-            0x0031_4db0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                put32(c, GAME_ANIM_MAP, r.next_u32());
-                let flags = pick(r, &[0, 1, 2, 3, 0x1234_5678, 0xffff_ffff]);
-                args(c, &[MAP, flags]);
-            },
-        );
+        run(a_dtor, 0x0031_4db0, SEEDS, &|c, r, _| {
+            arm(c);
+            put32(c, GAME_ANIM_MAP, r.next_u32());
+            let flags = pick(r, &[0, 1, 2, 3, 0x1234_5678, 0xffff_ffff]);
+            args(c, &[MAP, flags]);
+        });
     }
 
     /// The 0x206 names (distinct short strings, a few equal, so equal hashes tie): the hash
@@ -709,7 +656,6 @@ mod tests {
             }
         }
         run_mapped(
-            ssx3_ee::s10::f_00314dd8__generated,
             a_build_name_index,
             0x0031_4dd8,
             40,
@@ -740,9 +686,8 @@ mod tests {
     /// between, below and above, hashes straddling 0x80000000.
     #[test]
     fn find_hash_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314e88__generated);
         store_v0!(t, a_find_hash);
-        run(o, t, 0x0031_4e88, 250, &|c, r, _| {
+        run(t, 0x0031_4e88, 250, &|c, r, _| {
             let start = pick(r, &STARTS);
             let k = r.next_u32() % ANIM_COUNT;
             sorted_map(c, k, start);
@@ -755,23 +700,17 @@ mod tests {
     /// lookup runs, so the call log has its arguments (`a2` is the value).
     #[test]
     fn set_handle_boundary() {
-        run(
-            ssx3_ee::s10::f_00314ef0__generated,
-            a_set_handle,
-            0x0031_4ef0,
-            250,
-            &|c, r, _| {
-                let start = pick(r, &STARTS);
-                let k = r.next_u32() % ANIM_COUNT;
-                sorted_map(c, k, start);
-                for h in 0..ANIM_COUNT {
-                    put32(c, MAP + MAP_HANDLES + 4 * h, 0xffff_ffff);
-                }
-                let q = query(r, start);
-                let value = r.next_u32() | 0x1000;
-                args(c, &[MAP, q, value]);
-            },
-        );
+        run(a_set_handle, 0x0031_4ef0, 250, &|c, r, _| {
+            let start = pick(r, &STARTS);
+            let k = r.next_u32() % ANIM_COUNT;
+            sorted_map(c, k, start);
+            for h in 0..ANIM_COUNT {
+                put32(c, MAP + MAP_HANDLES + 4 * h, 0xffff_ffff);
+            }
+            let q = query(r, start);
+            let value = r.next_u32() | 0x1000;
+            args(c, &[MAP, q, value]);
+        });
     }
 
     /// A bank of 0 to 5 entries (or a negative halfword count) at `ENTRIES`, random hashes.
@@ -789,45 +728,32 @@ mod tests {
     /// bits above the low byte; one `SetHandle` call per entry with `kind | i << 8`.
     #[test]
     fn register_bank_boundary() {
-        run(
-            ssx3_ee::s10::f_00314f30__generated,
-            a_register_bank,
-            0x0031_4f30,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                bank(c, r);
-                let wide = r.next_u32();
-                let kind = pick(r, &[0, 1, 3, 0xff, 0x1ab, wide]);
-                args(c, &[MAP, kind, BANK]);
-            },
-        );
+        run(a_register_bank, 0x0031_4f30, SEEDS, &|c, r, _| {
+            arm(c);
+            bank(c, r);
+            let wide = r.next_u32();
+            let kind = pick(r, &[0, 1, 3, 0xff, 0x1ab, wide]);
+            args(c, &[MAP, kind, BANK]);
+        });
     }
 
     /// As `register_bank`; every call stores the word at `D_004A5950`.
     #[test]
     fn unregister_bank_boundary() {
-        run(
-            ssx3_ee::s10::f_00314fe8__generated,
-            a_unregister_bank,
-            0x0031_4fe8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                bank(c, r);
-                put32(c, UNSET_HANDLE, r.next_u32());
-                args(c, &[MAP, BANK]);
-            },
-        );
+        run(a_unregister_bank, 0x0031_4fe8, SEEDS, &|c, r, _| {
+            arm(c);
+            bank(c, r);
+            put32(c, UNSET_HANDLE, r.next_u32());
+            args(c, &[MAP, BANK]);
+        });
     }
 
     /// Records with and without extra data (the unpack is made or not), the indices -1 to 3, a
     /// random record copied to the faked allocator's block.
     #[test]
     fn create_model_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314cb0__generated);
         store_v0!(t, a_create_model);
-        run(o, t, 0x0031_4cb0, SEEDS, &|c, r, _| {
+        run(t, 0x0031_4cb0, SEEDS, &|c, r, _| {
             arm(c);
             put32(c, FILE + MDF_MODELS, MODELS);
             put32(c, FILE + MDF_SECOND, SECOND);

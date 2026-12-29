@@ -573,15 +573,8 @@ mod tests {
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the game's
     /// image, a zeroed stack window (the old bodies read stale stack for the unformatted modes),
     /// then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -607,11 +600,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let v = c.bus.read32(ALLOC_ANSWER);
         answer(c, v);
@@ -619,11 +608,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let v = c.bus.read32(DELETE_ANSWER);
         answer(c, v);
@@ -633,7 +618,7 @@ mod tests {
         ($name:ident, $generated:path, $idx:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read32(SCRIPT + 4 * $idx);
                 answer(c, v);
@@ -641,20 +626,32 @@ mod tests {
         };
     }
 
-    script_fake!(fake_spdif, ssx3_ee::s15::f_0040baa8__generated, 0);
-    script_fake!(fake_language, ssx3_ee::s15::f_0040b9e8__generated, 1);
-    script_fake!(fake_date_format, ssx3_ee::s15::f_0040bb38__generated, 2);
-    script_fake!(fake_notation, ssx3_ee::s15::f_0040bc08__generated, 3);
-    script_fake!(fake_local_time, ssx3_ee::s15::f_0040bfe0__generated, 5);
+    script_fake!(fake_spdif, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    script_fake!(
+        fake_language,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        1
+    );
+    script_fake!(
+        fake_date_format,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        2
+    );
+    script_fake!(
+        fake_notation,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        3
+    );
+    script_fake!(
+        fake_local_time,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        5
+    );
 
     /// `sceCdReadClock(buf)`: writes the two scripted words into the buffer, answers the script.
     fn fake_read_clock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_read_clock),
-                ssx3_ee::s15::f_00402520__generated,
-            );
+            return fall_back(c, prev_cell(fake_read_clock));
         }
         let buf = c.g[A0][0] as u32;
         let (lo, hi) = (c.bus.read32(CLOCK_WORDS), c.bus.read32(CLOCK_WORDS + 4));
@@ -667,42 +664,18 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 8] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040BAA8),
-                fake_spdif,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040B9E8),
-                fake_language,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040BB38),
-                fake_date_format,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040BC08),
-                fake_notation,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040BFE0),
-                fake_local_time,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402520),
-                fake_read_clock,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 8] = [
+            (0x0031_7d70, fake_alloc, prev_cell(fake_alloc)),
+            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
+            (0x0040_baa8, fake_spdif, prev_cell(fake_spdif)),
+            (0x0040_b9e8, fake_language, prev_cell(fake_language)),
+            (0x0040_bb38, fake_date_format, prev_cell(fake_date_format)),
+            (0x0040_bc08, fake_notation, prev_cell(fake_notation)),
+            (0x0040_bfe0, fake_local_time, prev_cell(fake_local_time)),
+            (0x0040_2520, fake_read_clock, prev_cell(fake_read_clock)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -737,16 +710,10 @@ mod tests {
     /// `Date_AddDays` run on both sides), a negative difference, a zero period.
     #[test]
     fn clock_update_boundary() {
-        run(
-            ssx3_ee::s08::f_002c73c0__generated,
-            a_clock_update,
-            0x002c_73c0,
-            SEEDS,
-            &|c, r, seed| {
-                clock_fixture(c, r, seed);
-                args(c, &[CLOCK]);
-            },
-        );
+        run(a_clock_update, 0x002c_73c0, SEEDS, &|c, r, seed| {
+            clock_fixture(c, r, seed);
+            args(c, &[CLOCK]);
+        });
     }
 
     fn get3_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -756,33 +723,20 @@ mod tests {
 
     #[test]
     fn clock_get_time_boundary() {
-        run(
-            ssx3_ee::s08::f_002c7100__generated,
-            a_clock_get_time,
-            0x002c_7100,
-            SEEDS,
-            &get3_fixture,
-        );
+        run(a_clock_get_time, 0x002c_7100, SEEDS, &get3_fixture);
     }
 
     #[test]
     fn clock_get_date_boundary() {
-        run(
-            ssx3_ee::s08::f_002c7160__generated,
-            a_clock_get_date,
-            0x002c_7160,
-            SEEDS,
-            &get3_fixture,
-        );
+        run(a_clock_get_date, 0x002c_7160, SEEDS, &get3_fixture);
     }
 
     /// Every month 0..13 (February with leap and common years: the real leap-year test runs),
     /// the months before and after August.
     #[test]
     fn days_in_month_boundary() {
-        store_v0!(o, ssx3_ee::s08::f_002c7208__generated);
         store_v0!(t, a_days_in_month);
-        run(o, t, 0x002c_7208, SEEDS, &|c, _, seed| {
+        run(t, 0x002c_7208, SEEDS, &|c, _, seed| {
             args(c, &[CLOCK, seed % 14, 1896 + seed % 230]);
         });
     }
@@ -791,73 +745,71 @@ mod tests {
     /// into the next months and years.
     #[test]
     fn date_add_days_boundary() {
-        run(
-            ssx3_ee::s08::f_002c7260__generated,
-            a_date_add_days,
-            0x002c_7260,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, DATA + 0x400, 1 + r.next_u32() % 31);
-                put32(c, DATA + 0x404, 1 + r.next_u32() % 12);
-                put32(c, DATA + 0x408, 1990 + r.next_u32() % 60);
-                let count = (r.next_u32() % 140).wrapping_sub(10);
-                args(c, &[CLOCK, DATA + 0x400, DATA + 0x404, DATA + 0x408, count]);
-            },
-        );
+        run(a_date_add_days, 0x002c_7260, SEEDS, &|c, r, _| {
+            put32(c, DATA + 0x400, 1 + r.next_u32() % 31);
+            put32(c, DATA + 0x404, 1 + r.next_u32() % 12);
+            put32(c, DATA + 0x408, 1990 + r.next_u32() % 60);
+            let count = (r.next_u32() % 140).wrapping_sub(10);
+            args(c, &[CLOCK, DATA + 0x400, DATA + 0x404, DATA + 0x408, count]);
+        });
+    }
+
+    /// The formatters' `char*` format strings (the synthetic image has hash bytes there, which
+    /// the real formatter expands past the old body's stack buffer, over its return address).
+    fn put_formats(c: &mut Cpu) {
+        for (at, text) in [
+            (FMT_TIME_24, "%02d:%02d:%02d"),
+            (FMT_TIME_AM, "%02d:%02d:%02d AM"),
+            (FMT_TIME_PM, "%02d:%02d:%02d PM"),
+            (FMT_YEAR_FIRST, "%04d:%02d:%02d"),
+            (FMT_DAY_OR_MONTH_FIRST, "%02d:%02d:%04d"),
+        ] {
+            crate::difftest::put_c_str(c, at, text);
+        }
     }
 
     /// Modes 0 (24 hours), 1 (hours before 12, 12 and up, negative), 2, 3 and -1 (the unformatted
     /// buffer); sizes 0 to 40 units; the real formatter and copier run on both sides.
     #[test]
     fn format_time_boundary() {
-        run(
-            ssx3_ee::s08::f_002c6f78__generated,
-            a_format_time,
-            0x002c_6f78,
-            SEEDS,
-            &|c, r, seed| {
-                let hour = pick(r, &[0, 5, 11, 12, 13, 23, 25, 0xffff_ffff]);
-                let mode = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
-                args(
-                    c,
-                    &[
-                        CLOCK,
-                        STRING_OUT,
-                        r.next_u32() % 41,
-                        hour,
-                        r.next_u32() % 60,
-                        r.next_u32() % 60,
-                        mode,
-                    ],
-                );
-            },
-        );
+        run(a_format_time, 0x002c_6f78, SEEDS, &|c, r, seed| {
+            put_formats(c);
+            let hour = pick(r, &[0, 5, 11, 12, 13, 23, 25, 0xffff_ffff]);
+            let mode = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
+            args(
+                c,
+                &[
+                    CLOCK,
+                    STRING_OUT,
+                    r.next_u32() % 41,
+                    hour,
+                    r.next_u32() % 60,
+                    r.next_u32() % 60,
+                    mode,
+                ],
+            );
+        });
     }
 
     /// The three orders and two unformatted modes (3 and -1); sizes 0 to 40.
     #[test]
     fn format_date_boundary() {
-        run(
-            ssx3_ee::s08::f_002c7038__generated,
-            a_format_date,
-            0x002c_7038,
-            SEEDS,
-            &|c, r, seed| {
-                let mode = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
-                args(
-                    c,
-                    &[
-                        CLOCK,
-                        STRING_OUT,
-                        r.next_u32() % 41,
-                        r.next_u32() % 40,
-                        r.next_u32() % 14,
-                        1900 + r.next_u32() % 300,
-                        mode,
-                    ],
-                );
-            },
-        );
+        run(a_format_date, 0x002c_7038, SEEDS, &|c, r, seed| {
+            put_formats(c);
+            let mode = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
+            args(
+                c,
+                &[
+                    CLOCK,
+                    STRING_OUT,
+                    r.next_u32() % 41,
+                    r.next_u32() % 40,
+                    r.next_u32() % 14,
+                    1900 + r.next_u32() % 300,
+                    mode,
+                ],
+            );
+        });
     }
 
     // --- The configuration. ---------------------------------------------------------------------
@@ -889,9 +841,8 @@ mod tests {
 
     #[test]
     fn config_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s08::f_002c7478__generated);
         store_v0!(t, a_config_ctor);
-        run(o, t, 0x002c_7478, 400, &|c, r, seed| {
+        run(t, 0x002c_7478, 400, &|c, r, seed| {
             config_fixture(c, r, seed);
             for k in 0..14 {
                 put32(c, CONFIG + 4 * k, r.next_u32());
@@ -902,9 +853,8 @@ mod tests {
     /// `Create` allocates (the faked allocator answers `MEM`) and runs the constructor.
     #[test]
     fn config_create_boundary() {
-        store_v0!(o, ssx3_ee::s08::f_002c7440__generated);
         store_v0!(t, a_config_create);
-        run(o, t, 0x002c_7440, 200, &|c, r, seed| {
+        run(t, 0x002c_7440, 200, &|c, r, seed| {
             config_fixture(c, r, seed);
             put32(c, ALLOC_ANSWER, MEM);
         });
@@ -921,15 +871,13 @@ mod tests {
 
     #[test]
     fn config_dtor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d3fd8__generated);
         store_v0!(t, a_config_dtor);
-        run(o, t, 0x002d_3fd8, 40, &dtor_fixture);
+        run(t, 0x002d_3fd8, 40, &dtor_fixture);
     }
 
     #[test]
     fn config_base_dtor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d4030__generated);
         store_v0!(t, a_config_dtor);
-        run(o, t, 0x002d_4030, 40, &dtor_fixture);
+        run(t, 0x002d_4030, 40, &dtor_fixture);
     }
 }

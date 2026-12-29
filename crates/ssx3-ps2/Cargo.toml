@@ -22,9 +22,6 @@ wgpu = "31.0.0"
 web-time = "1"
 
 [features]
-# Generated EE code can run the game: `SSX3_CHARGES=1` makes what it charges count as time (it
-# waits by charging). Without it the clock moves only in the frame driver and the waits.
-ee-reference = []
 # The emulated GS core (VRAM, rasterizer, GPU backend, captures): the
 # verification renderers (SSX3_RENDER=emu/shadow), gs_replay and the GS
 # tests. The game draws with the native renderer without it.

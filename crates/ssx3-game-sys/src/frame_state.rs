@@ -68,7 +68,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes};
-    use crate::ssx3_ee::{s12, s15};
+
     use ssx3_ee_rt::cpu::reg::{A0, RA, SP, V0};
 
     const MANAGER: u32 = DATA + 0x72_1000;
@@ -100,7 +100,6 @@ mod tests {
         // Free, building, queued, in flight and signed busy words on
         // both halves. A wrapped index selects the same RAM through a shift.
         fakes::boundary_mapped(
-            |c| observe(c, s12::f_003826e0__generated),
             |c| observe(c, a_acquire_frame_buffer),
             24,
             &|c, seed| {
@@ -121,7 +120,6 @@ mod tests {
     fn is_render_idle_boundary() {
         // Zero alone is idle, even with the top bit of a busy word set.
         fakes::boundary_mapped(
-            |c| observe(c, s12::f_00382730__generated),
             |c| observe(c, a_is_render_idle),
             12,
             &|c, seed| {
@@ -139,7 +137,6 @@ mod tests {
     fn sce_gs_get_gparam_boundary() {
         // The address is independent of both the incoming lanes and the contents.
         fakes::boundary_mapped(
-            |c| observe(c, s15::f_003fdaa0__generated),
             |c| observe(c, a_get_gparam),
             4,
             &|c, seed| {

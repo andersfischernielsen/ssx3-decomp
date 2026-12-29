@@ -551,7 +551,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -560,7 +560,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -651,14 +651,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -773,7 +767,6 @@ mod tests {
     #[test]
     fn target_script_camera_algo_update_boundary() {
         run(
-            ssx3_ee::s02::f_00169db0__generated,
             a_target_script_camera_algo_update,
             0x0016_9db0,
             &fix_target_update,
@@ -783,7 +776,6 @@ mod tests {
     #[test]
     fn target_script_camera_get_view_boundary() {
         run(
-            ssx3_ee::s02::f_00169f88__generated,
             a_target_script_camera_get_view,
             0x0016_9f88,
             &fix_target_get_view,
@@ -793,7 +785,6 @@ mod tests {
     #[test]
     fn subject_script_camera_algo_ctor_boundary() {
         run(
-            ssx3_ee::s02::f_0016a458__generated,
             a_subject_script_camera_algo_ctor,
             0x0016_a458,
             &fix_subject_ctor,
@@ -803,7 +794,6 @@ mod tests {
     #[test]
     fn subject_script_camera_algo_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s02::f_0016a4b8__generated,
             a_subject_script_camera_algo_reset_for_rider,
             0x0016_a4b8,
             &fix_reset_for_rider,
@@ -812,11 +802,6 @@ mod tests {
 
     #[test]
     fn subject_script_camera_algo_reset_boundary() {
-        run(
-            ssx3_ee::s02::f_0016a4e0__generated,
-            a_subject_script_camera_algo_reset,
-            0x0016_a4e0,
-            &fix_reset,
-        );
+        run(a_subject_script_camera_algo_reset, 0x0016_a4e0, &fix_reset);
     }
 }

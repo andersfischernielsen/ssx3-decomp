@@ -586,11 +586,9 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::vectors::value_or_stack;
     use crate::difftest::{DATA, GAME_GP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_game_base::vbase::adopt_vbase;
-    use std::ptr::addr_of_mut;
 
     // `BoardSparkFx` fields the fixtures write raw.
     const FX_EMITTER: u32 = 0x20;
@@ -727,11 +725,7 @@ mod tests {
 
     fn fake_rider_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_main_state),
-                ssx3_ee::s00::f_0011fe98__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_main_state));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_STATE);
         return_or_unwind(c, 1 << 1);
@@ -739,11 +733,7 @@ mod tests {
 
     fn fake_get_word(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_word),
-                ssx3_ee::s07::f_002743c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_word));
         }
         let count = c.bus.read32(CFG + CFG_GW_COUNT);
         put32(c, CFG + CFG_GW_COUNT, count.wrapping_add(1));
@@ -760,11 +750,7 @@ mod tests {
 
     fn fake_dynamic_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dynamic_update),
-                ssx3_ee::s12::f_003717c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_dynamic_update));
         }
         journal_entry(c, 0x0037_17c0, true, false);
         c.g[V0][0] = 0;
@@ -775,17 +761,13 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+                0x0011_fe98,
                 fake_rider_main_state,
                 prev_cell(fake_rider_main_state),
             );
+            hook(0x0027_43c0, fake_get_word, prev_cell(fake_get_word));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002743C0),
-                fake_get_word,
-                prev_cell(fake_get_word),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
+                0x0037_17c0,
                 fake_dynamic_update,
                 prev_cell(fake_dynamic_update),
             );
@@ -1023,10 +1005,6 @@ mod tests {
         }
     }
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s09::f_002dabc8__generated(c);
-    }
-
     fn new_update(c: &mut Cpu) {
         a_c_board_spark_fx_update(c);
     }
@@ -1052,7 +1030,6 @@ mod tests {
     #[test]
     fn c_board_spark_fx_update_boundary() {
         fakes::boundary_mapped(
-            old_update,
             new_update,
             SEEDS,
             &|c, seed| {

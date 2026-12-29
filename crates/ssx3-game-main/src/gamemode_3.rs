@@ -752,7 +752,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::gamemode::{GameModeMan, PointHandler, RaceHandler};
@@ -836,7 +835,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -867,77 +866,32 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
+            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
+            hook(0x0014_4be0, fake_func_144be0, prev_cell(fake_func_144be0));
+            hook(0x0014_5668, fake_func_145668, prev_cell(fake_func_145668));
+            hook(0x0014_5750, fake_func_145750, prev_cell(fake_func_145750));
+            hook(0x0014_6e98, fake_func_146e98, prev_cell(fake_func_146e98));
+            hook(0x0014_7398, fake_func_147398, prev_cell(fake_func_147398));
+            hook(0x0011_95d8, fake_func_1195d8, prev_cell(fake_func_1195d8));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get,
-                prev_cell(fake_be_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_iface,
-                prev_cell(fake_be_iface),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BE0),
-                fake_func_144be0,
-                prev_cell(fake_func_144be0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145668),
-                fake_func_145668,
-                prev_cell(fake_func_145668),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145750),
-                fake_func_145750,
-                prev_cell(fake_func_145750),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00146E98),
-                fake_func_146e98,
-                prev_cell(fake_func_146e98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147398),
-                fake_func_147398,
-                prev_cell(fake_func_147398),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_001195D8),
-                fake_func_1195d8,
-                prev_cell(fake_func_1195d8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00237CD8),
+                0x0023_7cd8,
                 fake_game_rand_next,
                 prev_cell(fake_game_rand_next),
             );
+            hook(0x0023_82d8, fake_reset_mode, prev_cell(fake_reset_mode));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002382D8),
-                fake_reset_mode,
-                prev_cell(fake_reset_mode),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023A4F0),
+                0x0023_a4f0,
                 fake_pick_opponents,
                 prev_cell(fake_pick_opponents),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023A668),
+                0x0023_a668,
                 fake_setup_rider_slots,
                 prev_cell(fake_setup_rider_slots),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -953,10 +907,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -964,12 +915,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1024,17 +970,11 @@ mod tests {
     // metrix subtraction. The generated twin's unwind returns are not reached (`fake_det`
     // always returns to `ra`).
 
-    pair_u64!(
-        old_gm_handler7_v06,
-        new_gm_handler7_v06,
-        ssx3_ee::s06::f_0023c560__generated,
-        a_gm_handler7_v06
-    );
+    pair_u64!(new_gm_handler7_v06, a_gm_handler7_v06);
 
     #[test]
     fn gm_handler7_v06_boundary() {
         fakes::boundary_mapped(
-            old_gm_handler7_v06,
             new_gm_handler7_v06,
             48,
             &|c, seed| {
@@ -1110,33 +1050,23 @@ mod tests {
     // passed (it would use the dividend as index); typed-only `divu_rem` handles it as the
     // test CPU's `divu` does.
 
-    pair_void!(
-        old_game_rand_shuffle,
-        new_game_rand_shuffle,
-        ssx3_ee::s06::f_0023c770__generated,
-        a_game_rand_shuffle
-    );
+    pair_void!(new_game_rand_shuffle, a_game_rand_shuffle);
 
     #[test]
     fn game_rand_shuffle_boundary() {
-        fakes::boundary(
-            old_game_rand_shuffle,
-            new_game_rand_shuffle,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_c770);
-                for i in 0..25u32 {
-                    put32(c, ARR + 4 * i, r.next_u32() ^ seed);
-                }
-                c.g[A0][0] = ptr_hi(ARR, high_bits(&mut r, seed));
-                let n = [1u64, 2, 3, 5, 7, 10, 16, 25][(seed % 8) as usize];
-                c.g[A1][0] = if seed % 2 == 0 {
-                    n
-                } else {
-                    n | 0x1234_5678_0000_0000
-                };
-            },
-        );
+        fakes::boundary(new_game_rand_shuffle, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_c770);
+            for i in 0..25u32 {
+                put32(c, ARR + 4 * i, r.next_u32() ^ seed);
+            }
+            c.g[A0][0] = ptr_hi(ARR, high_bits(&mut r, seed));
+            let n = [1u64, 2, 3, 5, 7, 10, 16, 25][(seed % 8) as usize];
+            c.g[A1][0] = if seed % 2 == 0 {
+                n
+            } else {
+                n | 0x1234_5678_0000_0000
+            };
+        });
     }
 
     // --- GameModeMan_GetInstance. -------------------------------------------------------------
@@ -1146,17 +1076,11 @@ mod tests {
     // 5 and 6 (skipped when present, retried when absent, failing again or succeeding). The
     // fake allocator never returns null unless the fault-injection map forces it.
 
-    pair_u64!(
-        old_game_mode_man_get_instance,
-        new_game_mode_man_get_instance,
-        ssx3_ee::s06::f_00237cf8__generated,
-        a_game_mode_man_get_instance
-    );
+    pair_u64!(new_game_mode_man_get_instance, a_game_mode_man_get_instance);
 
     #[test]
     fn game_mode_man_get_instance_boundary() {
         fakes::boundary_mapped(
-            old_game_mode_man_get_instance,
             new_game_mode_man_get_instance,
             32,
             &|c, seed| {
@@ -1224,17 +1148,11 @@ mod tests {
     // memsets and the manager field stores. Event back edges and unwind returns are not
     // reached (events never due, `fake_det` always returns).
 
-    pair_void!(
-        old_gm_handler1_reset,
-        new_gm_handler1_reset,
-        ssx3_ee::s06::f_0023a108__generated,
-        a_gm_handler1_reset
-    );
+    pair_void!(new_gm_handler1_reset, a_gm_handler1_reset);
 
     #[test]
     fn gm_handler1_reset_boundary() {
         fakes::boundary_mapped(
-            old_gm_handler1_reset,
             new_gm_handler1_reset,
             48,
             &|c, seed| {
@@ -1343,12 +1261,7 @@ mod tests {
     // out-of-range offline path leaving self+4 untouched; the whole incoming self forwarded to
     // ResetMode. The jump tables are written from the original image's `.rodata`.
 
-    pair_void!(
-        old_game_mode_man_start_mode,
-        new_game_mode_man_start_mode,
-        ssx3_ee::s06::f_00238160__generated,
-        a_game_mode_man_start_mode
-    );
+    pair_void!(new_game_mode_man_start_mode, a_game_mode_man_start_mode);
 
     #[test]
     fn game_mode_man_start_mode_boundary() {
@@ -1375,55 +1288,50 @@ mod tests {
             0x0023_828c,
             0x0023_825c,
         ];
-        fakes::boundary(
-            old_game_mode_man_start_mode,
-            new_game_mode_man_start_mode,
-            108,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_8160);
-                for (i, v) in NET_TABLE.iter().enumerate() {
-                    put32(c, 0x0047_c0d0 + 4 * i as u32, *v);
+        fakes::boundary(new_game_mode_man_start_mode, 108, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_8160);
+            for (i, v) in NET_TABLE.iter().enumerate() {
+                put32(c, 0x0047_c0d0 + 4 * i as u32, *v);
+            }
+            for (i, v) in OFFLINE_TABLE.iter().enumerate() {
+                put32(c, 0x0047_c0f0 + 4 * i as u32, *v);
+            }
+            let idx = r.next_u32() % 10;
+            let handler = F + 0x4000 + 0x100 * idx;
+            put32(c, SELF, VT);
+            put32(c, SELF + GM_HANDLER, idx);
+            put32(c, HANDLER_TABLE + 4 * idx, handler);
+            put32(c, handler, VT);
+            let delta = ((r.next_u32() % 0x20) as i16 - 0x10) * 4;
+            put16(c, VT + 0x18, delta as u16);
+            put16(c, VT + 0x1a, 0);
+            put32(c, VT + 0x1c, fakes::FAKE);
+            let net = [0u8, 1, 2, 3, 0x80, 0xff][(seed % 6) as usize];
+            put8(c, QUICK_RACE, net);
+            let ty = if net == 2 {
+                match ((seed / 6) % 12) as usize {
+                    n @ 0..=5 => n as u64,
+                    6 => 6,
+                    7 => 13,
+                    8 => 0xffff_ffff_ffff_ffff,
+                    9 => 0x0000_0001_0000_0003,
+                    10 => 0x8000_0000,
+                    _ => full64(&mut r),
                 }
-                for (i, v) in OFFLINE_TABLE.iter().enumerate() {
-                    put32(c, 0x0047_c0f0 + 4 * i as u32, *v);
+            } else {
+                match ((seed / 6) % 18) as usize {
+                    n @ 0..=12 => n as u64,
+                    13 => 13,
+                    14 => 0xffff_ffff_ffff_ffff,
+                    15 => 0x0000_0001_0000_0004,
+                    16 => 0xffff_ffff_0000_0004,
+                    _ => full64(&mut r),
                 }
-                let idx = r.next_u32() % 10;
-                let handler = F + 0x4000 + 0x100 * idx;
-                put32(c, SELF, VT);
-                put32(c, SELF + GM_HANDLER, idx);
-                put32(c, HANDLER_TABLE + 4 * idx, handler);
-                put32(c, handler, VT);
-                let delta = ((r.next_u32() % 0x20) as i16 - 0x10) * 4;
-                put16(c, VT + 0x18, delta as u16);
-                put16(c, VT + 0x1a, 0);
-                put32(c, VT + 0x1c, fakes::FAKE);
-                let net = [0u8, 1, 2, 3, 0x80, 0xff][(seed % 6) as usize];
-                put8(c, QUICK_RACE, net);
-                let ty = if net == 2 {
-                    match ((seed / 6) % 12) as usize {
-                        n @ 0..=5 => n as u64,
-                        6 => 6,
-                        7 => 13,
-                        8 => 0xffff_ffff_ffff_ffff,
-                        9 => 0x0000_0001_0000_0003,
-                        10 => 0x8000_0000,
-                        _ => full64(&mut r),
-                    }
-                } else {
-                    match ((seed / 6) % 18) as usize {
-                        n @ 0..=12 => n as u64,
-                        13 => 13,
-                        14 => 0xffff_ffff_ffff_ffff,
-                        15 => 0x0000_0001_0000_0004,
-                        16 => 0xffff_ffff_0000_0004,
-                        _ => full64(&mut r),
-                    }
-                };
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-                c.g[A1][0] = ty;
-                // `self` is the manager.
-                maybe_stale::<GameModeMan>(c, &mut r, SELF);
-            },
-        );
+            };
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+            c.g[A1][0] = ty;
+            // `self` is the manager.
+            maybe_stale::<GameModeMan>(c, &mut r, SELF);
+        });
     }
 }

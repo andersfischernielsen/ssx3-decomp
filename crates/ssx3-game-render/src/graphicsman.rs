@@ -734,9 +734,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `graphicsman`).
     const GATE: u32 = DATA + 0x37a0;
@@ -821,11 +819,7 @@ mod tests {
 
     fn fake_vfx_plants_get_sway_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_vfx_plants_get_sway_matrix),
-                ssx3_ee::s12::f_0038f2a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_vfx_plants_get_sway_matrix));
         }
         let pos = c.g[A0][0] as u32;
         for i in 0..4u32 {
@@ -839,7 +833,7 @@ mod tests {
     fn prepare_armed(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = prepare(c, seed, entry);
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F2A8),
+            0x0038_f2a8,
             fake_vfx_plants_get_sway_matrix,
             prev_cell(fake_vfx_plants_get_sway_matrix),
         );
@@ -848,11 +842,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -861,10 +851,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -880,9 +867,7 @@ mod tests {
     // count-3 fuzz. High pointer halves and whole 64-bit tolerance words vary with the seed.
 
     pair!(
-        old_match_blended_matrix,
         new_match_blended_matrix,
-        ssx3_ee::s12::f_00369a78__generated,
         a_ps2_graphics_man_match_blended_matrix
     );
 
@@ -890,7 +875,6 @@ mod tests {
     fn ps2_graphics_man_match_blended_matrix_boundary() {
         const ENTRY: u32 = 0x0036_9a78;
         fakes::boundary_mapped(
-            old_match_blended_matrix,
             new_match_blended_matrix,
             96,
             &|c, seed| {
@@ -1021,45 +1005,35 @@ mod tests {
     // replaced by mtx * sway); the callee's whole 64-bit v0 (with high halves) is returned and
     // the fake journals the 16 bytes it received through a0. Gated fake never unwinds.
 
-    pair!(
-        old_ps2_graphics_man_v94,
-        new_ps2_graphics_man_v94,
-        ssx3_ee::s12::f_0036a2c0__generated,
-        a_ps2_graphics_man_v94
-    );
+    pair!(new_ps2_graphics_man_v94, a_ps2_graphics_man_v94);
 
     #[test]
     fn ps2_graphics_man_v94_boundary() {
         const ENTRY: u32 = 0x0036_a2c0;
-        fakes::boundary(
-            old_ps2_graphics_man_v94,
-            new_ps2_graphics_man_v94,
-            64,
-            &|c, seed| {
-                let mut r = prepare_armed(c, seed, ENTRY);
-                fill(c, &mut r, FIX + 0x3000, 0x400 / 4);
-                let has_sway = seed % 4 != 0;
-                put32(
-                    c,
-                    V94_THIS + GM_SWAY_DATA,
-                    if has_sway { V94_SWAY } else { 0 },
-                );
-                let ret = if has_sway {
-                    high_bits(&mut r, seed) | V94_SWAY as u64
-                } else {
-                    0
-                };
-                put64(c, V94_RETCELL, ret);
-                for i in 0..16u32 {
-                    put32(c, V94_MTX + 4 * i, r.edge_f32());
-                    put32(c, V94_SWAY + 4 * i, r.edge_f32());
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | V94_THIS as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | V94_MTX as u64;
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+        fakes::boundary(new_ps2_graphics_man_v94, 64, &|c, seed| {
+            let mut r = prepare_armed(c, seed, ENTRY);
+            fill(c, &mut r, FIX + 0x3000, 0x400 / 4);
+            let has_sway = seed % 4 != 0;
+            put32(
+                c,
+                V94_THIS + GM_SWAY_DATA,
+                if has_sway { V94_SWAY } else { 0 },
+            );
+            let ret = if has_sway {
+                high_bits(&mut r, seed) | V94_SWAY as u64
+            } else {
+                0
+            };
+            put64(c, V94_RETCELL, ret);
+            for i in 0..16u32 {
+                put32(c, V94_MTX + 4 * i, r.edge_f32());
+                put32(c, V94_SWAY + 4 * i, r.edge_f32());
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | V94_THIS as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | V94_MTX as u64;
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 
     // --- PS2GraphicsMan_EmitDepthFogClutUpload. -----------------------------------------------
@@ -1068,9 +1042,7 @@ mod tests {
     // reload-before-each-store order changes both the final `+0xa8` word and the returned v0.
 
     pair!(
-        old_emit_depth_fog_clut_upload,
         new_emit_depth_fog_clut_upload,
-        ssx3_ee::s12::f_0036aa60__generated,
         a_ps2_graphics_man_emit_depth_fog_clut_upload
     );
 
@@ -1078,7 +1050,6 @@ mod tests {
     fn ps2_graphics_man_emit_depth_fog_clut_upload_boundary() {
         const ENTRY: u32 = 0x0036_aa60;
         fakes::boundary_mapped(
-            old_emit_depth_fog_clut_upload,
             new_emit_depth_fog_clut_upload,
             48,
             &|c, seed| {
@@ -1115,7 +1086,6 @@ mod tests {
     fn ps2_graphics_man_emit_depth_fog_clut_upload_value_boundary() {
         const ENTRY: u32 = 0x0036_aa60;
         fakes::boundary_mapped(
-            old_emit_depth_fog_clut_upload,
             new_emit_depth_fog_clut_upload_value,
             24,
             &|c, seed| {
@@ -1139,9 +1109,7 @@ mod tests {
     // and the `0x00504720` palette are seeded from the RNG.
 
     pair_void!(
-        old_reset_depth_fog_params,
         new_reset_depth_fog_params,
-        ssx3_ee::s12::f_0036aba0__generated,
         a_ps2_graphics_man_reset_depth_fog_params
     );
 
@@ -1149,7 +1117,6 @@ mod tests {
     fn ps2_graphics_man_reset_depth_fog_params_boundary() {
         const ENTRY: u32 = 0x0036_aba0;
         fakes::boundary_mapped(
-            old_reset_depth_fog_params,
             new_reset_depth_fog_params,
             64,
             &|c, seed| {
@@ -1189,18 +1156,12 @@ mod tests {
     // Branches: none (straight-line three float stores with PS2 sub/mul order); a/b/c cover
     // edge floats (zeros, denormals, signs, exponent-255 patterns, small integers/halves).
 
-    pair_void!(
-        old_set_desc_curve_a,
-        new_set_desc_curve_a,
-        ssx3_ee::s12::f_0036ce00__generated,
-        a_emitter_set_desc_curve_a
-    );
+    pair_void!(new_set_desc_curve_a, a_emitter_set_desc_curve_a);
 
     #[test]
     fn emitter_set_desc_curve_a_boundary() {
         const ENTRY: u32 = 0x0036_ce00;
         fakes::boundary_mapped(
-            old_set_desc_curve_a,
             new_set_desc_curve_a,
             64,
             &|c, seed| {
@@ -1220,18 +1181,12 @@ mod tests {
     // Branches: none (straight-line sub/mul/sub with the descriptor rate at +0x4c); a, b and the
     // rate cover edge floats.
 
-    pair_void!(
-        old_set_desc_curve_b,
-        new_set_desc_curve_b,
-        ssx3_ee::s12::f_0036ce28__generated,
-        a_emitter_set_desc_curve_b
-    );
+    pair_void!(new_set_desc_curve_b, a_emitter_set_desc_curve_b);
 
     #[test]
     fn emitter_set_desc_curve_b_boundary() {
         const ENTRY: u32 = 0x0036_ce28;
         fakes::boundary_mapped(
-            old_set_desc_curve_b,
             new_set_desc_curve_b,
             64,
             &|c, seed| {
@@ -1251,18 +1206,12 @@ mod tests {
     // Branches: none (four-lane VU add/mul/sub for a - 3*(b+c), 2*b, 2*c); all three input quads
     // carry edge floats and the destination surroundings are prefilled.
 
-    pair_void!(
-        old_set_desc_path_coeffs,
-        new_set_desc_path_coeffs,
-        ssx3_ee::s12::f_0036cef8__generated,
-        a_emitter_set_desc_path_coeffs
-    );
+    pair_void!(new_set_desc_path_coeffs, a_emitter_set_desc_path_coeffs);
 
     #[test]
     fn emitter_set_desc_path_coeffs_boundary() {
         const ENTRY: u32 = 0x0036_cef8;
         fakes::boundary_mapped(
-            old_set_desc_path_coeffs,
             new_set_desc_path_coeffs,
             48,
             &|c, seed| {
@@ -1284,18 +1233,12 @@ mod tests {
     // --- Emitter_ResetDescAccel. --------------------------------------------------------------
     // Branches: none (16-byte copy from guest `0x004ff120` into `self+0xe0`, live v0 constant).
 
-    pair!(
-        old_reset_desc_accel,
-        new_reset_desc_accel,
-        ssx3_ee::s12::f_0036d008__generated,
-        a_emitter_reset_desc_accel
-    );
+    pair!(new_reset_desc_accel, a_emitter_reset_desc_accel);
 
     #[test]
     fn emitter_reset_desc_accel_boundary() {
         const ENTRY: u32 = 0x0036_d008;
         fakes::boundary_mapped(
-            old_reset_desc_accel,
             new_reset_desc_accel,
             48,
             &|c, seed| {
@@ -1317,9 +1260,7 @@ mod tests {
     // c and a changes the outputs (and the final reads of v80/v90/vA0 observe the stores).
 
     pair_void!(
-        old_set_desc_path_coeffs_scaled,
         new_set_desc_path_coeffs_scaled,
-        ssx3_ee::s12::f_0036d1f0__generated,
         a_emitter_set_desc_path_coeffs_scaled
     );
 
@@ -1327,7 +1268,6 @@ mod tests {
     fn emitter_set_desc_path_coeffs_scaled_boundary() {
         const ENTRY: u32 = 0x0036_d1f0;
         fakes::boundary_mapped(
-            old_set_desc_path_coeffs_scaled,
             new_set_desc_path_coeffs_scaled,
             64,
             &|c, seed| {
@@ -1375,18 +1315,12 @@ mod tests {
     // Branches: none (straight-line `time * rate` PS2 FPU multiply into `+0x8`); time and rate
     // cover edge floats.
 
-    pair_void!(
-        old_set_desc_time,
-        new_set_desc_time,
-        ssx3_ee::s12::f_0036d3d8__generated,
-        a_emitter_set_desc_time
-    );
+    pair_void!(new_set_desc_time, a_emitter_set_desc_time);
 
     #[test]
     fn emitter_set_desc_time_boundary() {
         const ENTRY: u32 = 0x0036_d3d8;
         fakes::boundary_mapped(
-            old_set_desc_time,
             new_set_desc_time,
             64,
             &|c, seed| {
@@ -1405,18 +1339,12 @@ mod tests {
     // Branches: none (straight-line `current + dt * rate` with the PS2 mul then add order into
     // `+0x8`); current, dt and rate cover edge floats.
 
-    pair_void!(
-        old_advance_desc_time,
-        new_advance_desc_time,
-        ssx3_ee::s12::f_0036d3e8__generated,
-        a_emitter_advance_desc_time
-    );
+    pair_void!(new_advance_desc_time, a_emitter_advance_desc_time);
 
     #[test]
     fn emitter_advance_desc_time_boundary() {
         const ENTRY: u32 = 0x0036_d3e8;
         fakes::boundary_mapped(
-            old_advance_desc_time,
             new_advance_desc_time,
             64,
             &|c, seed| {

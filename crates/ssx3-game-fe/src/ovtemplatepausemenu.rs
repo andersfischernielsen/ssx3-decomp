@@ -813,9 +813,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f130;
     const MAGIC: u32 = 0x6e13_0004;
@@ -878,10 +876,10 @@ mod tests {
         }
         c.state::<ProducerTrace>().depth += 1;
         match target {
-            SPRINTF => ee::s15::f_00417828__generated(c),
-            HASH => ee::s10::f_00317670__generated(c),
-            MEMSET => ee::s15::f_00416210__generated(c),
-            SET_COLOR => ee::s13::f_003a4af8__generated(c),
+            SPRINTF => ssx3_game_base::difftest::fakes::deleted_body(c),
+            HASH => ssx3_game_base::difftest::fakes::deleted_body(c),
+            MEMSET => ssx3_game_base::difftest::fakes::deleted_body(c),
+            SET_COLOR => ssx3_game_base::difftest::fakes::deleted_body(c),
             _ => unreachable!(),
         }
         c.state::<ProducerTrace>().depth -= 1;
@@ -971,11 +969,11 @@ mod tests {
             return;
         }
         if target == HASH_ELF {
-            ee::s10::f_00317618__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
             return;
         }
         if target == VFPRINTF {
-            ee::s15::f_0041b658__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
             return;
         }
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
@@ -1114,14 +1112,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$section::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
             )*
             fn install() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$section::$slot),
+                    ssx3_game_base::ports::named(stringify!(ee::$section::$slot)),
                     $name,
                     fakes::prev_cell($name),
                 );)*
@@ -1514,13 +1512,30 @@ mod tests {
         c.bus.write32(AUDIO + AUDIO_QUIET, seed & 2);
     }
 
+    /// Fixture names of the fourteen icons (`ICON_NAMES` holds one `char*` per item).
+    const ICON_TEXT: u32 = BASE + 0x1800;
+
+    /// The rodata the old bodies' real `sprintf` reads: the widget-number format, the icon
+    /// animation and group formats, and the icon name table (own names). On hash words the
+    /// formatted names overrun the old stack buffers.
+    fn names(c: &mut Cpu) {
+        for (format, text) in [
+            (0x004a_2138, "%d"),
+            (0x004a_2488, "%s_S"),
+            (0x004a_2490, "%s_R"),
+            (0x0046_f840, "%s group"),
+        ] {
+            difftest::put_c_str(c, format, text);
+        }
+        for index in 0..14u32 {
+            let name = ICON_TEXT + 8 * index;
+            difftest::put_c_str(c, name, &format!("icon{index}"));
+            c.bus.write32(ICON_NAMES + 4 * index, name);
+        }
+    }
+
     macro_rules! pairs {
-        ($(($old:ident, $new:ident, $section:ident, $generated:ident, $adapter:ident, $returns:expr)),* $(,)?) => {$(
-            fn $old(c: &mut Cpu) {
-                ee::$section::$generated(c);
-                if $returns { c.bus.write64(RESULT, c.g[V0][0]); }
-                finish(c);
-            }
+        ($(($new:ident, $adapter:ident, $returns:expr)),* $(,)?) => {$(
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 if $returns { c.bus.write64(RESULT, c.g[V0][0]); }
@@ -1530,171 +1545,37 @@ mod tests {
     }
 
     pairs!(
-        (
-            old_activate,
-            new_activate,
-            s04,
-            f_001f85c0__generated,
-            on_activate_a,
-            false
-        ),
-        (
-            old_notify,
-            new_notify,
-            s04,
-            f_001f8908__generated,
-            on_widget_notify_a,
-            true
-        ),
-        (
-            old_mode1,
-            new_mode1,
-            s04,
-            f_001f8ee0__generated,
-            init_mode1_a,
-            false
-        ),
-        (
-            old_mode2,
-            new_mode2,
-            s04,
-            f_001f8f48__generated,
-            init_mode2_a,
-            false
-        ),
-        (
-            old_mode3,
-            new_mode3,
-            s04,
-            f_001f8fb0__generated,
-            init_mode3_a,
-            false
-        ),
-        (
-            old_mode4,
-            new_mode4,
-            s04,
-            f_001f9018__generated,
-            init_mode4_a,
-            false
-        ),
-        (
-            old_mode5,
-            new_mode5,
-            s04,
-            f_001f9080__generated,
-            init_mode5_a,
-            false
-        ),
-        (
-            old_mode6,
-            new_mode6,
-            s04,
-            f_001f90e8__generated,
-            init_mode6_a,
-            false
-        ),
-        (
-            old_resume,
-            new_resume,
-            s07,
-            f_00289bb8__generated,
-            resume_audio_a,
-            false
-        ),
-        (
-            old_icon,
-            new_icon,
-            s04,
-            f_001f8df8__generated,
-            play_icon_anim_a,
-            false
-        ),
-        (
-            old_init,
-            new_init,
-            s04,
-            f_001f8168__generated,
-            init_a,
-            false
-        ),
-        (
-            old_shutdown,
-            new_shutdown,
-            s04,
-            f_001f88e8__generated,
-            shutdown_a,
-            false
-        ),
-        (
-            old_action,
-            new_action,
-            s04,
-            f_001f8948__generated,
-            on_widget_action_a,
-            false
-        ),
-        (old_ctor, new_ctor, s05, f_002214f8__generated, ctor_a, true),
-        (
-            old_ctor2,
-            new_ctor2,
-            s05,
-            f_00221558__generated,
-            ctor_2_a,
-            true
-        ),
-        (
-            old_dtor,
-            new_dtor,
-            s05,
-            f_002215c8__generated,
-            dtor_a,
-            false
-        ),
-        (
-            old_transition,
-            new_transition,
-            s04,
-            f_001f8448__generated,
-            transition_in_a,
-            true
-        ),
-        (
-            old_update,
-            new_update,
-            s04,
-            f_001f8728__generated,
-            update_a,
-            false
-        ),
-        (
-            old_deactivate,
-            new_deactivate,
-            s04,
-            f_001f8720__generated,
-            on_deactivate_a,
-            false
-        ),
-        (
-            old_input,
-            new_input,
-            s04,
-            f_001f8df0__generated,
-            handle_input_a,
-            true
-        ),
+        (new_activate, on_activate_a, false),
+        (new_notify, on_widget_notify_a, true),
+        (new_mode1, init_mode1_a, false),
+        (new_mode2, init_mode2_a, false),
+        (new_mode3, init_mode3_a, false),
+        (new_mode4, init_mode4_a, false),
+        (new_mode5, init_mode5_a, false),
+        (new_mode6, init_mode6_a, false),
+        (new_resume, resume_audio_a, false),
+        (new_icon, play_icon_anim_a, false),
+        (new_init, init_a, false),
+        (new_shutdown, shutdown_a, false),
+        (new_action, on_widget_action_a, false),
+        (new_ctor, ctor_a, true),
+        (new_ctor2, ctor_2_a, true),
+        (new_dtor, dtor_a, false),
+        (new_transition, transition_in_a, true),
+        (new_update, update_a, false),
+        (new_deactivate, on_deactivate_a, false),
+        (new_input, handle_input_a, true),
     );
 
-    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        exercise(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    fn boundary(new: GuestFn, entry: u32, seeds: u32) {
+        exercise(new, seeds, &|c, seed| setup(c, seed, entry));
     }
 
-    fn exercise(old: GuestFn, new: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
-        fakes::boundary_mapped(old, new, seeds, setup, map, &[]);
+    fn exercise(new: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
+        fakes::boundary_mapped(new, seeds, setup, map, &[]);
         // A separate pass leaves the complete normal-path branch matrix intact.
         if seeds > 8 {
             fakes::boundary_mapped(
-                old,
                 new,
                 8,
                 &|c, seed| {
@@ -1711,13 +1592,16 @@ mod tests {
     // mutation of selection/count and noncanonical whole-register previous states.
     #[test]
     fn on_activate_boundary() {
-        boundary(old_activate, new_activate, 0x001f_85c0, 32);
+        exercise(new_activate, 32, &|c, seed| {
+            setup(c, seed, 0x001f_85c0);
+            names(c);
+        });
     }
 
     // Full-width notification comparisons, including a low word 6 with nonzero high bits.
     #[test]
     fn on_widget_notify_boundary() {
-        exercise(old_notify, new_notify, 32, &|c, seed| {
+        exercise(new_notify, 32, &|c, seed| {
             setup(c, seed, 0x001f_8908);
             c.g[A2][0] = if seed < 16 {
                 seed as u64
@@ -1729,40 +1613,40 @@ mod tests {
 
     #[test]
     fn init_mode1_boundary() {
-        boundary(old_mode1, new_mode1, 0x001f_8ee0, 12);
+        boundary(new_mode1, 0x001f_8ee0, 12);
     }
 
     #[test]
     fn init_mode2_boundary() {
-        boundary(old_mode2, new_mode2, 0x001f_8f48, 12);
+        boundary(new_mode2, 0x001f_8f48, 12);
     }
 
     #[test]
     fn init_mode3_boundary() {
-        boundary(old_mode3, new_mode3, 0x001f_8fb0, 12);
+        boundary(new_mode3, 0x001f_8fb0, 12);
     }
 
     #[test]
     fn init_mode4_boundary() {
-        boundary(old_mode4, new_mode4, 0x001f_9018, 12);
+        boundary(new_mode4, 0x001f_9018, 12);
     }
 
     #[test]
     fn init_mode5_boundary() {
-        boundary(old_mode5, new_mode5, 0x001f_9080, 12);
+        boundary(new_mode5, 0x001f_9080, 12);
     }
 
     // Both restart tables, high-word-only true predicates and callbacks changing the
     // live count to negative, zero, one or two before the copy.
     #[test]
     fn init_mode6_boundary() {
-        boundary(old_mode6, new_mode6, 0x001f_90e8, 32);
+        boundary(new_mode6, 0x001f_90e8, 32);
     }
 
     // Already resumed, paused/quiet, paused/audible and a callback clearing quiet.
     #[test]
     fn resume_game_audio_boundary() {
-        exercise(old_resume, new_resume, 16, &|c, seed| {
+        exercise(new_resume, 16, &|c, seed| {
             setup(c, seed, 0x0028_9bb8);
             c.g[A0][0] = wide(seed, AUDIO);
         });
@@ -1772,8 +1656,9 @@ mod tests {
     // and screen replacement before PlayFrame.
     #[test]
     fn play_icon_anim_boundary() {
-        exercise(old_icon, new_icon, 32, &|c, seed| {
+        exercise(new_icon, 32, &|c, seed| {
             setup(c, seed, 0x001f_8df8);
+            names(c);
             c.g[A1][0] = seed as u64 % 14;
             c.g[A2][0] = u64::from(seed & 1 != 0);
             if seed & 2 != 0 {
@@ -1791,7 +1676,7 @@ mod tests {
     // still disable item 6 independently.
     #[test]
     fn init_boundary() {
-        exercise(old_init, new_init, 40, &|c, seed| {
+        exercise(new_init, 40, &|c, seed| {
             let (fixture_seed, online) = if seed < 32 {
                 (seed, 0)
             } else {
@@ -1807,14 +1692,14 @@ mod tests {
 
     #[test]
     fn shutdown_boundary() {
-        boundary(old_shutdown, new_shutdown, 0x001f_88e8, 12);
+        boundary(new_shutdown, 0x001f_88e8, 12);
     }
 
     // Each event and selected item, both enable flags, sound fallback, busy guards,
     // callback changes, null widget and out-of-range events/items.
     #[test]
     fn on_widget_action_boundary() {
-        exercise(old_action, new_action, 96, &|c, seed| {
+        exercise(new_action, 96, &|c, seed| {
             setup(c, seed, 0x001f_8948);
             let (event, item) = if seed < 32 {
                 (5, seed % 16)
@@ -1839,30 +1724,33 @@ mod tests {
 
     #[test]
     fn ctor_boundary() {
-        boundary(old_ctor, new_ctor, 0x0022_14f8, 12);
+        boundary(new_ctor, 0x0022_14f8, 12);
     }
 
     #[test]
     fn ctor_2_boundary() {
-        boundary(old_ctor2, new_ctor2, 0x0022_1558, 12);
+        boundary(new_ctor2, 0x0022_1558, 12);
     }
 
     #[test]
     fn dtor_boundary() {
-        boundary(old_dtor, new_dtor, 0x0022_15c8, 12);
+        boundary(new_dtor, 0x0022_15c8, 12);
     }
 
     // First/repeated transition, missing groups, count limits and packed xyz stores.
     #[test]
     fn transition_in_boundary() {
-        boundary(old_transition, new_transition, 0x001f_8448, 24);
+        exercise(new_transition, 24, &|c, seed| {
+            setup(c, seed, 0x001f_8448);
+            names(c);
+        });
     }
 
     // All modes, no/unread messages, pulse lower/interior/upper bounds, HUD absent,
     // pending/idle, and replay callbacks replacing the HUD pointer.
     #[test]
     fn update_boundary() {
-        exercise(old_update, new_update, 64, &|c, seed| {
+        exercise(new_update, 64, &|c, seed| {
             setup(c, seed, 0x001f_8728);
             let phase = [-0.125f32, 0.0, 0.5, 0.95, 1.0, 1.125][seed as usize % 6];
             let step = if seed & 1 != 0 { 0.125f32 } else { -0.125 };
@@ -1873,11 +1761,11 @@ mod tests {
 
     #[test]
     fn on_deactivate_boundary() {
-        boundary(old_deactivate, new_deactivate, 0x001f_8720, 8);
+        boundary(new_deactivate, 0x001f_8720, 8);
     }
 
     #[test]
     fn handle_input_boundary() {
-        boundary(old_input, new_input, 0x001f_8df0, 8);
+        boundary(new_input, 0x001f_8df0, 8);
     }
 }

@@ -629,7 +629,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -668,11 +667,7 @@ mod tests {
 
     fn fake_spawn_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spawn_at),
-                ssx3_ee::s12::f_003717c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spawn_at));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0037_17c0, ra);
@@ -681,11 +676,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
-                fake_spawn_at,
-                prev_cell(fake_spawn_at),
-            );
+            hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -724,12 +715,6 @@ mod tests {
         put32(c, GAME_GP + GP_PATCH_COLOUR_SCALE2, 0x3f80_0000);
         arm(c);
         r
-    }
-
-    fn old_sample(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d5778__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
     }
 
     fn new_sample(c: &mut Cpu) {
@@ -855,16 +840,8 @@ mod tests {
             c.f[12] = ((target as f32 + frac) / 30.0f32).to_bits();
             c.f[13] = r.edge_f32();
         };
-        fakes::boundary_mapped(old_sample, new_sample, 160, &setup, drop_sin_cos, &[]);
+        fakes::boundary_mapped(new_sample, 160, &setup, drop_sin_cos, &[]);
         // And with each call in turn not coming back.
-        fakes::boundary_mapped_unwinding(
-            old_sample,
-            new_sample,
-            480,
-            24,
-            &setup,
-            drop_sin_cos,
-            &[],
-        );
+        fakes::boundary_mapped_unwinding(new_sample, 480, 24, &setup, drop_sin_cos, &[]);
     }
 }

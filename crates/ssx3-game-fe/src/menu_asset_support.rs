@@ -615,7 +615,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $old:ident, $target:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$old);
+                    return fall_back(c, prev_cell($name));
                 }
                 fake_body(c, $target);
             }
@@ -709,7 +709,7 @@ mod tests {
         macro_rules! install {
             ($name:ident, $shard:ident, $slot:ident) => {
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );
@@ -818,7 +818,7 @@ mod tests {
         macro_rules! install {
             ($name:ident, $shard:ident, $slot:ident) => {
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );
@@ -829,10 +829,6 @@ mod tests {
         install!(cache_unpack, s03, OVERRIDE_0019D000);
         install!(cache_start_next, s03, OVERRIDE_0019D140);
         install!(cache_load, s03, OVERRIDE_0019D8B8);
-    }
-
-    fn old_cache_update(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_0019d250__generated);
     }
 
     fn new_cache_update(c: &mut Cpu) {
@@ -846,26 +842,11 @@ mod tests {
     // unwind. Every variant runs with preserved and clobbered argument lanes.
     #[test]
     fn bolt_file_cache_update_boundary() {
-        fakes::boundary_mapped(
-            old_cache_update,
-            new_cache_update,
-            96,
-            &cache_fixture,
-            call_contract,
-            &[],
-        );
-    }
-
-    fn old_unload(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_001a04c8__generated);
+        fakes::boundary_mapped(new_cache_update, 96, &cache_fixture, call_contract, &[]);
     }
 
     fn new_unload(c: &mut Cpu) {
         capture(c, unload_rider_previews_a);
-    }
-
-    fn old_update(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_001a0608__generated);
     }
 
     fn new_update(c: &mut Cpu) {
@@ -898,7 +879,6 @@ mod tests {
     #[test]
     fn unload_rider_previews_boundary() {
         fakes::boundary_mapped(
-            old_unload,
             new_unload,
             48,
             &|c, seed| preview_fixture(c, seed, 0x001a_04c8),
@@ -910,7 +890,6 @@ mod tests {
     #[test]
     fn update_rider_previews_boundary() {
         fakes::boundary_mapped(
-            old_update,
             new_update,
             48,
             &|c, seed| preview_fixture(c, seed, 0x001a_0608),
@@ -926,24 +905,16 @@ mod tests {
 
     fn graphics_fixture(c: &mut Cpu, seed: u32, entry: u32) {
         setup(c, seed, entry);
-        assert_eq!(
-            c.bus.read32(GRAPHICS_REAL_TABLE + GRAPHICS_IDLE_SLOT + 4),
-            IDLE
-        );
-        assert_eq!(
-            c.bus
-                .read32(GRAPHICS_REAL_TABLE + GRAPHICS_SNAPSHOT_SLOT + 4),
-            SNAPSHOT
-        );
-        assert_eq!(
-            c.bus
-                .read32(EXECUTION_REAL_TABLE + EXECUTION_RESTORE_SLOT + 4),
-            RESTORE
-        );
-        assert_eq!(
-            c.bus.read32(EXECUTION_REAL_TABLE + EXECUTION_SAVE_SLOT + 4),
-            SAVE
-        );
+        // The real vtables' slots (the targets the fixture's tables use), written here: the
+        // synthetic image has hash words there.
+        for (at, target) in [
+            (GRAPHICS_REAL_TABLE + GRAPHICS_IDLE_SLOT, IDLE),
+            (GRAPHICS_REAL_TABLE + GRAPHICS_SNAPSHOT_SLOT, SNAPSHOT),
+            (EXECUTION_REAL_TABLE + EXECUTION_RESTORE_SLOT, RESTORE),
+            (EXECUTION_REAL_TABLE + EXECUTION_SAVE_SLOT, SAVE),
+        ] {
+            c.bus.write32(at + 4, target);
+        }
         let delta = if seed % 2 == 0 { -32 } else { 32 };
         c.bus.write32(OBJECT + GRAPHICS_VTABLE, TABLE);
         slot(c, TABLE, GRAPHICS_IDLE_SLOT, IDLE, delta);
@@ -966,10 +937,6 @@ mod tests {
             -delta,
         );
         slot(c, OTHER_EXECUTION_TABLE, EXECUTION_SAVE_SLOT, SAVE, delta);
-    }
-
-    fn old_wait(c: &mut Cpu) {
-        capture(c, ssx3_ee::s12::f_00369c28__generated);
     }
 
     fn new_wait(c: &mut Cpu) {
@@ -1004,7 +971,6 @@ mod tests {
     #[test]
     fn wait_for_render_idle_boundary() {
         fakes::boundary_mapped(
-            old_wait,
             new_wait,
             48,
             &|c, seed| {
@@ -1040,10 +1006,6 @@ mod tests {
         assert_eq!(c.bus.read32(FATAL_COUNT), 1);
     }
 
-    fn old_snapshot(c: &mut Cpu) {
-        capture(c, ssx3_ee::s12::f_00369ff8__generated);
-    }
-
     fn new_snapshot(c: &mut Cpu) {
         capture(c, snapshot_texture_table_a);
     }
@@ -1053,7 +1015,6 @@ mod tests {
     #[test]
     fn snapshot_texture_table_boundary() {
         fakes::boundary_mapped(
-            old_snapshot,
             new_snapshot,
             32,
             &|c, seed| {

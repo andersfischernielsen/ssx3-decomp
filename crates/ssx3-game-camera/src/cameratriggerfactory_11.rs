@@ -762,7 +762,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -771,7 +771,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -837,88 +837,43 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $typed:ident, $old_fn:path, $typed_fn:path) => {
-            fn $old(c: &mut Cpu) {
-                store_v0(c, $old_fn);
-            }
+        ($typed:ident, $typed_fn:path) => {
             fn $typed(c: &mut Cpu) {
                 store_v0(c, $typed_fn);
             }
         };
     }
 
+    v0_pair!(static_init_typed, a_camera_trigger_man_static_init_destroy);
     v0_pair!(
-        static_init_old,
-        static_init_typed,
-        ssx3_ee::s02::f_00175a20__generated,
-        a_camera_trigger_man_static_init_destroy
-    );
-    v0_pair!(
-        member45bde0_dtor_old,
         member45bde0_dtor_typed,
-        ssx3_ee::s02::f_00176270__generated,
         a_camera_trigger_man_member45bde0_dtor
     );
     v0_pair!(
-        member10_call_v05_old,
         member10_call_v05_typed,
-        ssx3_ee::s02::f_001762f0__generated,
         a_camera_trigger_man_member10_call_v05
     );
+    v0_pair!(script_algo_dtor_typed, a_script_camera_algo_dtor);
+    v0_pair!(subject_algo_dtor_typed, a_subject_script_camera_algo_dtor);
+    v0_pair!(global_ctors_typed, a_camera_trigger_man_global_ctors);
+    v0_pair!(global_dtors_typed, a_camera_trigger_man_global_dtors);
     v0_pair!(
-        script_algo_dtor_old,
-        script_algo_dtor_typed,
-        ssx3_ee::s02::f_00176328__generated,
-        a_script_camera_algo_dtor
-    );
-    v0_pair!(
-        subject_algo_dtor_old,
-        subject_algo_dtor_typed,
-        ssx3_ee::s02::f_001763c8__generated,
-        a_subject_script_camera_algo_dtor
-    );
-    v0_pair!(
-        global_ctors_old,
-        global_ctors_typed,
-        ssx3_ee::s02::f_00176a28__generated,
-        a_camera_trigger_man_global_ctors
-    );
-    v0_pair!(
-        global_dtors_old,
-        global_dtors_typed,
-        ssx3_ee::s02::f_00176a48__generated,
-        a_camera_trigger_man_global_dtors
-    );
-    v0_pair!(
-        default_2_dtor_old,
         default_2_dtor_typed,
-        ssx3_ee::s02::f_00176aa8__generated,
         a_default_2_chase_camera_algorithm_dtor
     );
     v0_pair!(
-        default_2_update_old,
         default_2_update_typed,
-        ssx3_ee::s02::f_00176b10__generated,
         a_default_2_chase_camera_algorithm_update
     );
     v0_pair!(
-        default_4_dtor_old,
         default_4_dtor_typed,
-        ssx3_ee::s02::f_001770a8__generated,
         a_default_4_chase_camera_algorithm_dtor
     );
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// gated on, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -961,43 +916,37 @@ mod tests {
     /// bit for bit.
     #[test]
     fn camera_trigger_man_static_init_destroy_boundary() {
-        run(
-            static_init_old,
-            static_init_typed,
-            0x0017_5a20,
-            96,
-            &|c, r, seed| {
-                for off in (0x61f4u32..=0x6304).step_by(4) {
-                    put32(c, GAME_GP.wrapping_sub(off), r.next_u32());
+        run(static_init_typed, 0x0017_5a20, 96, &|c, r, seed| {
+            for off in (0x61f4u32..=0x6304).step_by(4) {
+                put32(c, GAME_GP.wrapping_sub(off), r.next_u32());
+            }
+            match seed % 6 {
+                0 => {
+                    c.g[A0][0] = sx(1);
+                    c.g[A1][0] = sx(0x1234);
                 }
-                match seed % 6 {
-                    0 => {
-                        c.g[A0][0] = sx(1);
-                        c.g[A1][0] = sx(0x1234);
-                    }
-                    1 => {
-                        c.g[A0][0] = sx(1);
-                        c.g[A1][0] = 0x1_0000_ffff;
-                    }
-                    2 => {
-                        c.g[A0][0] = 0;
-                        c.g[A1][0] = 0xffff;
-                    }
-                    3 => {
-                        c.g[A0][0] = sx(1);
-                        c.g[A1][0] = 0xffff;
-                    }
-                    4 => {
-                        c.g[A0][0] = 0x1_0000_0000;
-                        c.g[A1][0] = 0xffff;
-                    }
-                    _ => {
-                        c.g[A0][0] = sx(1);
-                        c.g[A1][0] = 0xffff_ffff_ffff_ffff;
-                    }
+                1 => {
+                    c.g[A0][0] = sx(1);
+                    c.g[A1][0] = 0x1_0000_ffff;
                 }
-            },
-        );
+                2 => {
+                    c.g[A0][0] = 0;
+                    c.g[A1][0] = 0xffff;
+                }
+                3 => {
+                    c.g[A0][0] = sx(1);
+                    c.g[A1][0] = 0xffff;
+                }
+                4 => {
+                    c.g[A0][0] = 0x1_0000_0000;
+                    c.g[A1][0] = 0xffff;
+                }
+                _ => {
+                    c.g[A0][0] = sx(1);
+                    c.g[A1][0] = 0xffff_ffff_ffff_ffff;
+                }
+            }
+        });
     }
 
     // --- The deleting destructors --------------------------------------------------------------
@@ -1008,7 +957,6 @@ mod tests {
     #[test]
     fn camera_trigger_man_member45bde0_dtor_boundary() {
         run(
-            member45bde0_dtor_old,
             member45bde0_dtor_typed,
             0x0017_6270,
             SEEDS,
@@ -1020,7 +968,6 @@ mod tests {
     #[test]
     fn script_camera_algo_dtor_boundary() {
         run(
-            script_algo_dtor_old,
             script_algo_dtor_typed,
             0x0017_6328,
             SEEDS,
@@ -1032,7 +979,6 @@ mod tests {
     #[test]
     fn subject_script_camera_algo_dtor_boundary() {
         run(
-            subject_algo_dtor_old,
             subject_algo_dtor_typed,
             0x0017_63c8,
             SEEDS,
@@ -1048,7 +994,6 @@ mod tests {
     #[test]
     fn camera_trigger_man_member10_call_v05_boundary() {
         run(
-            member10_call_v05_old,
             member10_call_v05_typed,
             0x0017_62f0,
             SEEDS,
@@ -1071,32 +1016,20 @@ mod tests {
     /// its full 64-bit answer in `v0`.
     #[test]
     fn camera_trigger_man_global_ctors_boundary() {
-        run(
-            global_ctors_old,
-            global_ctors_typed,
-            0x0017_6a28,
-            SEEDS,
-            &|c, _, seed| {
-                c.g[A0][0] = sx(0x10 + seed);
-                c.g[A1][0] = sx(0x20 + seed);
-            },
-        );
+        run(global_ctors_typed, 0x0017_6a28, SEEDS, &|c, _, seed| {
+            c.g[A0][0] = sx(0x10 + seed);
+            c.g[A1][0] = sx(0x20 + seed);
+        });
     }
 
     /// No branches: the thunk calls `CameraTriggerMan_StaticInitDestroy(0, 0xffff)` and returns
     /// its full 64-bit answer in `v0`.
     #[test]
     fn camera_trigger_man_global_dtors_boundary() {
-        run(
-            global_dtors_old,
-            global_dtors_typed,
-            0x0017_6a48,
-            SEEDS,
-            &|c, _, seed| {
-                c.g[A0][0] = sx(0x10 + seed);
-                c.g[A1][0] = sx(0x20 + seed);
-            },
-        );
+        run(global_dtors_typed, 0x0017_6a48, SEEDS, &|c, _, seed| {
+            c.g[A0][0] = sx(0x10 + seed);
+            c.g[A1][0] = sx(0x20 + seed);
+        });
     }
 
     // --- Default_2 / Default_4 chase destructors ------------------------------------------------
@@ -1106,7 +1039,6 @@ mod tests {
     #[test]
     fn default_2_chase_camera_algorithm_dtor_boundary() {
         run(
-            default_2_dtor_old,
             default_2_dtor_typed,
             0x0017_6aa8,
             SEEDS,
@@ -1118,7 +1050,6 @@ mod tests {
     #[test]
     fn default_4_chase_camera_algorithm_dtor_boundary() {
         run(
-            default_4_dtor_old,
             default_4_dtor_typed,
             0x0017_70a8,
             SEEDS,
@@ -1140,19 +1071,13 @@ mod tests {
     /// (`.lit4` words and the fixed `f15`/`f12` literals), logged by the fakes.
     #[test]
     fn default_2_chase_camera_algorithm_update_boundary() {
-        run(
-            default_2_update_old,
-            default_2_update_typed,
-            0x0017_6b10,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, CHASE_OBJ, 0x40 / 4);
-                put32(c, PASS_N, 0);
-                for off in UPDATE_LITS {
-                    put32(c, GAME_GP.wrapping_sub(off), r.next_u32());
-                }
-                c.g[A0][0] = sx(CHASE_OBJ);
-            },
-        );
+        run(default_2_update_typed, 0x0017_6b10, SEEDS, &|c, r, _| {
+            fill(c, r, CHASE_OBJ, 0x40 / 4);
+            put32(c, PASS_N, 0);
+            for off in UPDATE_LITS {
+                put32(c, GAME_GP.wrapping_sub(off), r.next_u32());
+            }
+            c.g[A0][0] = sx(CHASE_OBJ);
+        });
     }
 }

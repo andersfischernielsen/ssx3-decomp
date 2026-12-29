@@ -2276,11 +2276,7 @@ mod tests {
 
     /// Wrap a body and its adapter so both store `v0` to `RESULT` after running.
     macro_rules! stored {
-        ($old:ident, $typed:ident, $gen:path, $adapter:path) => {
-            fn $old(c: &mut Cpu) {
-                $gen(c);
-                c.bus.write32(RESULT, c.g[V0][0] as u32);
-            }
+        ($typed:ident, $adapter:path) => {
             fn $typed(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write32(RESULT, c.g[V0][0] as u32);
@@ -2329,28 +2325,16 @@ mod tests {
     // `abort` (real, generated) then the `__terminate` slot call.
     #[test]
     fn default_terminate_matches() {
-        boundary(
-            |c| {
-                crate::difftest::fakes::run_past_last_call(c, ssx3_ee::s15::f_004103a0__generated);
-            },
-            default_terminate_a,
-            40,
-            &|c, seed| {
-                eh_machine(c, seed, 0x1041, 0x0041_03a0);
-            },
-        );
+        boundary(default_terminate_a, 40, &|c, seed| {
+            eh_machine(c, seed, 0x1041, 0x0041_03a0);
+        });
     }
 
     #[test]
     fn terminate_matches() {
-        boundary(
-            ssx3_ee::s15::f_004103b0__generated,
-            terminate_a,
-            SEEDS,
-            &|c, seed| {
-                eh_machine(c, seed, 0x1042, 0x0041_03b0);
-            },
-        );
+        boundary(terminate_a, SEEDS, &|c, seed| {
+            eh_machine(c, seed, 0x1042, 0x0041_03b0);
+        });
     }
 
     // Typed only (the generated body recurses through `set_terminate` forever): the handler
@@ -2371,16 +2355,10 @@ mod tests {
     }
 
     // Leaf: a random old handler and a random new one.
-    stored!(
-        su_old,
-        su_new,
-        ssx3_ee::s15::f_00412838__generated,
-        set_unexpected_a
-    );
+    stored!(su_new, set_unexpected_a);
     #[test]
     fn set_unexpected_matches() {
         boundary_mapped(
-            su_old,
             su_new,
             SEEDS,
             &|c, seed| {
@@ -2395,43 +2373,28 @@ mod tests {
 
     // ----------------------------------------------------------------- context
 
-    stored!(
-        gec_old,
-        gec_new,
-        ssx3_ee::s15::f_00410468__generated,
-        get_eh_context_a
-    );
+    stored!(gec_new, get_eh_context_a);
     #[test]
     fn get_eh_context_matches() {
-        boundary(gec_old, gec_new, SEEDS, &|c, seed| {
+        boundary(gec_new, SEEDS, &|c, seed| {
             eh_machine(c, seed, 0x1045, 0x0041_0468);
         });
     }
 
-    stored!(
-        gei_old,
-        gei_new,
-        ssx3_ee::s15::f_00410490__generated,
-        get_eh_info_a
-    );
+    stored!(gei_new, get_eh_info_a);
     #[test]
     fn get_eh_info_matches() {
-        boundary(gei_old, gei_new, SEEDS, &|c, seed| {
+        boundary(gei_new, SEEDS, &|c, seed| {
             eh_machine(c, seed, 0x1046, 0x0041_0490);
         });
     }
 
     // The unexpected-handler call (fake call 0), then `__get_eh_info` (fake call 1): its answer
     // plus 8 holds the record pointer.
-    stored!(
-        cei_old,
-        cei_new,
-        ssx3_ee::s15::f_00412848__generated,
-        cp_exception_info_a
-    );
+    stored!(cei_new, cp_exception_info_a);
     #[test]
     fn cp_exception_info_matches() {
-        boundary(cei_old, cei_new, SEEDS, &|c, seed| {
+        boundary(cei_new, SEEDS, &|c, seed| {
             fakes::may_not_return();
             let mut r = eh_machine(c, seed, 0x1047, 0x0041_2848);
             c.bus
@@ -2439,15 +2402,10 @@ mod tests {
         });
     }
 
-    stored!(
-        ceh_old,
-        ceh_new,
-        ssx3_ee::s15::f_00412888__generated,
-        cp_eh_info_a
-    );
+    stored!(ceh_new, cp_eh_info_a);
     #[test]
     fn cp_eh_info_matches() {
-        boundary(ceh_old, ceh_new, SEEDS, &|c, seed| {
+        boundary(ceh_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x1048, 0x0041_2888);
             c.bus
                 .write32(fake_v0(0, FAKE).wrapping_add(8), r.next_u32());
@@ -2455,15 +2413,10 @@ mod tests {
     }
 
     // The record at `DB+0x300` with a random 64-bit counter and a pre-filled caught word.
-    stored!(
-        scp_old,
-        scp_new,
-        ssx3_ee::s15::f_004128a8__generated,
-        start_cp_handler_a
-    );
+    stored!(scp_new, start_cp_handler_a);
     #[test]
     fn start_cp_handler_matches() {
-        boundary(scp_old, scp_new, SEEDS, &|c, seed| {
+        boundary(scp_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x1049, 0x0041_28a8);
             c.bus.write32(fake_v0(0, FAKE).wrapping_add(8), DB + 0x300);
             c.bus.write32(DB + 0x314, r.next_u32());
@@ -2473,15 +2426,10 @@ mod tests {
     }
 
     // Seed % 3: no record, a caught record, an uncaught one.
-    stored!(
-        unc_old,
-        unc_new,
-        ssx3_ee::s15::f_00412dd8__generated,
-        uncaught_exception_a
-    );
+    stored!(unc_new, uncaught_exception_a);
     #[test]
     fn uncaught_exception_matches() {
-        boundary(unc_old, unc_new, SEEDS, &|c, seed| {
+        boundary(unc_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x104a, 0x0041_2dd8);
             let info = fake_v0(0, FAKE).wrapping_add(8);
             match seed % 3 {
@@ -2496,30 +2444,20 @@ mod tests {
     }
 
     // Small requests: the real allocator serves them (the failing arm is unreachable).
-    stored!(
-        eha_old,
-        eha_new,
-        ssx3_ee::s15::f_004128e0__generated,
-        eh_alloc_a
-    );
+    stored!(eha_new, eh_alloc_a);
     #[test]
     fn eh_alloc_matches() {
-        boundary(eha_old, eha_new, SEEDS, &|c, seed| {
+        boundary(eha_new, SEEDS, &|c, seed| {
             eh_machine(c, seed, 0x104b, 0x0041_28e0);
             c.g[A0][0] = ((seed % 4) * 8 + 8) as u64;
         });
     }
 
     // `free(NULL)`: the one path of the wrapper.
-    stored!(
-        ehf_old,
-        ehf_new,
-        ssx3_ee::s15::f_00412908__generated,
-        eh_free_a
-    );
+    stored!(ehf_new, eh_free_a);
     #[test]
     fn eh_free_matches() {
-        boundary(ehf_old, ehf_new, SEEDS, &|c, seed| {
+        boundary(ehf_new, SEEDS, &|c, seed| {
             eh_machine(c, seed, 0x104c, 0x0041_2908);
             c.g[A0][0] = 0;
         });
@@ -2527,15 +2465,10 @@ mod tests {
 
     // Initialised and uninitialised context: the first-use zeroing and link, and the plain
     // return.
-    stored!(
-        ecs_old,
-        ecs_new,
-        ssx3_ee::s15::f_004104e0__generated,
-        eh_context_static_a
-    );
+    stored!(ecs_new, eh_context_static_a);
     #[test]
     fn eh_context_static_matches() {
-        boundary(ecs_old, ecs_new, SEEDS, &|c, seed| {
+        boundary(ecs_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x104d, 0x0041_04e0);
             c.bus.write32(
                 EH_CONTEXT_READY,
@@ -2547,15 +2480,10 @@ mod tests {
         });
     }
 
-    stored!(
-        eci_old,
-        eci_new,
-        ssx3_ee::s15::f_004104b8__generated,
-        eh_context_initialize_a
-    );
+    stored!(eci_new, eh_context_initialize_a);
     #[test]
     fn eh_context_initialize_matches() {
-        boundary(eci_old, eci_new, SEEDS, &|c, seed| {
+        boundary(eci_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x104e, 0x0041_04b8);
             c.bus.write32(
                 EH_CONTEXT_READY,
@@ -2567,16 +2495,10 @@ mod tests {
     // ----------------------------------------------------------------- leaf: ULEB128
 
     // One-, two-, three- and five-byte values and a six-byte run (groups past bit 31 wrap).
-    stored!(
-        dul_old,
-        dul_new,
-        ssx3_ee::s15::f_00413b38__generated,
-        decode_uleb128_a
-    );
+    stored!(dul_new, decode_uleb128_a);
     #[test]
     fn decode_uleb128_matches() {
         boundary_mapped(
-            dul_old,
             dul_new,
             SEEDS,
             &|c, seed| {
@@ -2722,16 +2644,10 @@ mod tests {
     // Random new-format tables of 1-4 rows (cleanup rows, rows the matcher refuses and accepts),
     // probes in and out of range, a missing table (seed % 11), a missing matcher (seed % 7), and
     // rethrows (seed % 5) from every row including the closing one.
-    stored!(
-        feh_old,
-        feh_new,
-        ssx3_ee::s15::f_00410930__generated,
-        find_exception_handler_a
-    );
+    stored!(feh_new, find_exception_handler_a);
     #[test]
     fn find_exception_handler_matches() {
         boundary_mapped(
-            feh_old,
             feh_new,
             SEEDS,
             &|c, seed| {
@@ -2793,16 +2709,10 @@ mod tests {
     }
 
     // Registers 0..7 over random chains (direct and forwarded), no abort.
-    stored!(
-        gra_old,
-        gra_new,
-        ssx3_ee::s15::f_00410a78__generated,
-        get_reg_addr_a
-    );
+    stored!(gra_new, get_reg_addr_a);
     #[test]
     fn get_reg_addr_matches() {
         boundary_mapped(
-            gra_old,
             gra_new,
             SEEDS,
             &|c, seed| {
@@ -2819,7 +2729,7 @@ mod tests {
     // The abort arm: the tag of the asked register is 0 (real `abort`, logged).
     #[test]
     fn get_reg_addr_abort_matches() {
-        boundary(gra_old, gra_new, 40, &|c, seed| {
+        boundary(gra_new, 40, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x1052, 0x0041_0a78);
             reg_area(c, &mut r, DB + 0x400, DB + 0x1000, Some(seed % 8));
             c.g[A0][0] = (seed % 8) as u64;
@@ -2829,15 +2739,10 @@ mod tests {
 
     // Registers over the three size classes (16 bytes below 31, 4 for 31..=63, 8 above) between
     // two save areas whose targets are pre-filled so a wrong size or address shows.
-    stored!(
-        cr_old,
-        cr_new,
-        ssx3_ee::s15::f_00410b00__generated,
-        copy_reg_a
-    );
+    stored!(cr_new, copy_reg_a);
     #[test]
     fn copy_reg_matches() {
-        boundary(cr_old, cr_new, SEEDS, &|c, seed| {
+        boundary(cr_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x1053, 0x0041_0b00);
             let (src, dst) = (DB + 0x400, DB + 0xc00);
             reg_area(c, &mut r, src, DB + 0x1000, None);
@@ -2869,34 +2774,24 @@ mod tests {
 
     fn fake_frame_state_for(c: &mut Cpu) {
         if c.bus.read32(GATE) != GATE_ON {
-            return fall_back(c, &FSF_PREV, ssx3_ee::s15::f_00414818__generated);
+            return fall_back(c, &FSF_PREV);
         }
         c.g[V0][0] = sx(c.bus.read32(FSF_RESULT));
         c.pc = c.g[RA][0] as u32;
     }
 
     fn install_frame_state_for() {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00414818),
-            fake_frame_state_for,
-            &FSF_PREV,
-        );
+        hook(0x0041_4818, fake_frame_state_for, &FSF_PREV);
     }
 
     // The fake resolves to a frame state at `DB+0x1000` (seed % 3 == 0: none, the chain ends).
     // Its cfa register is 0..2: the area `a1` has that register saved (the register search
     // arm), or its tag cleared on every other nine seeds (the word-shuffle arm).
-    stored!(
-        nsl_old,
-        nsl_new,
-        ssx3_ee::s15::f_00410b80__generated,
-        next_stack_level_a
-    );
+    stored!(nsl_new, next_stack_level_a);
     #[test]
     fn next_stack_level_matches() {
         install_frame_state_for();
         boundary_mapped(
-            nsl_old,
             nsl_new,
             SEEDS,
             &|c, seed| {
@@ -2934,7 +2829,7 @@ mod tests {
 
     fn fake_next_stack_level(c: &mut Cpu) {
         if c.bus.read32(GATE) != GATE_ON {
-            return fall_back(c, &NSL_PREV, ssx3_ee::s15::f_00410b80__generated);
+            return fall_back(c, &NSL_PREV);
         }
         let n = c.bus.read32(SEQ_N);
         c.bus.write32(SEQ_N, n + 1);
@@ -2943,11 +2838,7 @@ mod tests {
     }
 
     fn install_next_stack_level() {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00410B80),
-            fake_next_stack_level,
-            &NSL_PREV,
-        );
+        hook(0x0041_0b80, fake_next_stack_level, &NSL_PREV);
     }
 
     // Nine chains over the probe pc 0x1500 (frame returns resolve to 0x1800):
@@ -2960,17 +2851,11 @@ mod tests {
     //  6 an old-format table hit with the cleanup flag clear
     //  7 a new-format miss, then an old-format hit with the flag stale (cleanup): saved, unwind
     //  8 a cleanup, then a real handler: the saved cleanup wins
-    stored!(
-        th_old,
-        th_new,
-        ssx3_ee::s15::f_00410c18__generated,
-        throw_helper_a
-    );
+    stored!(th_new, throw_helper_a);
     #[test]
     fn throw_helper_matches() {
         install_next_stack_level();
         boundary_mapped(
-            th_old,
             th_new,
             45,
             &|c, seed| {
@@ -3041,9 +2926,9 @@ mod tests {
     static FREE_PREV: AtomicUsize = AtomicUsize::new(0);
     static SJ_PREV: AtomicUsize = AtomicUsize::new(0);
 
-    fn gated(c: &mut Cpu, gate: u32, prev: &AtomicUsize, real: fn(&mut Cpu), v0: u32) {
+    fn gated(c: &mut Cpu, gate: u32, prev: &AtomicUsize, v0: u32) {
         match c.bus.read32(gate) {
-            0 => fall_back(c, prev, real),
+            0 => fall_back(c, prev),
             1 => {
                 c.g[V0][0] = sx(v0);
                 c.pc = c.g[RA][0] as u32;
@@ -3052,56 +2937,22 @@ mod tests {
         }
     }
     fn fake_terminate(c: &mut Cpu) {
-        gated(
-            c,
-            TERM_GATE,
-            &TERM_PREV,
-            ssx3_ee::s15::f_00412800__generated,
-            TERM_V0,
-        );
+        gated(c, TERM_GATE, &TERM_PREV, TERM_V0);
     }
     fn fake_throw_bad_cast(c: &mut Cpu) {
-        gated(
-            c,
-            THROW_GATE,
-            &THROW_PREV,
-            ssx3_ee::s15::f_00412cd8__generated,
-            0,
-        );
+        gated(c, THROW_GATE, &THROW_PREV, 0);
     }
     fn fake_free(c: &mut Cpu) {
-        gated(
-            c,
-            FREE_GATE,
-            &FREE_PREV,
-            ssx3_ee::s15::f_00418910__generated,
-            0,
-        );
+        gated(c, FREE_GATE, &FREE_PREV, 0);
     }
     fn fake_sjthrow(c: &mut Cpu) {
-        gated(c, SJ_GATE, &SJ_PREV, ssx3_ee::s15::f_00410570__generated, 0);
+        gated(c, SJ_GATE, &SJ_PREV, 0);
     }
     fn install_fakes() {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412800),
-            fake_terminate,
-            &TERM_PREV,
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412CD8),
-            fake_throw_bad_cast,
-            &THROW_PREV,
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418910),
-            fake_free,
-            &FREE_PREV,
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00410570),
-            fake_sjthrow,
-            &SJ_PREV,
-        );
+        hook(0x0041_2800, fake_terminate, &TERM_PREV);
+        hook(0x0041_2cd8, fake_throw_bad_cast, &THROW_PREV);
+        hook(0x0041_8910, fake_free, &FREE_PREV);
+        hook(0x0041_0570, fake_sjthrow, &SJ_PREV);
     }
 
     // ----------------------------------------------------------------- decode_sleb128
@@ -3109,16 +2960,10 @@ mod tests {
     // One byte (positive and negative), two bytes, a four-byte run whose sign extends from
     // shift 28, one that ends at shift 28 positive, five bytes (shift 35: no extension) and a
     // six-byte run.
-    stored!(
-        dsl_old,
-        dsl_new,
-        ssx3_ee::s15::f_00413b80__generated,
-        decode_sleb128_a
-    );
+    stored!(dsl_new, decode_sleb128_a);
     #[test]
     fn decode_sleb128_matches() {
         boundary_mapped(
-            dsl_old,
             dsl_new,
             SEEDS,
             &|c, seed| {
@@ -3199,16 +3044,10 @@ mod tests {
     }
 
     // Chains of 0..5 entries: CIEs, zero pcs, plain entries.
-    stored!(
-        cf_old,
-        cf_new,
-        ssx3_ee::s15::f_00413f38__generated,
-        count_fdes_a
-    );
+    stored!(cf_new, count_fdes_a);
     #[test]
     fn count_fdes_matches() {
         boundary_mapped(
-            cf_old,
             cf_new,
             SEEDS,
             &|c, seed| {
@@ -3244,7 +3083,6 @@ mod tests {
     #[test]
     fn fde_merge_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00413bd0__generated,
             fde_merge_a,
             SEEDS,
             &|c, seed| {
@@ -3287,7 +3125,6 @@ mod tests {
     #[test]
     fn fde_split_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_004149f0__generated,
             fde_split_a,
             SEEDS,
             &|c, seed| {
@@ -3303,17 +3140,11 @@ mod tests {
 
     // Split, heap-sort (0..8 erratic entries, so n < 2 and the sort loop), merge, free (a fake
     // that answers 0). The abort arms are unreachable (the counts add up by construction).
-    stored!(
-        efs_old,
-        efs_new,
-        ssx3_ee::s15::f_00413cd0__generated,
-        end_fde_sort_a
-    );
+    stored!(efs_new, end_fde_sort_a);
     #[test]
     fn end_fde_sort_matches() {
         install_fakes();
         boundary_mapped(
-            efs_old,
             efs_new,
             SEEDS,
             &|c, seed| {
@@ -3347,16 +3178,11 @@ mod tests {
     // chain, so the real `frame_init` runs and leaves the range empty), the second always;
     // probes below, inside and above both ranges, in the gaps between FDEs, in an object with
     // no FDEs (seed % 5 == 0) and past the end of the list.
-    stored!(
-        ff_old,
-        ff_new,
-        ssx3_ee::s15::f_00414148__generated,
-        find_fde_a
-    );
+    stored!(ff_new, find_fde_a);
     #[test]
     fn find_fde_matches() {
         install_fakes();
-        boundary(ff_old, ff_new, SEEDS, &|c, seed| {
+        boundary(ff_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x1065, 0x0041_4148);
             let (o1, o2) = (DB + 0x100, DB + 0x120);
             let n1 = if seed % 5 == 0 {
@@ -3386,7 +3212,6 @@ mod tests {
     fn frame_init_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_00414008__generated,
             frame_init_a,
             SEEDS,
             &|c, seed| {
@@ -3420,7 +3245,6 @@ mod tests {
     #[test]
     fn register_frame_info_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_004146d0__generated,
             register_frame_info_a,
             SEEDS,
             &|c, seed| {
@@ -3442,7 +3266,6 @@ mod tests {
     #[test]
     fn register_frame_info_table_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00414728__generated,
             register_frame_info_table_a,
             SEEDS,
             &|c, seed| {
@@ -3465,44 +3288,29 @@ mod tests {
     // jump does).
     #[test]
     fn register_frame_matches() {
-        boundary(
-            ssx3_ee::s15::f_004146f8__generated,
-            register_frame_a,
-            SEEDS,
-            &|c, seed| {
-                let mut r = eh_machine(c, seed, 0x1069, 0x0041_46f8);
-                c.bus.write32(OBJECT_LIST, r.next_u32());
-                c.g[A0][0] = r.next_u32() as u64;
-            },
-        );
+        boundary(register_frame_a, SEEDS, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x1069, 0x0041_46f8);
+            c.bus.write32(OBJECT_LIST, r.next_u32());
+            c.g[A0][0] = r.next_u32() as u64;
+        });
     }
 
     #[test]
     fn register_frame_table_matches() {
-        boundary(
-            ssx3_ee::s15::f_00414750__generated,
-            register_frame_table_a,
-            SEEDS,
-            &|c, seed| {
-                let mut r = eh_machine(c, seed, 0x106a, 0x0041_4750);
-                c.bus.write32(OBJECT_LIST, r.next_u32());
-                c.g[A0][0] = r.next_u32() as u64;
-            },
-        );
+        boundary(register_frame_table_a, SEEDS, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x106a, 0x0041_4750);
+            c.bus.write32(OBJECT_LIST, r.next_u32());
+            c.g[A0][0] = r.next_u32() as u64;
+        });
     }
 
     // Registered objects (one to three) and a begin that matches one of them or none: the real
     // `__deregister_frame_info`, then the fake `free` with its answer.
-    stored!(
-        drf_old,
-        drf_new,
-        ssx3_ee::s15::f_004147f8__generated,
-        deregister_frame_a
-    );
+    stored!(drf_new, deregister_frame_a);
     #[test]
     fn deregister_frame_matches() {
         install_fakes();
-        boundary(drf_old, drf_new, SEEDS, &|c, seed| {
+        boundary(drf_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x106b, 0x0041_47f8);
             let (o1, o2, o3) = (DB + 0x100, DB + 0x120, DB + 0x140);
             let n = 1 + seed % 3;
@@ -3529,17 +3337,12 @@ mod tests {
     #[test]
     fn set_terminate_unwinds_matches() {
         install_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412818__generated,
-            set_terminate_a,
-            40,
-            &|c, seed| {
-                let mut r = eh_machine(c, seed, 0x106c, 0x0041_2818);
-                c.bus.write32(TERM_GATE, 2);
-                c.bus.write32(TERMINATE_HANDLER, r.next_u32());
-                c.g[A0][0] = r.next_u32() as u64;
-            },
-        );
+        boundary(set_terminate_a, 40, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x106c, 0x0041_2818);
+            c.bus.write32(TERM_GATE, 2);
+            c.bus.write32(TERMINATE_HANDLER, r.next_u32());
+            c.g[A0][0] = r.next_u32() as u64;
+        });
     }
 
     // Typed only (the old body recurses through `terminate` when it returns): the store arm,
@@ -3561,17 +3364,11 @@ mod tests {
 
     // The record present (cleared), and absent (the fake `terminate()` answers a record that is
     // cleared instead, as the old body did).
-    stored!(
-        ue_old,
-        ue_new,
-        ssx3_ee::s15::f_00412af0__generated,
-        uncatch_exception_a
-    );
+    stored!(ue_new, uncatch_exception_a);
     #[test]
     fn uncatch_exception_matches() {
         install_fakes();
-        let old = |c: &mut Cpu| crate::difftest::fakes::run_past_last_call(c, ue_old);
-        boundary(old, ue_new, SEEDS, &|c, seed| {
+        boundary(ue_new, SEEDS, &|c, seed| {
             let mut r = eh_machine(c, seed, 0x106e, 0x0041_2af0);
             let info = fake_v0(0, FAKE).wrapping_add(8);
             c.bus.write32(TERM_GATE, 1);
@@ -3585,16 +3382,10 @@ mod tests {
     // No matcher (the record's first word 0), and a matcher whose answer (a1, the type, odd
     // accepts) is 0 or nonzero. The getter slot is moved off `FAKE` so only the matcher call is
     // steered.
-    stored!(
-        erm_old,
-        erm_new,
-        ssx3_ee::s15::f_00410800__generated,
-        eh_rtime_match_a
-    );
+    stored!(erm_new, eh_rtime_match_a);
     #[test]
     fn eh_rtime_match_matches() {
         boundary_mapped(
-            erm_old,
             erm_new,
             SEEDS,
             &|c, seed| {
@@ -3618,7 +3409,6 @@ mod tests {
     #[test]
     fn eh_pop_then_dispatch_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00412cb4__generated,
             eh_pop_then_dispatch_a,
             40,
             &|c, seed| {
@@ -3634,33 +3424,60 @@ mod tests {
         );
     }
 
+    /// `__check_eh_spec`'s entry in the function table of [`eh_resume_412b98_matches`]: its slot
+    /// (the port) at every `pc`, as the skeleton build's wrapper does. The generated wrapper runs
+    /// the generated body for entries other than the start, so with the oracle the typed tail
+    /// jump would run the old dispatcher and its outcome (the stale argument registers of its
+    /// calls) would differ from a replay's, where the port runs.
+    fn check_eh_spec_via_slot(c: &mut Cpu) {
+        ssx3_ee_rt::prof::enter(c, 0x0041_2b20);
+        let port = ssx3_game_base::ports::get(0x0041_2b20).expect("__check_eh_spec has a slot");
+        port(c);
+    }
+
+    fn resume_table() -> &'static [ssx3_ee_rt::funcs::FnEntry] {
+        static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
+            std::sync::OnceLock::new();
+        TABLE.get_or_init(|| {
+            let mut table = ssx3_game_base::ports::ranges().to_vec();
+            let e = table
+                .iter_mut()
+                .find(|e| e.start == 0x0041_2b20)
+                .expect("__check_eh_spec is in the function table");
+            assert!(e.start <= SPEC_RESUME_B && SPEC_RESUME_B < e.end);
+            e.f = check_eh_spec_via_slot;
+            table
+        })
+    }
+
+    /// The bare tail jump lands in the dispatcher's cleanup pad, set up as
+    /// `check_eh_spec_resume_b98_matches` sets it up: its `__throw` is the logging fake that
+    /// unwinds (the real unwinder would walk hash words of the image). On both sides the jump
+    /// reaches the dispatcher's port through its slot ([`resume_table`]; the dispatcher itself
+    /// is compared with the old one by `check_eh_spec_resume_b98_matches`), in a child process
+    /// because the function table is the process's.
     #[test]
     fn eh_resume_412b98_matches() {
-        boundary(
-            ssx3_ee::s15::f_00412cc4__generated,
-            eh_resume_412b98_a,
-            40,
-            &|c, seed| {
+        fakes::in_child(module_path!(), "eh_resume_412b98_matches", || {
+            install_eh3_fakes();
+            boundary(eh_resume_412b98_a, 40, &|c, seed| {
+                ssx3_ee_rt::funcs::register_functions(resume_table());
                 fakes::may_not_return();
-                eh_machine(c, seed, 0x1071, 0x0041_2cc4);
-            },
-        );
+                let mut r = spec_fixture(c, seed, 0x1071, 0x0041_2cc4);
+                spec_landing(c, seed, &mut r);
+            });
+        });
     }
 
     #[test]
     fn eh_terminate_bad_cast_matches() {
         install_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412ccc__generated,
-            eh_terminate_bad_cast_a,
-            40,
-            &|c, seed| {
-                fakes::may_not_return();
-                eh_machine(c, seed, 0x1072, 0x0041_2ccc);
-                c.bus.write32(TERM_GATE, 1);
-                c.bus.write32(THROW_GATE, 1);
-            },
-        );
+        boundary(eh_terminate_bad_cast_a, 40, &|c, seed| {
+            fakes::may_not_return();
+            eh_machine(c, seed, 0x1072, 0x0041_2ccc);
+            c.bus.write32(TERM_GATE, 1);
+            c.bus.write32(THROW_GATE, 1);
+        });
     }
 
     // ----------------------------------------------------------------- longjmp throws
@@ -3696,16 +3513,11 @@ mod tests {
     // would loop on the fake getter.
     #[test]
     fn sjthrow_matches() {
-        boundary(
-            ssx3_ee::s15::f_00410570__generated,
-            sjthrow_a,
-            SEEDS,
-            &|c, seed| {
-                fakes::may_not_return();
-                let mut r = eh_machine(c, seed, 0x1073, 0x0041_0570);
-                throw_fixture(c, seed, &mut r);
-            },
-        );
+        boundary(sjthrow_a, SEEDS, &|c, seed| {
+            fakes::may_not_return();
+            let mut r = eh_machine(c, seed, 0x1073, 0x0041_0570);
+            throw_fixture(c, seed, &mut r);
+        });
     }
 
     // As above for `__sjpopnthrow`, with a fake `__sjthrow` that unwinds (the real one never
@@ -3714,16 +3526,11 @@ mod tests {
     #[test]
     fn sjpopnthrow_matches() {
         install_fakes();
-        boundary(
-            ssx3_ee::s15::f_004106e8__generated,
-            sjpopnthrow_a,
-            SEEDS,
-            &|c, seed| {
-                let mut r = eh_machine(c, seed, 0x1074, 0x0041_06e8);
-                throw_fixture(c, seed, &mut r);
-                c.bus.write32(SJ_GATE, 2);
-            },
-        );
+        boundary(sjpopnthrow_a, SEEDS, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x1074, 0x0041_06e8);
+            throw_fixture(c, seed, &mut r);
+            c.bus.write32(SJ_GATE, 2);
+        });
     }
 
     // =============================================================================================
@@ -3772,9 +3579,9 @@ mod tests {
     static F_THELP_PREV: AtomicUsize = AtomicUsize::new(0);
 
     /// The gate protocol: `answer` is the cell `v0` comes from when the gate is 1.
-    fn gated_at(c: &mut Cpu, gate: u32, prev: &AtomicUsize, real: fn(&mut Cpu), answer: u32) {
+    fn gated_at(c: &mut Cpu, gate: u32, prev: &AtomicUsize, answer: u32) {
         match c.bus.read32(gate) {
-            0 => fall_back(c, prev, real),
+            0 => fall_back(c, prev),
             1 => {
                 let v = c.bus.read32(answer);
                 c.g[V0][0] = sx(v);
@@ -3787,7 +3594,7 @@ mod tests {
     fn f_throw(c: &mut Cpu) {
         let gate = c.bus.read32(G_THROW);
         if gate == 0 {
-            return fall_back(c, &F_THROW_PREV, ssx3_ee::s15::f_00410f48__generated);
+            return fall_back(c, &F_THROW_PREV);
         }
         let n = c.bus.read32(THROW_N);
         c.bus.write32(THROW_N, n + 1);
@@ -3805,7 +3612,7 @@ mod tests {
     }
     fn f_rtti(c: &mut Cpu) {
         if c.bus.read32(G_RTTI) == 0 {
-            return fall_back(c, &F_RTTI_PREV, ssx3_ee::s15::f_00415260__generated);
+            return fall_back(c, &F_RTTI_PREV);
         }
         let n = c.bus.read32(RTTI_N);
         c.bus.write32(RTTI_N, n + 1);
@@ -3814,82 +3621,34 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
     fn f_unc(c: &mut Cpu) {
-        gated_at(
-            c,
-            G_UNC,
-            &F_UNC_PREV,
-            ssx3_ee::s15::f_00412af0__generated,
-            ZERO,
-        );
+        gated_at(c, G_UNC, &F_UNC_PREV, ZERO);
     }
     fn f_cei(c: &mut Cpu) {
-        gated_at(
-            c,
-            G_CEI,
-            &F_CEI_PREV,
-            ssx3_ee::s15::f_00412848__generated,
-            ZERO,
-        );
+        gated_at(c, G_CEI, &F_CEI_PREV, ZERO);
     }
     fn f_scp(c: &mut Cpu) {
-        gated_at(
-            c,
-            G_SCP,
-            &F_SCP_PREV,
-            ssx3_ee::s15::f_004128a8__generated,
-            A_SCP,
-        );
+        gated_at(c, G_SCP, &F_SCP_PREV, A_SCP);
     }
     fn f_badt(c: &mut Cpu) {
-        gated_at(
-            c,
-            G_BADT,
-            &F_BADT_PREV,
-            ssx3_ee::s15::f_00412e80__generated,
-            A_SCP,
-        );
+        gated_at(c, G_BADT, &F_BADT_PREV, A_SCP);
     }
     fn f_push(c: &mut Cpu) {
-        gated_at(
-            c,
-            G_PUSH,
-            &F_PUSH_PREV,
-            ssx3_ee::s15::f_00412998__generated,
-            ZERO,
-        );
+        gated_at(c, G_PUSH, &F_PUSH_PREV, ZERO);
     }
     fn f_alloc(c: &mut Cpu) {
-        gated_at(
-            c,
-            G_ALLOC,
-            &F_ALLOC_PREV,
-            ssx3_ee::s15::f_004128e0__generated,
-            A_ALLOC,
-        );
+        gated_at(c, G_ALLOC, &F_ALLOC_PREV, A_ALLOC);
     }
     fn f_isptr(c: &mut Cpu) {
-        gated_at(
-            c,
-            G_ISPTR,
-            &F_ISPTR_PREV,
-            ssx3_ee::s15::f_00415728__generated,
-            A_ISPTR,
-        );
+        gated_at(c, G_ISPTR, &F_ISPTR_PREV, A_ISPTR);
     }
     fn f_malloc(c: &mut Cpu) {
-        gated_at(
-            c,
-            G_MALLOC,
-            &F_MALLOC_PREV,
-            ssx3_ee::s15::f_004188c0__generated,
-            A_MALLOC,
-        );
+        gated_at(c, G_MALLOC, &F_MALLOC_PREV, A_MALLOC);
     }
     /// `throw_helper`: stores the answer state in `*udata_p` (a3), rewrites the saved `s0` slot of
     /// the throw frame (so the landing restores a changed register) and answers the handler.
     fn f_thelp(c: &mut Cpu) {
         if c.bus.read32(G_THELP) == 0 {
-            return fall_back(c, &F_THELP_PREV, ssx3_ee::s15::f_00410c18__generated);
+            return fall_back(c, &F_THELP_PREV);
         }
         let (a2, a3) = (c.g[A2][0] as u32, c.g[A3][0] as u32);
         let state = c.bus.read32(A_USTATE);
@@ -3907,7 +3666,11 @@ mod tests {
         install_fakes();
         macro_rules! h {
             ($slot:ident, $fake:ident, $prev:ident) => {
-                hook(std::ptr::addr_of_mut!(ssx3_ee::s15::$slot), $fake, &$prev)
+                hook(
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::s15::$slot)),
+                    $fake,
+                    &$prev,
+                )
             };
         }
         h!(OVERRIDE_00410F48, f_throw, F_THROW_PREV);
@@ -3927,16 +3690,10 @@ mod tests {
     // ----------------------------------------------------------------- table accessors
 
     // Leaf: halfwords of both signs.
-    stored!(
-        gtv_old,
-        gtv_new,
-        ssx3_ee::s15::f_00410848__generated,
-        get_eh_table_version_a
-    );
+    stored!(gtv_new, get_eh_table_version_a);
     #[test]
     fn get_eh_table_version_matches() {
         boundary_mapped(
-            gtv_old,
             gtv_new,
             SEEDS,
             &|c, seed| {
@@ -3950,16 +3707,10 @@ mod tests {
         );
     }
 
-    stored!(
-        gtl_old,
-        gtl_new,
-        ssx3_ee::s15::f_00410850__generated,
-        get_eh_table_language_a
-    );
+    stored!(gtl_new, get_eh_table_language_a);
     #[test]
     fn get_eh_table_language_matches() {
         boundary_mapped(
-            gtl_old,
             gtl_new,
             SEEDS,
             &|c, seed| {
@@ -3977,7 +3728,6 @@ mod tests {
     #[test]
     fn unwinding_cleanup_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00410c10__generated,
             unwinding_cleanup_a,
             8,
             &|c, seed| {
@@ -3996,16 +3746,11 @@ mod tests {
 
     // `malloc` real for even seeds (a block from the test heap, `memset` real), faked to fail for
     // odd ones (`__terminate()` through the slot, then `memset(0, ..)` and the store at 4).
-    stored!(
-        nec_old,
-        nec_new,
-        ssx3_ee::s15::f_00410410__generated,
-        new_eh_context_a
-    );
+    stored!(nec_new, new_eh_context_a);
     #[test]
     fn new_eh_context_matches() {
         install_eh3_fakes();
-        boundary(nec_old, nec_new, SEEDS, &|c, seed| {
+        boundary(nec_new, SEEDS, &|c, seed| {
             eh_machine(c, seed, 0x1093, 0x0041_0410);
             if seed % 2 == 1 {
                 c.bus.write32(G_MALLOC, 1);
@@ -4019,16 +3764,10 @@ mod tests {
     // Tables of 0..7 rows around `pc = 0x1500` with random (unsorted) bounds, a null table every
     // 11th seed and an empty one every 13th: covering and not covering rows, nesting and
     // non-nesting second rows, a row past `pc` ending the scan with and without a best.
-    stored!(
-        ofh_old,
-        ofh_new,
-        ssx3_ee::s15::f_00410858__generated,
-        old_find_exception_handler_a
-    );
+    stored!(ofh_new, old_find_exception_handler_a);
     #[test]
     fn old_find_exception_handler_matches() {
         boundary_mapped(
-            ofh_old,
             ofh_new,
             400,
             &|c, seed| {
@@ -4059,19 +3798,14 @@ mod tests {
     // holds a random record.
     #[test]
     fn cp_push_exception_matches() {
-        boundary(
-            ssx3_ee::s15::f_00412998__generated,
-            cp_push_exception_a,
-            SEEDS,
-            &|c, seed| {
-                let mut r = eh_machine(c, seed, 0x1095, 0x0041_2998);
-                c.bus
-                    .write32(fake_v0(0, FAKE).wrapping_add(8), r.next_u32());
-                c.g[A0][0] = r.next_u32() as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-            },
-        );
+        boundary(cp_push_exception_a, SEEDS, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x1095, 0x0041_2998);
+            c.bus
+                .write32(fake_v0(0, FAKE).wrapping_add(8), r.next_u32());
+            c.g[A0][0] = r.next_u32() as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+        });
     }
 
     // ----------------------------------------------------------------- __cp_pop_exception
@@ -4087,48 +3821,43 @@ mod tests {
     #[test]
     fn cp_pop_exception_matches() {
         install_eh3_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412a28__generated,
-            cp_pop_exception_a,
-            180,
-            &|c, seed| {
-                let mut r = eh_machine(c, seed, 0x1096, 0x0041_2a28);
-                c.bus.write32(FREE_GATE, 1);
-                c.bus.write32(TERM_GATE, 1);
-                c.bus.write32(G_ISPTR, 1);
-                let (rec, x, y) = (DB + 0x400, DB + 0x440, DB + 0x480);
-                let info = fake_v0(0, FAKE).wrapping_add(8);
-                let sc = seed % 9;
-                let (cleanup, ptr) = if sc == 8 {
-                    (true, true)
-                } else {
-                    (seed / 9 % 2 == 1, seed / 18 % 2 == 1)
-                };
-                c.bus.write64(rec + 0x20, if sc == 0 { 2 } else { 1 });
-                c.bus.write32(
-                    rec + 0x14,
-                    if matches!(sc, 1) { 0 } else { r.next_u32() | 1 },
-                );
-                c.bus.write32(rec + 0x10, if cleanup { FAKE } else { 0 });
-                c.bus.write32(rec + 8, r.next_u32());
-                c.bus.write32(rec + 0xc, r.next_u32());
-                c.bus.write32(rec + 0x18, r.next_u32());
-                c.bus.write32(rec + 0x28, r.next_u32());
-                c.bus.write32(A_ISPTR, ptr as u32);
-                let (head, xn, yn) = match sc {
-                    3 => (x, rec, 0),
-                    4 => (x, y, rec),
-                    5 => (x, 0, 0),
-                    6 => (0, 0, 0),
-                    7 => (x, y, 0),
-                    _ => (rec, 0, 0),
-                };
-                c.bus.write32(info, head);
-                c.bus.write32(x + 0x18, xn);
-                c.bus.write32(y + 0x18, yn);
-                c.g[A0][0] = rec as u64;
-            },
-        );
+        boundary(cp_pop_exception_a, 180, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x1096, 0x0041_2a28);
+            c.bus.write32(FREE_GATE, 1);
+            c.bus.write32(TERM_GATE, 1);
+            c.bus.write32(G_ISPTR, 1);
+            let (rec, x, y) = (DB + 0x400, DB + 0x440, DB + 0x480);
+            let info = fake_v0(0, FAKE).wrapping_add(8);
+            let sc = seed % 9;
+            let (cleanup, ptr) = if sc == 8 {
+                (true, true)
+            } else {
+                (seed / 9 % 2 == 1, seed / 18 % 2 == 1)
+            };
+            c.bus.write64(rec + 0x20, if sc == 0 { 2 } else { 1 });
+            c.bus.write32(
+                rec + 0x14,
+                if matches!(sc, 1) { 0 } else { r.next_u32() | 1 },
+            );
+            c.bus.write32(rec + 0x10, if cleanup { FAKE } else { 0 });
+            c.bus.write32(rec + 8, r.next_u32());
+            c.bus.write32(rec + 0xc, r.next_u32());
+            c.bus.write32(rec + 0x18, r.next_u32());
+            c.bus.write32(rec + 0x28, r.next_u32());
+            c.bus.write32(A_ISPTR, ptr as u32);
+            let (head, xn, yn) = match sc {
+                3 => (x, rec, 0),
+                4 => (x, y, rec),
+                5 => (x, 0, 0),
+                6 => (0, 0, 0),
+                7 => (x, y, 0),
+                _ => (rec, 0, 0),
+            };
+            c.bus.write32(info, head);
+            c.bus.write32(x + 0x18, xn);
+            c.bus.write32(y + 0x18, yn);
+            c.g[A0][0] = rec as u64;
+        });
     }
 
     // ----------------------------------------------------------------- __throw_bad_cast / typeid
@@ -4138,29 +3867,19 @@ mod tests {
     #[test]
     fn throw_bad_cast_matches() {
         install_eh3_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412cd8__generated,
-            throw_bad_cast_a,
-            60,
-            &|c, seed| {
-                eh_machine(c, seed, 0x1097, 0x0041_2cd8);
-                c.bus.write32(G_THROW, 2);
-            },
-        );
+        boundary(throw_bad_cast_a, 60, &|c, seed| {
+            eh_machine(c, seed, 0x1097, 0x0041_2cd8);
+            c.bus.write32(G_THROW, 2);
+        });
     }
 
     #[test]
     fn throw_bad_typeid_matches() {
         install_eh3_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412d58__generated,
-            throw_bad_typeid_a,
-            60,
-            &|c, seed| {
-                eh_machine(c, seed, 0x1098, 0x0041_2d58);
-                c.bus.write32(G_THROW, 2);
-            },
-        );
+        boundary(throw_bad_typeid_a, 60, &|c, seed| {
+            eh_machine(c, seed, 0x1098, 0x0041_2d58);
+            c.bus.write32(G_THROW, 2);
+        });
     }
 
     // ----------------------------------------------------------------- __check_eh_spec
@@ -4216,31 +3935,21 @@ mod tests {
     #[test]
     fn check_eh_spec_matches() {
         install_eh3_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412b20__generated,
-            check_eh_spec_a,
-            SEEDS,
-            &|c, seed| {
-                spec_fixture(c, seed, 0x1099, 0x0041_2b20);
-                c.g[A0][0] = (seed / 4 % 4) as u64;
-                c.g[A1][0] = (DB + 0x500) as u64;
-            },
-        );
+        boundary(check_eh_spec_a, SEEDS, &|c, seed| {
+            spec_fixture(c, seed, 0x1099, 0x0041_2b20);
+            c.g[A0][0] = (seed / 4 % 4) as u64;
+            c.g[A1][0] = (DB + 0x500) as u64;
+        });
     }
 
     #[test]
     fn check_eh_spec_resume_b98_matches() {
         install_eh3_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412b20__generated,
-            check_eh_spec_a,
-            40,
-            &|c, seed| {
-                c.pc = 0x0041_2b20;
-                let mut r = spec_fixture(c, seed, 0x109a, 0x0041_2b98);
-                spec_landing(c, seed, &mut r);
-            },
-        );
+        boundary(check_eh_spec_a, 40, &|c, seed| {
+            c.pc = 0x0041_2b20;
+            let mut r = spec_fixture(c, seed, 0x109a, 0x0041_2b98);
+            spec_landing(c, seed, &mut r);
+        });
     }
 
     // The catch handler: `s2` equal to the answer of `__start_cp_handler` or not, counts 0..3,
@@ -4249,46 +3958,31 @@ mod tests {
     #[test]
     fn check_eh_spec_resume_ba0_matches() {
         install_eh3_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412b20__generated,
-            check_eh_spec_a,
-            SEEDS,
-            &|c, seed| {
-                c.pc = 0x0041_2b20;
-                let mut r = spec_fixture(c, seed, 0x109b, 0x0041_2ba0);
-                spec_landing(c, seed, &mut r);
-            },
-        );
+        boundary(check_eh_spec_a, SEEDS, &|c, seed| {
+            c.pc = 0x0041_2b20;
+            let mut r = spec_fixture(c, seed, 0x109b, 0x0041_2ba0);
+            spec_landing(c, seed, &mut r);
+        });
     }
 
     #[test]
     fn check_eh_spec_resume_ca0_matches() {
         install_eh3_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412b20__generated,
-            check_eh_spec_a,
-            40,
-            &|c, seed| {
-                c.pc = 0x0041_2b20;
-                let mut r = spec_fixture(c, seed, 0x109c, 0x0041_2ca0);
-                spec_landing(c, seed, &mut r);
-            },
-        );
+        boundary(check_eh_spec_a, 40, &|c, seed| {
+            c.pc = 0x0041_2b20;
+            let mut r = spec_fixture(c, seed, 0x109c, 0x0041_2ca0);
+            spec_landing(c, seed, &mut r);
+        });
     }
 
     #[test]
     fn check_eh_spec_resume_ca8_matches() {
         install_eh3_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412b20__generated,
-            check_eh_spec_a,
-            40,
-            &|c, seed| {
-                c.pc = 0x0041_2b20;
-                let mut r = spec_fixture(c, seed, 0x109d, 0x0041_2ca8);
-                spec_landing(c, seed, &mut r);
-            },
-        );
+        boundary(check_eh_spec_a, 40, &|c, seed| {
+            c.pc = 0x0041_2b20;
+            let mut r = spec_fixture(c, seed, 0x109d, 0x0041_2ca8);
+            spec_landing(c, seed, &mut r);
+        });
     }
 
     // ----------------------------------------------------------------- __deregister_frame_info
@@ -4302,53 +3996,48 @@ mod tests {
     #[test]
     fn deregister_frame_info_matches() {
         install_eh3_fakes();
-        boundary(
-            ssx3_ee::s15::f_00414780__generated,
-            deregister_frame_info_a,
-            160,
-            &|c, seed| {
-                let mut r = eh_machine(c, seed, 0x109e, 0x0041_4780);
-                c.bus.write32(FREE_GATE, 1);
-                let begin = DB + 0x600;
-                let obs = [DB + 0x400, DB + 0x440, DB + 0x480];
-                let sc = seed % 8;
-                let (matching, array): (Option<usize>, bool) = match sc {
-                    1 => (Some(0), false),
-                    2 | 6 => (Some(0), true),
-                    3 => (Some(1), true),
-                    4 => (Some(2), false),
-                    7 => (Some(1), false),
-                    _ => (None, false),
-                };
-                for (i, ob) in obs.iter().enumerate() {
-                    let last = i == if sc == 6 { 0 } else { 2 };
-                    let has_array = matching == Some(i) && array;
-                    c.bus.write32(
-                        *ob,
-                        if has_array {
-                            r.next_u32() | 1
-                        } else if matching == Some(i) {
-                            0
-                        } else {
-                            r.next_u32()
-                        },
-                    );
-                    c.bus.write32(
-                        *ob + 8,
-                        if matching == Some(i) {
-                            begin
-                        } else {
-                            begin ^ 4
-                        },
-                    );
-                    c.bus.write32(*ob + 0xc, r.next_u32());
-                    c.bus
-                        .write32(*ob + 0x14, if last { 0 } else { obs[(i + 1) % 3] });
-                }
-                c.bus.write32(OBJECT_LIST, if sc == 0 { 0 } else { obs[0] });
-                c.g[A0][0] = begin as u64;
-            },
-        );
+        boundary(deregister_frame_info_a, 160, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x109e, 0x0041_4780);
+            c.bus.write32(FREE_GATE, 1);
+            let begin = DB + 0x600;
+            let obs = [DB + 0x400, DB + 0x440, DB + 0x480];
+            let sc = seed % 8;
+            let (matching, array): (Option<usize>, bool) = match sc {
+                1 => (Some(0), false),
+                2 | 6 => (Some(0), true),
+                3 => (Some(1), true),
+                4 => (Some(2), false),
+                7 => (Some(1), false),
+                _ => (None, false),
+            };
+            for (i, ob) in obs.iter().enumerate() {
+                let last = i == if sc == 6 { 0 } else { 2 };
+                let has_array = matching == Some(i) && array;
+                c.bus.write32(
+                    *ob,
+                    if has_array {
+                        r.next_u32() | 1
+                    } else if matching == Some(i) {
+                        0
+                    } else {
+                        r.next_u32()
+                    },
+                );
+                c.bus.write32(
+                    *ob + 8,
+                    if matching == Some(i) {
+                        begin
+                    } else {
+                        begin ^ 4
+                    },
+                );
+                c.bus.write32(*ob + 0xc, r.next_u32());
+                c.bus
+                    .write32(*ob + 0x14, if last { 0 } else { obs[(i + 1) % 3] });
+            }
+            c.bus.write32(OBJECT_LIST, if sc == 0 { 0 } else { obs[0] });
+            c.g[A0][0] = begin as u64;
+        });
     }
 
     // ----------------------------------------------------------------- __frame_state_for
@@ -4360,60 +4049,55 @@ mod tests {
     // before / after the instructions' pc.
     #[test]
     fn frame_state_for_matches() {
-        boundary(
-            ssx3_ee::s15::f_00414818__generated,
-            frame_state_for_a,
-            96,
-            &|c, seed| {
-                let mut r = eh_machine(c, seed, 0x109f, 0x0041_4818);
-                crate::difftest::fill(c, &mut r, DB + 0x400, 32);
-                crate::difftest::fill(c, &mut r, DB + 0x500, 8);
-                crate::difftest::fill(c, &mut r, DB + 0x600, 16);
-                crate::difftest::fill(c, &mut r, DB + 0x800, 64);
-                c.bus.write32(DB + 0x400, 1);
-                c.bus.write32(DB + 0x404, 0x200000);
-                c.bus.write32(DB + 0x40c, DB + 0x500);
-                c.bus.write32(DB + 0x410, 1);
-                c.bus.write32(DB + 0x414, 0);
-                c.bus.write32(OBJECT_LIST, DB + 0x400);
-                c.bus.write32(DB + 0x500, DB + 0x600);
-                // FDE at DB+0x600: `[0]` steers the end of its instructions, `[+4]` the CIE.
-                let sc = seed % 8;
-                c.bus.write32(DB + 0x600, if sc >= 4 { 0x200 } else { 0 });
-                c.bus.write32(
-                    DB + 0x604,
-                    if sc >= 4 {
-                        0xffff_ff0d
-                    } else {
-                        (DB + 0x600).wrapping_sub(0x100)
-                    },
-                );
-                c.bus.write32(DB + 0x608, 0x180000);
-                c.bus.write32(DB + 0x60c, 0x100);
-                // The FDE's instructions: advance_loc(1) opcodes only (valid, no registers), after
-                // the augmentation length byte when there is a 'z' augmentation.
-                for i in 0..0x30u32 {
-                    c.bus.write8(DB + 0x610 + i, 0x41);
-                }
+        boundary(frame_state_for_a, 96, &|c, seed| {
+            let mut r = eh_machine(c, seed, 0x109f, 0x0041_4818);
+            crate::difftest::fill(c, &mut r, DB + 0x400, 32);
+            crate::difftest::fill(c, &mut r, DB + 0x500, 8);
+            crate::difftest::fill(c, &mut r, DB + 0x600, 16);
+            crate::difftest::fill(c, &mut r, DB + 0x800, 64);
+            c.bus.write32(DB + 0x400, 1);
+            c.bus.write32(DB + 0x404, 0x200000);
+            c.bus.write32(DB + 0x40c, DB + 0x500);
+            c.bus.write32(DB + 0x410, 1);
+            c.bus.write32(DB + 0x414, 0);
+            c.bus.write32(OBJECT_LIST, DB + 0x400);
+            c.bus.write32(DB + 0x500, DB + 0x600);
+            // FDE at DB+0x600: `[0]` steers the end of its instructions, `[+4]` the CIE.
+            let sc = seed % 8;
+            c.bus.write32(DB + 0x600, if sc >= 4 { 0x200 } else { 0 });
+            c.bus.write32(
+                DB + 0x604,
                 if sc >= 4 {
-                    // CIE at DB+0x6f7.. with a 'z' augmentation and a sled of advance_loc(1).
-                    c.bus.write8(DB + 0x700, 0x7a);
-                    c.bus.write8(DB + 0x701, 0x01);
-                    c.bus.write8(DB + 0x702, 0x00);
-                    for i in 0..0x200u32 {
-                        c.bus.write8(DB + 0x703 + i, 0x41);
-                    }
-                    c.bus.write32(DB + 0x6f7, 0x100);
-                    c.bus.write8(DB + 0x610, (sc % 2) as u8);
+                    0xffff_ff0d
+                } else {
+                    (DB + 0x600).wrapping_sub(0x100)
+                },
+            );
+            c.bus.write32(DB + 0x608, 0x180000);
+            c.bus.write32(DB + 0x60c, 0x100);
+            // The FDE's instructions: advance_loc(1) opcodes only (valid, no registers), after
+            // the augmentation length byte when there is a 'z' augmentation.
+            for i in 0..0x30u32 {
+                c.bus.write8(DB + 0x610 + i, 0x41);
+            }
+            if sc >= 4 {
+                // CIE at DB+0x6f7.. with a 'z' augmentation and a sled of advance_loc(1).
+                c.bus.write8(DB + 0x700, 0x7a);
+                c.bus.write8(DB + 0x701, 0x01);
+                c.bus.write8(DB + 0x702, 0x00);
+                for i in 0..0x200u32 {
+                    c.bus.write8(DB + 0x703 + i, 0x41);
                 }
-                c.g[A0][0] = match sc % 4 {
-                    3 => 0x180010,
-                    2 => 0x7fffff,
-                    _ => 0x180000,
-                };
-                c.g[A1][0] = (DB + 0x800) as u64;
-            },
-        );
+                c.bus.write32(DB + 0x6f7, 0x100);
+                c.bus.write8(DB + 0x610, (sc % 2) as u8);
+            }
+            c.g[A0][0] = match sc % 4 {
+                3 => 0x180010,
+                2 => 0x7fffff,
+                _ => 0x180000,
+            };
+            c.g[A1][0] = (DB + 0x800) as u64;
+        });
     }
 
     // ----------------------------------------------------------------- __throw / __rethrow
@@ -4430,16 +4114,8 @@ mod tests {
             c.bus.write32(DB + 0xe84 + 4 * (n as u32 - 20), c.f[n]);
         }
     }
-    fn throw_old(c: &mut Cpu) {
-        ssx3_ee::s15::f_00410f48__generated(c);
-        land_dump(c);
-    }
     fn throw_new(c: &mut Cpu) {
         throw_a(c);
-        land_dump(c);
-    }
-    fn rethrow_old(c: &mut Cpu) {
-        ssx3_ee::s15::f_00411128__generated(c);
         land_dump(c);
     }
     fn rethrow_new(c: &mut Cpu) {
@@ -4475,7 +4151,7 @@ mod tests {
     #[test]
     fn throw_matches() {
         install_eh3_fakes();
-        boundary(throw_old, throw_new, 56, &|c, seed| {
+        boundary(throw_new, 56, &|c, seed| {
             fakes::may_not_return();
             throw_fixture2(c, seed, 0x10a0, 0x0041_0f48, 0);
         });
@@ -4484,7 +4160,7 @@ mod tests {
     #[test]
     fn rethrow_matches() {
         install_eh3_fakes();
-        boundary(rethrow_old, rethrow_new, 56, &|c, seed| {
+        boundary(rethrow_new, 56, &|c, seed| {
             fakes::may_not_return();
             let mut r = throw_fixture2(c, seed, 0x10a1, 0x0041_1128, 0x10);
             c.g[A0][0] = r.next_u32() as u64;

@@ -55,7 +55,6 @@ const HOST_READ_SERVICE: u32 = 0x003e_33b0;
 /// `EAFile_CompleteRequest(ok)`, through its slot (so the read log sees it).
 const CALL_COMPLETE_REQUEST: Callee = Callee {
     addr: COMPLETE_REQUEST,
-    f: ssx3_ee::s14::f_003de420,
 };
 /// Where `EAFile_PlatformRead` returns from its `EAFile_CdRead` call: the
 /// native read's completion call returns to the same address.
@@ -162,7 +161,7 @@ fn repo_root() -> PathBuf {
 static PREVIOUS: Mutex<Vec<(u32, fn(&mut Cpu))>> = Mutex::new(Vec::new());
 
 fn remember(addr: u32) {
-    if let Some(f) = ssx3_ee::get_override(addr) {
+    if let Some(f) = ssx3_game_base::ports::get(addr) {
         PREVIOUS.lock().unwrap().push((addr, f));
     }
 }
@@ -187,7 +186,7 @@ pub fn install() -> bool {
             Ok(f) => {
                 *LOG.lock().unwrap() = Some(f);
                 remember(COMPLETE_REQUEST);
-                assert!(ssx3_ee::set_override(
+                assert!(ssx3_game_base::ports::set(
                     COMPLETE_REQUEST,
                     complete_request_logged
                 ));
@@ -263,10 +262,7 @@ pub fn install() -> bool {
         (HOST_READ_SERVICE, host_read_service),
     ] {
         remember(addr);
-        assert!(
-            ssx3_ee::set_override(addr, f),
-            "{addr:#x}: no override slot (overrides.txt)"
-        );
+        assert!(ssx3_game_base::ports::set(addr, f), "{addr:#x}: no slot");
     }
     true
 }

@@ -759,7 +759,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -863,11 +862,7 @@ mod tests {
 
     fn fake_get_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_matrix),
-                ssx3_ee::s12::f_00360970__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_matrix));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_MATRIX_PTR);
         c.pc = c.g[RA][0] as u32;
@@ -875,11 +870,7 @@ mod tests {
 
     fn fake_world_get_nash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_get_nash),
-                ssx3_ee::s09::f_002d1be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_get_nash));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_NASH_RET);
         c.pc = c.g[RA][0] as u32;
@@ -887,11 +878,7 @@ mod tests {
 
     fn fake_spatial_hash_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spatial_hash_update),
-                ssx3_ee::s10::f_003291e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spatial_hash_update));
         }
         let nash = c.g[A0][0];
         let id = c.g[A2][0];
@@ -911,11 +898,7 @@ mod tests {
 
     fn fake_grid_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_grid_update),
-                ssx3_ee::s12::f_003852e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_grid_update));
         }
         let ptr = c.g[A1][0] as u32;
         let nv = c.bus.read32(CFG + CFG_NVERTS) as i32;
@@ -931,11 +914,7 @@ mod tests {
 
     fn fake_world_obj_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_obj_ctor),
-                ssx3_ee::s11::f_0034fb00__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_obj_ctor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -943,11 +922,7 @@ mod tests {
 
     fn fake_new_array(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_new_array),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_new_array));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_NEW_ARRAY_RET);
         c.pc = c.g[RA][0] as u32;
@@ -955,11 +930,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -967,66 +938,37 @@ mod tests {
 
     fn fake_tube_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tube_ctor),
-                ssx3_ee::s12::f_00372520__generated,
-            );
+            return fall_back(c, prev_cell(fake_tube_ctor));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_TUBE_RET);
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0036_0970, fake_get_matrix, prev_cell(fake_get_matrix));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00360970),
-            fake_get_matrix,
-            prev_cell(fake_get_matrix),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BE0),
+            0x002d_1be0,
             fake_world_get_nash,
             prev_cell(fake_world_get_nash),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003291E0),
+            0x0032_91e0,
             fake_spatial_hash_update,
             prev_cell(fake_spatial_hash_update),
         );
+        hook(0x0038_52e8, fake_grid_update, prev_cell(fake_grid_update));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003852E8),
-            fake_grid_update,
-            prev_cell(fake_grid_update),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FB00),
+            0x0034_fb00,
             fake_world_obj_ctor,
             prev_cell(fake_world_obj_ctor),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_new_array,
-            prev_cell(fake_new_array),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_mem_alloc,
-            prev_cell(fake_mem_alloc),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00372520),
-            fake_tube_ctor,
-            prev_cell(fake_tube_ctor),
-        );
+        hook(0x0031_7e30, fake_new_array, prev_cell(fake_new_array));
+        hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
+        hook(0x0037_2520, fake_tube_ctor, prev_cell(fake_tube_ctor));
         c.bus.write32(GATE, MAGIC);
     }
 
     // --- FlexBridge_ApplyForce. ---------------------------------------------------------------
-
-    fn old_apply_force(c: &mut Cpu) {
-        ssx3_ee::s11::f_00346e38__generated(c);
-    }
 
     fn new_apply_force(c: &mut Cpu) {
         a_flex_bridge_apply_force(c);
@@ -1038,7 +980,7 @@ mod tests {
     // for the torque after F is stored). Edge/random floats cover the VU/FPU arithmetic.
     #[test]
     fn flex_bridge_apply_force_boundary() {
-        fakes::boundary(old_apply_force, new_apply_force, 80, &|c, seed| {
+        fakes::boundary(new_apply_force, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_6e38);
             fill(c, &mut r, NODE, 0x100 / 4);
             fill(c, &mut r, INFO, 0x80 / 4);
@@ -1087,10 +1029,6 @@ mod tests {
 
     // --- FlexBridge_UpdateIntersectInfo. ------------------------------------------------------
 
-    fn old_update_intersect_info(c: &mut Cpu) {
-        ssx3_ee::s11::f_003470d0__generated(c);
-    }
-
     fn new_update_intersect_info(c: &mut Cpu) {
         a_flex_bridge_update_intersect_info(c);
     }
@@ -1100,51 +1038,42 @@ mod tests {
     // pointer carries high bits and the vtable slot has signed deltas.
     #[test]
     fn flex_bridge_update_intersect_info_boundary() {
-        fakes::boundary(
-            old_update_intersect_info,
-            new_update_intersect_info,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0034_70d0);
-                fill(c, &mut r, NODE, 0x100 / 4);
-                fill(c, &mut r, INFO, 0x80 / 4);
-                fill_floats(c, &mut r, NODES, 0x200 / 4, (seed / 2) % 3);
-                fill_floats(c, &mut r, MAT, 0x40 / 4, (seed / 3) % 3);
-                fill_floats(c, &mut r, AXIS_X, 4, seed % 3);
-                put32(c, NODE + NODE_VTABLE, VT);
-                c.bus
-                    .write16(VT + VT_GET_ROOT_TRANSFORM, delta_for(seed, &mut r) as u16);
-                put32(c, VT + VT_GET_ROOT_TRANSFORM + 4, GET_MATRIX);
-                put32(c, NODE + NODE_NODES, NODES);
-                let face = match seed % 6 {
-                    0 => 0x8000_0000u32,
-                    1 => 0xffff_ffff,
-                    2 => 0,
-                    3 => 1,
-                    4 => 2,
-                    _ => r.next_u32() % 8,
-                };
-                put32(c, INFO + INFO_FACE, face);
-                let mat_ptr = match seed % 4 {
-                    0 => MAT as u64,
-                    1 => 0x0000_0001_0000_0000u64 | MAT as u64,
-                    2 => 0x8000_0000_0000_0000u64 | MAT as u64,
-                    _ => (full64(&mut r) & 0xffff_ffff_0000_0000) | MAT as u64,
-                };
-                put64(c, CFG + CFG_MATRIX_PTR, mat_ptr);
-                c.g[A0][0] = high_bits(&mut r, seed) | NODE as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | INFO as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_update_intersect_info, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0034_70d0);
+            fill(c, &mut r, NODE, 0x100 / 4);
+            fill(c, &mut r, INFO, 0x80 / 4);
+            fill_floats(c, &mut r, NODES, 0x200 / 4, (seed / 2) % 3);
+            fill_floats(c, &mut r, MAT, 0x40 / 4, (seed / 3) % 3);
+            fill_floats(c, &mut r, AXIS_X, 4, seed % 3);
+            put32(c, NODE + NODE_VTABLE, VT);
+            c.bus
+                .write16(VT + VT_GET_ROOT_TRANSFORM, delta_for(seed, &mut r) as u16);
+            put32(c, VT + VT_GET_ROOT_TRANSFORM + 4, GET_MATRIX);
+            put32(c, NODE + NODE_NODES, NODES);
+            let face = match seed % 6 {
+                0 => 0x8000_0000u32,
+                1 => 0xffff_ffff,
+                2 => 0,
+                3 => 1,
+                4 => 2,
+                _ => r.next_u32() % 8,
+            };
+            put32(c, INFO + INFO_FACE, face);
+            let mat_ptr = match seed % 4 {
+                0 => MAT as u64,
+                1 => 0x0000_0001_0000_0000u64 | MAT as u64,
+                2 => 0x8000_0000_0000_0000u64 | MAT as u64,
+                _ => (full64(&mut r) & 0xffff_ffff_0000_0000) | MAT as u64,
+            };
+            put64(c, CFG + CFG_MATRIX_PTR, mat_ptr);
+            c.g[A0][0] = high_bits(&mut r, seed) | NODE as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | INFO as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- FlexBridge_UpdateVerts. --------------------------------------------------------------
-
-    fn old_update_verts(c: &mut Cpu) {
-        ssx3_ee::s11::f_003475d8__generated(c);
-    }
 
     fn new_update_verts(c: &mut Cpu) {
         a_flexbridge_update_verts(c);
@@ -1179,7 +1108,6 @@ mod tests {
     #[test]
     fn flexbridge_update_verts_boundary() {
         fakes::boundary_mapped(
-            old_update_verts,
             new_update_verts,
             120,
             &|c, seed| {
@@ -1307,12 +1235,6 @@ mod tests {
 
     // --- FlexRail_ctor. -----------------------------------------------------------------------
 
-    fn old_rail_ctor(c: &mut Cpu) {
-        ssx3_ee::s11::f_00347d90__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_rail_ctor(c: &mut Cpu) {
         a_flex_rail_node_ctor(c);
         let v = c.g[V0][0];
@@ -1325,7 +1247,7 @@ mod tests {
     // allocation pointer forwarded whole to `RailTube_ctor`), and the returned whole `self`.
     #[test]
     fn flex_rail_node_ctor_boundary() {
-        fakes::boundary(old_rail_ctor, new_rail_ctor, 80, &|c, seed| {
+        fakes::boundary(new_rail_ctor, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_7d90);
             fill(c, &mut r, RAIL_OBJ, 0x100 / 4);
             fill(c, &mut r, RAIL_DESC, 0x60 / 4);

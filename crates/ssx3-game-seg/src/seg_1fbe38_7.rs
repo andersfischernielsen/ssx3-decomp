@@ -602,7 +602,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::WScriptMan;
@@ -654,11 +653,7 @@ mod tests {
 
     fn fake_query(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_query),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_query));
         }
         let this = c.g[A0][0] as u32;
         let res = if this == rd32(c, CFG_Q0_THIS) {
@@ -674,11 +669,7 @@ mod tests {
 
     fn fake_attach(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_attach),
-                ssx3_ee::s10::f_002fae38__generated,
-            );
+            return fall_back(c, prev_cell(fake_attach));
         }
         let buf = c.g[A2][0] as u32;
         for i in 0..22u32 {
@@ -691,11 +682,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -703,11 +690,7 @@ mod tests {
 
     fn fake_float_ctor(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_float_ctor),
-                ssx3_ee::s11::f_00348d98__generated,
-            );
+            return fall_back(c, prev_cell(fake_float_ctor));
         }
         let buf = c.g[A2][0] as u32;
         for i in 0..22u32 {
@@ -720,11 +703,7 @@ mod tests {
 
     fn fake_spring_ctor(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spring_ctor),
-                ssx3_ee::s11::f_00349b48__generated,
-            );
+            return fall_back(c, prev_cell(fake_spring_ctor));
         }
         let buf = c.g[A2][0] as u32;
         for i in 0..22u32 {
@@ -737,11 +716,7 @@ mod tests {
 
     fn fake_parent_mod(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_parent_mod),
-                ssx3_ee::s11::f_00355978__generated,
-            );
+            return fall_back(c, prev_cell(fake_parent_mod));
         }
         let off = c.g[A3][0] as u32;
         for i in 0..4u32 {
@@ -754,11 +729,7 @@ mod tests {
 
     fn fake_move_tex(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_move_tex),
-                ssx3_ee::s11::f_00355bf0__generated,
-            );
+            return fall_back(c, prev_cell(fake_move_tex));
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..6u32 {
@@ -771,11 +742,7 @@ mod tests {
 
     fn fake_move_boost(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_move_boost),
-                ssx3_ee::s11::f_00355c50__generated,
-            );
+            return fall_back(c, prev_cell(fake_move_boost));
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..9u32 {
@@ -789,46 +756,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_query,
-                prev_cell(fake_query),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FAE38),
-                fake_attach,
-                prev_cell(fake_attach),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00348D98),
-                fake_float_ctor,
-                prev_cell(fake_float_ctor),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00349B48),
-                fake_spring_ctor,
-                prev_cell(fake_spring_ctor),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355978),
-                fake_parent_mod,
-                prev_cell(fake_parent_mod),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355BF0),
-                fake_move_tex,
-                prev_cell(fake_move_tex),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355C50),
-                fake_move_boost,
-                prev_cell(fake_move_boost),
-            );
+            hook(0x0014_06c0, fake_query, prev_cell(fake_query));
+            hook(0x002f_ae38, fake_attach, prev_cell(fake_attach));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0034_8d98, fake_float_ctor, prev_cell(fake_float_ctor));
+            hook(0x0034_9b48, fake_spring_ctor, prev_cell(fake_spring_ctor));
+            hook(0x0035_5978, fake_parent_mod, prev_cell(fake_parent_mod));
+            hook(0x0035_5bf0, fake_move_tex, prev_cell(fake_move_tex));
+            hook(0x0035_5c50, fake_move_boost, prev_cell(fake_move_boost));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1223,20 +1158,8 @@ mod tests {
 
     // --- Pairs. -------------------------------------------------------------------------------
 
-    fn old_add_parent(c: &mut Cpu) {
-        ssx3_ee::s10::f_002fd9f8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_add_parent(c: &mut Cpu) {
         a_wscript_fn_add_parent_modifier(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_add_tex(c: &mut Cpu) {
-        ssx3_ee::s10::f_002fe4a8__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -1247,32 +1170,14 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_add_boost(c: &mut Cpu) {
-        ssx3_ee::s10::f_002fe668__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_add_boost(c: &mut Cpu) {
         a_wscript_add_boost_modifier(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_float_rail(c: &mut Cpu) {
-        ssx3_ee::s10::f_002ff390__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_float_rail(c: &mut Cpu) {
         a_world_obj_factory_float_rail(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_spring_rail(c: &mut Cpu) {
-        ssx3_ee::s10::f_002ff5e8__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -1295,7 +1200,7 @@ mod tests {
 
     #[test]
     fn wscript_fn_add_parent_modifier_boundary() {
-        fakes::boundary(old_add_parent, new_add_parent, 336, &|c, seed| {
+        fakes::boundary(new_add_parent, 336, &|c, seed| {
             parent_fixture(c, seed);
         });
     }
@@ -1310,7 +1215,7 @@ mod tests {
 
     #[test]
     fn wscript_add_tex_flip_modifier_boundary() {
-        fakes::boundary(old_add_tex, new_add_tex, 240, &|c, seed| {
+        fakes::boundary(new_add_tex, 240, &|c, seed| {
             mod_fixture(c, seed, &TEX_SITE, 0x002f_e4a8);
         });
     }
@@ -1325,7 +1230,7 @@ mod tests {
 
     #[test]
     fn wscript_add_boost_modifier_boundary() {
-        fakes::boundary(old_add_boost, new_add_boost, 240, &|c, seed| {
+        fakes::boundary(new_add_boost, 240, &|c, seed| {
             mod_fixture(c, seed, &BOOST_SITE, 0x002f_e668);
         });
     }
@@ -1342,7 +1247,7 @@ mod tests {
 
     #[test]
     fn world_obj_factory_float_rail_boundary() {
-        fakes::boundary(old_float_rail, new_float_rail, 210, &|c, seed| {
+        fakes::boundary(new_float_rail, 210, &|c, seed| {
             rail_fixture(c, seed, &FLOAT_RAIL_SITE, 0x002f_f390);
         });
     }
@@ -1355,7 +1260,7 @@ mod tests {
 
     #[test]
     fn world_obj_factory_spring_rail_boundary() {
-        fakes::boundary(old_spring_rail, new_spring_rail, 210, &|c, seed| {
+        fakes::boundary(new_spring_rail, 210, &|c, seed| {
             rail_fixture(c, seed, &SPRING_RAIL_SITE, 0x002f_f5e8);
         });
     }

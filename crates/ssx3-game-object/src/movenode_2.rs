@@ -1344,7 +1344,6 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{adopt_stale, maybe_stale, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1598,7 +1597,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1609,7 +1608,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1731,10 +1730,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1742,12 +1738,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1760,16 +1751,11 @@ mod tests {
     // Straight line: base constructor receives all four incoming whole lanes, then the vtable is
     // stored at self+0xc; whole self is returned.
 
-    pair_u64!(
-        old_object_ctor_2,
-        new_object_ctor_2,
-        ssx3_ee::s11::f_00356e60__generated,
-        a_object_ctor_2
-    );
+    pair_u64!(new_object_ctor_2, a_object_ctor_2);
 
     #[test]
     fn object_ctor_2_boundary() {
-        fakes::boundary(old_object_ctor_2, new_object_ctor_2, 32, &|c, seed| {
+        fakes::boundary(new_object_ctor_2, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x00356e60);
             let this = FIX + 0x1000;
             fill(c, &mut r, this, 0x40 / 4);
@@ -1784,17 +1770,11 @@ mod tests {
     // Leaf. Branches: none; source quad may alias the object (read after the vtable store); all
     // four identity quads are loaded before stored; returns whole self.
 
-    pair_u64!(
-        old_position_modifier_ctor,
-        new_position_modifier_ctor,
-        ssx3_ee::s11::f_00356eb8__generated,
-        a_position_modifier_ctor
-    );
+    pair_u64!(new_position_modifier_ctor, a_position_modifier_ctor);
 
     #[test]
     fn position_modifier_ctor_boundary() {
         fakes::boundary_mapped(
-            old_position_modifier_ctor,
             new_position_modifier_ctor,
             48,
             &|c, seed| {
@@ -1827,16 +1807,13 @@ mod tests {
     // Leaf. Copies the quad at self+0x30 to self+0x80 and clears self+0x44.
 
     pair_void!(
-        old_position_modifier_update_transform,
         new_position_modifier_update_transform,
-        ssx3_ee::s11::f_00356ff0__generated,
         a_position_modifier_update_transform
     );
 
     #[test]
     fn position_modifier_update_transform_boundary() {
         fakes::boundary_mapped(
-            old_position_modifier_update_transform,
             new_position_modifier_update_transform,
             32,
             &|c, seed| {
@@ -1858,248 +1835,202 @@ mod tests {
     // Straight line: base call lanes (self, pos, a2, pos), then stores a1 at +0xa0, a2 at +0x90
     // and the parent vtable; returns whole self.
 
-    pair_u64!(
-        old_parent_modifier_ctor,
-        new_parent_modifier_ctor,
-        ssx3_ee::s11::f_00357038__generated,
-        a_parent_modifier_ctor
-    );
+    pair_u64!(new_parent_modifier_ctor, a_parent_modifier_ctor);
 
     #[test]
     fn parent_modifier_ctor_boundary() {
-        fakes::boundary(
-            old_parent_modifier_ctor,
-            new_parent_modifier_ctor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357038);
-                let this = FIX + 0x1000;
-                let pos = FIX + 0x3000;
-                fill(c, &mut r, this, 0x100 / 4);
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = ptr_hi(pos, high_bits(&mut r, seed / 2));
-                maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
-            },
-        );
+        fakes::boundary(new_parent_modifier_ctor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357038);
+            let this = FIX + 0x1000;
+            let pos = FIX + 0x3000;
+            fill(c, &mut r, this, 0x100 / 4);
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = ptr_hi(pos, high_bits(&mut r, seed / 2));
+            maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
+        });
     }
 
     // --- ParentModifier_ctor_2 (0x357090). -----------------------------------------------------
     // Branches: stream vt reload after the slot-2 write may switch vt1 -> vt2; slot-3 getter may
     // return zero or nonzero (stored low word at +0xa0); returns whole self.
 
-    pair_u64!(
-        old_parent_modifier_ctor_2,
-        new_parent_modifier_ctor_2,
-        ssx3_ee::s11::f_00357090__generated,
-        a_parent_modifier_ctor_2
-    );
+    pair_u64!(new_parent_modifier_ctor_2, a_parent_modifier_ctor_2);
 
     #[test]
     fn parent_modifier_ctor_2_boundary() {
-        fakes::boundary(
-            old_parent_modifier_ctor_2,
-            new_parent_modifier_ctor_2,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357090);
-                let this = FIX + 0x1000;
-                let stream = FIX + 0x6000;
-                let vt1 = FIX + 0x6100;
-                let vt2 = FIX + 0x6200;
-                fill(c, &mut r, this, 0x100 / 4);
-                fill(c, &mut r, stream, 0x40 / 4);
-                fill(c, &mut r, vt1, 0x40 / 4);
-                fill(c, &mut r, vt2, 0x40 / 4);
-                put32(c, stream, vt1);
-                set_slot(
-                    c,
-                    vt1,
-                    STREAM_READ_SLOT,
-                    delta_i16(seed, &mut r),
-                    STREAM_FILLS,
-                );
-                set_slot(
-                    c,
-                    vt1,
-                    STREAM_PTR_SLOT,
-                    delta_i16(seed + 1, &mut r),
-                    STREAM_GIVES_OWNER,
-                );
-                set_slot(
-                    c,
-                    vt2,
-                    STREAM_READ_SLOT,
-                    delta_i16(seed + 2, &mut r),
-                    STREAM_FILLS,
-                );
-                set_slot(
-                    c,
-                    vt2,
-                    STREAM_PTR_SLOT,
-                    delta_i16(seed + 3, &mut r),
-                    STREAM_GIVES_OWNER,
-                );
-                if seed % 2 == 0 {
-                    put32(c, CFG + CFG_MUT_STREAM, stream);
-                    put32(c, CFG + CFG_MUT_VT, vt2);
-                }
-                if seed % 3 == 0 {
-                    put32(c, CFG + CFG_MISS_ZERO, 1);
-                }
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<PositionModifier>(c, &mut r, this);
-                maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
-            },
-        );
+        fakes::boundary(new_parent_modifier_ctor_2, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357090);
+            let this = FIX + 0x1000;
+            let stream = FIX + 0x6000;
+            let vt1 = FIX + 0x6100;
+            let vt2 = FIX + 0x6200;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, stream, 0x40 / 4);
+            fill(c, &mut r, vt1, 0x40 / 4);
+            fill(c, &mut r, vt2, 0x40 / 4);
+            put32(c, stream, vt1);
+            set_slot(
+                c,
+                vt1,
+                STREAM_READ_SLOT,
+                delta_i16(seed, &mut r),
+                STREAM_FILLS,
+            );
+            set_slot(
+                c,
+                vt1,
+                STREAM_PTR_SLOT,
+                delta_i16(seed + 1, &mut r),
+                STREAM_GIVES_OWNER,
+            );
+            set_slot(
+                c,
+                vt2,
+                STREAM_READ_SLOT,
+                delta_i16(seed + 2, &mut r),
+                STREAM_FILLS,
+            );
+            set_slot(
+                c,
+                vt2,
+                STREAM_PTR_SLOT,
+                delta_i16(seed + 3, &mut r),
+                STREAM_GIVES_OWNER,
+            );
+            if seed % 2 == 0 {
+                put32(c, CFG + CFG_MUT_STREAM, stream);
+                put32(c, CFG + CFG_MUT_VT, vt2);
+            }
+            if seed % 3 == 0 {
+                put32(c, CFG + CFG_MISS_ZERO, 1);
+            }
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<PositionModifier>(c, &mut r, this);
+            maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
+        });
     }
 
     // --- ParentModifier_v22 (0x357210). --------------------------------------------------------
     // Branches: no parent (+0xa0 null), parent without owner (+0xc null), full attach path with
     // temporary obj+0x5c store and restore (the virtual call also mutates obj+0x5c).
 
-    pair_void!(
-        old_parent_modifier_v22,
-        new_parent_modifier_v22,
-        ssx3_ee::s11::f_00357210__generated,
-        a_parent_modifier_v22
-    );
+    pair_void!(new_parent_modifier_v22, a_parent_modifier_v22);
 
     #[test]
     fn parent_modifier_v22_boundary() {
-        fakes::boundary(
-            old_parent_modifier_v22,
-            new_parent_modifier_v22,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357210);
-                let this = FIX + 0x1000;
-                let obj = FIX + 0x2000;
-                let parent = FIX + 0x3000;
-                let owner = FIX + 0x4000;
-                let vt = FIX + 0x4100;
-                fill(c, &mut r, this, 0x100 / 4);
-                fill(c, &mut r, obj, 0x80 / 4);
-                fill(c, &mut r, parent, 0x40 / 4);
-                fill(c, &mut r, owner, 0x40 / 4);
-                fill(c, &mut r, vt, 0x180 / 4);
-                let kind = seed % 4;
-                put32(
-                    c,
-                    this + PARENTMOD_INSTANCE,
-                    if kind == 0 { 0 } else { parent },
-                );
-                put32(c, parent + OBJ_VTABLE, if kind == 1 { 0 } else { owner });
-                put32(c, owner + OBJ_VTABLE, vt);
-                put32(c, this + PARENTMOD_NODE, r.next_u32());
-                set_slot(c, vt, PARENT_ATTACH_SLOT, delta_i16(seed, &mut r), FAKE);
-                if seed % 3 == 0 {
-                    put32(c, CFG + CFG_MUT_ADDR, obj + OBJ_FIELD_5C);
-                    put32(c, CFG + CFG_MUT_VAL, r.next_u32());
-                }
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(obj, high_bits(&mut r, seed / 2));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
-            },
-        );
+        fakes::boundary(new_parent_modifier_v22, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357210);
+            let this = FIX + 0x1000;
+            let obj = FIX + 0x2000;
+            let parent = FIX + 0x3000;
+            let owner = FIX + 0x4000;
+            let vt = FIX + 0x4100;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, obj, 0x80 / 4);
+            fill(c, &mut r, parent, 0x40 / 4);
+            fill(c, &mut r, owner, 0x40 / 4);
+            fill(c, &mut r, vt, 0x180 / 4);
+            let kind = seed % 4;
+            put32(
+                c,
+                this + PARENTMOD_INSTANCE,
+                if kind == 0 { 0 } else { parent },
+            );
+            put32(c, parent + OBJ_VTABLE, if kind == 1 { 0 } else { owner });
+            put32(c, owner + OBJ_VTABLE, vt);
+            put32(c, this + PARENTMOD_NODE, r.next_u32());
+            set_slot(c, vt, PARENT_ATTACH_SLOT, delta_i16(seed, &mut r), FAKE);
+            if seed % 3 == 0 {
+                put32(c, CFG + CFG_MUT_ADDR, obj + OBJ_FIELD_5C);
+                put32(c, CFG + CFG_MUT_VAL, r.next_u32());
+            }
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(obj, high_bits(&mut r, seed / 2));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
+        });
     }
 
     // --- ParentModifier_Save (0x357278). -------------------------------------------------------
     // Straight line: base save with all four lanes, then stream slot-1 write of self+0x90 and
     // slot-5 write of *(self+0xa0); vt re-read between writes (vt1 -> vt2).
 
-    pair_void!(
-        old_parent_modifier_save,
-        new_parent_modifier_save,
-        ssx3_ee::s11::f_00357278__generated,
-        a_parent_modifier_save
-    );
+    pair_void!(new_parent_modifier_save, a_parent_modifier_save);
 
     #[test]
     fn parent_modifier_save_boundary() {
-        fakes::boundary(
-            old_parent_modifier_save,
-            new_parent_modifier_save,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357278);
-                let this = FIX + 0x1000;
-                let stream = FIX + 0x6000;
-                let vt1 = FIX + 0x6100;
-                let vt2 = FIX + 0x6200;
-                fill(c, &mut r, this, 0x100 / 4);
-                put32(c, this + PARENTMOD_INSTANCE, owner_of(seed));
-                fill(c, &mut r, stream, 0x40 / 4);
-                fill(c, &mut r, vt1, 0x40 / 4);
-                fill(c, &mut r, vt2, 0x40 / 4);
-                put32(c, stream, vt1);
-                set_slot(
-                    c,
-                    vt1,
-                    STREAM_WRITE_SLOT,
-                    delta_i16(seed, &mut r),
-                    STREAM_TAKES,
-                );
-                set_slot(
-                    c,
-                    vt1,
-                    STREAM_OBJ_SLOT,
-                    delta_i16(seed + 1, &mut r),
-                    STREAM_TAKES_OWNER,
-                );
-                set_slot(
-                    c,
-                    vt2,
-                    STREAM_WRITE_SLOT,
-                    delta_i16(seed + 2, &mut r),
-                    STREAM_TAKES,
-                );
-                set_slot(
-                    c,
-                    vt2,
-                    STREAM_OBJ_SLOT,
-                    delta_i16(seed + 3, &mut r),
-                    STREAM_TAKES_OWNER,
-                );
-                if seed % 2 == 0 {
-                    put32(c, CFG + CFG_MUT_STREAM, stream);
-                    put32(c, CFG + CFG_MUT_VT, vt2);
-                }
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<PositionModifier>(c, &mut r, this);
-                maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
-                // The typed box (the base save streams it through a window): half the seeds.
-                if seed % 2 == 1 {
-                    adopt_stale::<BoundBox>(c, this + MODIFIER_BOX_AT);
-                }
-            },
-        );
+        fakes::boundary(new_parent_modifier_save, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357278);
+            let this = FIX + 0x1000;
+            let stream = FIX + 0x6000;
+            let vt1 = FIX + 0x6100;
+            let vt2 = FIX + 0x6200;
+            fill(c, &mut r, this, 0x100 / 4);
+            put32(c, this + PARENTMOD_INSTANCE, owner_of(seed));
+            fill(c, &mut r, stream, 0x40 / 4);
+            fill(c, &mut r, vt1, 0x40 / 4);
+            fill(c, &mut r, vt2, 0x40 / 4);
+            put32(c, stream, vt1);
+            set_slot(
+                c,
+                vt1,
+                STREAM_WRITE_SLOT,
+                delta_i16(seed, &mut r),
+                STREAM_TAKES,
+            );
+            set_slot(
+                c,
+                vt1,
+                STREAM_OBJ_SLOT,
+                delta_i16(seed + 1, &mut r),
+                STREAM_TAKES_OWNER,
+            );
+            set_slot(
+                c,
+                vt2,
+                STREAM_WRITE_SLOT,
+                delta_i16(seed + 2, &mut r),
+                STREAM_TAKES,
+            );
+            set_slot(
+                c,
+                vt2,
+                STREAM_OBJ_SLOT,
+                delta_i16(seed + 3, &mut r),
+                STREAM_TAKES_OWNER,
+            );
+            if seed % 2 == 0 {
+                put32(c, CFG + CFG_MUT_STREAM, stream);
+                put32(c, CFG + CFG_MUT_VT, vt2);
+            }
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<PositionModifier>(c, &mut r, this);
+            maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
+            // The typed box (the base save streams it through a window): half the seeds.
+            if seed % 2 == 1 {
+                adopt_stale::<BoundBox>(c, this + MODIFIER_BOX_AT);
+            }
+        });
     }
 
     // --- MagnetModifier_ctor (0x3572e0). -------------------------------------------------------
     // Leaf. Speed is the second float times the gp-0x2a84 float (PS2 mul.s); matrix copy fills
     // +0x60..+0x9f and its last row (now at +0x90) is copied to +0x10; returns whole self.
 
-    pair_u64!(
-        old_magnet_modifier_ctor,
-        new_magnet_modifier_ctor,
-        ssx3_ee::s11::f_003572e0__generated,
-        a_magnet_modifier_ctor
-    );
+    pair_u64!(new_magnet_modifier_ctor, a_magnet_modifier_ctor);
 
     #[test]
     fn magnet_modifier_ctor_boundary() {
         fakes::boundary_mapped(
-            old_magnet_modifier_ctor,
             new_magnet_modifier_ctor,
             48,
             &|c, seed| {
@@ -2142,71 +2073,61 @@ mod tests {
     // vt reloads before each call, tested with vt1 -> vt2 -> vt3 mutations; getter zero/nonzero;
     // returns whole self.
 
-    pair_u64!(
-        old_magnet_modifier_ctor_2,
-        new_magnet_modifier_ctor_2,
-        ssx3_ee::s11::f_00357358__generated,
-        a_magnet_modifier_ctor_2
-    );
+    pair_u64!(new_magnet_modifier_ctor_2, a_magnet_modifier_ctor_2);
 
     #[test]
     fn magnet_modifier_ctor_2_boundary() {
-        fakes::boundary(
-            old_magnet_modifier_ctor_2,
-            new_magnet_modifier_ctor_2,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357358);
-                let this = FIX + 0x1000;
-                let stream = FIX + 0x6000;
-                let vt1 = FIX + 0x6100;
-                let vt2 = FIX + 0x6200;
-                let vt3 = FIX + 0x6300;
-                fill(c, &mut r, this, 0x100 / 4);
-                fill(c, &mut r, stream, 0x40 / 4);
-                for vt in [vt1, vt2, vt3] {
-                    fill(c, &mut r, vt, 0x40 / 4);
+        fakes::boundary(new_magnet_modifier_ctor_2, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357358);
+            let this = FIX + 0x1000;
+            let stream = FIX + 0x6000;
+            let vt1 = FIX + 0x6100;
+            let vt2 = FIX + 0x6200;
+            let vt3 = FIX + 0x6300;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, stream, 0x40 / 4);
+            for vt in [vt1, vt2, vt3] {
+                fill(c, &mut r, vt, 0x40 / 4);
+            }
+            put32(c, stream, vt1);
+            for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
+                set_slot(
+                    c,
+                    vt,
+                    STREAM_PTR_SLOT,
+                    delta_i16(seed + i as u32, &mut r),
+                    STREAM_GIVES_OWNER,
+                );
+                set_slot(
+                    c,
+                    vt,
+                    STREAM_READ_SLOT,
+                    delta_i16(seed + 4 + i as u32, &mut r),
+                    STREAM_FILLS,
+                );
+            }
+            match seed % 3 {
+                0 => {}
+                1 => {
+                    put32(c, CFG + CFG_MUT_STREAM, stream);
+                    put32(c, CFG + CFG_MUT_VT, vt2);
                 }
-                put32(c, stream, vt1);
-                for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
-                    set_slot(
-                        c,
-                        vt,
-                        STREAM_PTR_SLOT,
-                        delta_i16(seed + i as u32, &mut r),
-                        STREAM_GIVES_OWNER,
-                    );
-                    set_slot(
-                        c,
-                        vt,
-                        STREAM_READ_SLOT,
-                        delta_i16(seed + 4 + i as u32, &mut r),
-                        STREAM_FILLS,
-                    );
+                _ => {
+                    put32(c, CFG + CFG_MUT_STREAM, stream);
+                    put32(c, CFG + CFG_MUT_VT, vt2);
+                    put32(c, CFG + CFG_MUT2_STREAM, stream);
+                    put32(c, CFG + CFG_MUT2_VT, vt3);
                 }
-                match seed % 3 {
-                    0 => {}
-                    1 => {
-                        put32(c, CFG + CFG_MUT_STREAM, stream);
-                        put32(c, CFG + CFG_MUT_VT, vt2);
-                    }
-                    _ => {
-                        put32(c, CFG + CFG_MUT_STREAM, stream);
-                        put32(c, CFG + CFG_MUT_VT, vt2);
-                        put32(c, CFG + CFG_MUT2_STREAM, stream);
-                        put32(c, CFG + CFG_MUT2_VT, vt3);
-                    }
-                }
-                if seed % 4 == 0 {
-                    put32(c, CFG + CFG_MISS_ZERO, 1);
-                }
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<MagnetModifier>(c, &mut r, this);
-            },
-        );
+            }
+            if seed % 4 == 0 {
+                put32(c, CFG + CFG_MISS_ZERO, 1);
+            }
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<MagnetModifier>(c, &mut r, this);
+        });
     }
 
     // --- MagnetModifier_Update (0x3573f8). -----------------------------------------------------
@@ -2214,104 +2135,94 @@ mod tests {
     // len >= 50 with step length <= len (pos += step) and step length > len (clamp to d, arrived);
     // edge floats in the tick/rider pull. Returns old leftover v0.
 
-    pair_u64!(
-        old_magnet_modifier_update,
-        new_magnet_modifier_update,
-        ssx3_ee::s11::f_003573f8__generated,
-        a_magnet_modifier_update
-    );
+    pair_u64!(new_magnet_modifier_update, a_magnet_modifier_update);
 
     #[test]
     fn magnet_modifier_update_boundary() {
-        fakes::boundary(
-            old_magnet_modifier_update,
-            new_magnet_modifier_update,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003573f8);
-                let this = FIX + 0x1000;
-                let tgt = FIX + 0x5000;
-                fill(c, &mut r, this, 0x100 / 4);
-                fill(c, &mut r, tgt, 0x10 / 4);
-                let mode = seed % 8;
-                let target = match mode {
-                    0 => 0xffff_ffffu32,
-                    1 => 0x8000_0000u32,
-                    _ => 1 + (seed % 5) as u32,
-                };
-                put32(c, this + MAGNET_TARGET, target);
-                let tick = if mode >= 5 {
-                    r.edge_f32()
-                } else {
-                    1.0f32.to_bits()
-                };
-                put32(c, CFG + CFG_TICK_F0, tick);
-                put64(c, CFG + CFG_RIDER_POS, ptr_hi(tgt, high_bits(&mut r, seed)));
-                match mode {
-                    2 => {
-                        for i in 0..4 {
-                            put32(c, this + MAGNET_POS + 4 * i, 0);
-                            put32(c, tgt + 4 * i, 0);
-                        }
-                        put32(c, this + MAGNET_POS, 0.0f32.to_bits());
-                        put32(c, tgt, 3.0f32.to_bits());
-                        put32(c, this + MAGNET_SPEED, 1.0f32.to_bits());
-                        put32(c, this + MAGNET_TIME, 1.0f32.to_bits());
+        fakes::boundary(new_magnet_modifier_update, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003573f8);
+            let this = FIX + 0x1000;
+            let tgt = FIX + 0x5000;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, tgt, 0x10 / 4);
+            let mode = seed % 8;
+            let target = match mode {
+                0 => 0xffff_ffffu32,
+                1 => 0x8000_0000u32,
+                _ => 1 + (seed % 5) as u32,
+            };
+            put32(c, this + MAGNET_TARGET, target);
+            let tick = if mode >= 5 {
+                r.edge_f32()
+            } else {
+                1.0f32.to_bits()
+            };
+            put32(c, CFG + CFG_TICK_F0, tick);
+            put64(c, CFG + CFG_RIDER_POS, ptr_hi(tgt, high_bits(&mut r, seed)));
+            match mode {
+                2 => {
+                    for i in 0..4 {
+                        put32(c, this + MAGNET_POS + 4 * i, 0);
+                        put32(c, tgt + 4 * i, 0);
                     }
-                    3 => {
-                        for i in 0..4 {
-                            put32(c, this + MAGNET_POS + 4 * i, 0);
-                            put32(c, tgt + 4 * i, 0);
-                        }
-                        put32(c, this + MAGNET_POS, 0.0f32.to_bits());
-                        put32(c, tgt, 100.0f32.to_bits());
-                        put32(c, this + MAGNET_SPEED, 100.0f32.to_bits());
-                        put32(c, this + MAGNET_TIME, 2.0f32.to_bits());
-                    }
-                    4 => {
-                        for i in 0..4 {
-                            put32(c, this + MAGNET_POS + 4 * i, 0);
-                            put32(c, tgt + 4 * i, 0);
-                        }
-                        put32(c, this + MAGNET_POS, 0.0f32.to_bits());
-                        put32(c, tgt, 100.0f32.to_bits());
-                        put32(c, this + MAGNET_SPEED, 1.0f32.to_bits());
-                        put32(c, this + MAGNET_TIME, 1.0f32.to_bits());
-                    }
-                    5..=7 => {
-                        for i in 0..4 {
-                            put32(c, this + MAGNET_POS + 4 * i, r.edge_f32());
-                            put32(c, tgt + 4 * i, r.edge_f32());
-                        }
-                        put32(c, this + MAGNET_SPEED, r.edge_f32());
-                        put32(c, this + MAGNET_TIME, r.edge_f32());
-                    }
-                    _ => {}
+                    put32(c, this + MAGNET_POS, 0.0f32.to_bits());
+                    put32(c, tgt, 3.0f32.to_bits());
+                    put32(c, this + MAGNET_SPEED, 1.0f32.to_bits());
+                    put32(c, this + MAGNET_TIME, 1.0f32.to_bits());
                 }
-                // A callee that changes the target, the speed or the place: read after the call.
-                let (entry, field, word) = match seed / 8 % 4 {
-                    1 => (CFG_MUT_TICK, MAGNET_TARGET, 9),
-                    2 => (CFG_MUT_RIDER, MAGNET_SPEED, 0.25f32.to_bits()),
-                    3 => (CFG_MUT_RIDER, MAGNET_POS + 4, 2.0f32.to_bits()),
-                    _ => (CFG_MUT_RIDER, 0, 0),
-                };
-                // The rider's position in an object that is live, of whatever type.
-                if r.next_u32() % 2 == 0 {
-                    adopt_stale::<PositionModifier>(c, tgt - 0x30);
+                3 => {
+                    for i in 0..4 {
+                        put32(c, this + MAGNET_POS + 4 * i, 0);
+                        put32(c, tgt + 4 * i, 0);
+                    }
+                    put32(c, this + MAGNET_POS, 0.0f32.to_bits());
+                    put32(c, tgt, 100.0f32.to_bits());
+                    put32(c, this + MAGNET_SPEED, 100.0f32.to_bits());
+                    put32(c, this + MAGNET_TIME, 2.0f32.to_bits());
                 }
-                if field != 0 {
-                    put32(c, CFG + entry, this + field);
-                    put32(c, CFG + entry + 4, word);
+                4 => {
+                    for i in 0..4 {
+                        put32(c, this + MAGNET_POS + 4 * i, 0);
+                        put32(c, tgt + 4 * i, 0);
+                    }
+                    put32(c, this + MAGNET_POS, 0.0f32.to_bits());
+                    put32(c, tgt, 100.0f32.to_bits());
+                    put32(c, this + MAGNET_SPEED, 1.0f32.to_bits());
+                    put32(c, this + MAGNET_TIME, 1.0f32.to_bits());
                 }
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<MagnetModifier>(c, &mut r, this);
-            },
-        );
+                5..=7 => {
+                    for i in 0..4 {
+                        put32(c, this + MAGNET_POS + 4 * i, r.edge_f32());
+                        put32(c, tgt + 4 * i, r.edge_f32());
+                    }
+                    put32(c, this + MAGNET_SPEED, r.edge_f32());
+                    put32(c, this + MAGNET_TIME, r.edge_f32());
+                }
+                _ => {}
+            }
+            // A callee that changes the target, the speed or the place: read after the call.
+            let (entry, field, word) = match seed / 8 % 4 {
+                1 => (CFG_MUT_TICK, MAGNET_TARGET, 9),
+                2 => (CFG_MUT_RIDER, MAGNET_SPEED, 0.25f32.to_bits()),
+                3 => (CFG_MUT_RIDER, MAGNET_POS + 4, 2.0f32.to_bits()),
+                _ => (CFG_MUT_RIDER, 0, 0),
+            };
+            // The rider's position in an object that is live, of whatever type.
+            if r.next_u32() % 2 == 0 {
+                adopt_stale::<PositionModifier>(c, tgt - 0x30);
+            }
+            if field != 0 {
+                put32(c, CFG + entry, this + field);
+                put32(c, CFG + entry + 4, word);
+            }
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<MagnetModifier>(c, &mut r, this);
+        });
     }
 
     /// The step scales by 60 over the rate, which the generated body cannot check (it knows 60 Hz
@@ -2418,16 +2329,13 @@ mod tests {
     // Leaf. Copies the quad at self+0x10 to self+0x90 and clears self+0x50.
 
     pair_void!(
-        old_magnet_modifier_update_transform,
         new_magnet_modifier_update_transform,
-        ssx3_ee::s11::f_00357528__generated,
         a_magnet_modifier_update_transform
     );
 
     #[test]
     fn magnet_modifier_update_transform_boundary() {
         fakes::boundary_mapped(
-            old_magnet_modifier_update_transform,
             new_magnet_modifier_update_transform,
             32,
             &|c, seed| {
@@ -2450,151 +2358,125 @@ mod tests {
     // (0), unset (-1) with rider lookup + validity slot zero/nonzero (id stored low word), and
     // high-bit differences in the id comparison.
 
-    pair_u64!(
-        old_magnet_modifier_v09,
-        new_magnet_modifier_v09,
-        ssx3_ee::s11::f_00357660__generated,
-        a_magnet_modifier_v09
-    );
+    pair_u64!(new_magnet_modifier_v09, a_magnet_modifier_v09);
 
     #[test]
     fn magnet_modifier_v09_boundary() {
-        fakes::boundary(
-            old_magnet_modifier_v09,
-            new_magnet_modifier_v09,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357660);
-                let this = FIX + 0x1000;
-                let obj = FIX + 0x2000;
-                let vt = FIX + 0x2100;
-                fill(c, &mut r, this, 0x100 / 4);
-                fill(c, &mut r, obj, 0x40 / 4);
-                fill(c, &mut r, vt, 0x60 / 4);
-                put32(c, obj, vt);
-                set_slot(c, vt, RIDER_CHECK_SLOT, delta_i16(seed, &mut r), FAKE);
-                put32(c, CFG + CFG_WORLD_GET, obj);
-                let id = match seed % 6 {
-                    0 => 0x0000_0000_0000_0010u64,
-                    1 => 0x0000_0001_0000_0010u64,
-                    2 => 0xffff_ffff_0000_0010u64,
-                    3 => 0x8000_0002_0000_0007u64,
-                    4 => 0x0000_0000_0000_0020u64,
-                    _ => full64(&mut r),
-                };
-                let cur = match seed % 4 {
-                    0 => 0xffff_ffffu32,
-                    1 => 0x0000_0010u32,
-                    2 => 0x0000_0020u32,
-                    _ => 0xffff_ffffu32,
-                };
-                // The first human player is rider 0: asked before and after the arrival.
-                let (id, cur, arrived) = match seed % 8 {
-                    5 => (0, 0, seed / 8 % 2),
-                    _ => (id, cur, 0x8000_0005),
-                };
-                put32(c, this + MAGNET_TARGET, cur);
-                put32(c, this + MAGNET_ARRIVED, arrived);
-                if seed % 5 == 0 {
-                    put32(c, CFG + CFG_MISS_ZERO, 1);
-                }
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = id;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<MagnetModifier>(c, &mut r, this);
-            },
-        );
+        fakes::boundary(new_magnet_modifier_v09, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357660);
+            let this = FIX + 0x1000;
+            let obj = FIX + 0x2000;
+            let vt = FIX + 0x2100;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, obj, 0x40 / 4);
+            fill(c, &mut r, vt, 0x60 / 4);
+            put32(c, obj, vt);
+            set_slot(c, vt, RIDER_CHECK_SLOT, delta_i16(seed, &mut r), FAKE);
+            put32(c, CFG + CFG_WORLD_GET, obj);
+            let id = match seed % 6 {
+                0 => 0x0000_0000_0000_0010u64,
+                1 => 0x0000_0001_0000_0010u64,
+                2 => 0xffff_ffff_0000_0010u64,
+                3 => 0x8000_0002_0000_0007u64,
+                4 => 0x0000_0000_0000_0020u64,
+                _ => full64(&mut r),
+            };
+            let cur = match seed % 4 {
+                0 => 0xffff_ffffu32,
+                1 => 0x0000_0010u32,
+                2 => 0x0000_0020u32,
+                _ => 0xffff_ffffu32,
+            };
+            // The first human player is rider 0: asked before and after the arrival.
+            let (id, cur, arrived) = match seed % 8 {
+                5 => (0, 0, seed / 8 % 2),
+                _ => (id, cur, 0x8000_0005),
+            };
+            put32(c, this + MAGNET_TARGET, cur);
+            put32(c, this + MAGNET_ARRIVED, arrived);
+            if seed % 5 == 0 {
+                put32(c, CFG + CFG_MISS_ZERO, 1);
+            }
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = id;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<MagnetModifier>(c, &mut r, this);
+        });
     }
 
     // --- MagnetModifier_Save (0x3576d0). -------------------------------------------------------
     // Three stream calls: slot 5 owner write, slot 1 write 0x50, slot 1 write 0x40; the stream
     // vtable is re-read before each call (mutations vt1 -> vt2 -> vt3).
 
-    pair_void!(
-        old_magnet_modifier_save,
-        new_magnet_modifier_save,
-        ssx3_ee::s11::f_003576d0__generated,
-        a_magnet_modifier_save
-    );
+    pair_void!(new_magnet_modifier_save, a_magnet_modifier_save);
 
     #[test]
     fn magnet_modifier_save_boundary() {
-        fakes::boundary(
-            old_magnet_modifier_save,
-            new_magnet_modifier_save,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003576d0);
-                let this = FIX + 0x1000;
-                let stream = FIX + 0x6000;
-                let vt1 = FIX + 0x6100;
-                let vt2 = FIX + 0x6200;
-                let vt3 = FIX + 0x6300;
-                fill(c, &mut r, this, 0x100 / 4);
-                put32(c, this + MAGNET_INSTANCE, owner_of(seed));
-                fill(c, &mut r, stream, 0x40 / 4);
-                for vt in [vt1, vt2, vt3] {
-                    fill(c, &mut r, vt, 0x40 / 4);
+        fakes::boundary(new_magnet_modifier_save, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003576d0);
+            let this = FIX + 0x1000;
+            let stream = FIX + 0x6000;
+            let vt1 = FIX + 0x6100;
+            let vt2 = FIX + 0x6200;
+            let vt3 = FIX + 0x6300;
+            fill(c, &mut r, this, 0x100 / 4);
+            put32(c, this + MAGNET_INSTANCE, owner_of(seed));
+            fill(c, &mut r, stream, 0x40 / 4);
+            for vt in [vt1, vt2, vt3] {
+                fill(c, &mut r, vt, 0x40 / 4);
+            }
+            put32(c, stream, vt1);
+            for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
+                set_slot(
+                    c,
+                    vt,
+                    STREAM_OBJ_SLOT,
+                    delta_i16(seed + i as u32, &mut r),
+                    STREAM_TAKES_OWNER,
+                );
+                set_slot(
+                    c,
+                    vt,
+                    STREAM_WRITE_SLOT,
+                    delta_i16(seed + 4 + i as u32, &mut r),
+                    STREAM_TAKES,
+                );
+            }
+            match seed % 3 {
+                0 => {}
+                1 => {
+                    put32(c, CFG + CFG_MUT_STREAM, stream);
+                    put32(c, CFG + CFG_MUT_VT, vt2);
                 }
-                put32(c, stream, vt1);
-                for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
-                    set_slot(
-                        c,
-                        vt,
-                        STREAM_OBJ_SLOT,
-                        delta_i16(seed + i as u32, &mut r),
-                        STREAM_TAKES_OWNER,
-                    );
-                    set_slot(
-                        c,
-                        vt,
-                        STREAM_WRITE_SLOT,
-                        delta_i16(seed + 4 + i as u32, &mut r),
-                        STREAM_TAKES,
-                    );
+                _ => {
+                    put32(c, CFG + CFG_MUT_STREAM, stream);
+                    put32(c, CFG + CFG_MUT_VT, vt2);
+                    put32(c, CFG + CFG_MUT2_STREAM, stream);
+                    put32(c, CFG + CFG_MUT2_VT, vt3);
                 }
-                match seed % 3 {
-                    0 => {}
-                    1 => {
-                        put32(c, CFG + CFG_MUT_STREAM, stream);
-                        put32(c, CFG + CFG_MUT_VT, vt2);
-                    }
-                    _ => {
-                        put32(c, CFG + CFG_MUT_STREAM, stream);
-                        put32(c, CFG + CFG_MUT_VT, vt2);
-                        put32(c, CFG + CFG_MUT2_STREAM, stream);
-                        put32(c, CFG + CFG_MUT2_VT, vt3);
-                    }
-                }
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<MagnetModifier>(c, &mut r, this);
-                // The typed box (streamed through a window): adopted on half the seeds.
-                if seed % 2 == 1 {
-                    adopt_stale::<BoundBox>(c, this + MAGNET_BOX_AT);
-                }
-            },
-        );
+            }
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<MagnetModifier>(c, &mut r, this);
+            // The typed box (streamed through a window): adopted on half the seeds.
+            if seed % 2 == 1 {
+                adopt_stale::<BoundBox>(c, this + MAGNET_BOX_AT);
+            }
+        });
     }
 
     // --- AvaSplineModifier_ctor (0x357750). ----------------------------------------------------
     // Leaf. Copies four quads from src+0x10 to self+0x40 (loads all before stores; src may alias
     // self overlapping the destination); returns whole self.
 
-    pair_u64!(
-        old_ava_spline_modifier_ctor,
-        new_ava_spline_modifier_ctor,
-        ssx3_ee::s11::f_00357750__generated,
-        a_ava_spline_modifier_ctor
-    );
+    pair_u64!(new_ava_spline_modifier_ctor, a_ava_spline_modifier_ctor);
 
     #[test]
     fn ava_spline_modifier_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ava_spline_modifier_ctor,
             new_ava_spline_modifier_ctor,
             48,
             &|c, seed| {
@@ -2625,119 +2507,94 @@ mod tests {
     // --- AvaSplineModifier_Update (0x357820). --------------------------------------------------
     // Straight line: World_GetAvalancheMatrix(*(self+0x80), self+0x40) with incoming a2/a3.
 
-    pair_void!(
-        old_ava_spline_modifier_update,
-        new_ava_spline_modifier_update,
-        ssx3_ee::s11::f_00357820__generated,
-        a_ava_spline_modifier_update
-    );
+    pair_void!(new_ava_spline_modifier_update, a_ava_spline_modifier_update);
 
     #[test]
     fn ava_spline_modifier_update_boundary() {
-        fakes::boundary(
-            old_ava_spline_modifier_update,
-            new_ava_spline_modifier_update,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357820);
-                let this = FIX + 0x1000;
-                fill(c, &mut r, this, 0x100 / 4);
-                put32(
-                    c,
-                    this + AVA_INSTANCE,
-                    0x8000_3000u32.wrapping_add((seed % 4) * 0x100),
-                );
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<AvaSplineModifier>(c, &mut r, this);
-            },
-        );
+        fakes::boundary(new_ava_spline_modifier_update, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357820);
+            let this = FIX + 0x1000;
+            fill(c, &mut r, this, 0x100 / 4);
+            put32(
+                c,
+                this + AVA_INSTANCE,
+                0x8000_3000u32.wrapping_add((seed % 4) * 0x100),
+            );
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<AvaSplineModifier>(c, &mut r, this);
+        });
     }
 
     // --- AvaSplineModifier_Save (0x357848). ----------------------------------------------------
     // Two stream calls: slot 5 writes *(self+0x80), then reload vt and slot 1 writes 0x30 bytes
     // from self+0x10; mutations vt1 -> vt2 -> vt3.
 
-    pair_void!(
-        old_ava_spline_modifier_save,
-        new_ava_spline_modifier_save,
-        ssx3_ee::s11::f_00357848__generated,
-        a_ava_spline_modifier_save
-    );
+    pair_void!(new_ava_spline_modifier_save, a_ava_spline_modifier_save);
 
     #[test]
     fn ava_spline_modifier_save_boundary() {
-        fakes::boundary(
-            old_ava_spline_modifier_save,
-            new_ava_spline_modifier_save,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357848);
-                let this = FIX + 0x1000;
-                let stream = FIX + 0x6000;
-                let vt1 = FIX + 0x6100;
-                let vt2 = FIX + 0x6200;
-                let vt3 = FIX + 0x6300;
-                fill(c, &mut r, this, 0x100 / 4);
-                put32(c, this + AVA_INSTANCE, owner_of(seed));
-                fill(c, &mut r, stream, 0x40 / 4);
-                for vt in [vt1, vt2, vt3] {
-                    fill(c, &mut r, vt, 0x40 / 4);
-                }
-                put32(c, stream, vt1);
-                for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
-                    set_slot(
-                        c,
-                        vt,
-                        STREAM_OBJ_SLOT,
-                        delta_i16(seed + i as u32, &mut r),
-                        STREAM_TAKES_OWNER,
-                    );
-                    set_slot(
-                        c,
-                        vt,
-                        STREAM_WRITE_SLOT,
-                        delta_i16(seed + 4 + i as u32, &mut r),
-                        STREAM_TAKES,
-                    );
-                }
-                if seed % 3 != 0 {
-                    put32(c, CFG + CFG_MUT_STREAM, stream);
-                    put32(c, CFG + CFG_MUT_VT, vt2);
-                }
-                if seed % 3 == 2 {
-                    put32(c, CFG + CFG_MUT2_STREAM, stream);
-                    put32(c, CFG + CFG_MUT2_VT, vt3);
-                }
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<AvaSplineModifier>(c, &mut r, this);
-                // The typed box (streamed through a window): adopted on half the seeds.
-                if seed % 2 == 1 {
-                    adopt_stale::<BoundBox>(c, this + MODIFIER_BOX_AT);
-                }
-            },
-        );
+        fakes::boundary(new_ava_spline_modifier_save, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357848);
+            let this = FIX + 0x1000;
+            let stream = FIX + 0x6000;
+            let vt1 = FIX + 0x6100;
+            let vt2 = FIX + 0x6200;
+            let vt3 = FIX + 0x6300;
+            fill(c, &mut r, this, 0x100 / 4);
+            put32(c, this + AVA_INSTANCE, owner_of(seed));
+            fill(c, &mut r, stream, 0x40 / 4);
+            for vt in [vt1, vt2, vt3] {
+                fill(c, &mut r, vt, 0x40 / 4);
+            }
+            put32(c, stream, vt1);
+            for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
+                set_slot(
+                    c,
+                    vt,
+                    STREAM_OBJ_SLOT,
+                    delta_i16(seed + i as u32, &mut r),
+                    STREAM_TAKES_OWNER,
+                );
+                set_slot(
+                    c,
+                    vt,
+                    STREAM_WRITE_SLOT,
+                    delta_i16(seed + 4 + i as u32, &mut r),
+                    STREAM_TAKES,
+                );
+            }
+            if seed % 3 != 0 {
+                put32(c, CFG + CFG_MUT_STREAM, stream);
+                put32(c, CFG + CFG_MUT_VT, vt2);
+            }
+            if seed % 3 == 2 {
+                put32(c, CFG + CFG_MUT2_STREAM, stream);
+                put32(c, CFG + CFG_MUT2_VT, vt3);
+            }
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<AvaSplineModifier>(c, &mut r, this);
+            // The typed box (streamed through a window): adopted on half the seeds.
+            if seed % 2 == 1 {
+                adopt_stale::<BoundBox>(c, this + MODIFIER_BOX_AT);
+            }
+        });
     }
 
     // --- Particle_ctor (0x357918). -------------------------------------------------------------
     // Straight line: base constructor gets all four incoming lanes, then the particle vtable is
     // stored at self+0xc; whole self is returned.
 
-    pair_u64!(
-        old_particle_ctor,
-        new_particle_ctor,
-        ssx3_ee::s11::f_00357918__generated,
-        a_particle_ctor
-    );
+    pair_u64!(new_particle_ctor, a_particle_ctor);
 
     #[test]
     fn particle_ctor_boundary() {
-        fakes::boundary(old_particle_ctor, new_particle_ctor, 32, &|c, seed| {
+        fakes::boundary(new_particle_ctor, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x00357918);
             let this = FIX + 0x1000;
             fill(c, &mut r, this, 0x40 / 4);
@@ -2753,16 +2610,11 @@ mod tests {
     // block+0x10 nonzero (early return). The effect head is typed (`ModLink`) on half of the
     // seeds.
 
-    pair_void!(
-        old_particle_update,
-        new_particle_update,
-        ssx3_ee::s11::f_00357950__generated,
-        a_particle_update
-    );
+    pair_void!(new_particle_update, a_particle_update);
 
     #[test]
     fn particle_update_boundary() {
-        fakes::boundary(old_particle_update, new_particle_update, 48, &|c, seed| {
+        fakes::boundary(new_particle_update, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x00357950);
             let this = FIX + 0x1000;
             let block = FIX + 0x2000;
@@ -2802,20 +2654,11 @@ mod tests {
     // Leaf. Clears the four slots at self+0xc..self+0, stores the whole self pointer at gp+0xf38,
     // and returns whole self.
 
-    pair_u64!(
-        old_multi_particle_man_ctor,
-        new_multi_particle_man_ctor,
-        |c: &mut Cpu| {
-            c.release_object(MANAGER);
-            ssx3_ee::s11::f_003579c8__generated(c)
-        },
-        a_multi_particle_man_ctor
-    );
+    pair_u64!(new_multi_particle_man_ctor, a_multi_particle_man_ctor);
 
     #[test]
     fn multi_particle_man_ctor_boundary() {
         fakes::boundary_mapped(
-            old_multi_particle_man_ctor,
             new_multi_particle_man_ctor,
             32,
             &|c, seed| {
@@ -2838,48 +2681,35 @@ mod tests {
     // Branches: each of the four slots null/non-null (dtor only for non-null), flags bit 0 clear
     // vs set (free self after clearing gp+0xf38).
 
-    pair_void!(
-        old_multi_particle_man_dtor,
-        new_multi_particle_man_dtor,
-        |c: &mut Cpu| {
-            c.release_object(MANAGER);
-            ssx3_ee::s11::f_00357a00__generated(c)
-        },
-        a_multi_particle_man_dtor
-    );
+    pair_void!(new_multi_particle_man_dtor, a_multi_particle_man_dtor);
 
     #[test]
     fn multi_particle_man_dtor_boundary() {
-        fakes::boundary(
-            old_multi_particle_man_dtor,
-            new_multi_particle_man_dtor,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357a00);
-                let this = FIX + 0x1000;
-                fill(c, &mut r, this, 0x40 / 4);
-                for i in 0..4u32 {
-                    let slot = if (seed >> i) & 1 == 1 {
-                        FIX + 0x2000 + 0x40 * i
-                    } else {
-                        0
-                    };
-                    put32(c, this + 4 * i, slot);
-                }
-                adopt_stale::<MultiParticleMan>(c, this);
-                put32(c, GAME_GP + GP_MULTI_PARTICLE_MAN, 0xdead_beef);
-                let flags = match seed % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    _ => full64(&mut r) | 1,
+        fakes::boundary(new_multi_particle_man_dtor, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357a00);
+            let this = FIX + 0x1000;
+            fill(c, &mut r, this, 0x40 / 4);
+            for i in 0..4u32 {
+                let slot = if (seed >> i) & 1 == 1 {
+                    FIX + 0x2000 + 0x40 * i
+                } else {
+                    0
                 };
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = flags;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                put32(c, this + 4 * i, slot);
+            }
+            adopt_stale::<MultiParticleMan>(c, this);
+            put32(c, GAME_GP + GP_MULTI_PARTICLE_MAN, 0xdead_beef);
+            let flags = match seed % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                _ => full64(&mut r) | 1,
+            };
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = flags;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MultiParticleMan_CreateSlot (0x357a78). -----------------------------------------------
@@ -2887,49 +2717,39 @@ mod tests {
     // (alloc + constructor call, stores the constructor's low word, returns its whole word).
 
     pair_u64!(
-        old_multi_particle_man_create_slot,
         new_multi_particle_man_create_slot,
-        |c: &mut Cpu| {
-            c.release_object(MANAGER);
-            ssx3_ee::s11::f_00357a78__generated(c)
-        },
         a_multi_particle_man_create_slot
     );
 
     #[test]
     fn multi_particle_man_create_slot_boundary() {
-        fakes::boundary(
-            old_multi_particle_man_create_slot,
-            new_multi_particle_man_create_slot,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357a78);
-                let this = FIX + 0x1000;
-                let alloc_ptr = FIX + 0x3000;
-                let new_ptr = FIX + 0x3100;
-                fill(c, &mut r, this, 0x40 / 4);
-                let i = seed % 4;
-                let occupied = seed % 2 == 0;
-                put32(c, this + 4 * i, if occupied { 0x8000_2000u32 } else { 0 });
-                adopt_stale::<MultiParticleMan>(c, this);
-                put64(
-                    c,
-                    CFG + CFG_ALLOC_RET,
-                    ptr_hi(alloc_ptr, high_bits(&mut r, seed)),
-                );
-                put64(
-                    c,
-                    CFG + CFG_CTOR_RET,
-                    ptr_hi(new_ptr, high_bits(&mut r, seed / 2)),
-                );
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed + 1));
-                // The scaling by 4 drops the id's top two bits.
-                let id = i | ((seed / 4) % 4) << 30;
-                c.g[A1][0] = (id as u64) | high_bits(&mut r, seed / 2);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_multi_particle_man_create_slot, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357a78);
+            let this = FIX + 0x1000;
+            let alloc_ptr = FIX + 0x3000;
+            let new_ptr = FIX + 0x3100;
+            fill(c, &mut r, this, 0x40 / 4);
+            let i = seed % 4;
+            let occupied = seed % 2 == 0;
+            put32(c, this + 4 * i, if occupied { 0x8000_2000u32 } else { 0 });
+            adopt_stale::<MultiParticleMan>(c, this);
+            put64(
+                c,
+                CFG + CFG_ALLOC_RET,
+                ptr_hi(alloc_ptr, high_bits(&mut r, seed)),
+            );
+            put64(
+                c,
+                CFG + CFG_CTOR_RET,
+                ptr_hi(new_ptr, high_bits(&mut r, seed / 2)),
+            );
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed + 1));
+            // The scaling by 4 drops the id's top two bits.
+            let id = i | ((seed / 4) % 4) << 30;
+            c.g[A1][0] = (id as u64) | high_bits(&mut r, seed / 2);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     /// A slot the manager does not have halts before any call.
@@ -2958,45 +2778,32 @@ mod tests {
     // each is cleared before the next call; no unwind, or one in the first or second destructor;
     // a live manager over a stale block, and none.
 
-    pair_void!(
-        old_multi_particle_man_clear,
-        new_multi_particle_man_clear,
-        |c: &mut Cpu| {
-            c.release_object(MANAGER);
-            ssx3_ee::s11::f_00357b38__generated(c)
-        },
-        a_multi_particle_man_clear
-    );
+    pair_void!(new_multi_particle_man_clear, a_multi_particle_man_clear);
 
     #[test]
     fn multi_particle_man_clear_boundary() {
-        fakes::boundary(
-            old_multi_particle_man_clear,
-            new_multi_particle_man_clear,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357b38);
-                let list = FIX + 0x1000;
-                fill(c, &mut r, list, 0x20 / 4);
-                for i in 0..4u32 {
-                    let slot = if (seed >> i) & 1 == 1 {
-                        FIX + 0x2000 + 0x40 * i
-                    } else {
-                        0
-                    };
-                    put32(c, list + 4 * i, slot);
-                }
-                put32(c, CFG + CFG_DTOR_MAN, list);
-                put32(c, CFG + CFG_DTOR_UNWIND, (seed / 16) % 3);
-                if seed < 48 {
-                    adopt_stale::<MultiParticleMan>(c, list);
-                }
-                c.g[A0][0] = ptr_hi(list, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_multi_particle_man_clear, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357b38);
+            let list = FIX + 0x1000;
+            fill(c, &mut r, list, 0x20 / 4);
+            for i in 0..4u32 {
+                let slot = if (seed >> i) & 1 == 1 {
+                    FIX + 0x2000 + 0x40 * i
+                } else {
+                    0
+                };
+                put32(c, list + 4 * i, slot);
+            }
+            put32(c, CFG + CFG_DTOR_MAN, list);
+            put32(c, CFG + CFG_DTOR_UNWIND, (seed / 16) % 3);
+            if seed < 48 {
+                adopt_stale::<MultiParticleMan>(c, list);
+            }
+            c.g[A0][0] = ptr_hi(list, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MultiParticleMan_Load (0x357d28). ------------------------------------------------------
@@ -3004,90 +2811,67 @@ mod tests {
     // constructor's whole result) or absent (store null), over all 16 combinations; the slot-2
     // delta takes zero, positive, negative and extreme values.
 
-    pair_void!(
-        old_multi_particle_man_load,
-        new_multi_particle_man_load,
-        |c: &mut Cpu| {
-            c.release_object(MANAGER);
-            ssx3_ee::s11::f_00357d28__generated(c)
-        },
-        a_multi_particle_man_load
-    );
+    pair_void!(new_multi_particle_man_load, a_multi_particle_man_load);
 
     #[test]
     fn multi_particle_man_load_boundary() {
-        fakes::boundary(
-            old_multi_particle_man_load,
-            new_multi_particle_man_load,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357d28);
-                let this = FIX + 0x1000;
-                let stream = FIX + 0x6000;
-                let vt = FIX + 0x6100;
-                fill(c, &mut r, this, 0x20 / 4);
-                adopt_stale::<MultiParticleMan>(c, this);
-                fill(c, &mut r, stream, 0x40 / 4);
-                fill(c, &mut r, vt, 0x40 / 4);
-                put32(c, stream, vt);
-                set_slot(c, vt, 0x10, delta_i16(seed, &mut r), READ_FN);
-                put32(c, CFG + CFG_HAS_MASK, seed & 0xf);
-                put64(
-                    c,
-                    CFG + CFG_ALLOC_RET,
-                    ptr_hi(FIX + 0x3000, high_bits(&mut r, seed)),
-                );
-                put64(
-                    c,
-                    CFG + CFG_CTOR_RET,
-                    ptr_hi(FIX + 0x3100, high_bits(&mut r, seed / 2)),
-                );
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed + 1));
-                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 3));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_multi_particle_man_load, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357d28);
+            let this = FIX + 0x1000;
+            let stream = FIX + 0x6000;
+            let vt = FIX + 0x6100;
+            fill(c, &mut r, this, 0x20 / 4);
+            adopt_stale::<MultiParticleMan>(c, this);
+            fill(c, &mut r, stream, 0x40 / 4);
+            fill(c, &mut r, vt, 0x40 / 4);
+            put32(c, stream, vt);
+            set_slot(c, vt, 0x10, delta_i16(seed, &mut r), READ_FN);
+            put32(c, CFG + CFG_HAS_MASK, seed & 0xf);
+            put64(
+                c,
+                CFG + CFG_ALLOC_RET,
+                ptr_hi(FIX + 0x3000, high_bits(&mut r, seed)),
+            );
+            put64(
+                c,
+                CFG + CFG_CTOR_RET,
+                ptr_hi(FIX + 0x3100, high_bits(&mut r, seed / 2)),
+            );
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed + 1));
+            c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 3));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MultiParticleMan_OnSectionUnload (0x357b90). -----------------------------------------
     // Branches: each of the four slots null/non-null; arg passed whole to the removal call.
 
     pair_void!(
-        old_multi_particle_man_on_section_unload,
         new_multi_particle_man_on_section_unload,
-        |c: &mut Cpu| {
-            c.release_object(MANAGER);
-            ssx3_ee::s11::f_00357b90__generated(c)
-        },
         a_multi_particle_man_on_section_unload
     );
 
     #[test]
     fn multi_particle_man_on_section_unload_boundary() {
-        fakes::boundary(
-            old_multi_particle_man_on_section_unload,
-            new_multi_particle_man_on_section_unload,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357b90);
-                let list = FIX + 0x1000;
-                fill(c, &mut r, list, 0x20 / 4);
-                for i in 0..4u32 {
-                    let slot = if (seed >> i) & 1 == 1 {
-                        FIX + 0x2000 + 0x40 * i
-                    } else {
-                        0
-                    };
-                    put32(c, list + 4 * i, slot);
-                }
-                adopt_stale::<MultiParticleMan>(c, list);
-                c.g[A0][0] = ptr_hi(list, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_multi_particle_man_on_section_unload, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357b90);
+            let list = FIX + 0x1000;
+            fill(c, &mut r, list, 0x20 / 4);
+            for i in 0..4u32 {
+                let slot = if (seed >> i) & 1 == 1 {
+                    FIX + 0x2000 + 0x40 * i
+                } else {
+                    0
+                };
+                put32(c, list + 4 * i, slot);
+            }
+            adopt_stale::<MultiParticleMan>(c, list);
+            c.g[A0][0] = ptr_hi(list, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MultiParticle_ctor (0x357dd8). -------------------------------------------------------
@@ -3095,43 +2879,30 @@ mod tests {
     // emitter, then copy descriptor quads +0x160/+0x170 to +0x20/+0x30 and floats +0xc0/+0xc4/
     // +0xc8 plus zero to +0x40; returns whole mem.
 
-    pair_u64!(
-        old_multi_particle_ctor,
-        new_multi_particle_ctor,
-        |c: &mut Cpu| {
-            c.release_object(PARTICLE);
-            ssx3_ee::s11::f_00357dd8__generated(c)
-        },
-        a_multi_particle_ctor
-    );
+    pair_u64!(new_multi_particle_ctor, a_multi_particle_ctor);
 
     #[test]
     fn multi_particle_ctor_boundary() {
-        fakes::boundary(
-            old_multi_particle_ctor,
-            new_multi_particle_ctor,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357dd8);
-                let this = FIX + 0x1000;
-                let src = FIX + 0x6000;
-                let desc = FIX + 0x7000;
-                fill(c, &mut r, this, 0x80 / 4);
-                fill(c, &mut r, src, MP_DATA_SIZE / 4);
-                fill(c, &mut r, desc, 0x180 / 4);
-                put32(c, this + MP_DESC, desc);
-                adopt_stale::<MultiParticle>(c, this);
-                put64(
-                    c,
-                    CFG + CFG_ALLOC_RET,
-                    ptr_hi(FIX + 0x8000, high_bits(&mut r, seed)),
-                );
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(src, high_bits(&mut r, seed / 2));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_multi_particle_ctor, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357dd8);
+            let this = FIX + 0x1000;
+            let src = FIX + 0x6000;
+            let desc = FIX + 0x7000;
+            fill(c, &mut r, this, 0x80 / 4);
+            fill(c, &mut r, src, MP_DATA_SIZE / 4);
+            fill(c, &mut r, desc, 0x180 / 4);
+            put32(c, this + MP_DESC, desc);
+            adopt_stale::<MultiParticle>(c, this);
+            put64(
+                c,
+                CFG + CFG_ALLOC_RET,
+                ptr_hi(FIX + 0x8000, high_bits(&mut r, seed)),
+            );
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(src, high_bits(&mut r, seed / 2));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MultiParticle_ctor_2 (0x357e80). -----------------------------------------------------
@@ -3167,137 +2938,112 @@ mod tests {
     const LOADED: u32 = FIX + 0x300;
     const PAYLOAD: u32 = FIX + 0x7000;
 
-    fn old_multi_particle_ctor_2(c: &mut Cpu) {
-        load_twice(c, |c| {
-            c.release_object(PARTICLE);
-            ssx3_ee::s11::f_00357e80__generated(c);
-        });
-    }
-
     fn new_multi_particle_ctor_2(c: &mut Cpu) {
         load_twice(c, a_multi_particle_ctor_2);
     }
 
     #[test]
     fn multi_particle_ctor_2_boundary() {
-        fakes::boundary(
-            old_multi_particle_ctor_2,
-            new_multi_particle_ctor_2,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357e80);
-                let this = FIX + 0x1000;
-                let stream = FIX + 0x6000;
-                let vt1 = FIX + 0x6100;
-                let vt2 = FIX + 0x6200;
-                let vt3 = FIX + 0x6300;
-                fill(c, &mut r, this, 0x80 / 4);
-                fill(c, &mut r, stream, 0x40 / 4);
-                for vt in [vt1, vt2, vt3] {
-                    fill(c, &mut r, vt, 0x40 / 4);
-                }
-                put32(c, stream, vt1);
-                for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
-                    set_slot(
-                        c,
-                        vt,
-                        STREAM_READ_SLOT,
-                        delta_i16(seed + i as u32, &mut r),
-                        READ_PAYLOAD_FN,
-                    );
-                }
-                let mut at = PAYLOAD;
-                put32(c, CFG + CFG_PAYLOAD, at);
-                for load in 0..2 {
-                    let count = match (seed + 2 * load) % 5 {
-                        0 => 0xffff_ffffu32,
-                        1 => 0,
-                        2 => 1,
-                        3 => 3,
-                        _ => r.next_u32() | 0x8000_0000,
-                    };
-                    let items = if (count as i32) > 0 { count } else { 0 };
-                    // Capacity, count, template, centre, bounds and items.
-                    let words = 2 + (MP_DATA_SIZE + 0x10 + 0x20) / 4 + items;
-                    fill(c, &mut r, at, words);
-                    put32(c, at + MP_COUNT, count);
-                    at += 4 * words;
-                }
-                put64(
+        fakes::boundary(new_multi_particle_ctor_2, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357e80);
+            let this = FIX + 0x1000;
+            let stream = FIX + 0x6000;
+            let vt1 = FIX + 0x6100;
+            let vt2 = FIX + 0x6200;
+            let vt3 = FIX + 0x6300;
+            fill(c, &mut r, this, 0x80 / 4);
+            fill(c, &mut r, stream, 0x40 / 4);
+            for vt in [vt1, vt2, vt3] {
+                fill(c, &mut r, vt, 0x40 / 4);
+            }
+            put32(c, stream, vt1);
+            for (i, vt) in [vt1, vt2, vt3].into_iter().enumerate() {
+                set_slot(
                     c,
-                    CFG + CFG_ALLOC_RET,
-                    ptr_hi(FIX + 0x3000, high_bits(&mut r, seed)),
+                    vt,
+                    STREAM_READ_SLOT,
+                    delta_i16(seed + i as u32, &mut r),
+                    READ_PAYLOAD_FN,
                 );
-                match seed % 3 {
-                    0 => {}
-                    1 => {
-                        put32(c, CFG + CFG_MUT_STREAM, stream);
-                        put32(c, CFG + CFG_MUT_VT, vt2);
-                    }
-                    _ => {
-                        put32(c, CFG + CFG_MUT_STREAM, stream);
-                        put32(c, CFG + CFG_MUT_VT, vt2);
-                        put32(c, CFG + CFG_MUT2_STREAM, stream);
-                        put32(c, CFG + CFG_MUT2_VT, vt3);
-                    }
+            }
+            let mut at = PAYLOAD;
+            put32(c, CFG + CFG_PAYLOAD, at);
+            for load in 0..2 {
+                let count = match (seed + 2 * load) % 5 {
+                    0 => 0xffff_ffffu32,
+                    1 => 0,
+                    2 => 1,
+                    3 => 3,
+                    _ => r.next_u32() | 0x8000_0000,
+                };
+                let items = if (count as i32) > 0 { count } else { 0 };
+                // Capacity, count, template, centre, bounds and items.
+                let words = 2 + (MP_DATA_SIZE + 0x10 + 0x20) / 4 + items;
+                fill(c, &mut r, at, words);
+                put32(c, at + MP_COUNT, count);
+                at += 4 * words;
+            }
+            put64(
+                c,
+                CFG + CFG_ALLOC_RET,
+                ptr_hi(FIX + 0x3000, high_bits(&mut r, seed)),
+            );
+            match seed % 3 {
+                0 => {}
+                1 => {
+                    put32(c, CFG + CFG_MUT_STREAM, stream);
+                    put32(c, CFG + CFG_MUT_VT, vt2);
                 }
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                _ => {
+                    put32(c, CFG + CFG_MUT_STREAM, stream);
+                    put32(c, CFG + CFG_MUT_VT, vt2);
+                    put32(c, CFG + CFG_MUT2_STREAM, stream);
+                    put32(c, CFG + CFG_MUT2_VT, vt3);
+                }
+            }
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MultiParticle_dtor (0x357fa0). -------------------------------------------------------
     // Branches: buffer +0xc null/non-null (free), owner +0x10 null/non-null (virtual slot 1 with
     // 3), flags bit 0 clear/set (free self); always frees data at +8 first.
 
-    pair_void!(
-        old_multi_particle_dtor,
-        new_multi_particle_dtor,
-        |c: &mut Cpu| {
-            c.release_object(PARTICLE);
-            ssx3_ee::s11::f_00357fa0__generated(c)
-        },
-        a_multi_particle_dtor
-    );
+    pair_void!(new_multi_particle_dtor, a_multi_particle_dtor);
 
     #[test]
     fn multi_particle_dtor_boundary() {
-        fakes::boundary(
-            old_multi_particle_dtor,
-            new_multi_particle_dtor,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357fa0);
-                let this = FIX + 0x1000;
-                let owner = FIX + 0x2000;
-                let vt = FIX + 0x2100;
-                fill(c, &mut r, this, 0x40 / 4);
-                fill(c, &mut r, owner, 0x40 / 4);
-                fill(c, &mut r, vt, 0x40 / 4);
-                put32(c, this + MP_DATA, 0x8000_1100u32.wrapping_add(seed));
-                put32(
-                    c,
-                    this + MP_ITEMS,
-                    if seed % 2 == 0 { 0 } else { 0x8000_2200u32 },
-                );
-                put32(c, this + MP_DESC, if seed % 3 == 0 { 0 } else { owner });
-                adopt_stale::<MultiParticle>(c, this);
-                put32(c, owner + MP_DTOR_OWNER_VTABLE, vt);
-                set_slot(c, vt, OBJ_DONE_SLOT, delta_i16(seed, &mut r), FAKE);
-                let flags = match seed % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x0000_0002_0000_0000,
-                    _ => full64(&mut r) | 1,
-                };
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = flags;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_multi_particle_dtor, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357fa0);
+            let this = FIX + 0x1000;
+            let owner = FIX + 0x2000;
+            let vt = FIX + 0x2100;
+            fill(c, &mut r, this, 0x40 / 4);
+            fill(c, &mut r, owner, 0x40 / 4);
+            fill(c, &mut r, vt, 0x40 / 4);
+            put32(c, this + MP_DATA, 0x8000_1100u32.wrapping_add(seed));
+            put32(
+                c,
+                this + MP_ITEMS,
+                if seed % 2 == 0 { 0 } else { 0x8000_2200u32 },
+            );
+            put32(c, this + MP_DESC, if seed % 3 == 0 { 0 } else { owner });
+            adopt_stale::<MultiParticle>(c, this);
+            put32(c, owner + MP_DTOR_OWNER_VTABLE, vt);
+            set_slot(c, vt, OBJ_DONE_SLOT, delta_i16(seed, &mut r), FAKE);
+            let flags = match seed % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x0000_0002_0000_0000,
+                _ => full64(&mut r) | 1,
+            };
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = flags;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

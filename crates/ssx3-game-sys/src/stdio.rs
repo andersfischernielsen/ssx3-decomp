@@ -3565,11 +3565,23 @@ mod tests {
     }
 
     /// A gated fake of a guest function: `$body` sets `v0` and may write memory.
+    ///
+    /// The generated body goes through `black_box`: `_close` and `_lseek` have the same
+    /// two-instruction body, which the compiler may inline into the gate-off path of their fakes
+    /// and then merge the two fakes into one function. `hook` knows fakes by address, so it would
+    /// skip the second one in builds with the oracle, and the `_lseek` stub would run its port.
+    ///
+    /// The fake's own name goes through `black_box` too: in the skeleton build every
+    /// `__generated` body is the same panic stub, so fakes sharing a `$body` (the six syscall
+    /// stubs, the two `va_printf` fakes) would differ in nothing and be folded into one
+    /// function. A distinct string constant per fake keeps them apart; `install_fakes` asserts
+    /// that their addresses differ.
     macro_rules! fake {
         ($name:ident, $gen:ident, $body:expr) => {
             fn $name(c: &mut Cpu) {
+                std::hint::black_box(concat!(module_path!(), "::", stringify!($name)));
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 ($body)(c);
                 c.pc = c.g[RA][0] as u32;
@@ -3682,126 +3694,70 @@ mod tests {
     }
     fake!(fake_thousands, f_0041c788__generated, thousands);
 
+    /// `hook` and `prev_cell` know a fake by its address: two fakes folded into one function
+    /// would leave the second slot unhooked. Fail loudly instead.
+    fn assert_distinct(slots: &[(u32, fn(&mut Cpu), &std::sync::atomic::AtomicUsize)]) {
+        for (i, (_, f, _)) in slots.iter().enumerate() {
+            for (_, g, _) in &slots[..i] {
+                assert_ne!(
+                    *f as usize, *g as usize,
+                    "two stdio fakes were folded into one"
+                );
+            }
+        }
+    }
+
     fn install_fakes() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 18] = [
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 18] = [
+            (0x0041_fd10, fake_read_r, prev_cell(fake_read_r)),
+            (0x0041_fc50, fake_lseek_r, prev_cell(fake_lseek_r)),
+            (0x0041_fdd0, fake_write_r, prev_cell(fake_write_r)),
+            (0x0041_fb98, fake_close_r, prev_cell(fake_close_r)),
+            (0x0041_fcb0, fake_open_r, prev_cell(fake_open_r)),
+            (0x0042_0010, fake_sfp, prev_cell(fake_sfp)),
+            (0x0041_7008, fake_fseek, prev_cell(fake_fseek)),
+            (0x0042_c6e8, fake_exit, prev_cell(fake_exit)),
+            (0x0042_4488, fake_stub_close, prev_cell(fake_stub_close)),
+            (0x0042_4460, fake_stub_open, prev_cell(fake_stub_open)),
+            (0x0042_43e8, fake_stub_read, prev_cell(fake_stub_read)),
+            (0x0042_4368, fake_stub_write, prev_cell(fake_stub_write)),
+            (0x0042_4498, fake_stub_lseek, prev_cell(fake_stub_lseek)),
+            (0x0042_4558, fake_stub_fstat, prev_cell(fake_stub_fstat)),
+            (0x0041_b728, fake_vfprintf_r, prev_cell(fake_vfprintf_r)),
+            (0x0041_ca70, fake_vfiprintf_r, prev_cell(fake_vfiprintf_r)),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FD10),
-                fake_read_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FC50),
-                fake_lseek_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FDD0),
-                fake_write_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FB98),
-                fake_close_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FCB0),
-                fake_open_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00420010),
-                fake_sfp,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417008),
-                fake_fseek,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C6E8),
-                fake_exit,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424488),
-                fake_stub_close,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424460),
-                fake_stub_open,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004243E8),
-                fake_stub_read,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424368),
-                fake_stub_write,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424498),
-                fake_stub_lseek,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424558),
-                fake_stub_fstat,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041B728),
-                fake_vfprintf_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041CA70),
-                fake_vfiprintf_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041C938),
+                0x0041_c938,
                 fake_buffered_write,
+                prev_cell(fake_buffered_write),
             ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041C788),
-                fake_thousands,
-            ),
+            (0x0041_c788, fake_thousands, prev_cell(fake_thousands)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        assert_distinct(&slots);
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
     // The old bodies (generated twins) and the typed adapters, each storing `v0` at `RES`.
-    store_v0!(o_sread, ssx3_ee::s15::f_00417948__generated);
     store_v0!(t_sread, a_sread);
-    store_v0!(o_swrite, ssx3_ee::s15::f_004179b0__generated);
     store_v0!(t_swrite, a_swrite);
-    store_v0!(o_sseek, ssx3_ee::s15::f_00417a30__generated);
     store_v0!(t_sseek, a_sseek);
-    store_v0!(o_sclose, ssx3_ee::s15::f_00417a98__generated);
     store_v0!(t_sclose, a_sclose);
-    store_v0!(o_sflags, ssx3_ee::s15::f_00420180__generated);
     store_v0!(t_sflags, a_sflags);
-    store_v0!(o_mbtowc, ssx3_ee::s15::f_00418958__generated);
     store_v0!(t_mbtowc, a_mbtowc_r);
-    store_v0!(o_vfprintf, ssx3_ee::s15::f_0041b658__generated);
     store_v0!(t_vfprintf, a_vfprintf_dispatch);
-    store_v0!(o_vfiprintf, ssx3_ee::s15::f_0041ca70__generated);
     store_v0!(t_vfiprintf, a_vfiprintf_r);
-    store_v0!(o_localeconv, ssx3_ee::s15::f_0041ec08__generated);
     store_v0!(t_localeconv, a_localeconv_r);
-    store_v0!(o_close_r, ssx3_ee::s15::f_0041fb98__generated);
     store_v0!(t_close_r, a_close_r);
-    store_v0!(o_fstat_r, ssx3_ee::s15::f_0041fbf0__generated);
     store_v0!(t_fstat_r, a_fstat_r);
-    store_v0!(o_lseek_r, ssx3_ee::s15::f_0041fc50__generated);
     store_v0!(t_lseek_r, a_lseek_r);
-    store_v0!(o_open_r, ssx3_ee::s15::f_0041fcb0__generated);
     store_v0!(t_open_r, a_open_r);
-    store_v0!(o_read_r, ssx3_ee::s15::f_0041fd10__generated);
     store_v0!(t_read_r, a_read_r);
-    store_v0!(o_write_r, ssx3_ee::s15::f_0041fdd0__generated);
     store_v0!(t_write_r, a_write_r);
-    store_v0!(o_fstat, ssx3_ee::s15::f_00424558__generated);
     store_v0!(t_fstat, a_fstat);
-    store_v0!(o_kill, ssx3_ee::s15::f_00424578__generated);
     store_v0!(t_kill, a_kill);
-    store_v0!(o_fopen_r, ssx3_ee::s15::f_00416eb0__generated);
     store_v0!(t_fopen_r, a_fopen_r);
-    store_v0!(o_fwalk, ssx3_ee::s15::f_00417418__generated);
     store_v0!(t_fwalk, a_fwalk);
-    store_v0!(o_printf_r, ssx3_ee::s15::f_00417578__generated);
     store_v0!(t_printf_r, a_printf_r);
 
     /// Drop the 64-bit division calls of the old digit loop from its log: the typed body divides
@@ -3815,16 +3771,9 @@ mod tests {
 
     /// Boundary run: a scrambled machine with the game image loaded (the tables the old bodies
     /// read), at `entry` (the generated twin needs `pc`), the fakes gated on, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         install_fakes();
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -3898,7 +3847,7 @@ mod tests {
     /// clears; every flag combination.
     #[test]
     fn sread_boundary() {
-        run(o_sread, t_sread, 0x0041_7948, SEEDS, &|c, r, _| {
+        run(t_sread, 0x0041_7948, SEEDS, &|c, r, _| {
             file(c, r);
             let a = edge(r);
             c.bus.write32(ANS, a);
@@ -3909,7 +3858,7 @@ mod tests {
     /// `__swrite`: append mode (a seek first) or not, `SOPT` set or clear, any write result.
     #[test]
     fn swrite_boundary() {
-        run(o_swrite, t_swrite, 0x0041_79b0, SEEDS, &|c, r, _| {
+        run(t_swrite, 0x0041_79b0, SEEDS, &|c, r, _| {
             file(c, r);
             let (a, b) = (edge(r), edge(r));
             c.bus.write32(ANS + 4, a);
@@ -3921,7 +3870,7 @@ mod tests {
     /// `__sseek`: the position (including -1: the failure arm) and `SOPT` either way.
     #[test]
     fn sseek_boundary() {
-        run(o_sseek, t_sseek, 0x0041_7a30, SEEDS, &|c, r, _| {
+        run(t_sseek, 0x0041_7a30, SEEDS, &|c, r, _| {
             file(c, r);
             let a = edge(r);
             c.bus.write32(ANS + 4, a);
@@ -3931,7 +3880,7 @@ mod tests {
 
     #[test]
     fn sclose_boundary() {
-        run(o_sclose, t_sclose, 0x0041_7a98, SEEDS, &|c, r, _| {
+        run(t_sclose, 0x0041_7a98, SEEDS, &|c, r, _| {
             file(c, r);
             set_args(c, [STREAM, 0, 0, 0, 0]);
         });
@@ -3947,7 +3896,7 @@ mod tests {
             b"wb+\0", b"ab+\0", b"r+b\0", b"\0", b"x\0", b"s\0", b"z+\0", b"\xe1\0", b"rr+\0",
             b"r\0+",
         ];
-        run(o_sflags, t_sflags, 0x0042_0180, 40, &|c, _r, seed| {
+        run(t_sflags, 0x0042_0180, 40, &|c, _r, seed| {
             let m = MODES[seed as usize % MODES.len()];
             for (i, b) in m.iter().enumerate() {
                 c.bus.write8(DATA + 0x200 + i as u32, *b);
@@ -3960,14 +3909,14 @@ mod tests {
 
     #[test]
     fn localeconv_r_boundary() {
-        run(o_localeconv, t_localeconv, 0x0041_ec08, 4, &|c, _r, _| {
+        run(t_localeconv, 0x0041_ec08, 4, &|c, _r, _| {
             set_args(c, [REENT, 0, 0, 0, 0]);
         });
     }
 
     #[test]
     fn fstat_boundary() {
-        run(o_fstat, t_fstat, 0x0042_4558, 16, &|c, r, _| {
+        run(t_fstat, 0x0042_4558, 16, &|c, r, _| {
             for i in 0..0x60 {
                 c.bus.write8(STREAM + i, r.next_u32() as u8);
             }
@@ -3978,7 +3927,7 @@ mod tests {
     /// Pid 1 calls `_exit` (faked, it returns); any other pid just returns 0.
     #[test]
     fn kill_boundary() {
-        run(o_kill, t_kill, 0x0042_4578, 40, &|c, r, seed| {
+        run(t_kill, 0x0042_4578, 40, &|c, r, seed| {
             let pid = if seed % 2 == 0 {
                 1
             } else {
@@ -3994,7 +3943,7 @@ mod tests {
         ($test:ident, $old:ident, $typed:ident, $entry:literal) => {
             #[test]
             fn $test() {
-                run($old, $typed, $entry, SEEDS, &|c, r, _| {
+                run($typed, $entry, SEEDS, &|c, r, _| {
                     let errnos = [0, 0, 9, 22];
                     let (v, e) = (edge(r), errnos[r.next_u32() as usize % 4]);
                     c.bus.write32(ANS + 4 * 8, v);
@@ -4020,7 +3969,7 @@ mod tests {
         const MODES: [&[u8]; 10] = [
             b"r\0", b"w\0", b"a\0", b"r+\0", b"w+\0", b"a+\0", b"rb\0", b"ab+\0", b"x\0", b"\0",
         ];
-        run(o_fopen_r, t_fopen_r, 0x0041_6eb0, SEEDS, &|c, r, seed| {
+        run(t_fopen_r, 0x0041_6eb0, SEEDS, &|c, r, seed| {
             let m = MODES[seed as usize % MODES.len()];
             for (i, b) in m.iter().enumerate() {
                 c.bus.write8(DATA + 0x200 + i as u32, *b);
@@ -4041,7 +3990,7 @@ mod tests {
     /// unmapped address (the miss hook logs the calls and answers from the call index).
     #[test]
     fn fwalk_boundary() {
-        run(o_fwalk, t_fwalk, 0x0041_7418, SEEDS, &|c, r, _| {
+        run(t_fwalk, 0x0041_7418, SEEDS, &|c, r, _| {
             // The first block is inside the reent at +0x1d8.
             let mut block = REENT + 0x1d8;
             let blocks = r.next_u32() % 3 + 1;
@@ -4076,7 +4025,7 @@ mod tests {
     /// records the spilled va_list block (floats, then the six slots) and answers.
     #[test]
     fn printf_r_boundary() {
-        run(o_printf_r, t_printf_r, 0x0041_7578, SEEDS, &|c, r, _| {
+        run(t_printf_r, 0x0041_7578, SEEDS, &|c, r, _| {
             c.bus.write32(REENT + REENT_STDOUT, STREAM);
             set_args(c, [REENT, TEXT, r.next_u32(), r.next_u32(), r.next_u32()]);
             for reg in [A2, A3, T0, T1, T2, T3] {
@@ -4092,7 +4041,7 @@ mod tests {
     /// empty format.
     #[test]
     fn vfprintf_dispatch_boundary() {
-        run(o_vfprintf, t_vfprintf, 0x0041_b658, 300, &|c, r, seed| {
+        run(t_vfprintf, 0x0041_b658, 300, &|c, r, seed| {
             put_char_table(
                 c,
                 FLOAT_SPEC_TABLE,
@@ -4148,7 +4097,7 @@ mod tests {
             0x00, 0x1b, 0x24, 0x28, 0x42, 0x40, 0x4a, 0x41, 0x81, 0x9f, 0xa0, 0xe0, 0xef, 0xf0,
             0x40, 0x7e, 0x7f, 0x80, 0xfc, 0xfd, 0xa1, 0xfe, 0xff, 0x61,
         ];
-        run(o_mbtowc, t_mbtowc, 0x0041_8958, 600, &|c, r, seed| {
+        run(t_mbtowc, 0x0041_8958, 600, &|c, r, seed| {
             match NAMES[(seed / 3) as usize % NAMES.len()] {
                 None => c.bus.write32(REENT + REENT_LOCALE, 0),
                 Some(n) => {
@@ -4258,7 +4207,7 @@ mod tests {
     /// `%s` with a null pointer and with a precision, unknown conversions, `%` at the end.
     #[test]
     fn vfiprintf_r_boundary() {
-        run(o_vfiprintf, t_vfiprintf, 0x0041_ca70, 400, &|c, r, seed| {
+        run(t_vfiprintf, 0x0041_ca70, 400, &|c, r, seed| {
             put_char_table(c, SPEC_TABLE, b' ', SPEC_COUNT as u32, SPEC_ARMS, A_DEFAULT);
             let mut s: Vec<u8> = Vec::new();
             let mut args: Vec<u64> = Vec::new();
@@ -4438,46 +4387,20 @@ mod tests {
 
     fn x_install() {
         install_fakes();
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 9] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041B658),
-                fake_x_disp,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417AB8),
-                fake_x_svfscanf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041B550),
-                fake_x_bw,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004200F0),
-                fake_x_sinit,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FE30),
-                fake_x_fflush,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004174B0),
-                fake_x_smakebuf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417648),
-                fake_x_srefill,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FBF0),
-                fake_x_fstat_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417418),
-                fake_x_fwalk,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 9] = [
+            (0x0041_b658, fake_x_disp, prev_cell(fake_x_disp)),
+            (0x0041_7ab8, fake_x_svfscanf, prev_cell(fake_x_svfscanf)),
+            (0x0041_b550, fake_x_bw, prev_cell(fake_x_bw)),
+            (0x0042_00f0, fake_x_sinit, prev_cell(fake_x_sinit)),
+            (0x0041_fe30, fake_x_fflush, prev_cell(fake_x_fflush)),
+            (0x0041_74b0, fake_x_smakebuf, prev_cell(fake_x_smakebuf)),
+            (0x0041_7648, fake_x_srefill, prev_cell(fake_x_srefill)),
+            (0x0041_fbf0, fake_x_fstat_r, prev_cell(fake_x_fstat_r)),
+            (0x0041_7418, fake_x_fwalk, prev_cell(fake_x_fwalk)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        assert_distinct(&slots);
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -4490,16 +4413,9 @@ mod tests {
     }
 
     /// [`run`] with the fakes of this list.
-    fn x_run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn x_run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         x_install();
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -4518,37 +4434,21 @@ mod tests {
         );
     }
 
-    store_v0_64!(x_o_strtoul_r, ssx3_ee::s15::f_0041a840__generated);
     store_v0_64!(x_t_strtoul_r, a_strtoul_r);
-    store_v0!(x_o_str_reverse, ssx3_ee::s15::f_0041ae70__generated);
     store_v0!(x_t_str_reverse, a_str_reverse);
-    store_v0!(x_o_int_to_str, ssx3_ee::s15::f_0041aee8__generated);
     store_v0!(x_t_int_to_str, a_int_to_str);
-    store_v0!(x_o_flush_file, ssx3_ee::s15::f_0041b528__generated);
     store_v0!(x_t_flush_file, a_flush_file);
-    store_v0!(x_o_vbw, ssx3_ee::s15::f_0041b550__generated);
     store_v0!(x_t_vbw, a_vfprintf_buffered_write);
-    store_v0!(x_o_thousands, ssx3_ee::s15::f_0041c788__generated);
     store_v0!(x_t_thousands, a_insert_thousands_sep);
-    store_v0_64!(x_o_strtol_r, ssx3_ee::s15::f_0041e7a8__generated);
     store_v0_64!(x_t_strtol_r, a_strtol_r);
-    store_v0!(x_o_setlocale_r, ssx3_ee::s15::f_0041ea38__generated);
     store_v0!(x_t_setlocale_r, a_setlocale_r);
-    store_v0!(x_o_fseek, ssx3_ee::s15::f_00417008__generated);
     store_v0!(x_t_fseek, a_fseek);
-    store_v0!(x_o_printf, ssx3_ee::s15::f_004175c8__generated);
     store_v0!(x_t_printf, a_printf);
-    store_v0!(x_o_lflush, ssx3_ee::s15::f_00417628__generated);
     store_v0!(x_t_lflush, a_lflush);
-    store_v0!(x_o_srefill, ssx3_ee::s15::f_00417648__generated);
     store_v0!(x_t_srefill, a_srefill);
-    store_v0!(x_o_sscanf, ssx3_ee::s15::f_004178b0__generated);
     store_v0!(x_t_sscanf, a_sscanf);
-    store_v0!(x_o_sccl, ssx3_ee::s15::f_004185d0__generated);
     store_v0!(x_t_sccl, a_sccl);
-    store_v0!(x_o_vibw, ssx3_ee::s15::f_0041c938__generated);
     store_v0!(x_t_vibw, a_vfiprintf_buffered_write);
-    store_v0!(x_o_vfiprintf, ssx3_ee::s15::f_0041ca40__generated);
     store_v0!(x_t_vfiprintf, a_vfiprintf);
 
     /// An answer for the dispatcher fake: the count the formatter returns (0, small, larger
@@ -4560,7 +4460,7 @@ mod tests {
     /// `printf`: the reent's stdout gets the reent, the spill block starts at `a1`.
     #[test]
     fn printf_boundary() {
-        x_run(x_o_printf, x_t_printf, 0x0041_75c8, SEEDS, &|c, r, _| {
+        x_run(x_t_printf, 0x0041_75c8, SEEDS, &|c, r, _| {
             x_put(c, TXT, b"n=%d\0");
             let n = x_count(r);
             c.bus.write32(ANS + 4 * 10, n);
@@ -4577,7 +4477,7 @@ mod tests {
     /// `sscanf`: the stack `FILE` over strings of length 0..11, the spill of `a2`..`t3`.
     #[test]
     fn sscanf_boundary() {
-        x_run(x_o_sscanf, x_t_sscanf, 0x0041_78b0, SEEDS, &|c, r, _| {
+        x_run(x_t_sscanf, 0x0041_78b0, SEEDS, &|c, r, _| {
             x_put(c, TXT, b"%d %d\0");
             let len = r.next_u32() % 12;
             for i in 0..len {
@@ -4592,25 +4492,19 @@ mod tests {
     /// `vfiprintf`: the reent comes out of the `FILE`.
     #[test]
     fn vfiprintf_boundary() {
-        x_run(
-            x_o_vfiprintf,
-            x_t_vfiprintf,
-            0x0041_ca40,
-            SEEDS,
-            &|c, r, _| {
-                x_put(c, TXT, b"%d\0");
-                c.bus.write32(STREAM + FP_DATA, REENT);
-                let n = x_count(r);
-                c.bus.write32(ANS + 4 * 10, n);
-                set_args(c, [STREAM, TXT, ARGS, 0, 0]);
-            },
-        );
+        x_run(x_t_vfiprintf, 0x0041_ca40, SEEDS, &|c, r, _| {
+            x_put(c, TXT, b"%d\0");
+            c.bus.write32(STREAM + FP_DATA, REENT);
+            let n = x_count(r);
+            c.bus.write32(ANS + 4 * 10, n);
+            set_args(c, [STREAM, TXT, ARGS, 0, 0]);
+        });
     }
 
     /// `lflush`: `fflush` of the argument, any answer.
     #[test]
     fn lflush_boundary() {
-        x_run(x_o_lflush, x_t_lflush, 0x0041_7628, 40, &|c, r, _| {
+        x_run(x_t_lflush, 0x0041_7628, 40, &|c, r, _| {
             let v = edge(r);
             c.bus.write32(ANS + 4 * 12, v);
             set_args(c, [STREAM, 0, 0, 0, 0]);
@@ -4620,20 +4514,14 @@ mod tests {
     /// `vfprintf_FlushFile`: `BufferedWrite(fd, 0, 0, 2)` with the stream's fd (also negative).
     #[test]
     fn flush_file_boundary() {
-        x_run(
-            x_o_flush_file,
-            x_t_flush_file,
-            0x0041_b528,
-            40,
-            &|c, r, _| {
-                let fds = [0u16, 3, 0xffff, 0x7fff];
-                c.bus
-                    .write16(STREAM + FP_FILE, fds[r.next_u32() as usize % 4]);
-                let v = edge(r);
-                c.bus.write32(ANS + 4 * 11, v);
-                set_args(c, [STREAM, 0, 0, 0, 0]);
-            },
-        );
+        x_run(x_t_flush_file, 0x0041_b528, 40, &|c, r, _| {
+            let fds = [0u16, 3, 0xffff, 0x7fff];
+            c.bus
+                .write16(STREAM + FP_FILE, fds[r.next_u32() as usize % 4]);
+            let v = edge(r);
+            c.bus.write32(ANS + 4 * 11, v);
+            set_args(c, [STREAM, 0, 0, 0, 0]);
+        });
     }
 
     /// The static write buffer: a fill count 0, 1, 5, 120, 126 or 127, appends of 0, 1, 2, 3, 5,
@@ -4657,14 +4545,14 @@ mod tests {
 
     #[test]
     fn vfprintf_buffered_write_boundary() {
-        x_run(x_o_vbw, x_t_vbw, 0x0041_b550, 300, &|c, r, _| {
+        x_run(x_t_vbw, 0x0041_b550, 300, &|c, r, _| {
             x_bw_setup(c, r, &BW_VFPRINTF);
         });
     }
 
     #[test]
     fn vfiprintf_buffered_write_boundary() {
-        x_run(x_o_vibw, x_t_vibw, 0x0041_c938, 300, &|c, r, _| {
+        x_run(x_t_vibw, 0x0041_c938, 300, &|c, r, _| {
             x_bw_setup(c, r, &BW_VFIPRINTF);
         });
     }
@@ -4672,50 +4560,38 @@ mod tests {
     /// `StrReverse`: lengths 0..11, all byte values but NUL (high bytes too).
     #[test]
     fn str_reverse_boundary() {
-        x_run(
-            x_o_str_reverse,
-            x_t_str_reverse,
-            0x0041_ae70,
-            120,
-            &|c, r, _| {
-                let len = r.next_u32() % 12;
-                for i in 0..len {
-                    c.bus.write8(TXT + i, 1 + (r.next_u32() % 255) as u8);
-                }
-                c.bus.write8(TXT + len, 0);
-                set_args(c, [TXT, 0, 0, 0, 0]);
-            },
-        );
+        x_run(x_t_str_reverse, 0x0041_ae70, 120, &|c, r, _| {
+            let len = r.next_u32() % 12;
+            for i in 0..len {
+                c.bus.write8(TXT + i, 1 + (r.next_u32() % 255) as u8);
+            }
+            c.bus.write8(TXT + len, 0);
+            set_args(c, [TXT, 0, 0, 0, 0]);
+        });
     }
 
     /// `IntToStr`: values 0, small, the sign bit and all ones, bases 2, 3, 7, 8, 10, 16, 36:
     /// the sign-bit arm (negated in base 10 only, a `-` appended in every base).
     #[test]
     fn int_to_str_boundary() {
-        x_run(
-            x_o_int_to_str,
-            x_t_int_to_str,
-            0x0041_aee8,
-            300,
-            &|c, r, _| {
-                let vals = [
-                    0u32,
-                    1,
-                    9,
-                    10,
-                    255,
-                    0x7fff_ffff,
-                    0x8000_0000,
-                    0xffff_ffff,
-                    0xffff_fff6,
-                    r.next_u32(),
-                    r.next_u32(),
-                ];
-                let value = vals[r.next_u32() as usize % vals.len()];
-                let base = [2u32, 3, 7, 8, 10, 16, 36, 10, 10][r.next_u32() as usize % 9];
-                set_args(c, [value, DST, base, 0, 0]);
-            },
-        );
+        x_run(x_t_int_to_str, 0x0041_aee8, 300, &|c, r, _| {
+            let vals = [
+                0u32,
+                1,
+                9,
+                10,
+                255,
+                0x7fff_ffff,
+                0x8000_0000,
+                0xffff_ffff,
+                0xffff_fff6,
+                r.next_u32(),
+                r.next_u32(),
+            ];
+            let value = vals[r.next_u32() as usize % vals.len()];
+            let base = [2u32, 3, 7, 8, 10, 16, 36, 10, 10][r.next_u32() as usize % 9];
+            set_args(c, [value, DST, base, 0, 0]);
+        });
     }
 
     /// `InsertThousandsSep`: integers of 1..12 digits (the commas), fractions, a second point,
@@ -4741,32 +4617,26 @@ mod tests {
             b"",
             b"9999999999.99999",
         ];
-        x_run(
-            x_o_thousands,
-            x_t_thousands,
-            0x0041_c788,
-            400,
-            &|c, r, seed| {
-                let s = NUMS[seed as usize % NUMS.len()];
-                x_put(c, TXT, s);
-                c.bus.write8(TXT + s.len() as u32, 0);
-                let len = s.len() as u32;
-                let end = if len > 0 && r.next_u32() % 4 == 0 {
-                    TXT + len - 1
-                } else {
-                    TXT + len
-                };
-                let (mut dst, mut start, mut end) = (DST, TXT, end);
-                match r.next_u32() % 14 {
-                    0 => dst = 0,
-                    1 => start = 0,
-                    2 => end = 0,
-                    _ => {}
-                }
-                c.bus.write32(SINK, 0x5555_5555);
-                set_args(c, [dst, start, end, SINK, 0]);
-            },
-        );
+        x_run(x_t_thousands, 0x0041_c788, 400, &|c, r, seed| {
+            let s = NUMS[seed as usize % NUMS.len()];
+            x_put(c, TXT, s);
+            c.bus.write8(TXT + s.len() as u32, 0);
+            let len = s.len() as u32;
+            let end = if len > 0 && r.next_u32() % 4 == 0 {
+                TXT + len - 1
+            } else {
+                TXT + len
+            };
+            let (mut dst, mut start, mut end) = (DST, TXT, end);
+            match r.next_u32() % 14 {
+                0 => dst = 0,
+                1 => start = 0,
+                2 => end = 0,
+                _ => {}
+            }
+            c.bus.write32(SINK, 0x5555_5555);
+            set_args(c, [dst, start, end, SINK, 0]);
+        });
     }
 
     /// The number strings of `strtoul`/`strtol`: white space, a sign, `0x`/`0X`/`0`, up to 25
@@ -4826,24 +4696,16 @@ mod tests {
 
     #[test]
     fn strtoul_r_boundary() {
-        x_run(
-            x_o_strtoul_r,
-            x_t_strtoul_r,
-            0x0041_a840,
-            500,
-            &|c, r, seed| x_number(c, r, seed),
-        );
+        x_run(x_t_strtoul_r, 0x0041_a840, 500, &|c, r, seed| {
+            x_number(c, r, seed)
+        });
     }
 
     #[test]
     fn strtol_r_boundary() {
-        x_run(
-            x_o_strtol_r,
-            x_t_strtol_r,
-            0x0041_e7a8,
-            500,
-            &|c, r, seed| x_number(c, r, seed),
-        );
+        x_run(x_t_strtol_r, 0x0041_e7a8, 500, &|c, r, seed| {
+            x_number(c, r, seed)
+        });
     }
 
     /// `_setlocale_r`: queries (null locale) for categories 0..3; sets of every name the pool
@@ -4852,44 +4714,38 @@ mod tests {
     /// multibyte length) and 3.
     #[test]
     fn setlocale_r_boundary() {
-        x_run(
-            x_o_setlocale_r,
-            x_t_setlocale_r,
-            0x0041_ea38,
-            400,
-            &|c, r, _| {
-                x_put(c, TXT, b"abcdef\0");
-                x_put(c, TXT + 0x20, b"q\0");
-                x_put(c, TXT + 0x40, b"\0");
-                for (name, text) in [
-                    (LOCALE_C, "C"),
-                    (LOCALE_EMPTY, ""),
-                    (LOCALE_A, "C-JIS"),
-                    (LOCALE_B, "C-EUCJP"),
-                    (LOCALE_D, "C-SJIS"),
-                    (LOCALE_CUR, "C"),
-                    (LOCALE_PREV, ""),
-                ] {
-                    crate::difftest::put_c_str(c, name, text);
-                }
-                let names = [
-                    0u32,
-                    LOCALE_C,
-                    LOCALE_EMPTY,
-                    LOCALE_A,
-                    LOCALE_B,
-                    LOCALE_D,
-                    TXT,
-                    TXT + 0x20,
-                    TXT + 0x40,
-                ];
-                let locale = names[r.next_u32() as usize % names.len()];
-                let category = [0u32, 1, 2, 3, 2, 2, 0][r.next_u32() as usize % 7];
-                c.bus.write32(REENT + REENT_LOCALE, 0);
-                c.bus.write32(REENT + REENT_LOCALE_CAT, 0);
-                set_args(c, [REENT, category, locale, 0, 0]);
-            },
-        );
+        x_run(x_t_setlocale_r, 0x0041_ea38, 400, &|c, r, _| {
+            x_put(c, TXT, b"abcdef\0");
+            x_put(c, TXT + 0x20, b"q\0");
+            x_put(c, TXT + 0x40, b"\0");
+            for (name, text) in [
+                (LOCALE_C, "C"),
+                (LOCALE_EMPTY, ""),
+                (LOCALE_A, "C-JIS"),
+                (LOCALE_B, "C-EUCJP"),
+                (LOCALE_D, "C-SJIS"),
+                (LOCALE_CUR, "C"),
+                (LOCALE_PREV, ""),
+            ] {
+                crate::difftest::put_c_str(c, name, text);
+            }
+            let names = [
+                0u32,
+                LOCALE_C,
+                LOCALE_EMPTY,
+                LOCALE_A,
+                LOCALE_B,
+                LOCALE_D,
+                TXT,
+                TXT + 0x20,
+                TXT + 0x40,
+            ];
+            let locale = names[r.next_u32() as usize % names.len()];
+            let category = [0u32, 1, 2, 3, 2, 2, 0][r.next_u32() as usize % 7];
+            c.bus.write32(REENT + REENT_LOCALE, 0);
+            c.bus.write32(REENT + REENT_LOCALE_CAT, 0);
+            set_args(c, [REENT, category, locale, 0, 0]);
+        });
     }
 
     /// `__sccl`: classes of 0..6 tokens (members, ranges, a lone `-`, a descending range, a
@@ -4913,7 +4769,7 @@ mod tests {
             b"a-",
             b" ",
         ];
-        x_run(x_o_sccl, x_t_sccl, 0x0041_85d0, 500, &|c, r, _| {
+        x_run(x_t_sccl, 0x0041_85d0, 500, &|c, r, _| {
             let mut s: Vec<u8> = Vec::new();
             if r.next_u32() % 3 == 0 {
                 s.push(b'^');
@@ -4937,25 +4793,19 @@ mod tests {
     /// succeeding (0, 5), regular file or not, the `__sseek` method or another or none.
     #[test]
     fn smakebuf_boundary() {
-        x_run(
-            ssx3_ee::s15::f_004174b0__generated,
-            a_smakebuf,
-            0x0041_74b0,
-            300,
-            &|c, r, _| {
-                let flags = [0u16, 0, 0x2, 0x4, 0x8, 0x10][r.next_u32() as usize % 6];
-                c.bus.write16(STREAM + FP_FLAGS, flags);
-                let fds = [0xffffu16, 3, 3, 0];
-                c.bus
-                    .write16(STREAM + FP_FILE, fds[r.next_u32() as usize % 4]);
-                let seeks = [SSEEK, SSEEK, 0x0041_fc50, 0];
-                c.bus
-                    .write32(STREAM + FP_SEEK, seeks[r.next_u32() as usize % 4]);
-                c.bus.write32(STREAM + FP_DATA, REENT);
-                c.bus.write32(STREAM + FP_BLKSIZE, 0x1234);
-                set_args(c, [STREAM, 0, 0, 0, 0]);
-            },
-        );
+        x_run(a_smakebuf, 0x0041_74b0, 300, &|c, r, _| {
+            let flags = [0u16, 0, 0x2, 0x4, 0x8, 0x10][r.next_u32() as usize % 6];
+            c.bus.write16(STREAM + FP_FLAGS, flags);
+            let fds = [0xffffu16, 3, 3, 0];
+            c.bus
+                .write16(STREAM + FP_FILE, fds[r.next_u32() as usize % 4]);
+            let seeks = [SSEEK, SSEEK, 0x0041_fc50, 0];
+            c.bus
+                .write32(STREAM + FP_SEEK, seeks[r.next_u32() as usize % 4]);
+            c.bus.write32(STREAM + FP_DATA, REENT);
+            c.bus.write32(STREAM + FP_BLKSIZE, 0x1234);
+            set_args(c, [STREAM, 0, 0, 0, 0]);
+        });
     }
 
     /// `__srefill`: flags of every combination of `__SLBF`/`__SNBF`/`__SRD`/`__SWR`/`__SRW`/
@@ -4964,7 +4814,7 @@ mod tests {
     /// count, 0, or an error.
     #[test]
     fn srefill_boundary() {
-        x_run(x_o_srefill, x_t_srefill, 0x0041_7648, 600, &|c, r, _| {
+        x_run(x_t_srefill, 0x0041_7648, 600, &|c, r, _| {
             let flags = (r.next_u32() & 0x3f) as u16;
             c.bus.write16(STREAM + FP_FLAGS, flags);
             let data = [REENT, REENT, 0][r.next_u32() as usize % 3];
@@ -5003,7 +4853,7 @@ mod tests {
     /// refill failing or short. (The fixtures are random; the branch coverage is by volume.)
     #[test]
     fn fseek_boundary() {
-        x_run(x_o_fseek, x_t_fseek, 0x0041_7008, 1500, &|c, r, _| {
+        x_run(x_t_fseek, 0x0041_7008, 1500, &|c, r, _| {
             let bits = [
                 0x4u32, 0x8, 0x10, 0x2, 0x100, 0x400, 0x800, 0x1000, 0x2000, 0x20,
             ];
@@ -5131,52 +4981,33 @@ mod tests {
 
     fn n3_install() {
         x_install();
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = [
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = [
+            (0x0042_5260, fake_n3_tty_init, prev_cell(fake_n3_tty_init)),
+            (0x0042_5040, fake_n3_tty_write, prev_cell(fake_n3_tty_write)),
+            (0x0042_5190, fake_n3_tty_read, prev_cell(fake_n3_tty_read)),
+            (0x0041_5fb8, fake_n3_getreent, prev_cell(fake_n3_getreent)),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425260),
-                fake_n3_tty_init,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425040),
-                fake_n3_tty_write,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425190),
-                fake_n3_tty_read,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FB8),
-                fake_n3_getreent,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FF98),
+                0x0041_ff98,
                 fake_n3_sfmoreglue,
+                prev_cell(fake_n3_sfmoreglue),
             ),
+            (0x0041_dbf8, fake_n3_malloc_r, prev_cell(fake_n3_malloc_r)),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041DBF8),
-                fake_n3_malloc_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041AF88),
+                0x0041_af88,
                 fake_n3_float_to_str,
+                prev_cell(fake_n3_float_to_str),
             ),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        assert_distinct(&slots);
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
     /// [`x_run`] with the fakes of this list and its answers (`ANS3`).
-    fn n3_run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn n3_run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         n3_install();
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -5199,27 +5030,18 @@ mod tests {
         );
     }
 
-    store_v0!(n3_o_fflush, ssx3_ee::s15::f_0041fe30__generated);
     store_v0!(n3_t_fflush, a_fflush);
-    store_v0!(n3_o_sfmoreglue, ssx3_ee::s15::f_0041ff98__generated);
     store_v0!(n3_t_sfmoreglue, a_sfmoreglue);
-    store_v0!(n3_o_sfp, ssx3_ee::s15::f_00420010__generated);
     store_v0!(n3_t_sfp, a_sfp);
-    store_v0!(n3_o_fread, ssx3_ee::s15::f_00420260__generated);
     store_v0!(n3_t_fread, a_fread);
-    store_v0!(n3_o_ungetc, ssx3_ee::s15::f_00420378__generated);
     store_v0!(n3_t_ungetc, a_ungetc);
-    store_v0!(n3_o_write, ssx3_ee::s15::f_00424368__generated);
+    store_v0!(n3_o_write, ssx3_game_base::difftest::fakes::deleted_body);
     store_v0!(n3_t_write, a_sys_write);
-    store_v0!(n3_o_read, ssx3_ee::s15::f_004243e8__generated);
+    store_v0!(n3_o_read, ssx3_game_base::difftest::fakes::deleted_body);
     store_v0!(n3_t_read, a_sys_read);
-    store_v0!(n3_o_open, ssx3_ee::s15::f_00424460__generated);
     store_v0!(n3_t_open, a_sys_open);
-    store_v0!(n3_o_close, ssx3_ee::s15::f_00424488__generated);
     store_v0!(n3_t_close, a_sys_fail);
-    store_v0!(n3_o_lseek, ssx3_ee::s15::f_00424498__generated);
     store_v0!(n3_t_lseek, a_sys_fail);
-    store_v0!(n3_o_vfprintf_r, ssx3_ee::s15::f_0041b728__generated);
     store_v0!(n3_t_vfprintf_r, a_vfprintf_r);
 
     /// Random bytes over `len` bytes at `at` (stale contents a function must overwrite).
@@ -5236,7 +5058,7 @@ mod tests {
     /// above the buffer; the write method answering counts, 0 and errors (`__SERR`).
     #[test]
     fn fflush_boundary() {
-        n3_run(n3_o_fflush, n3_t_fflush, 0x0041_fe30, 700, &|c, r, _| {
+        n3_run(n3_t_fflush, 0x0041_fe30, 700, &|c, r, _| {
             c.bus.write32(REENT_PTR, REENT);
             c.bus.write32(REENT + REENT_DIDINIT, r.next_u32() % 2);
             let wr = if r.next_u32() % 4 != 0 { 0x8 } else { 0 };
@@ -5265,36 +5087,24 @@ mod tests {
     /// `std`: a stream full of stale bytes; every word it sets or clears is compared.
     #[test]
     fn std_boundary() {
-        n3_run(
-            ssx3_ee::s15::f_0041ff40__generated,
-            a_std,
-            0x0041_ff40,
-            60,
-            &|c, r, seed| {
-                n3_noise(c, r, STREAM, FILE_SIZE);
-                let (flags, mut fd) = (r.next_u32() & 0xffff, r.next_u32() & 0xffff);
-                if seed % 4 == 0 {
-                    fd = 0;
-                }
-                set_args(c, [STREAM, flags, fd, r.next_u32() & 0x00ff_fffc, 0]);
-            },
-        );
+        n3_run(a_std, 0x0041_ff40, 60, &|c, r, seed| {
+            n3_noise(c, r, STREAM, FILE_SIZE);
+            let (flags, mut fd) = (r.next_u32() & 0xffff, r.next_u32() & 0xffff);
+            if seed % 4 == 0 {
+                fd = 0;
+            }
+            set_args(c, [STREAM, flags, fd, r.next_u32() & 0x00ff_fffc, 0]);
+        });
     }
 
     /// `__sfmoreglue`: sizes 0..6; `_malloc_r` answering a buffer (stale bytes: `memset` clears
     /// them) or 0.
     #[test]
     fn sfmoreglue_boundary() {
-        n3_run(
-            n3_o_sfmoreglue,
-            n3_t_sfmoreglue,
-            0x0041_ff98,
-            200,
-            &|c, r, _| {
-                n3_noise(c, r, MALLOC_BUF, 0x300);
-                set_args(c, [REENT, r.next_u32() % 7, 0, 0, 0]);
-            },
-        );
+        n3_run(n3_t_sfmoreglue, 0x0041_ff98, 200, &|c, r, _| {
+            n3_noise(c, r, MALLOC_BUF, 0x300);
+            set_args(c, [REENT, r.next_u32() % 7, 0, 0, 0]);
+        });
     }
 
     /// `__sfp`: reent initialised or not (`__sinit`); one to three glue blocks of 0..4 `FILE`s,
@@ -5302,7 +5112,7 @@ mod tests {
     /// by `__sfmoreglue` (a block of four free `FILE`s) or failing (`ENOMEM`).
     #[test]
     fn sfp_boundary() {
-        n3_run(n3_o_sfp, n3_t_sfp, 0x0042_0010, 700, &|c, r, _| {
+        n3_run(n3_t_sfp, 0x0042_0010, 700, &|c, r, _| {
             c.bus.write32(REENT + REENT_DIDINIT, r.next_u32() % 2);
             // The prepared extension: next 0, four free files.
             c.bus.write32(NEWGLUE, 0);
@@ -5344,39 +5154,27 @@ mod tests {
     /// `__sinit`: a reent full of stale bytes; the three stock streams are wired through `std`.
     #[test]
     fn sinit_boundary() {
-        n3_run(
-            ssx3_ee::s15::f_004200f0__generated,
-            a_sinit,
-            0x0042_00f0,
-            60,
-            &|c, r, _| {
-                n3_noise(c, r, REENT, 0x300);
-                set_args(c, [REENT, 0, 0, 0, 0]);
-            },
-        );
+        n3_run(a_sinit, 0x0042_00f0, 60, &|c, r, _| {
+            n3_noise(c, r, REENT, 0x300);
+            set_args(c, [REENT, 0, 0, 0, 0]);
+        });
     }
 
     /// `fread_bcopy`: 0..40 bytes, source and destination apart and overlapping both ways (the
     /// forward byte copy repeats pattern bytes).
     #[test]
     fn fread_bcopy_boundary() {
-        n3_run(
-            ssx3_ee::s15::f_00420228__generated,
-            a_fread_bcopy,
-            0x0042_0228,
-            300,
-            &|c, r, _| {
-                n3_noise(c, r, DST, 0x100);
-                let dst = DST + 0x40;
-                let src = match r.next_u32() % 4 {
-                    0 => DST + 0x80,
-                    1 => dst - 1 - r.next_u32() % 6,
-                    2 => dst + 1 + r.next_u32() % 6,
-                    _ => dst,
-                };
-                set_args(c, [dst, src, r.next_u32() % 41, 0, 0]);
-            },
-        );
+        n3_run(a_fread_bcopy, 0x0042_0228, 300, &|c, r, _| {
+            n3_noise(c, r, DST, 0x100);
+            let dst = DST + 0x40;
+            let src = match r.next_u32() % 4 {
+                0 => DST + 0x80,
+                1 => dst - 1 - r.next_u32() % 6,
+                2 => dst + 1 + r.next_u32() % 6,
+                _ => dst,
+            };
+            set_args(c, [dst, src, r.next_u32() % 41, 0, 0]);
+        });
     }
 
     /// `fread`: size or count 0; a buffered count negative (clamped), smaller or larger than
@@ -5384,7 +5182,7 @@ mod tests {
     /// 1..63 bytes) and cut short by a failing refill (the whole items so far).
     #[test]
     fn fread_boundary() {
-        n3_run(n3_o_fread, n3_t_fread, 0x0042_0260, 900, &|c, r, _| {
+        n3_run(n3_t_fread, 0x0042_0260, 900, &|c, r, _| {
             n3_noise(c, r, BUF, 0x600);
             n3_noise(c, r, DST, 0x200);
             let have = match r.next_u32() % 5 {
@@ -5411,7 +5209,7 @@ mod tests {
     /// message through `_write`).
     #[test]
     fn ungetc_boundary() {
-        n3_run(n3_o_ungetc, n3_t_ungetc, 0x0042_0378, 1200, &|c, r, _| {
+        n3_run(n3_t_ungetc, 0x0042_0378, 1200, &|c, r, _| {
             c.bus.write32(REENT_PTR, REENT);
             c.bus.write32(REENT + REENT_DIDINIT, r.next_u32() % 2);
             let bits = [SRD, SWR, SRW, 0x20, 0x2, 0x400];
@@ -5452,7 +5250,7 @@ mod tests {
     /// way (the init answering 0 or not), the tty write answering anything.
     #[test]
     fn write_boundary() {
-        n3_run(n3_o_write, n3_t_write, 0x0042_4368, 400, &|c, r, _| {
+        n3_run(n3_t_write, 0x0042_4368, 400, &|c, r, _| {
             c.bus.write32(TTY_OPEN_FLAG, r.next_u32() % 2);
             let fd = [0u32, 1, 2, 3, 0xffff_ffff, 1, 2][r.next_u32() as usize % 7];
             let init = [0u32, 1, 5][r.next_u32() as usize % 3];
@@ -5466,7 +5264,7 @@ mod tests {
     #[test]
     fn write_read_unwinds() {
         n3_install();
-        for (old, typed, entry) in [
+        for (_, typed, entry) in [
             (
                 n3_o_write as fn(&mut Cpu),
                 n3_t_write as fn(&mut Cpu),
@@ -5475,7 +5273,6 @@ mod tests {
             (n3_o_read, n3_t_read, 0x0042_43e8),
         ] {
             fakes::boundary_mapped_unwinding(
-                old,
                 typed,
                 120,
                 2,
@@ -5502,7 +5299,7 @@ mod tests {
     /// `_read`: fd 0 (the tty) or others; as `_write`. Seed 0 reads nothing from an open tty.
     #[test]
     fn read_boundary() {
-        n3_run(n3_o_read, n3_t_read, 0x0042_43e8, 400, &|c, r, seed| {
+        n3_run(n3_t_read, 0x0042_43e8, 400, &|c, r, seed| {
             c.bus.write32(TTY_OPEN_FLAG, r.next_u32() % 2);
             let fd = [0u32, 0, 0, 1, 2, 3, 0xffff_ffff][r.next_u32() as usize % 7];
             let init = [0u32, 1, 5][r.next_u32() as usize % 3];
@@ -5519,7 +5316,7 @@ mod tests {
     /// `_open`: the errno lands in whatever reent `__getreent` answers.
     #[test]
     fn open_boundary() {
-        n3_run(n3_o_open, n3_t_open, 0x0042_4460, 100, &|c, r, _| {
+        n3_run(n3_t_open, 0x0042_4460, 100, &|c, r, _| {
             let at = [REENT, REENT + 0x100, DATA + 0x3100][r.next_u32() as usize % 3];
             c.bus.write32(ANS3 + 12, at);
             set_args(c, [TEXT, r.next_u32() % 4, 0x1b6, 0, 0]);
@@ -5529,10 +5326,10 @@ mod tests {
     /// `_close` and `_lseek`: always -1.
     #[test]
     fn close_lseek_boundary() {
-        n3_run(n3_o_close, n3_t_close, 0x0042_4488, 20, &|c, r, _| {
+        n3_run(n3_t_close, 0x0042_4488, 20, &|c, r, _| {
             set_args(c, [r.next_u32(), 0, 0, 0, 0]);
         });
-        n3_run(n3_o_lseek, n3_t_lseek, 0x0042_4498, 20, &|c, r, _| {
+        n3_run(n3_t_lseek, 0x0042_4498, 20, &|c, r, _| {
             set_args(c, [r.next_u32(), r.next_u32(), r.next_u32() % 3, 0, 0]);
         });
     }
@@ -5650,28 +5447,6 @@ mod tests {
         (b"x", FA_X),
     ];
 
-    /// The arms by name are the words of the game's own specifier table (the comparisons below
-    /// read that table on both sides).
-    #[test]
-    fn vfprintf_r_arms_match_the_table() {
-        // The real table is laid over the image only with the oracle (live runs): a replay's
-        // image holds hash words there.
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let mut c = crate::difftest::fresh();
-        elf_image(&mut c);
-        for i in 0..SPEC_COUNT as u32 {
-            let ch = b' ' + i as u8;
-            let want = FSPEC_ARMS
-                .iter()
-                .find(|(chars, _)| chars.contains(&ch))
-                .map_or(FA_OTHER, |&(_, arm)| arm);
-            let word = c.bus.read32(FSPEC_TABLE + 4 * i);
-            assert_eq!(word, want, "table word for {:?}", ch as char);
-        }
-    }
-
     /// `_vfprintf_r` against the old body, as the `_vfiprintf_r` test (string streams of every
     /// room, plain streams with fd 0 and 3, every flag, `*` and digit widths and precisions,
     /// `h l ll q L`, the integer, character, string, pointer and `%n` conversions, unknown
@@ -5681,78 +5456,72 @@ mod tests {
     /// soft-double compares, `log10` and the int-to-double conversion of `%g` run for real.
     #[test]
     fn vfprintf_r_boundary() {
-        n3_run(
-            n3_o_vfprintf_r,
-            n3_t_vfprintf_r,
-            0x0041_b728,
-            700,
-            &|c, r, seed| {
-                put_char_table(
-                    c,
-                    FSPEC_TABLE,
-                    b' ',
-                    SPEC_COUNT as u32,
-                    FSPEC_ARMS,
-                    FA_OTHER,
-                );
-                let mut s: Vec<u8> = Vec::new();
-                let mut args: Vec<u64> = Vec::new();
-                for _ in 0..1 + r.next_u32() % 4 {
-                    if r.next_u32() % 3 == 0 {
-                        s.extend(b"lit ");
-                    }
-                    fconversion(r, &mut s, &mut args);
+        n3_run(n3_t_vfprintf_r, 0x0041_b728, 700, &|c, r, seed| {
+            put_char_table(
+                c,
+                FSPEC_TABLE,
+                b' ',
+                SPEC_COUNT as u32,
+                FSPEC_ARMS,
+                FA_OTHER,
+            );
+            let mut s: Vec<u8> = Vec::new();
+            let mut args: Vec<u64> = Vec::new();
+            for _ in 0..1 + r.next_u32() % 4 {
+                if r.next_u32() % 3 == 0 {
+                    s.extend(b"lit ");
                 }
-                if seed % 13 == 0 {
-                    s.push(b'%');
+                fconversion(r, &mut s, &mut args);
+            }
+            if seed % 13 == 0 {
+                s.push(b'%');
+            }
+            s.push(0);
+            for (i, b) in s.iter().enumerate() {
+                c.bus.write8(TEXT + i as u32, *b);
+            }
+            for (i, a) in args.iter().enumerate() {
+                c.bus.write64(ARGS + 8 * i as u32, *a);
+            }
+            for n in 0..3u32 {
+                for i in 0..0x30u32 {
+                    let b = if i < 11 {
+                        b'a' + (i as u8) + n as u8
+                    } else {
+                        0
+                    };
+                    c.bus.write8(STRS + 0x40 * n + i, b);
                 }
-                s.push(0);
-                for (i, b) in s.iter().enumerate() {
-                    c.bus.write8(TEXT + i as u32, *b);
-                }
-                for (i, a) in args.iter().enumerate() {
-                    c.bus.write64(ARGS + 8 * i as u32, *a);
-                }
-                for n in 0..3u32 {
-                    for i in 0..0x30u32 {
-                        let b = if i < 11 {
-                            b'a' + (i as u8) + n as u8
-                        } else {
-                            0
-                        };
-                        c.bus.write8(STRS + 0x40 * n + i, b);
-                    }
-                }
-                // The digits the `FloatToStr` fake answers.
-                let digits: [&[u8]; 5] = [
-                    b"3.141593\0",
-                    b"0.000100\0",
-                    b"1.5e+10\0",
-                    b"100\0",
-                    b"1234567.25\0",
-                ];
-                let d = digits[r.next_u32() as usize % digits.len()];
-                for (i, b) in d.iter().enumerate() {
-                    c.bus.write8(FLT + i as u32, *b);
-                }
-                // The stream.
-                let room = [0, 1, 5, 30, 300][seed as usize % 5];
-                let (flags, fd) = match seed / 5 % 4 {
-                    0 | 1 => (SSTR as u16, 0u16),
-                    2 => (0, 0),
-                    _ => (0x8, 3),
-                };
-                c.bus.write32(STREAM + FP_P, BUF);
-                c.bus.write32(STREAM + FP_W, room);
-                c.bus.write16(STREAM + FP_FLAGS, flags);
-                c.bus.write16(STREAM + FP_FILE, fd);
-                c.bus.write32(STREAM + FP_BF_SIZE, 0x300);
-                c.bus.write32(STREAM + FP_DATA, REENT);
-                // `_mbtowc_r` sees a single-byte locale.
-                c.bus.write32(REENT_PTR, REENT);
-                c.bus.write32(REENT + REENT_LOCALE, 0);
-                set_args(c, [REENT, STREAM, TEXT, ARGS, 0]);
-            },
-        );
+            }
+            // The digits the `FloatToStr` fake answers.
+            let digits: [&[u8]; 5] = [
+                b"3.141593\0",
+                b"0.000100\0",
+                b"1.5e+10\0",
+                b"100\0",
+                b"1234567.25\0",
+            ];
+            let d = digits[r.next_u32() as usize % digits.len()];
+            for (i, b) in d.iter().enumerate() {
+                c.bus.write8(FLT + i as u32, *b);
+            }
+            // The stream.
+            let room = [0, 1, 5, 30, 300][seed as usize % 5];
+            let (flags, fd) = match seed / 5 % 4 {
+                0 | 1 => (SSTR as u16, 0u16),
+                2 => (0, 0),
+                _ => (0x8, 3),
+            };
+            c.bus.write32(STREAM + FP_P, BUF);
+            c.bus.write32(STREAM + FP_W, room);
+            c.bus.write16(STREAM + FP_FLAGS, flags);
+            c.bus.write16(STREAM + FP_FILE, fd);
+            c.bus.write32(STREAM + FP_BF_SIZE, 0x300);
+            c.bus.write32(STREAM + FP_DATA, REENT);
+            // `_mbtowc_r` sees a single-byte locale.
+            c.bus.write32(REENT_PTR, REENT);
+            c.bus.write32(REENT + REENT_LOCALE, 0);
+            set_args(c, [REENT, STREAM, TEXT, ARGS, 0]);
+        });
     }
 }

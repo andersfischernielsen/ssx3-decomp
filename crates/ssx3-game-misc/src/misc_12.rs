@@ -1080,7 +1080,6 @@ mod tests {
     use crate::difftest::hold_live;
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1208,7 +1207,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1218,7 +1217,7 @@ mod tests {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
                     $(hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );)*
@@ -1260,7 +1259,7 @@ mod tests {
         fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| {
             // The typed side takes the stream and channel from the owned core: run the real
             // `StreamFile_Validate` and leave it out of the comparison.
-            fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         };
         fake_attach s10 OVERRIDE_002FAE38 f_002fae38__generated |c| {
             c.bus.write64(J_ATTACH, c.g[A0][0]);
@@ -1513,11 +1512,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                record(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 record(c);
@@ -1615,16 +1610,11 @@ mod tests {
     // present with attach returning zero/nonzero/negative; result copy with unaligned dst word
     // and noncanonical hidden pointer; unwinds at EA_MemCopy, attach and dead node.
 
-    pair!(
-        old_dead_node,
-        new_dead_node,
-        ssx3_ee::s10::f_002fc420__generated,
-        a_wscript_fn_make_dead_node
-    );
+    pair!(new_dead_node, a_wscript_fn_make_dead_node);
 
     #[test]
     fn wscript_fn_make_dead_node_boundary() {
-        fakes::boundary(old_dead_node, new_dead_node, 160, &|c, seed| {
+        fakes::boundary(new_dead_node, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_c420);
             let gp = GAME_GP;
             let unwind = match seed % 23 {
@@ -1730,16 +1720,11 @@ mod tests {
     // result copy with noncanonical hidden pointer; unwinds at EA_MemCopy, GetInstance and
     // StartObjectLoop.
 
-    pair!(
-        old_start_loop,
-        new_start_loop,
-        ssx3_ee::s10::f_003000a8__generated,
-        a_wscript_fn_start_object_loop
-    );
+    pair!(new_start_loop, a_wscript_fn_start_object_loop);
 
     #[test]
     fn wscript_fn_start_object_loop_boundary() {
-        fakes::boundary(old_start_loop, new_start_loop, 160, &|c, seed| {
+        fakes::boundary(new_start_loop, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_00a8);
             let gp = GAME_GP;
             let unwind = match seed % 23 {
@@ -1833,150 +1818,140 @@ mod tests {
     // model virtual false (real 0x0014_06c0) or true (fake), mode 0 reset / mode 1 remove /
     // other, modifiers null/nonzero; result copy; unwinds at EA_MemCopy, reset and remove.
 
-    pair!(
-        old_particle_control,
-        new_particle_control,
-        ssx3_ee::s10::f_00302490__generated,
-        a_wscript_fn_particle_control
-    );
+    pair!(new_particle_control, a_wscript_fn_particle_control);
 
     #[test]
     fn wscript_fn_particle_control_boundary() {
-        fakes::boundary(
-            old_particle_control,
-            new_particle_control,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_2490);
-                let gp = GAME_GP;
-                let unwind = match seed % 23 {
-                    0 => 1,
-                    5 => 2,
-                    10 => 3,
-                    _ => 0,
-                };
-                put32(c, CFG_UNWIND, unwind);
-                let ready = if unwind != 0 {
-                    1
-                } else {
-                    (seed % 3 != 0) as u32
-                };
-                put32(c, gp + PC_GUARD_GP, ready);
-                fill(c, &mut r, PC_DEFAULTS, 3);
-                if ready != 0 {
-                    put32(
-                        c,
-                        PC_DEFAULTS,
-                        if unwind != 0 {
-                            1
-                        } else {
-                            IDS[(r.next_u32() % IDS.len() as u32) as usize]
-                        },
-                    );
-                    put32(
-                        c,
-                        PC_DEFAULTS + 4,
-                        if unwind == 2 {
-                            0
-                        } else if unwind == 3 {
-                            1
-                        } else {
-                            match (seed / 3) % 4 {
-                                0 => 0,
-                                1 => 1,
-                                _ => r.next_u32() % 8,
-                            }
-                        },
-                    );
-                }
-                put32(c, PC_DEFAULTS + 8, r.next_u32());
-                for i in 0..3u32 {
-                    put32(c, gp + PC_KINDS_GP + 4 * i, r.next_u32() % 3);
-                }
-                put32(c, gp + PC_KINDS_GP, 0);
-                let objs = setup_lookup(c, F + 0x4000, PC_TABLES_GP);
-                for &obj in &objs {
-                    fill(c, &mut r, obj, 0x10 / 4);
-                }
-                let model = F + 0x6000;
-                let vt = F + 0x6100;
-                let mods = F + 0x6200;
-                fill(c, &mut r, model, 0x20 / 4);
-                for &obj in &objs {
-                    put32(
-                        c,
-                        obj + PC_OBJECT_MODEL,
-                        if seed % 7 == 3 { 0 } else { model },
-                    );
-                }
-                if unwind == 2 || unwind == 3 {
-                    put32(c, objs[0] + PC_OBJECT_MODEL, model);
-                }
-                put32(c, model + 0x0c, vt);
-                // Nonzero delta variants (including negative).
-                let delta = [0i16, 4, -4, 0x10, -8][(seed as usize / 5) % 5];
-                c.bus.write16(vt + PC_VT_HAS_PARTICLES, delta as u16);
-                let target = if unwind == 2 || unwind == 3 {
-                    fakes::FAKE
-                } else if (seed / 2) % 4 == 0 {
-                    0x0014_06c0
-                } else {
-                    fakes::FAKE
-                };
-                put32(c, vt + PC_VT_HAS_PARTICLES + 4, target);
+        fakes::boundary(new_particle_control, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_2490);
+            let gp = GAME_GP;
+            let unwind = match seed % 23 {
+                0 => 1,
+                5 => 2,
+                10 => 3,
+                _ => 0,
+            };
+            put32(c, CFG_UNWIND, unwind);
+            let ready = if unwind != 0 {
+                1
+            } else {
+                (seed % 3 != 0) as u32
+            };
+            put32(c, gp + PC_GUARD_GP, ready);
+            fill(c, &mut r, PC_DEFAULTS, 3);
+            if ready != 0 {
                 put32(
                     c,
-                    model + PC_MODEL_MODIFIERS,
-                    if unwind == 2 || unwind == 3 {
-                        mods
-                    } else if seed % 6 == 5 {
-                        0
+                    PC_DEFAULTS,
+                    if unwind != 0 {
+                        1
                     } else {
-                        mods
+                        IDS[(r.next_u32() % IDS.len() as u32) as usize]
                     },
                 );
-                let world_ptr = cfg32(c, gp + GP_WSCRIPT_MAN);
-                if unwind != 0 || seed % 7 != 0 {
-                    put32(c, world_ptr + MAN_INST, objs[0]);
-                } else {
-                    put32(c, world_ptr + MAN_INST, 0);
-                }
-                fill(c, &mut r, SCRIPT_RESULT, 3);
-                let params = F + 0x2000;
-                fill_params(c, &mut r, params, 6, PC_BLOCK_WORDS);
-                if unwind >= 2 {
-                    for i in 0..6u32 {
-                        let p = params + 16 * i;
-                        put32(c, p, 0);
-                        put32(c, p + 4, 1);
-                        put32(c, p + 8, 0);
-                        put32(c, p + 12, 2);
-                    }
-                }
-                let dst = F + 0x1000 + 4 * (seed % 4);
-                let high = match seed % 4 {
-                    0 => 0xdead_beef_0000_0000u64,
-                    1 => 0x1_0000_0000u64,
-                    2 => 0xffff_ffff_0000_0000u64,
-                    _ => 0,
-                };
-                let count = if unwind == 2 || unwind == 3 {
-                    1
-                } else {
-                    counts(seed)
-                };
-                c.g[A0][0] = high | dst as u64;
-                c.g[A1][0] = count;
-                c.g[A2][0] = (if seed % 6 == 0 {
-                    0x1234_5678_0000_0000u64
-                } else {
+                put32(
+                    c,
+                    PC_DEFAULTS + 4,
+                    if unwind == 2 {
+                        0
+                    } else if unwind == 3 {
+                        1
+                    } else {
+                        match (seed / 3) % 4 {
+                            0 => 0,
+                            1 => 1,
+                            _ => r.next_u32() % 8,
+                        }
+                    },
+                );
+            }
+            put32(c, PC_DEFAULTS + 8, r.next_u32());
+            for i in 0..3u32 {
+                put32(c, gp + PC_KINDS_GP + 4 * i, r.next_u32() % 3);
+            }
+            put32(c, gp + PC_KINDS_GP, 0);
+            let objs = setup_lookup(c, F + 0x4000, PC_TABLES_GP);
+            for &obj in &objs {
+                fill(c, &mut r, obj, 0x10 / 4);
+            }
+            let model = F + 0x6000;
+            let vt = F + 0x6100;
+            let mods = F + 0x6200;
+            fill(c, &mut r, model, 0x20 / 4);
+            for &obj in &objs {
+                put32(
+                    c,
+                    obj + PC_OBJECT_MODEL,
+                    if seed % 7 == 3 { 0 } else { model },
+                );
+            }
+            if unwind == 2 || unwind == 3 {
+                put32(c, objs[0] + PC_OBJECT_MODEL, model);
+            }
+            put32(c, model + 0x0c, vt);
+            // Nonzero delta variants (including negative).
+            let delta = [0i16, 4, -4, 0x10, -8][(seed as usize / 5) % 5];
+            c.bus.write16(vt + PC_VT_HAS_PARTICLES, delta as u16);
+            let target = if unwind == 2 || unwind == 3 {
+                fakes::FAKE
+            } else if (seed / 2) % 4 == 0 {
+                0x0014_06c0
+            } else {
+                fakes::FAKE
+            };
+            put32(c, vt + PC_VT_HAS_PARTICLES + 4, target);
+            put32(
+                c,
+                model + PC_MODEL_MODIFIERS,
+                if unwind == 2 || unwind == 3 {
+                    mods
+                } else if seed % 6 == 5 {
                     0
-                }) | params as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-                maybe_stale::<ModPart>(c, &mut r, model);
-                maybe_stale::<WScriptMan>(c, &mut r, lookup_man(F + 0x4000));
-            },
-        );
+                } else {
+                    mods
+                },
+            );
+            let world_ptr = cfg32(c, gp + GP_WSCRIPT_MAN);
+            if unwind != 0 || seed % 7 != 0 {
+                put32(c, world_ptr + MAN_INST, objs[0]);
+            } else {
+                put32(c, world_ptr + MAN_INST, 0);
+            }
+            fill(c, &mut r, SCRIPT_RESULT, 3);
+            let params = F + 0x2000;
+            fill_params(c, &mut r, params, 6, PC_BLOCK_WORDS);
+            if unwind >= 2 {
+                for i in 0..6u32 {
+                    let p = params + 16 * i;
+                    put32(c, p, 0);
+                    put32(c, p + 4, 1);
+                    put32(c, p + 8, 0);
+                    put32(c, p + 12, 2);
+                }
+            }
+            let dst = F + 0x1000 + 4 * (seed % 4);
+            let high = match seed % 4 {
+                0 => 0xdead_beef_0000_0000u64,
+                1 => 0x1_0000_0000u64,
+                2 => 0xffff_ffff_0000_0000u64,
+                _ => 0,
+            };
+            let count = if unwind == 2 || unwind == 3 {
+                1
+            } else {
+                counts(seed)
+            };
+            c.g[A0][0] = high | dst as u64;
+            c.g[A1][0] = count;
+            c.g[A2][0] = (if seed % 6 == 0 {
+                0x1234_5678_0000_0000u64
+            } else {
+                0
+            }) | params as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+            maybe_stale::<ModPart>(c, &mut r, model);
+            maybe_stale::<WScriptMan>(c, &mut r, lookup_man(F + 0x4000));
+        });
     }
 
     // --- StreamFile_AllocRequest. --------------------------------------------------------------
@@ -1984,16 +1959,11 @@ mod tests {
     // (reset 0x100), low tag byte ORed, mutex lock/unlock full a0, incoming high bits ignored,
     // unwinds at lock and unlock.
 
-    pair!(
-        old_alloc_req,
-        new_alloc_req,
-        ssx3_ee::s14::f_003dfcd8__generated,
-        a_stream_file_alloc_request
-    );
+    pair!(new_alloc_req, a_stream_file_alloc_request);
 
     #[test]
     fn stream_file_alloc_request_boundary() {
-        fakes::boundary(old_alloc_req, new_alloc_req, 120, &|c, seed| {
+        fakes::boundary(new_alloc_req, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x003d_fcd8);
             let sf = F + 0x1000;
             fill(c, &mut r, sf, 0x80 / 4);
@@ -2031,16 +2001,11 @@ mod tests {
     // state/next prestores; mutex lock/unlock; unwinds at lock and unlock; incoming high bits
     // ignored; old v0 = unlock callee's v0.
 
-    pair!(
-        old_enqueue,
-        new_enqueue,
-        ssx3_ee::s14::f_003dfd58__generated,
-        a_stream_file_enqueue_request
-    );
+    pair!(new_enqueue, a_stream_file_enqueue_request);
 
     #[test]
     fn stream_file_enqueue_request_boundary() {
-        fakes::boundary(old_enqueue, new_enqueue, 120, &|c, seed| {
+        fakes::boundary(new_enqueue, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x003d_fd58);
             let sf = F + 0x1000;
             let req = F + 0x2000;
@@ -2078,17 +2043,11 @@ mod tests {
     // falls back to previous when next is 0, free list empty/nonzero, high-bit free head
     // (sign-extended v0), noncanonical high bits in req word defeating the 64-bit compares.
 
-    pair!(
-        old_free_req,
-        new_free_req,
-        ssx3_ee::s14::f_003dfe18__generated,
-        a_stream_file_free_request
-    );
+    pair!(new_free_req, a_stream_file_free_request);
 
     #[test]
     fn stream_file_free_request_boundary() {
         fakes::boundary_mapped(
-            old_free_req,
             new_free_req,
             160,
             &|c, seed| {
@@ -2193,17 +2152,11 @@ mod tests {
         }
     }
 
-    pair!(
-        old_channel_bytes,
-        new_channel_bytes,
-        ssx3_ee::s14::f_003e14c8__generated,
-        a_stream_file_get_channel_bytes
-    );
+    pair!(new_channel_bytes, a_stream_file_get_channel_bytes);
 
     #[test]
     fn stream_file_get_channel_bytes_boundary() {
         fakes::boundary_mapped(
-            old_channel_bytes,
             new_channel_bytes,
             96,
             &|c, seed| {
@@ -2230,17 +2183,11 @@ mod tests {
     // Branches: null handle, wrong signature, read state nonzero, read state zero with channel
     // bytes 0 / nonzero / high-bit, noncanonical high a0 lane.
 
-    pair!(
-        old_is_idle,
-        new_is_idle,
-        ssx3_ee::s14::f_003e1530__generated,
-        a_stream_file_is_idle
-    );
+    pair!(new_is_idle, a_stream_file_is_idle);
 
     #[test]
     fn stream_file_is_idle_boundary() {
         fakes::boundary_mapped(
-            old_is_idle,
             new_is_idle,
             96,
             &|c, seed| {
@@ -2274,16 +2221,11 @@ mod tests {
     // negative/out-of-range values, high bits of the Rand result ignored, self high bits
     // ignored, unwind at Rand_NextGame.
 
-    pair!(
-        old_random_trick,
-        new_random_trick,
-        ssx3_ee::s00::f_0010c3b8__generated,
-        a_computer_actor_rider_roll_random_trick
-    );
+    pair!(new_random_trick, a_computer_actor_rider_roll_random_trick);
 
     #[test]
     fn computer_actor_rider_roll_random_trick_boundary() {
-        fakes::boundary(old_random_trick, new_random_trick, 160, &|c, seed| {
+        fakes::boundary(new_random_trick, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0010_c3b8);
             let me = F + 0x2000;
             fill(c, &mut r, me, 0xe00 / 4);
@@ -2328,17 +2270,11 @@ mod tests {
     // Branches: zero, infinities, quiet/signalling NaN high words, boundary high words
     // 0x7fefffff / 0x7ff00000 / 0x7ff00001, low zero/nonzero, random 64-bit words.
 
-    pair!(
-        old_isnan,
-        new_isnan,
-        ssx3_ee::s15::f_0040f840__generated,
-        a_isnan
-    );
+    pair!(new_isnan, a_isnan);
 
     #[test]
     fn isnan_boundary() {
         fakes::boundary_mapped(
-            old_isnan,
             new_isnan,
             120,
             &|c, seed| {
@@ -2371,16 +2307,11 @@ mod tests {
     // Branches: normal registration (full v0 returned, a0/a1 journals) and unwind at the
     // registration callee; incoming high bits in a2/a3 ignored.
 
-    pair!(
-        old_frame_dummy,
-        new_frame_dummy,
-        ssx3_ee::s00::f_001001d8__generated,
-        a_crt_frame_dummy
-    );
+    pair!(new_frame_dummy, a_crt_frame_dummy);
 
     #[test]
     fn crt_frame_dummy_boundary() {
-        fakes::boundary(old_frame_dummy, new_frame_dummy, 96, &|c, seed| {
+        fakes::boundary(new_frame_dummy, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0010_01d8);
             let ret = match seed % 4 {
                 0 => 0xdead_beef_0000_0000u64,
@@ -2402,16 +2333,11 @@ mod tests {
     // whole ctor v0 returned, noncanonical alloc/ctor lane values, noncanonical gp high bits
     // ignored, unwinds at allocation and constructor.
 
-    pair!(
-        old_comm_create,
-        new_comm_create,
-        ssx3_ee::s06::f_00255860__generated,
-        a_c_comm_system_create
-    );
+    pair!(new_comm_create, a_c_comm_system_create);
 
     #[test]
     fn c_comm_system_create_boundary() {
-        fakes::boundary(old_comm_create, new_comm_create, 96, &|c, seed| {
+        fakes::boundary(new_comm_create, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_5860);
             let gp = if seed % 3 == 0 {
                 0x1234_5678_0000_0000u64 | GAME_GP as u64
@@ -2454,16 +2380,11 @@ mod tests {
     // Branches: null system (no call, incoming v0 preserved), published system positive and
     // high-bit (sign-extended full a0 to destructor with a1=3) normal clear and unwind.
 
-    pair!(
-        old_comm_destroy,
-        new_comm_destroy,
-        ssx3_ee::s06::f_00255898__generated,
-        a_c_comm_system_destroy
-    );
+    pair!(new_comm_destroy, a_c_comm_system_destroy);
 
     #[test]
     fn c_comm_system_destroy_boundary() {
-        fakes::boundary(old_comm_destroy, new_comm_destroy, 96, &|c, seed| {
+        fakes::boundary(new_comm_destroy, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_5898);
             let gp = if seed % 3 == 0 {
                 0x1234_5678_0000_0000u64 | GAME_GP as u64
@@ -2507,16 +2428,11 @@ mod tests {
     // fill table and one-word clear; fake memset writes; pool mutation between memset and loops
     // tests the re-read of self+0x14; return whole self or the unwinding callee's v0.
 
-    pair!(
-        old_comm_ctor,
-        new_comm_ctor,
-        ssx3_ee::s06::f_002558c0__generated,
-        a_c_comm_system_ctor
-    );
+    pair!(new_comm_ctor, a_c_comm_system_ctor);
 
     #[test]
     fn c_comm_system_ctor_boundary() {
-        fakes::boundary(old_comm_ctor, new_comm_ctor, 96, &|c, seed| {
+        fakes::boundary(new_comm_ctor, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_58c0);
             let self_addr = F + 0x1000;
             let pool1 = F + 0x10000;
@@ -2575,16 +2491,11 @@ mod tests {
     // noncanonical high bits, whole self lane to delete, normal return v0 = flags&1 or delete
     // result, unwinds at mutex destroy, free and delete.
 
-    pair!(
-        old_comm_dtor,
-        new_comm_dtor,
-        ssx3_ee::s06::f_002559b0__generated,
-        a_c_comm_system_dtor
-    );
+    pair!(new_comm_dtor, a_c_comm_system_dtor);
 
     #[test]
     fn c_comm_system_dtor_boundary() {
-        fakes::boundary(old_comm_dtor, new_comm_dtor, 128, &|c, seed| {
+        fakes::boundary(new_comm_dtor, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_59b0);
             let self_addr = F + 0x1000;
             fill(c, &mut r, self_addr, 0x40 / 4);
@@ -2651,16 +2562,11 @@ mod tests {
     // noncanonical addr and alloc/ctor lanes journaled, slot store of ctor result, unwinds at
     // allocation, constructor and listen/connect.
 
-    pair!(
-        old_create_channel,
-        new_create_channel,
-        ssx3_ee::s06::f_00255bf8__generated,
-        a_c_comm_system_create_channel
-    );
+    pair!(new_create_channel, a_c_comm_system_create_channel);
 
     #[test]
     fn c_comm_system_create_channel_boundary() {
-        fakes::boundary(old_create_channel, new_create_channel, 128, &|c, seed| {
+        fakes::boundary(new_create_channel, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_5bf8);
             let slots = F + 0x1000;
             fill(c, &mut r, slots, 4);
@@ -2729,16 +2635,11 @@ mod tests {
     // with a1=3; negative/positive vtable deltas; slot cleared; whole noncanonical v0; unwinds
     // at first and second calls.
 
-    pair!(
-        old_close_channel,
-        new_close_channel,
-        ssx3_ee::s06::f_00255cc8__generated,
-        a_c_comm_system_close_channel
-    );
+    pair!(new_close_channel, a_c_comm_system_close_channel);
 
     #[test]
     fn c_comm_system_close_channel_boundary() {
-        fakes::boundary(old_close_channel, new_close_channel, 128, &|c, seed| {
+        fakes::boundary(new_close_channel, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_5cc8);
             let base = F + 0x4000;
             fill(c, &mut r, base, 4);
@@ -2830,16 +2731,11 @@ mod tests {
     // Branches: positive/negative vtable deltas, noncanonical whole v0 result, index shift
     // wrapping high bits, object and base lanes, unwind at the virtual slot.
 
-    pair!(
-        old_is_connected,
-        new_is_connected,
-        ssx3_ee::s06::f_00255d50__generated,
-        a_c_comm_system_is_channel_connected
-    );
+    pair!(new_is_connected, a_c_comm_system_is_channel_connected);
 
     #[test]
     fn c_comm_system_is_channel_connected_boundary() {
-        fakes::boundary(old_is_connected, new_is_connected, 96, &|c, seed| {
+        fakes::boundary(new_is_connected, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_5d50);
             let base = F + 0x4000;
             let obj = F + 0x5000 + 0x40 * (seed % 4);
@@ -2885,12 +2781,6 @@ mod tests {
     // Branches: positive/negative vtable deltas, float f0 and whole v0 results passed through,
     // index shift wrapping high bits, unwind at the virtual slot.
 
-    fn old_latency(c: &mut Cpu) {
-        ssx3_ee::s06::f_00255d88__generated(c);
-        record(c);
-        c.bus.write32(RESULT_F0, c.f[0]);
-    }
-
     fn new_latency(c: &mut Cpu) {
         a_c_comm_system_get_channel_latency(c);
         record(c);
@@ -2899,7 +2789,7 @@ mod tests {
 
     #[test]
     fn c_comm_system_get_channel_latency_boundary() {
-        fakes::boundary(old_latency, new_latency, 96, &|c, seed| {
+        fakes::boundary(new_latency, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_5d88);
             let base = F + 0x4000;
             let obj = F + 0x5000 + 0x40 * (seed % 4);

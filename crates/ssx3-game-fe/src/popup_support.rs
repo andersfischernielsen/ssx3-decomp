@@ -499,7 +499,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f068;
     const MAGIC: u32 = 0x6e12_000f;
@@ -546,7 +545,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     if matches!($address, COLOR_METHOD | VECTOR_COLOR_METHOD) {
                         return old_color_producer(c, $address);
@@ -556,7 +555,7 @@ mod tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }
@@ -565,141 +564,141 @@ mod tests {
         (
             fake_ui_ctor,
             ssx3_ee::s13::OVERRIDE_0039E318,
-            ssx3_ee::s13::f_0039e318__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_CTOR
         ),
         (
             fake_ui_ctor_2,
             ssx3_ee::s13::OVERRIDE_0039E2A0,
-            ssx3_ee::s13::f_0039e2a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_CTOR_2
         ),
         (
             fake_hash,
             ssx3_ee::s10::OVERRIDE_00317670,
-            ssx3_ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STR_HASH
         ),
         (
             fake_texture,
             ssx3_ee::s13::OVERRIDE_00398380,
-            ssx3_ee::s13::f_00398380__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FIND_TEXTURE
         ),
         (
             fake_be,
             ssx3_ee::s01::OVERRIDE_0014DC80,
-            ssx3_ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_BE
         ),
         (
             fake_interface,
             ssx3_ee::s01::OVERRIDE_0014DD58,
-            ssx3_ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_INTERFACE
         ),
         (
             fake_rewards,
             ssx3_ee::s01::OVERRIDE_0015A478,
-            ssx3_ee::s01::f_0015a478__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_REWARDS
         ),
         (
             fake_unlocked,
             ssx3_ee::s01::OVERRIDE_00157EE0,
-            ssx3_ee::s01::f_00157ee0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ITEM_UNLOCKED
         ),
         (
             fake_name,
             ssx3_ee::s01::OVERRIDE_0014EEC8,
-            ssx3_ee::s01::f_0014eec8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_CHAR_NAME
         ),
         (
             fake_pad_mask,
             ssx3_ee::s03::OVERRIDE_001A1CD0,
-            ssx3_ee::s03::f_001a1cd0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_PAD_MASK
         ),
         (
             fake_selection,
             ssx3_ee::s03::OVERRIDE_001A0708,
-            ssx3_ee::s03::f_001a0708__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_SELECTION
         ),
         (
             fake_release_string,
             ssx3_ee::s10::OVERRIDE_003180B8,
-            ssx3_ee::s10::f_003180b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             RELEASE_STRING
         ),
         (
             fake_build_keys,
             ssx3_ee::s04::OVERRIDE_001CE2A8,
-            ssx3_ee::s04::f_001ce2a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             BUILD_KEYS
         ),
         (
             fake_strcpy,
             ssx3_ee::s15::OVERRIDE_004166F4,
-            ssx3_ee::s15::f_004166f4__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STRCPY
         ),
         (
             fake_strlen,
             ssx3_ee::s15::OVERRIDE_00416810,
-            ssx3_ee::s15::f_00416810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STRLEN
         ),
         (
             fake_set_key,
             ssx3_ee::s04::OVERRIDE_001CE3C8,
-            ssx3_ee::s04::f_001ce3c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_KEY
         ),
         (
             fake_refresh_keys,
             ssx3_ee::s04::OVERRIDE_001CD708,
-            ssx3_ee::s04::f_001cd708__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             REFRESH_KEYS
         ),
         (
             fake_refresh_entry,
             ssx3_ee::s04::OVERRIDE_001CC848,
-            ssx3_ee::s04::f_001cc848__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             REFRESH_ENTRY
         ),
         (
             fake_static,
             ssx3_ee::s13::OVERRIDE_003A4A68,
-            ssx3_ee::s13::f_003a4a68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STATIC_METHOD
         ),
         (
             fake_color,
             ssx3_ee::s13::OVERRIDE_003A4AF8,
-            ssx3_ee::s13::f_003a4af8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             COLOR_METHOD
         ),
         (
             fake_vector_color,
             ssx3_ee::s13::OVERRIDE_003A3398,
-            ssx3_ee::s13::f_003a3398__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             VECTOR_COLOR_METHOD
         ),
         (
             fake_music,
             ssx3_ee::s08::OVERRIDE_002B3BC0,
-            ssx3_ee::s08::f_002b3bc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MUSIC_METHOD
         ),
     );
 
     fn old_color_producer(c: &mut Cpu, target: u32) {
         match target {
-            COLOR_METHOD => ssx3_ee::s13::f_003a4af8__generated(c),
-            VECTOR_COLOR_METHOD => ssx3_ee::s13::f_003a3398__generated(c),
+            COLOR_METHOD => ssx3_game_base::difftest::fakes::deleted_body(c),
+            VECTOR_COLOR_METHOD => ssx3_game_base::difftest::fakes::deleted_body(c),
             _ => unreachable!("not a native color producer"),
         }
     }
@@ -1003,11 +1002,6 @@ mod tests {
         }
     }
 
-    fn cheat_old(c: &mut Cpu) {
-        ssx3_ee::s02::f_00182220__generated(c);
-        record_return(c);
-    }
-
     fn cheat_typed(c: &mut Cpu) {
         cheat_ctor_a(c);
         record_return(c);
@@ -1017,14 +1011,7 @@ mod tests {
     fn cheat_char_select_ctor_boundary() {
         // Empty/negative lists, unlocked/locked/mixed entries, signed player/id bytes,
         // full-width slot/constructor handles, callback-repointed lists/owners/counts, unwinds.
-        fakes::boundary(cheat_old, cheat_typed, 384, &|c, seed| {
-            setup(c, seed, 0x0018_2220)
-        });
-    }
-
-    fn options_old(c: &mut Cpu) {
-        ssx3_ee::s02::f_001887a0__generated(c);
-        record_return(c);
+        fakes::boundary(cheat_typed, 384, &|c, seed| setup(c, seed, 0x0018_2220));
     }
 
     fn options_typed(c: &mut Cpu) {
@@ -1035,7 +1022,7 @@ mod tests {
     #[test]
     fn options_ctor_boundary() {
         // Zero, nonzero and high-word-only reset arguments; full-width constructor result.
-        fakes::boundary(options_old, options_typed, 96, &|c, seed| {
+        fakes::boundary(options_typed, 96, &|c, seed| {
             setup(c, seed, 0x0018_87a0);
             c.g[A2][0] = [0, 1, 0x1000_0000_0000_0000, u64::MAX][seed as usize % 4];
         });
@@ -1047,15 +1034,16 @@ mod tests {
         // RGB payload bits and a static-call unwind. Compose both real old color
         // producers; only their now-internal calls leave the external call journal.
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_00194498__generated,
             show_clamp_a,
             192,
             &|c, seed| {
                 setup(c, seed, 0x0019_4498);
                 c.g[GP][0] = difftest::GAME_GP as u64;
-                assert_eq!(c.bus.read32(REAL_OBJECT_TABLE + 0x44), STATIC_METHOD);
-                assert_eq!(c.bus.read32(REAL_OBJECT_TABLE + 0x5c), COLOR_METHOD);
-                assert_eq!(c.bus.read32(REAL_VECTOR_TABLE + 0x5c), VECTOR_COLOR_METHOD);
+                // The real vtables' slots the fixture's tables copy, written here: the
+                // synthetic image has hash words there.
+                c.bus.write32(REAL_OBJECT_TABLE + 0x44, STATIC_METHOD);
+                c.bus.write32(REAL_OBJECT_TABLE + 0x5c, COLOR_METHOD);
+                c.bus.write32(REAL_VECTOR_TABLE + 0x5c, VECTOR_COLOR_METHOD);
                 c.bus.write32(THIS + state::VTABLE, TABLE_A);
                 c.bus.write16(TABLE_A + SET_STATIC_SLOT, (-16i16) as u16);
                 c.bus.write32(TABLE_A + SET_STATIC_SLOT + 4, STATIC_METHOD);
@@ -1095,11 +1083,6 @@ mod tests {
         );
     }
 
-    fn keyboard_old(c: &mut Cpu) {
-        ssx3_ee::s04::f_001cb030__generated(c);
-        record_return(c);
-    }
-
     fn keyboard_typed(c: &mut Cpu) {
         keyboard_ctor_a(c);
         record_return(c);
@@ -1109,7 +1092,7 @@ mod tests {
     fn keyboard_popup_ctor_boundary() {
         // Null app and both option bits, globals changed by the base/string callbacks,
         // full-width context and constructor result, control-byte truncation, unwinds.
-        fakes::boundary(keyboard_old, keyboard_typed, 192, &|c, seed| {
+        fakes::boundary(keyboard_typed, 192, &|c, seed| {
             setup(c, seed, 0x001c_b030);
             c.g[T0][0] = wide([0, 0x7f, 0x80, 0x1ff][seed as usize % 4], seed / 4);
         });
@@ -1120,31 +1103,25 @@ mod tests {
         // Empty/nonempty/full-width lengths, signed minimum comparisons, optional
         // delete/entry widgets, source aliases, callback mutations between repeated reads,
         // and all bounded call-unwind positions.
-        fakes::boundary(
-            ssx3_ee::s04::f_001cb418__generated,
-            set_text_a,
-            288,
-            &|c, seed| {
-                setup(c, seed, 0x001c_b418);
-                c.g[A1][0] = wide(
-                    match seed % 3 {
-                        0 => SOURCE,
-                        1 => THIS + keyboard::TEXT,
-                        _ => THIS + keyboard::DIRTY,
-                    },
-                    seed / 3,
-                );
-                c.bus.write32(THIS + keyboard::HAS_DELETE, (seed >> 1) & 1);
-                c.bus.write32(THIS + keyboard::ENTRY_WIDGET, seed & 1);
-            },
-        );
+        fakes::boundary(set_text_a, 288, &|c, seed| {
+            setup(c, seed, 0x001c_b418);
+            c.g[A1][0] = wide(
+                match seed % 3 {
+                    0 => SOURCE,
+                    1 => THIS + keyboard::TEXT,
+                    _ => THIS + keyboard::DIRTY,
+                },
+                seed / 3,
+            );
+            c.bus.write32(THIS + keyboard::HAS_DELETE, (seed >> 1) & 1);
+            c.bus.write32(THIS + keyboard::ENTRY_WIDGET, seed & 1);
+        });
     }
 
     #[test]
     fn keyboard_popup_set_max_length_boundary() {
         // Signed 64-bit negatives, limits 0/63/64, and positive high-word-only inputs.
         fakes::boundary_mapped(
-            ssx3_ee::s04::f_001cd088__generated,
             set_max_length_a,
             32,
             &|c, seed| {
@@ -1170,7 +1147,6 @@ mod tests {
         // Each table/both/neither, signed/wrapping indices, full-width values and modes
         // whose low word selects upper keys although the whole register is not 1 or 2.
         fakes::boundary_mapped(
-            ssx3_ee::s04::f_001ce3c8__generated,
             set_key_a,
             96,
             &|c, seed| {
@@ -1196,79 +1172,69 @@ mod tests {
     #[test]
     fn keyboard_popup_set_digit_keys_disabled_boundary() {
         // All ten indices, 0/1/noncanonical input flags, full-width xor argument, unwinds.
-        fakes::boundary(
-            ssx3_ee::s04::f_001ce408__generated,
-            set_digits_a,
-            192,
-            &|c, seed| {
-                setup(c, seed, 0x001c_e408);
-                c.g[A1][0] = [
-                    0,
-                    1,
-                    2,
-                    u64::MAX,
-                    0x1234_5678_0000_0001,
-                    0x8000_0000_0000_0000,
-                ][seed as usize % 6];
-            },
-        );
+        fakes::boundary(set_digits_a, 192, &|c, seed| {
+            setup(c, seed, 0x001c_e408);
+            c.g[A1][0] = [
+                0,
+                1,
+                2,
+                u64::MAX,
+                0x1234_5678_0000_0001,
+                0x8000_0000_0000_0000,
+            ][seed as usize % 6];
+        });
     }
 
     #[test]
     fn set_fe_music_screen_boundary() {
         // All screen cases, both mode-zero banks, unchanged/changed current screens,
         // wide screen/this values, signed virtual adjustments and call unwinds.
-        fakes::boundary(
-            ssx3_ee::s07::f_0028f140__generated,
-            set_music_a,
-            168,
-            &|c, seed| {
-                setup(c, seed, 0x0028_f140);
-                assert_eq!(
-                    c.bus.read32(REAL_MUSIC_TABLE + music::SET_EVENT_SLOT + 4),
-                    MUSIC_METHOD
-                );
-                let group = seed / 14;
-                let screen = [
-                    0,
-                    0,
-                    1,
-                    2,
-                    3,
-                    4,
-                    5,
-                    6,
-                    7,
-                    8,
-                    9,
-                    10,
-                    u64::MAX,
-                    0x1000_0000_0000_0001,
-                ][seed as usize % 14];
-                c.g[A0][0] = wide(MUSIC_SYSTEM, group);
-                c.g[A1][0] = screen;
-                c.bus
-                    .write32(UNWIND_AT, if group % 4 == 2 { 0 } else { u32::MAX });
-                c.bus.write32(
-                    MUSIC_SYSTEM + music::SCREEN,
-                    if group % 4 == 1 {
-                        screen as u32
-                    } else {
-                        0xffff_fffe
-                    },
-                );
-                c.bus.write32(
-                    MUSIC_SYSTEM + music::FLAG,
-                    [u32::MAX, 0, 42][(seed % 14 + group) as usize % 3],
-                );
-                c.bus.write32(MUSIC_SYSTEM + music::VTABLE, TABLE_A);
-                c.bus.write16(
-                    TABLE_A + music::SET_EVENT_SLOT,
-                    [-16i16, 0, 20][group as usize % 3] as u16,
-                );
-                c.bus
-                    .write32(TABLE_A + music::SET_EVENT_SLOT + 4, MUSIC_METHOD);
-            },
-        );
+        fakes::boundary(set_music_a, 168, &|c, seed| {
+            setup(c, seed, 0x0028_f140);
+            // The real music vtable's slot, written here: the synthetic image has a hash word
+            // there.
+            c.bus
+                .write32(REAL_MUSIC_TABLE + music::SET_EVENT_SLOT + 4, MUSIC_METHOD);
+            let group = seed / 14;
+            let screen = [
+                0,
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                u64::MAX,
+                0x1000_0000_0000_0001,
+            ][seed as usize % 14];
+            c.g[A0][0] = wide(MUSIC_SYSTEM, group);
+            c.g[A1][0] = screen;
+            c.bus
+                .write32(UNWIND_AT, if group % 4 == 2 { 0 } else { u32::MAX });
+            c.bus.write32(
+                MUSIC_SYSTEM + music::SCREEN,
+                if group % 4 == 1 {
+                    screen as u32
+                } else {
+                    0xffff_fffe
+                },
+            );
+            c.bus.write32(
+                MUSIC_SYSTEM + music::FLAG,
+                [u32::MAX, 0, 42][(seed % 14 + group) as usize % 3],
+            );
+            c.bus.write32(MUSIC_SYSTEM + music::VTABLE, TABLE_A);
+            c.bus.write16(
+                TABLE_A + music::SET_EVENT_SLOT,
+                [-16i16, 0, 20][group as usize % 3] as u16,
+            );
+            c.bus
+                .write32(TABLE_A + music::SET_EVENT_SLOT + 4, MUSIC_METHOD);
+        });
     }
 }

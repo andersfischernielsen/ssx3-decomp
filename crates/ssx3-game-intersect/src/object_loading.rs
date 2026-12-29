@@ -842,7 +842,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let n = journal(c, $tag, &[$($reg),*]);
                     let effect: fn(&mut Cpu, u32) = $effect;
@@ -854,7 +854,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -925,15 +925,8 @@ mod tests {
     }
 
     /// A scrambled machine at `entry`, the fakes armed, the world set up, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        calls: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, calls: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -971,7 +964,6 @@ mod tests {
 
     // --- AnimObject_v52. -------------------------------------------------------------------------
 
-    wrapped!(old_v52, ssx3_ee::s11::f_0034e348__generated);
     wrapped!(typed_v52, a_anim_object_v52);
 
     /// Two item tables of five items each with a random v-table (of the six), and the six
@@ -1009,7 +1001,7 @@ mod tests {
     // seed in four; one seed in seven unwinds at one of the four calls (the flag stays).
     #[test]
     fn anim_object_v52_boundary() {
-        run(old_v52, typed_v52, 0x0034_e348, 4, &|c, r, seed| {
+        run(typed_v52, 0x0034_e348, 4, &|c, r, seed| {
             fill(c, r, THIS, 0x40);
             items(c, r);
             let count = pick(r, &COUNTS);
@@ -1036,7 +1028,6 @@ mod tests {
 
     // --- AnimObject_AllocNodeInfo. ---------------------------------------------------------------
 
-    wrapped!(old_alloc_node_info, ssx3_ee::s11::f_0034e448__generated);
     wrapped!(typed_alloc_node_info, a_anim_object_alloc_node_info);
 
     /// A scripted allocation result: none, or the arena (with a random upper half one time in
@@ -1067,82 +1058,75 @@ mod tests {
     // one of the fourteen calls.
     #[test]
     fn anim_object_alloc_node_info_boundary() {
-        run(
-            old_alloc_node_info,
-            typed_alloc_node_info,
-            0x0034_e448,
-            14,
-            &|c, r, _| {
-                fill(c, r, THIS, 0x40);
-                fill(c, r, INSTANCE, 0x40);
-                fill(c, r, DEF, 4);
-                fill(c, r, ARENA, 0x100);
-                fill(c, r, REFS_ARENA, 0x40);
-                for table in [ENTRIES, ENTRIES2] {
-                    fill(c, r, table, 0x20);
-                    for k in 0..8 {
-                        let source = pick(r, &SOURCES);
-                        put32(c, table + ENTRY_SIZE * k + ENTRY_SRC, source);
-                    }
+        run(typed_alloc_node_info, 0x0034_e448, 14, &|c, r, _| {
+            fill(c, r, THIS, 0x40);
+            fill(c, r, INSTANCE, 0x40);
+            fill(c, r, DEF, 4);
+            fill(c, r, ARENA, 0x100);
+            fill(c, r, REFS_ARENA, 0x40);
+            for table in [ENTRIES, ENTRIES2] {
+                fill(c, r, table, 0x20);
+                for k in 0..8 {
+                    let source = pick(r, &SOURCES);
+                    put32(c, table + ENTRY_SIZE * k + ENTRY_SRC, source);
                 }
-                let count = pick(r, &COUNTS);
-                let (def, entries) = match r.next_u32() % 8 {
-                    5 => (DEF, THIS + 0x28),
-                    6 => (THIS + 0x40, ENTRIES),
-                    7 => (THIS + 0x38, ENTRIES),
-                    _ => (DEF, ENTRIES),
-                };
-                if entries == THIS + 0x28 {
-                    for k in 0..4 {
-                        let source = pick(r, &SOURCES);
-                        put32(c, entries + ENTRY_SIZE * k + ENTRY_SRC, source);
-                    }
+            }
+            let count = pick(r, &COUNTS);
+            let (def, entries) = match r.next_u32() % 8 {
+                5 => (DEF, THIS + 0x28),
+                6 => (THIS + 0x40, ENTRIES),
+                7 => (THIS + 0x38, ENTRIES),
+                _ => (DEF, ENTRIES),
+            };
+            if entries == THIS + 0x28 {
+                for k in 0..4 {
+                    let source = pick(r, &SOURCES);
+                    put32(c, entries + ENTRY_SIZE * k + ENTRY_SRC, source);
                 }
-                put32(c, THIS + ANIM_INSTANCE, INSTANCE);
-                put32(c, INSTANCE + INSTANCE_DEF, def);
-                put32(c, DEF_AT, def);
-                put32(c, def + DEF_COUNT, count);
-                put32(c, def + DEF_ENTRIES, entries);
-                let rets = [arena_ret(r, ARENA), arena_ret(r, REFS_ARENA)];
-                put64(c, RETS, rets[0]);
-                put64(c, RETS + 8, rets[1]);
+            }
+            put32(c, THIS + ANIM_INSTANCE, INSTANCE);
+            put32(c, INSTANCE + INSTANCE_DEF, def);
+            put32(c, DEF_AT, def);
+            put32(c, def + DEF_COUNT, count);
+            put32(c, def + DEF_ENTRIES, entries);
+            let rets = [arena_ret(r, ARENA), arena_ret(r, REFS_ARENA)];
+            put64(c, RETS, rets[0]);
+            put64(c, RETS + 8, rets[1]);
 
-                let mut mutate = if r.next_u32() % 2 == 1 {
-                    r.next_u32() % 32
-                } else {
-                    0
-                };
-                let mut muts = [
-                    pick(r, &COUNTS),
-                    pick(r, &COUNTS),
-                    pick(r, &[ENTRIES, ENTRIES2]),
-                    pick(r, &[ENTRIES, ENTRIES2]),
-                    pick(r, &COUNTS),
-                    pick(r, &COUNTS),
-                    MESHES2,
-                ];
-                if r.next_u32() % 2 == 0 {
-                    muts[0] = pick(r, &BIG);
-                    muts[4] = pick(r, &BIG);
-                }
-                // A positive count the source loop would run over RAM with is replaced by the
-                // references' allocation.
-                if muts[0] as i32 > 4 || muts[4] as i32 > 4 {
-                    mutate |= 2;
-                }
-                for (i, v) in muts.into_iter().enumerate() {
-                    put32(c, MUT + 4 * i as u32, v);
-                }
-                put32(c, MUTATE, mutate);
-                let this = junk(r, THIS);
-                args64(c, &[this]);
-            },
-        );
+            let mut mutate = if r.next_u32() % 2 == 1 {
+                r.next_u32() % 32
+            } else {
+                0
+            };
+            let mut muts = [
+                pick(r, &COUNTS),
+                pick(r, &COUNTS),
+                pick(r, &[ENTRIES, ENTRIES2]),
+                pick(r, &[ENTRIES, ENTRIES2]),
+                pick(r, &COUNTS),
+                pick(r, &COUNTS),
+                MESHES2,
+            ];
+            if r.next_u32() % 2 == 0 {
+                muts[0] = pick(r, &BIG);
+                muts[4] = pick(r, &BIG);
+            }
+            // A positive count the source loop would run over RAM with is replaced by the
+            // references' allocation.
+            if muts[0] as i32 > 4 || muts[4] as i32 > 4 {
+                mutate |= 2;
+            }
+            for (i, v) in muts.into_iter().enumerate() {
+                put32(c, MUT + 4 * i as u32, v);
+            }
+            put32(c, MUTATE, mutate);
+            let this = junk(r, THIS);
+            args64(c, &[this]);
+        });
     }
 
     // --- ModifierBlock_Load. ---------------------------------------------------------------------
 
-    wrapped!(old_load, ssx3_ee::s11::f_003536d8__generated);
     wrapped!(typed_load, a_modifier_block_load);
 
     /// The header's words: the flags, the root type, the kind, the two counts, then the 32 type
@@ -1199,7 +1183,7 @@ mod tests {
     // constructors get the stream whole as `a1`; one seed in seven unwinds at one of the calls.
     #[test]
     fn modifier_block_load_boundary() {
-        run(old_load, typed_load, 0x0035_36d8, 0, &|c, r, seed| {
+        run(typed_load, 0x0035_36d8, 0, &|c, r, seed| {
             fill(c, r, BLOCK, 0x20);
             let high = if r.next_u32() % 3 == 0 {
                 r.next_u32() & 0xffff_fff0
@@ -1228,7 +1212,7 @@ mod tests {
     // unwinds in the middle of the effect loop.
     #[test]
     fn modifier_block_load_full_effects_boundary() {
-        run(old_load, typed_load, 0x0035_36d8, 0, &|c, r, seed| {
+        run(typed_load, 0x0035_36d8, 0, &|c, r, seed| {
             fill(c, r, BLOCK, 0x20);
             let fields = [
                 pick(r, &[0xf, 0xf, 0x1, 0x2]),

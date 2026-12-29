@@ -678,7 +678,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -689,7 +689,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -734,14 +734,8 @@ mod tests {
     /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed
     /// with scripts of random words, the stack window zeroed (the old body reads stack words it
     /// never wrote), the constants the bodies load through `gp`, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -822,38 +816,23 @@ mod tests {
     // offset negative or positive, the hook at `FAKE` (the miss hook).
     #[test]
     fn ai_init_boundary() {
-        run(
-            ssx3_ee::s00::f_00128818__generated,
-            a_ai_init,
-            0x0012_8818,
-            &|c, r, seed| {
-                fill(c, r, AI, 0x40);
-                put32(c, AI + AI_HOOK_BLOCK, BLOCK);
-                let delta = (r.next_u32() as i16 as i32 & !3) as u16;
-                c.bus.write16(BLOCK + HOOK_ARG_OFFSET, delta);
-                put32(c, BLOCK + HOOK_FN, FAKE + 0x10 * (seed % 3));
-                c.g[A0][0] = sx(AI);
-            },
-        );
+        run(a_ai_init, 0x0012_8818, &|c, r, seed| {
+            fill(c, r, AI, 0x40);
+            put32(c, AI + AI_HOOK_BLOCK, BLOCK);
+            let delta = (r.next_u32() as i16 as i32 & !3) as u16;
+            c.bus.write16(BLOCK + HOOK_ARG_OFFSET, delta);
+            put32(c, BLOCK + HOOK_FN, FAKE + 0x10 * (seed % 3));
+            c.g[A0][0] = sx(AI);
+        });
     }
 
     // Branches: none; the two calls.
     #[test]
     fn ai_setup_mission_rider_boundary() {
-        run(
-            ssx3_ee::s00::f_00128ac0__generated,
-            a_ai_setup_mission_rider,
-            0x0012_8ac0,
-            &|c, r, _| {
-                fill(c, r, AI, 0x40);
-                c.g[A0][0] = sx(AI);
-            },
-        );
-    }
-
-    fn old_special(c: &mut Cpu) {
-        ssx3_ee::s00::f_0012a1f0__generated(c);
-        store_v0(c);
+        run(a_ai_setup_mission_rider, 0x0012_8ac0, &|c, r, _| {
+            fill(c, r, AI, 0x40);
+            c.g[A0][0] = sx(AI);
+        });
     }
 
     fn typed_special(c: &mut Cpu) {
@@ -864,7 +843,7 @@ mod tests {
     // Branches: the character is in the rank table (any of the six slots) or not.
     #[test]
     fn ai_is_rider_in_special_list_boundary() {
-        run(old_special, typed_special, 0x0012_a1f0, &|c, r, seed| {
+        run(typed_special, 0x0012_a1f0, &|c, r, seed| {
             put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
             put32(c, WORLD + 0xc0, TABLE);
             for i in 0..CHAR_RANK_COUNT {
@@ -887,28 +866,18 @@ mod tests {
     // Branches: none; the one call with `gPaths`.
     #[test]
     fn ai_path_data_update_wrapper_boundary() {
-        run(
-            ssx3_ee::s00::f_0012a4d0__generated,
-            a_ai_path_data_update_wrapper,
-            0x0012_a4d0,
-            &|_, _, _| {},
-        );
+        run(a_ai_path_data_update_wrapper, 0x0012_a4d0, &|_, _, _| {});
     }
 
     // Branches: the count zero, negative, one, two, three and four (the loop runs once or more).
     #[test]
     fn ai_init_all_track_paths_boundary() {
-        run(
-            ssx3_ee::s00::f_0012a4f0__generated,
-            a_ai_init_all_track_paths,
-            0x0012_a4f0,
-            &|c, r, seed| {
-                fill(c, r, AI, 0x40);
-                let count = [0u32, 1, 3, 2, (-2i32) as u32, 4][(seed % 6) as usize];
-                put32(c, AI + AI_NUM_RIDERS, count);
-                c.g[A0][0] = sx(AI);
-            },
-        );
+        run(a_ai_init_all_track_paths, 0x0012_a4f0, &|c, r, seed| {
+            fill(c, r, AI, 0x40);
+            let count = [0u32, 1, 3, 2, (-2i32) as u32, 4][(seed % 6) as usize];
+            put32(c, AI + AI_NUM_RIDERS, count);
+            c.g[A0][0] = sx(AI);
+        });
     }
 
     // Branches: the count zero, negative or up to four; a rider safe to render or not; the
@@ -916,7 +885,6 @@ mod tests {
     #[test]
     fn ai_reset_listed_rider_render_slots_boundary() {
         run(
-            ssx3_ee::s00::f_0012a998__generated,
             a_ai_reset_listed_rider_render_slots,
             0x0012_a998,
             &|c, r, seed| {
@@ -958,18 +926,12 @@ mod tests {
     #[test]
     fn rider_board_press_sub_update_end_boundary() {
         run(
-            ssx3_ee::s00::f_001304e0__generated,
             a_rider_board_press_sub_update_end,
             0x0013_04e0,
             &|c, r, seed| {
                 press_fixture(c, r, seed, &[0x21, 0x19, 0x21, 0x19, 0x20, 9]);
             },
         );
-    }
-
-    fn old_switch(c: &mut Cpu) {
-        ssx3_ee::s00::f_001306b0__generated(c);
-        store_v0(c);
     }
 
     fn typed_switch(c: &mut Cpu) {
@@ -982,7 +944,7 @@ mod tests {
     // not (the clip and the new mode).
     #[test]
     fn rider_board_press_sub_check_switch_boundary() {
-        run(old_switch, typed_switch, 0x0013_06b0, &|c, r, seed| {
+        run(typed_switch, 0x0013_06b0, &|c, r, seed| {
             press_fixture(
                 c,
                 r,
@@ -990,11 +952,6 @@ mod tests {
                 &[0x17, 0x1f, 0x25, 0x26, 0x1d, 0x1e, 9, 9, 9, 5],
             );
         });
-    }
-
-    fn old_jump(c: &mut Cpu) {
-        ssx3_ee::s00::f_001307b8__generated(c);
-        store_v0(c);
     }
 
     fn typed_jump(c: &mut Cpu) {
@@ -1006,7 +963,7 @@ mod tests {
     // pivot beyond half or not (tail or nose clip); the rail-slide mode set or not.
     #[test]
     fn rider_board_press_sub_check_jump_boundary() {
-        run(old_jump, typed_jump, 0x0013_07b8, &|c, r, seed| {
+        run(typed_jump, 0x0013_07b8, &|c, r, seed| {
             press_fixture(c, r, seed, &[9]);
             let latched = r.next_u32() % 2;
             put32(c, SELF + BP_OLLIE_HELD, latched);

@@ -179,7 +179,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $addr);
                 }
@@ -188,16 +188,16 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(std::ptr::addr_of_mut!($slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gates! {
-        (fake_process_state_change, PROCESS_STATE_CHANGE, ssx3_ee::s06::OVERRIDE_00230F40, ssx3_ee::s06::f_00230f40__generated),
-        (fake_state_done, STATE_DONE, ssx3_ee::s06::OVERRIDE_00243CE0, ssx3_ee::s06::f_00243ce0__generated),
-        (fake_reset_done, RESET_DONE, ssx3_ee::s06::OVERRIDE_002355B0, ssx3_ee::s06::f_002355b0__generated),
+        (fake_process_state_change, PROCESS_STATE_CHANGE, ssx3_ee::s06::OVERRIDE_00230F40, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_state_done, STATE_DONE, ssx3_ee::s06::OVERRIDE_00243CE0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_reset_done, RESET_DONE, ssx3_ee::s06::OVERRIDE_002355B0, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {
@@ -271,12 +271,7 @@ mod tests {
             let any = junk_above(r, low);
             c.g[A3][0] = pick(r, &[0, 1, 1 << 32, u64::MAX, any, any]);
         });
-        fakes::boundary(
-            |c| keep(c, ssx3_ee::s06::f_00231250__generated),
-            |c| keep(c, a_request_state),
-            SEEDS,
-            &setup,
-        );
+        fakes::boundary(|c| keep(c, a_request_state), SEEDS, &setup);
     }
 
     /// With and without a state to follow and a state showing, the method's offset of either
@@ -299,26 +294,26 @@ mod tests {
             c.bus.write32(METHODS + IS_DONE + 4, method);
             c.g[A0][0] = junk_above(r, MODULE);
         });
-        fakes::boundary(
-            |c| keep(c, ssx3_ee::s06::f_002312d8__generated),
-            |c| keep(c, a_is_overlay_state_done),
-            SEEDS,
-            &setup,
-        );
+        fakes::boundary(|c| keep(c, a_is_overlay_state_done), SEEDS, &setup);
     }
 
-    /// Every state's own method table from the game's image, with fakes for the methods and with
-    /// the methods themselves.
+    /// Every state's own method table, with fakes for the methods and with the methods themselves.
+    /// The synthetic image has hash words there: the fixture writes each table's `IsDone` entry as
+    /// the game has it (offset 0; the reset state's method for the reset table, the common one for
+    /// the others).
     #[test]
     fn overlay_states_answer_through_their_own_tables() {
         for faked in [true, false] {
             let fix = |c: &mut Cpu, r: &mut Rng, seed: u32| {
                 elf_image(c);
                 let table = STATE_TABLES[seed as usize % STATE_TABLES.len()];
-                assert_eq!(c.bus.read16(table + IS_DONE), 0);
-                let method = c.bus.read32(table + IS_DONE + 4);
-                let reset = table == RESET_TABLE;
-                assert_eq!(method, if reset { RESET_DONE } else { STATE_DONE });
+                let method = if table == RESET_TABLE {
+                    RESET_DONE
+                } else {
+                    STATE_DONE
+                };
+                c.bus.write16(table + IS_DONE, 0);
+                c.bus.write32(table + IS_DONE + 4, method);
                 fill(c, r, MODULE + 0x200, 0x10);
                 fill(c, r, STATE, 8);
                 c.bus.write32(MODULE + 0x208, 0);
@@ -332,7 +327,6 @@ mod tests {
                 }
             };
             fakes::boundary(
-                |c| keep(c, ssx3_ee::s06::f_002312d8__generated),
                 |c| keep(c, a_is_overlay_state_done),
                 20 * STATE_TABLES.len() as u32,
                 &scripted(0x0023_12d8, &fix),

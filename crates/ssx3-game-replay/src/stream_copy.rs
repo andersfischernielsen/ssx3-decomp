@@ -71,7 +71,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_game_base::replay::adopt_replay_frame;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     // The stream's words in its `ReplayFrame`: `write_data` (the cursor) and `size` (the count).
@@ -183,7 +182,7 @@ mod tests {
     // stream, and return, or unwind when it is the call the fixture picked.
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_COPY, ssx3_ee::s14::f_003e6574__generated);
+            return fall_back(c, &PREV_COPY);
         }
         let n = c.bus.read32(COUNTER);
         put32(c, COUNTER, n + 1);
@@ -217,11 +216,7 @@ mod tests {
 
     // Hook the fake into the override slot (once per process) and open the gate for this machine.
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_mem_copy,
-            &PREV_COPY,
-        );
+        hook(0x003e_6574, fake_mem_copy, &PREV_COPY);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -244,12 +239,6 @@ mod tests {
                 put64(c, RESULT + 0x20 + 0x10 * i as u32, hi);
             }
         }
-    }
-
-    fn old_write(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s07::f_0026e9d0__generated(c);
-        outcome(c, ra);
     }
 
     fn typed_write(c: &mut Cpu) {
@@ -323,7 +312,6 @@ mod tests {
     #[test]
     fn replay_stream_write_boundary() {
         fakes::boundary_mapped(
-            old_write,
             typed_write,
             SEEDS,
             &|c, seed| {

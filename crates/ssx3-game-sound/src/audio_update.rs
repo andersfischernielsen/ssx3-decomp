@@ -806,7 +806,6 @@ mod tests {
     const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
-    use crate::ssx3_ee;
     use ssx3_game_base::replay::adopt_replay;
     use std::sync::atomic::AtomicUsize;
 
@@ -909,9 +908,9 @@ mod tests {
     /// registers; not `sp`, the old bodies had frames and the typed ones have none), makes the
     /// stores the fixture gave this callee, clobbers the caller-saved registers, answers (by callee, else by call index) in all 64 bits of `v0`,
     /// and returns, or unwinds at the chosen call. With the gate off it runs what the slot held.
-    fn fake_common(c: &mut Cpu, generated: fn(&mut Cpu), prev: &'static AtomicUsize, lanes: u32) {
+    fn fake_common(c: &mut Cpu, prev: &'static AtomicUsize, lanes: u32) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev, generated);
+            return fall_back(c, prev);
         }
         let callee = c.pc;
         let n = c.bus.read32(FAKE_N);
@@ -972,70 +971,69 @@ mod tests {
     }
 
     macro_rules! gated_fakes {
-        ($(($fake:ident, $shard:ident, $generated:ident, $slot:ident, $lanes:expr)),* $(,)?) => {
+        ($(($fake:ident, $shard:ident, $slot:ident, $lanes:expr)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
-                    fake_common(c, ssx3_ee::$shard::$generated, prev_cell($fake), $lanes);
+                    fake_common(c, prev_cell($fake), $lanes);
                 }
             )*
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    use std::ptr::addr_of_mut;
-                    $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, prev_cell($fake));)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
-    // Every callee of the module, faked at its override slot (the old bodies and the typed ones
-    // both reach the slots), with the lanes its real body reads. `IsStreamReady` journals `a1`
+    // Every callee of the module, faked at its override slot (the typed bodies reach the
+    // slots), with the lanes its real body reads. `IsStreamReady` journals `a1`
     // too, which its caller leaves in place. The two method stand-ins journal all eight integer
     // lanes: the callers leave everything after the object as the call before left it.
     #[rustfmt::skip]
     gated_fakes!(
-        (fake_find_rider, s07, f_00285d98__generated, OVERRIDE_00285D98, L_A1),
-        (fake_get_channel_gain_ptr, s07, f_00287968__generated, OVERRIDE_00287968, L_A0 | L_A1 | 1 << 2),
-        (fake_update_fade, s07, f_00287c48__generated, OVERRIDE_00287C48, L_A0),
-        (fake_set_fade_mode, s07, f_00287f00__generated, OVERRIDE_00287F00, L_A0 | L_A1 | L_F12 | L_F13),
-        (fake_set_mix_preset, s07, f_002883b0__generated, OVERRIDE_002883B0, L_A0 | L_A1),
-        (fake_update_mix_ramp, s07, f_002887f8__generated, OVERRIDE_002887F8, L_A0),
-        (fake_is_replay_playing, s07, f_00288ae0__generated, OVERRIDE_00288AE0, 0),
-        (fake_update_speech_ducking, s07, f_00289688__generated, OVERRIDE_00289688, L_A0),
-        (fake_resume_game_audio, s07, f_00289bb8__generated, OVERRIDE_00289BB8, L_A0),
-        (fake_get_rider_rating_tier, s07, f_00289c18__generated, OVERRIDE_00289C18, L_A1),
-        (fake_get_instance, s07, f_0028b180__generated, OVERRIDE_0028B180, 0),
-        (fake_is_in_game, s07, f_0028b1b0__generated, OVERRIDE_0028B1B0, 0),
-        (fake_get_app, s07, f_0028b1c0__generated, OVERRIDE_0028B1C0, 0),
-        (fake_get_game_module, s07, f_0028b1c8__generated, OVERRIDE_0028B1C8, 0),
-        (fake_get_race_man, s07, f_0028b1d8__generated, OVERRIDE_0028B1D8, 0),
-        (fake_update_music_intensity, s07, f_0028c8c8__generated, OVERRIDE_0028C8C8, L_A0),
-        (fake_update_peak_music, s07, f_0028e100__generated, OVERRIDE_0028E100, L_A0),
-        (fake_update_music_fade_in, s07, f_0028f000__generated, OVERRIDE_0028F000, L_A0),
-        (fake_restart_handle_sound, s07, f_00291438__generated, OVERRIDE_00291438, L_A0 | L_F12),
-        (fake_update_airborne_riders, s07, f_002947b0__generated, OVERRIDE_002947B0, L_A0),
-        (fake_clear_rider_air_flags, s07, f_002948a0__generated, OVERRIDE_002948A0, L_A0),
-        (fake_update_tracked_sounds, s08, f_00295208__generated, OVERRIDE_00295208, L_A0),
-        (fake_update_object_loops, s08, f_00297fa0__generated, OVERRIDE_00297FA0, L_A0),
-        (fake_update_boost_meter, s08, f_0029ab40__generated, OVERRIDE_0029AB40, L_A0),
-        (fake_update_uber_speech, s08, f_0029b738__generated, OVERRIDE_0029B738, L_A0),
-        (fake_update_countdown_beeps, s08, f_0029cca8__generated, OVERRIDE_0029CCA8, L_A0),
-        (fake_update_race_loop_sfx, s08, f_0029d290__generated, OVERRIDE_0029D290, L_A0),
-        (fake_update_loop_sfx, s08, f_0029d610__generated, OVERRIDE_0029D610, L_A0),
-        (fake_stream_array_is_playing, s08, f_002ab028__generated, OVERRIDE_002AB028, L_A0 | L_A1),
-        (fake_update_banks, s08, f_002ab958__generated, OVERRIDE_002AB958, L_A0 | L_F12),
-        (fake_stop_handle, s08, f_002ad5f0__generated, OVERRIDE_002AD5F0, L_A0 | L_A1 | 1 << 2 | L_F12),
-        (fake_add_timer, s08, f_002adca0__generated, OVERRIDE_002ADCA0, L_INTS),
-        (fake_is_stream_ready, s08, f_002b0290__generated, OVERRIDE_002B0290, L_A0 | L_A1),
-        (fake_music_set_volume, s08, f_002b3c28__generated, OVERRIDE_002B3C28, L_A0 | L_A1),
-        (fake_music_get_song_tag, s08, f_002b49e0__generated, OVERRIDE_002B49E0, L_A0),
-        (fake_poll_flash_sound, s12, f_00390ef8__generated, OVERRIDE_00390EF8, L_F12),
-        (fake_dequeue_channel, s14, f_003d7ec8__generated, OVERRIDE_003D7EC8, L_A0),
-        (fake_service_channel, s14, f_003d8040__generated, OVERRIDE_003D8040, L_A0),
-        (fake_fixunssfsi, s15, f_004139f8__generated, OVERRIDE_004139F8, L_F12),
-        (fake_method_a, s08, f_002b0ae8__generated, OVERRIDE_002B0AE8, L_INTS),
-        (fake_method_b, s08, f_002c1460__generated, OVERRIDE_002C1460, L_INTS),
+        (fake_find_rider, s07, OVERRIDE_00285D98, L_A1),
+        (fake_get_channel_gain_ptr, s07, OVERRIDE_00287968, L_A0 | L_A1 | 1 << 2),
+        (fake_update_fade, s07, OVERRIDE_00287C48, L_A0),
+        (fake_set_fade_mode, s07, OVERRIDE_00287F00, L_A0 | L_A1 | L_F12 | L_F13),
+        (fake_set_mix_preset, s07, OVERRIDE_002883B0, L_A0 | L_A1),
+        (fake_update_mix_ramp, s07, OVERRIDE_002887F8, L_A0),
+        (fake_is_replay_playing, s07, OVERRIDE_00288AE0, 0),
+        (fake_update_speech_ducking, s07, OVERRIDE_00289688, L_A0),
+        (fake_resume_game_audio, s07, OVERRIDE_00289BB8, L_A0),
+        (fake_get_rider_rating_tier, s07, OVERRIDE_00289C18, L_A1),
+        (fake_get_instance, s07, OVERRIDE_0028B180, 0),
+        (fake_is_in_game, s07, OVERRIDE_0028B1B0, 0),
+        (fake_get_app, s07, OVERRIDE_0028B1C0, 0),
+        (fake_get_game_module, s07, OVERRIDE_0028B1C8, 0),
+        (fake_get_race_man, s07, OVERRIDE_0028B1D8, 0),
+        (fake_update_music_intensity, s07, OVERRIDE_0028C8C8, L_A0),
+        (fake_update_peak_music, s07, OVERRIDE_0028E100, L_A0),
+        (fake_update_music_fade_in, s07, OVERRIDE_0028F000, L_A0),
+        (fake_restart_handle_sound, s07, OVERRIDE_00291438, L_A0 | L_F12),
+        (fake_update_airborne_riders, s07, OVERRIDE_002947B0, L_A0),
+        (fake_clear_rider_air_flags, s07, OVERRIDE_002948A0, L_A0),
+        (fake_update_tracked_sounds, s08, OVERRIDE_00295208, L_A0),
+        (fake_update_object_loops, s08, OVERRIDE_00297FA0, L_A0),
+        (fake_update_boost_meter, s08, OVERRIDE_0029AB40, L_A0),
+        (fake_update_uber_speech, s08, OVERRIDE_0029B738, L_A0),
+        (fake_update_countdown_beeps, s08, OVERRIDE_0029CCA8, L_A0),
+        (fake_update_race_loop_sfx, s08, OVERRIDE_0029D290, L_A0),
+        (fake_update_loop_sfx, s08, OVERRIDE_0029D610, L_A0),
+        (fake_stream_array_is_playing, s08, OVERRIDE_002AB028, L_A0 | L_A1),
+        (fake_update_banks, s08, OVERRIDE_002AB958, L_A0 | L_F12),
+        (fake_stop_handle, s08, OVERRIDE_002AD5F0, L_A0 | L_A1 | 1 << 2 | L_F12),
+        (fake_add_timer, s08, OVERRIDE_002ADCA0, L_INTS),
+        (fake_is_stream_ready, s08, OVERRIDE_002B0290, L_A0 | L_A1),
+        (fake_music_set_volume, s08, OVERRIDE_002B3C28, L_A0 | L_A1),
+        (fake_music_get_song_tag, s08, OVERRIDE_002B49E0, L_A0),
+        (fake_poll_flash_sound, s12, OVERRIDE_00390EF8, L_F12),
+        (fake_dequeue_channel, s14, OVERRIDE_003D7EC8, L_A0),
+        (fake_service_channel, s14, OVERRIDE_003D8040, L_A0),
+        (fake_fixunssfsi, s15, OVERRIDE_004139F8, L_F12),
+        (fake_method_a, s08, OVERRIDE_002B0AE8, L_INTS),
+        (fake_method_b, s08, OVERRIDE_002C1460, L_INTS),
     );
 
     // --- The harness. ---------------------------------------------------------------------------
@@ -1110,27 +1108,17 @@ mod tests {
         }
     }
 
-    /// One function under test: its entry, the old and the typed body, and both with
-    /// [`keep_result`] behind them.
+    /// One function under test: its entry and the typed body, also with [`keep_result`] behind
+    /// it.
     #[derive(Clone, Copy)]
     struct Pair {
         entry: u32,
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
-        old_kept: fn(&mut Cpu),
         typed_kept: fn(&mut Cpu),
     }
 
     macro_rules! pair {
-        ($entry:expr, $shard:ident, $old:ident, $typed:ident) => {
-            pair!($entry, ssx3_ee::$shard::$old, $typed)
-        };
-        ($entry:expr, $old:expr, $typed:ident) => {{
-            fn old_kept(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                ($old)(c);
-                keep_result(c, ra);
-            }
+        ($entry:expr, $typed:ident) => {{
             fn typed_kept(c: &mut Cpu) {
                 let ra = c.g[RA][0];
                 $typed(c);
@@ -1138,9 +1126,7 @@ mod tests {
             }
             Pair {
                 entry: $entry,
-                old: $old,
                 typed: $typed,
-                old_kept,
                 typed_kept,
             }
         }};
@@ -1152,10 +1138,9 @@ mod tests {
         compare_mapped(p, seeds, fix, fakes::kernel_map);
     }
 
-    /// [`compare`] with the old body's calls mapped by `map`.
+    /// [`compare`] with the calls mapped by `map`.
     fn compare_mapped(p: Pair, seeds: u32, fix: &Fix, map: fakes::MapFn) {
         fakes::boundary_mapped(
-            p.old_kept,
             p.typed_kept,
             seeds,
             &|c, seed| {
@@ -1204,30 +1189,10 @@ mod tests {
         }
     }
 
-    type Reached<'a> = (&'a str, &'a dyn Fn(&mut Cpu) -> bool);
-
-    /// Every named path is taken by the old body on some of the `seeds` fixtures (the predicates
-    /// look at the machine after the run).
-    fn reaches(p: Pair, seeds: u32, fix: &Fix, paths: &[Reached]) {
-        let mut hits = vec![0u32; paths.len()];
-        for seed in 0..seeds {
-            let mut c = crate::difftest::fresh();
-            setup(&mut c, seed, p.entry, fix);
-            (p.old_kept)(&mut c);
-            for (hit, (_, taken)) in hits.iter_mut().zip(paths) {
-                *hit += taken(&mut *c) as u32;
-            }
-        }
-        for (hit, (name, _)) in hits.iter().zip(paths) {
-            assert!(*hit > 0, "path never taken: {name}");
-        }
-    }
-
     /// `v0` and the fixture range of a run whose call `n` unwinds; `None` if it makes fewer
     /// calls. The run must stop there: no later call, nothing stored after it, `pc` the unwind
     /// address. Not `sp`: the old body left its frame open where the call unwound.
     fn unwound(
-        side: &str,
         f: fn(&mut Cpu),
         entry: u32,
         fix: &Fix,
@@ -1243,7 +1208,7 @@ mod tests {
         if made <= n {
             return None;
         }
-        let at = format!("{side} seed {seed} unwind at call {n}");
+        let at = format!("seed {seed} unwind at call {n}");
         assert_eq!(made, n + 1, "{at}: calls after the unwind");
         assert_eq!(c.pc, 0xdead_0000 | n << 4, "{at}: pc");
         let then = AT_UNWIND.with(|a| a.take());
@@ -1252,19 +1217,39 @@ mod tests {
         Some((c.g[V0][0], now))
     }
 
-    /// Forced unwinds at every call index below `indices`, over `seeds` fixtures: the same `v0`,
-    /// journal and fixture range on both sides. Every index is reached on some seed.
+    /// The typed side's unwind outcome, folded into the test's recorded outcomes.
+    fn check_unwound(seed: u32, typed: &Option<(u64, Vec<u32>)>) {
+        use crate::difftest::vectors;
+        let mut d = vectors::Digest::default();
+        match typed {
+            None => d.u64(0),
+            Some((v0, ram)) => {
+                d.u64(1);
+                d.u64(*v0);
+                for &w in ram {
+                    d.u64(w.into());
+                }
+            }
+        }
+        vectors::check_outcome(seed, &d);
+    }
+
+    /// The typed side's unwind at call `n`, which the recorded outcome certifies.
+    fn unwound_typed(p: Pair, fix: &Fix, seed: u32, n: u32) -> Option<(u64, Vec<u32>)> {
+        let typed = unwound(p.typed, p.entry, fix, seed, n);
+        check_unwound(seed, &typed);
+        typed
+    }
+
+    /// Forced unwinds at every call index below `indices`, over `seeds` fixtures: the `v0`,
+    /// journal and fixture range against the recorded outcomes. Every index is reached on some
+    /// seed.
     fn unwinds(p: Pair, seeds: u32, fix: &Fix, indices: u32) {
         let mut reached = vec![0u32; indices as usize];
         for seed in 0..seeds {
             for n in 0..indices {
-                let old = unwound("old", p.old, p.entry, fix, seed, n);
-                let typed = unwound("typed", p.typed, p.entry, fix, seed, n);
-                reached[n as usize] += old.is_some() as u32;
-                assert!(
-                    old == typed,
-                    "seed {seed} unwind at call {n}: old and typed differ"
-                );
+                let typed = unwound_typed(p, fix, seed, n);
+                reached[n as usize] += typed.is_some() as u32;
             }
         }
         assert!(
@@ -1287,28 +1272,20 @@ mod tests {
         for seed in (0..seeds).step_by(5) {
             let mut c = crate::difftest::fresh();
             setup(&mut c, seed, p.entry, &keep);
-            (p.old)(&mut c);
+            // The calls the body makes.
+            (p.typed)(&mut c);
             for (n, callee) in (0..).zip(calls(&mut c)) {
                 let Some(i) = callees.iter().position(|&k| k == callee) else {
                     continue;
                 };
                 reached[i] += 1;
-                let old = unwound("old", p.old, p.entry, &keep, seed, n);
-                let typed = unwound("typed", p.typed, p.entry, &keep, seed, n);
-                assert!(old.is_some());
-                assert!(
-                    old == typed,
-                    "seed {seed} unwind at call {n}: old and typed differ"
-                );
+                let typed = unwound_typed(p, &keep, seed, n);
+                assert!(typed.is_some());
             }
         }
         for (hits, callee) in reached.into_iter().zip(callees) {
             assert!(callee == 0 || hits > 0, "{callee:#x} never called");
         }
-    }
-
-    fn v0(c: &mut Cpu) -> u64 {
-        c.bus.read64(RESULT)
     }
 
     /// The current fixture's `gp`.
@@ -1433,49 +1410,9 @@ mod tests {
     /// Unwinds: all 23 calls of the longest update.
     #[test]
     fn update_boundary() {
-        let p = pair!(0x0028_5bf8, s07, f_00285bf8__generated, a_update);
+        let p = pair!(0x0028_5bf8, a_update);
         const SEEDS: u32 = 432;
         compare(p, SEEDS, &update_fix);
-        let has = |c: &mut Cpu, f: u32| calls(c).contains(&f);
-        let heard = |c: &mut Cpu| c.bus.read32(SYS + SYS_DUCK_STREAM_STARTED);
-        reaches(
-            p,
-            SEEDS,
-            &update_fix,
-            &[
-                ("flash", &|c| has(c, RESTART_HANDLE_SOUND)),
-                ("no flash", &|c| !has(c, GET_INSTANCE)),
-                ("no ducked stream", &|c| !has(c, STREAM_ARRAY_IS_PLAYING)),
-                ("stream not started", &|c| {
-                    has(c, STREAM_ARRAY_IS_PLAYING) && heard(c) == 0
-                }),
-                ("stream goes on", &|c| {
-                    has(c, STREAM_ARRAY_IS_PLAYING)
-                        && heard(c) == 0x8000_0000
-                        && !has(c, SET_FADE_MODE)
-                }),
-                ("duck ends", &|c| has(c, SET_FADE_MODE)),
-                ("no game", &|c| !has(c, UPDATE_MUSIC_INTENSITY)),
-                ("not the race state", &|c| {
-                    has(c, UPDATE_MUSIC_INTENSITY) && !has(c, UPDATE_TRACKED_SOUNDS)
-                }),
-                ("fade-in", &|c| has(c, UPDATE_MUSIC_FADE_IN)),
-                ("race without the fade-in", &|c| {
-                    has(c, UPDATE_TRACKED_SOUNDS) && !has(c, UPDATE_MUSIC_FADE_IN)
-                }),
-                ("airborne riders", &|c| has(c, UPDATE_AIRBORNE_RIDERS)),
-                ("air flags cleared", &|c| has(c, CLEAR_RIDER_AIR_FLAGS)),
-                ("resumed", &|c| has(c, RESUME_GAME_AUDIO)),
-                ("pause held by the flags", &|c| {
-                    has(c, UPDATE_LOOP_SFX)
-                        && c.bus.read32(SYS + SYS_AUDIO_PAUSED) != 0
-                        && !has(c, RESUME_GAME_AUDIO)
-                }),
-                ("race not paused", &|c| {
-                    has(c, UPDATE_LOOP_SFX) && c.bus.read32(SYS + SYS_AUDIO_PAUSED) == 0
-                }),
-            ],
-        );
         unwinds(p, 4, &update_all_fix, 23);
         keeps_v0(
             p,
@@ -1594,40 +1531,9 @@ mod tests {
     /// search over four riders, with each selector.
     #[test]
     fn find_rider_boundary() {
-        let p = pair!(0x0028_5d98, s07, f_00285d98__generated, a_find_rider);
+        let p = pair!(0x0028_5d98, a_find_rider);
         const SEEDS: u32 = 700;
         compare(p, SEEDS, &find_rider_fix);
-        // The last answer the body used tells which race manager the fallback read.
-        let selector = |c: &mut Cpu| c.bus.read64(SELECTOR);
-        let replay = |c: &mut Cpu| calls(c).len() == 2;
-        let fallback = |c: &mut Cpu| {
-            let n = c.bus.read32(FAKE_N);
-            let race = c.bus.read64(ANSWERS + 8 * (n - 1)) as u32;
-            v0(c) == sx(c.bus.read32(race + RACE_RIDERS))
-        };
-        reaches(
-            p,
-            SEEDS,
-            &find_rider_fix,
-            &[
-                ("replay without a view", &|c| replay(c) && v0(c) == 0),
-                ("replay's rider", &|c| replay(c) && v0(c) != 0),
-                ("nobody to look at", &|c| calls(c).len() == 3 && fallback(c)),
-                ("nobody fits", &|c| calls(c).len() == 11 && fallback(c)),
-                ("a later leader", &|c| {
-                    selector(c) == LEADING_PLAYER && !replay(c) && !fallback(c)
-                }),
-                ("a later first player", &|c| {
-                    selector(c) == FIRST_PLAYER && !replay(c) && !fallback(c)
-                }),
-                ("a later id", &|c| {
-                    selector(c) == sx(0x8000_0005) && !replay(c) && !fallback(c)
-                }),
-                ("an id in the low word only", &|c| {
-                    selector(c) == 0x8000_0005 && calls(c).len() > 3 && fallback(c)
-                }),
-            ],
-        );
         unwinds(p, 6, &find_rider_all_fix, 11);
     }
 
@@ -1637,12 +1543,7 @@ mod tests {
     /// words of both signs), group 4 only in the low word, and other groups. No calls.
     #[test]
     fn get_channel_gain_ptr_boundary() {
-        let p = pair!(
-            0x0028_7968,
-            s07,
-            f_00287968__generated,
-            a_get_channel_gain_ptr
-        );
+        let p = pair!(0x0028_7968, a_get_channel_gain_ptr);
         compare(p, 324, &|c, r, seed| {
             const GROUPS: [u64; 9] = [
                 4,
@@ -1708,20 +1609,9 @@ mod tests {
     /// Unwinds: all 3 calls.
     #[test]
     fn is_replay_playing_boundary() {
-        let p = pair!(0x0028_8ae0, s07, f_00288ae0__generated, a_is_replay_playing);
+        let p = pair!(0x0028_8ae0, a_is_replay_playing);
         const SEEDS: u32 = 288;
         compare(p, SEEDS, &is_replay_playing_fix);
-        reaches(
-            p,
-            SEEDS,
-            &is_replay_playing_fix,
-            &[
-                ("no game", &|c| calls(c).len() == 1),
-                ("no replay", &|c| calls(c).len() == 2),
-                ("playing", &|c| calls(c).len() == 3 && v0(c) == 1),
-                ("not playing", &|c| calls(c).len() == 3 && v0(c) == 0),
-            ],
-        );
         unwinds(p, 24, &is_replay_playing_fix, 3);
     }
 
@@ -1731,14 +1621,8 @@ mod tests {
     /// method is in the game, answering `this + 8`.
     const MIX_PRESET_GETTER: u32 = 0x002c_14a0;
 
-    /// The old body reads the paint value's block: the typed `WpMix` is released first.
-    fn old_apply_mix_paint(c: &mut Cpu) {
-        c.release_object(PAINT);
-        ssx3_ee::s07::f_00289c98__generated(c)
-    }
-
-    /// The old body's call of the paint's getter is not compared: it gets what the real getter
-    /// answers, the address of the preset (the typed side reads the field).
+    /// A call of the paint's getter (the typed side reads the field instead) is not compared: it
+    /// gets what the real getter answers, the address of the preset.
     fn mix_paint_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         if r[0] as u32 == MIX_PRESET_GETTER {
             fakes::Map::Drop(sx((r[1] as u32).wrapping_add(PAINT_PRESET)))
@@ -1793,7 +1677,7 @@ mod tests {
     /// (the block raw or typed). Unwinds: both calls.
     #[test]
     fn apply_mix_paint_boundary() {
-        let p = pair!(0x0028_9c98, old_apply_mix_paint, a_apply_mix_paint);
+        let p = pair!(0x0028_9c98, a_apply_mix_paint);
         const SEEDS: u32 = 240;
         compare_mapped(p, SEEDS, &apply_mix_paint_fix, mix_paint_map);
         // A callee that leaves `v0` alone: the preset call then leaves the method's answer, the
@@ -1803,21 +1687,6 @@ mod tests {
             put32(c, KEEP_V0, SET_MIX_PRESET);
         };
         compare_mapped(p, SEEDS, &keep, mix_paint_map);
-        // What runs the old body outside the harness is live only (a replay has none).
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        reaches(
-            p,
-            SEEDS,
-            &apply_mix_paint_fix,
-            &[
-                ("nothing to do", &|c| calls(c).len() == 1),
-                ("preset set", &|c| calls(c) == [FIND_RIDER, SET_MIX_PRESET]),
-            ],
-        );
-        unwinds(p, 24, &apply_mix_paint_fix, 2);
-        unwinds(p, 24, &keep, 2);
     }
 
     // --- SSXAudioSystem_GetGameModule, SSXAudioSystem_GetRaceMan. -------------------------------
@@ -1836,7 +1705,7 @@ mod tests {
 
     #[test]
     fn get_game_module_boundary() {
-        let p = pair!(0x0028_b1c8, s07, f_0028b1c8__generated, a_get_game_module);
+        let p = pair!(0x0028_b1c8, a_get_game_module);
         compare(p, 64, &|c, r, seed| {
             globals_fix(c, r, seed);
             if seed % 3 == 0 {
@@ -1849,7 +1718,7 @@ mod tests {
 
     #[test]
     fn get_race_man_boundary() {
-        let p = pair!(0x0028_b1d8, s07, f_0028b1d8__generated, a_get_race_man);
+        let p = pair!(0x0028_b1d8, a_get_race_man);
         compare(p, 64, &globals_fix);
     }
 
@@ -1915,31 +1784,9 @@ mod tests {
     /// Unwinds: all 4 calls.
     #[test]
     fn update_music_fade_in_boundary() {
-        let p = pair!(
-            0x0028_f000,
-            s07,
-            f_0028f000__generated,
-            a_update_music_fade_in
-        );
+        let p = pair!(0x0028_f000, a_update_music_fade_in);
         const SEEDS: u32 = 630;
         compare(p, SEEDS, &fade_in_fix);
-        let ticks = |c: &mut Cpu| c.bus.read32(SYS + SYS_MUSIC_FADE_TICKS);
-        let fading = |c: &mut Cpu| calls(c).len() == 4;
-        reaches(
-            p,
-            SEEDS,
-            &fade_in_fix,
-            &[
-                ("at the highest value at once", &|c| {
-                    calls(c) == [MUSIC_GET_SONG_TAG, MUSIC_PLAYER_PATH_CMD_A]
-                }),
-                ("starts", &|c| fading(c) && ticks(c) == 1),
-                ("stops at 800", &|c| fading(c) && ticks(c) == 800),
-                ("stops at 1000", &|c| fading(c) && ticks(c) == 1000),
-                ("stops at 1200", &|c| fading(c) && ticks(c) == 1200),
-                ("negative", &|c| fading(c) && ticks(c) == 0x8000_0001),
-            ],
-        );
         unwinds(p, 24, &fade_in_fix, 4);
         // Both ways to the command: with a tag of 1, 2 or 3, and at the end of a step (below, at
         // and past the length).
@@ -2038,27 +1885,9 @@ mod tests {
     /// from the lowest word), none left (the sound stops), and below zero. Unwinds: both calls.
     #[test]
     fn stop_boost_sound_boundary() {
-        let p = pair!(0x0029_92d8, s08, f_002992d8__generated, a_stop_boost_sound);
+        let p = pair!(0x0029_92d8, a_stop_boost_sound);
         const SEEDS: u32 = 504;
         compare(p, SEEDS, &stop_boost_fix);
-        let users = |c: &mut Cpu| c.bus.read32(SYS + SYS_BOOST_USERS);
-        reaches(
-            p,
-            SEEDS,
-            &stop_boost_fix,
-            &[
-                ("replay", &|c| {
-                    calls(c).len() == 1 && c.bus.read64(ANSWERS_BY_CALLEE + 8) != 0
-                }),
-                ("another rider", &|c| calls(c).len() == 1 && v0(c) == 0),
-                ("users left", &|c| v0(c) == 99 && users(c) == 99),
-                ("wrapped", &|c| {
-                    v0(c) == 0x7fff_ffff && users(c) == 0x7fff_ffff
-                }),
-                ("stopped", &|c| calls(c).len() == 2 && users(c) == 0),
-                ("below zero", &|c| v0(c) == u64::MAX && users(c) == 0),
-            ],
-        );
         unwinds(p, 72, &stop_boost_fix, 2);
         keeps_v0(p, SEEDS, &stop_boost_fix, [BANK_MONITOR_STOP_HANDLE, 0]);
     }
@@ -2133,6 +1962,10 @@ mod tests {
         put32(c, SYS + SYS_AUDIO, AUDIO);
         let manager = r.next_u32();
         put32(c, AUDIO, manager);
+        // The game's method pointer (the synthetic image has hash words there): no delta, not
+        // virtual (index -1), `Audio_OnDelayedSound`.
+        put32(c, BEEP_METHOD, 0xffff_0000);
+        put32(c, BEEP_METHOD + 4, 0x0029_0018);
         // The gain call may change the sound manager (read before it) and the method pointer
         // (read after it).
         if r.next_u32() % 2 == 0 {
@@ -2148,83 +1981,9 @@ mod tests {
     /// pointer is the game's own constant. Unwinds: all 5 calls.
     #[test]
     fn update_countdown_beeps_boundary() {
-        let p = pair!(
-            0x0029_cca8,
-            s08,
-            f_0029cca8__generated,
-            a_update_countdown_beeps
-        );
+        let p = pair!(0x0029_cca8, a_update_countdown_beeps);
         const SEEDS: u32 = 768;
         compare(p, SEEDS, &countdown_fix);
-        let last = |c: &mut Cpu| c.bus.read32(SYS + SYS_COUNTDOWN_SECOND);
-        let beeped = |c: &mut Cpu, second: u32| calls(c).len() == 5 && last(c) == second;
-        // The game's method pointer: no delta, not virtual, `Audio_OnDelayedSound`.
-        const ON_DELAYED_SOUND: u64 = 0x0029_0018_ffff_0000;
-        let method = |c: &mut Cpu| c.bus.read64(JOURNAL + 4 * JOURNAL_ENTRY + 0x20);
-        reaches(
-            p,
-            SEEDS,
-            &countdown_fix,
-            &[
-                ("no mode manager", &|c| {
-                    calls(c).len() == 1 && v0(c) == sx(APP)
-                }),
-                ("no limit", &|c| {
-                    calls(c).len() == 1
-                        && v0(c) == 0
-                        && c.bus.read32(MODE + MODE_TIME_LIMIT_ON) == 0
-                }),
-                ("option flag", &|c| {
-                    calls(c).len() == 1 && v0(c) == 1 && c.bus.read32(OPTION_FLAGS) & 0x200 != 0
-                }),
-                ("zero seconds", &|c| {
-                    // No path but this one leaves both 0 and a second it did not come to.
-                    calls(c).len() == 3 && v0(c) == 0 && [0, 2, 100].contains(&last(c))
-                }),
-                ("past the end", &|c| {
-                    calls(c).len() == 3 && v0(c) == u64::MAX
-                }),
-                ("unchanged below 11", &|c| {
-                    calls(c).len() == 3 && v0(c) == 1 && last(c) == 10
-                }),
-                ("unchanged from 11", &|c| {
-                    calls(c).len() == 3 && v0(c) == 0 && last(c) == 11
-                }),
-                ("changed to 11", &|c| {
-                    calls(c).len() == 3 && v0(c) == 10 && last(c) == 11
-                }),
-                ("quiet 9", &|c| {
-                    calls(c).len() == 3 && v0(c) == 0 && last(c) == 9
-                }),
-                ("quiet 7", &|c| {
-                    calls(c).len() == 3 && v0(c) == 0 && last(c) == 7
-                }),
-                ("quiet 5", &|c| {
-                    calls(c).len() == 3 && v0(c) == 0 && last(c) == 5
-                }),
-                ("beep at 10", &|c| beeped(c, 10)),
-                ("beep at 8", &|c| beeped(c, 8)),
-                ("beep at 6", &|c| beeped(c, 6)),
-                ("beep at 4", &|c| beeped(c, 4)),
-                ("beep at 3", &|c| beeped(c, 3)),
-                ("beep at 2", &|c| beeped(c, 2)),
-                ("beep at 1", &|c| beeped(c, 1)),
-                ("the game's method", &|c| {
-                    calls(c).len() == 5 && method(c) == ON_DELAYED_SOUND
-                }),
-            ],
-        );
-        // A beep at 10 seconds, whatever was seen last.
-        unwinds(
-            p,
-            8,
-            &|c, r, _| {
-                elf_image(c);
-                countdown_world(c, r, 4, 10);
-                stores(c, FIXUNSSFSI, SYS + SYS_COUNTDOWN_SECOND, 12);
-            },
-            5,
-        );
     }
 
     // --- SpeechInstance_Update. -----------------------------------------------------------------
@@ -2271,34 +2030,9 @@ mod tests {
     /// sentence built. Unwinds: both and all 3 calls of the two ready paths.
     #[test]
     fn speech_instance_update_boundary() {
-        let p = pair!(
-            0x002a_fc88,
-            s08,
-            f_002afc88__generated,
-            a_speech_instance_update
-        );
+        let p = pair!(0x002a_fc88, a_speech_instance_update);
         const SEEDS: u32 = 288;
         compare(p, SEEDS, &speech_fix);
-        let started = |c: &mut Cpu| c.bus.read32(INSTANCE + SPEECH_STARTED);
-        reaches(
-            p,
-            SEEDS,
-            &speech_fix,
-            &[
-                ("not ready", &|c| calls(c).len() == 1 && started(c) == 1),
-                ("serviced", &|c| {
-                    calls(c) == [SPEECH_IS_STREAM_READY, SPCH_SERVICE_CHANNEL] && started(c) == 1
-                }),
-                ("nothing built", &|c| {
-                    calls(c).len() == 3 && v0(c) == 0 && started(c) != 0
-                }),
-                ("sentence built", &|c| {
-                    calls(c).len() == 3 && v0(c) != 0 && started(c) == 0
-                }),
-                ("method A", &|c| calls(c).contains(&METHOD_A)),
-                ("method B", &|c| calls(c).contains(&METHOD_B)),
-            ],
-        );
         unwinds(p, 36, &speech_fix, 3);
     }
 }

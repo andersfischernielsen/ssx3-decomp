@@ -747,7 +747,6 @@ mod tests {
     use crate::difftest::adopt_stale;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world_painter::{WpAmbience, WpCamera, WpSpeech};
@@ -900,10 +899,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -911,12 +907,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -959,16 +950,11 @@ mod tests {
     // seeds), six pairs with key values read fresh after each target store; aliases key == this,
     // key == this+8/+0x10/+0x20 exercise reads of fields already written by earlier pairs.
 
-    pair_void!(
-        old_screen_tint,
-        new_screen_tint,
-        ssx3_ee::s08::f_002bd1b8__generated,
-        a_twpigd_screen_tint_blend
-    );
+    pair_void!(new_screen_tint, a_twpigd_screen_tint_blend);
 
     #[test]
     fn twpigd_screen_tint_blend_boundary() {
-        fakes::boundary(old_screen_tint, new_screen_tint, 48, &|c, seed| {
+        fakes::boundary(new_screen_tint, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_d1b8);
             let this = OBJ;
             let key = if live(seed) {
@@ -995,16 +981,11 @@ mod tests {
     // aliases src == this/this+4/this+8/this+0x10 reading overwritten fields and fresh target
     // reads after each store.
 
-    pair_void!(
-        old_sun,
-        new_sun,
-        ssx3_ee::s08::f_002bd378__generated,
-        a_twpigd_sun_blend
-    );
+    pair_void!(new_sun, a_twpigd_sun_blend);
 
     #[test]
     fn twpigd_sun_blend_boundary() {
-        fakes::boundary(old_sun, new_sun, 48, &|c, seed| {
+        fakes::boundary(new_sun, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_d378);
             let this = OBJ;
             let src = if live(seed) {
@@ -1031,16 +1012,11 @@ mod tests {
     // doubleword vector copies, the two blended scalar offsets with fresh target reads; aliases
     // p == this/this+4/this+8/this+0x10 overlap copied vectors and scalar sources.
 
-    pair_void!(
-        old_lighting_blend,
-        new_lighting_blend,
-        ssx3_ee::s08::f_002bd5a8__generated,
-        a_twpigd_lighting_blend
-    );
+    pair_void!(new_lighting_blend, a_twpigd_lighting_blend);
 
     #[test]
     fn twpigd_lighting_blend_boundary() {
-        fakes::boundary(old_lighting_blend, new_lighting_blend, 48, &|c, seed| {
+        fakes::boundary(new_lighting_blend, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_d5a8);
             let this = OBJ;
             let p = if live(seed) {
@@ -1068,17 +1044,11 @@ mod tests {
     // Not reached: the call-unwind early exit of a PairDiffers call (the real generated callee
     // always returns; boundary fakes cannot intercept a function-table call).
 
-    pair_u64!(
-        old_is_equal,
-        new_is_equal,
-        ssx3_ee::s08::f_002bde30__generated,
-        a_twpigd_lighting_is_equal
-    );
+    pair_u64!(new_is_equal, a_twpigd_lighting_is_equal);
 
     #[test]
     fn twpigd_lighting_is_equal_boundary() {
         fakes::boundary_mapped(
-            old_is_equal,
             new_is_equal,
             56,
             &|c, seed| {
@@ -1182,17 +1152,11 @@ mod tests {
     // differs, both words equal. No guest calls in either body; `boundary_mapped` allows the
     // call-free leaf.
 
-    pair_u64!(
-        old_pair_differs,
-        new_pair_differs,
-        ssx3_ee::s08::f_002bb100__generated,
-        a_t_wpigd_lighting_pair_differs
-    );
+    pair_u64!(new_pair_differs, a_t_wpigd_lighting_pair_differs);
 
     #[test]
     fn t_wpigd_lighting_pair_differs_boundary() {
         fakes::boundary_mapped(
-            old_pair_differs,
             new_pair_differs,
             48,
             &|c, seed| {
@@ -1232,16 +1196,11 @@ mod tests {
     // between the two parameters, signed integer conversion and truncation of both blended
     // words; aliases p == this/this+4/this+8 read overwritten parameters and target words.
 
-    pair_void!(
-        old_music_trigger,
-        new_music_trigger,
-        ssx3_ee::s08::f_002bcc00__generated,
-        a_music_trigger_blend
-    );
+    pair_void!(new_music_trigger, a_music_trigger_blend);
 
     #[test]
     fn music_trigger_blend_boundary() {
-        fakes::boundary(old_music_trigger, new_music_trigger, 48, &|c, seed| {
+        fakes::boundary(new_music_trigger, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_cc00);
             let this = OBJ;
             let p = if live(seed) {
@@ -1286,16 +1245,11 @@ mod tests {
     // before the value stores, signed integer conversion/truncation; aliases
     // target == this/this+4/this+8 with fresh target copy after the first store.
 
-    pair_void!(
-        old_mix,
-        new_mix,
-        ssx3_ee::s08::f_002bccc8__generated,
-        a_twpigd_mix_blend
-    );
+    pair_void!(new_mix, a_twpigd_mix_blend);
 
     #[test]
     fn twpigd_mix_blend_boundary() {
-        fakes::boundary(old_mix, new_mix, 48, &|c, seed| {
+        fakes::boundary(new_mix, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_ccc8);
             let this = OBJ;
             let p = if live(seed) {
@@ -1340,16 +1294,11 @@ mod tests {
     // fresh before the second notify, seven float pairs with fresh target reads; aliases
     // src == this/this+4/this+8/this+0x10 read overwritten fields.
 
-    pair_void!(
-        old_glow,
-        new_glow,
-        ssx3_ee::s08::f_002bd068__generated,
-        a_t_wpigd_light_glow_blend
-    );
+    pair_void!(new_glow, a_t_wpigd_light_glow_blend);
 
     #[test]
     fn t_wpigd_light_glow_blend_boundary() {
-        fakes::boundary(old_glow, new_glow, 48, &|c, seed| {
+        fakes::boundary(new_glow, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_d068);
             let this = OBJ;
             let src = if live(seed) {
@@ -1375,16 +1324,11 @@ mod tests {
     // before the stores, blended value with fresh target read; aliases
     // other == this/this+4/this+8/this+0x10 (other+4 may overlap the record vtable/fields).
 
-    pair_void!(
-        old_sky_box,
-        new_sky_box,
-        ssx3_ee::s08::f_002bd2e8__generated,
-        a_twpigd_sky_box_blend
-    );
+    pair_void!(new_sky_box, a_twpigd_sky_box_blend);
 
     #[test]
     fn twpigd_sky_box_blend_boundary() {
-        fakes::boundary(old_sky_box, new_sky_box, 48, &|c, seed| {
+        fakes::boundary(new_sky_box, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_d2e8);
             let this = OBJ;
             let other = if live(seed) {
@@ -1410,16 +1354,11 @@ mod tests {
     // before the stores, blended value with fresh target read; aliases
     // other == this/this+4/this+8/this+0x10.
 
-    pair_void!(
-        old_surface,
-        new_surface,
-        ssx3_ee::s08::f_002bd518__generated,
-        a_twpigd_surface_blend
-    );
+    pair_void!(new_surface, a_twpigd_surface_blend);
 
     #[test]
     fn twpigd_surface_blend_boundary() {
-        fakes::boundary(old_surface, new_surface, 48, &|c, seed| {
+        fakes::boundary(new_surface, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_d518);
             let this = OBJ;
             let other = if live(seed) {
@@ -1446,17 +1385,11 @@ mod tests {
     // doubleword load/pair stores are exercised), the two 1.0/0.75 pairs, and the whole 64-bit
     // returned `this`. No caller fakes; `boundary_mapped` allows the call-free leaf.
 
-    pair_u64!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s08::f_002bc9b0__generated,
-        a_wpigd_lighting_ctor
-    );
+    pair_u64!(new_ctor, a_wpigd_lighting_ctor);
 
     #[test]
     fn wpigd_lighting_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             48,
             &|c, seed| {
@@ -1537,72 +1470,47 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair_void!(
-        old_mix_load,
-        new_mix_load,
-        ssx3_ee::s08::f_002be378__generated,
-        a_wpigd_mix_load_state
-    );
+    pair_void!(new_mix_load, a_wpigd_mix_load_state);
 
     #[test]
     fn wpigd_mix_load_state_boundary() {
-        fakes::boundary(old_mix_load, new_mix_load, 48, &|c, seed| {
+        fakes::boundary(new_mix_load, 48, &|c, seed| {
             setup_load::<WpMix>(c, seed, 0x002b_e378);
         });
     }
 
-    pair_void!(
-        old_ambience_load,
-        new_ambience_load,
-        ssx3_ee::s08::f_002be3e0__generated,
-        a_wpigd_ambience_load_state
-    );
+    pair_void!(new_ambience_load, a_wpigd_ambience_load_state);
 
     #[test]
     fn wpigd_ambience_load_state_boundary() {
-        fakes::boundary(old_ambience_load, new_ambience_load, 48, &|c, seed| {
+        fakes::boundary(new_ambience_load, 48, &|c, seed| {
             setup_load::<WpAmbience>(c, seed, 0x002b_e3e0);
         });
     }
 
-    pair_void!(
-        old_speech_load,
-        new_speech_load,
-        ssx3_ee::s08::f_002be448__generated,
-        a_wpigd_speech_load_state
-    );
+    pair_void!(new_speech_load, a_wpigd_speech_load_state);
 
     #[test]
     fn wpigd_speech_load_state_boundary() {
-        fakes::boundary(old_speech_load, new_speech_load, 48, &|c, seed| {
+        fakes::boundary(new_speech_load, 48, &|c, seed| {
             setup_load::<WpSpeech>(c, seed, 0x002b_e448);
         });
     }
 
-    pair_void!(
-        old_camera_load,
-        new_camera_load,
-        ssx3_ee::s08::f_002be4b0__generated,
-        a_wpigd_camera_load_state
-    );
+    pair_void!(new_camera_load, a_wpigd_camera_load_state);
 
     #[test]
     fn wpigd_camera_load_state_boundary() {
-        fakes::boundary(old_camera_load, new_camera_load, 48, &|c, seed| {
+        fakes::boundary(new_camera_load, 48, &|c, seed| {
             setup_load::<WpCamera>(c, seed, 0x002b_e4b0);
         });
     }
 
-    pair_void!(
-        old_skybox_load,
-        new_skybox_load,
-        ssx3_ee::s08::f_002be9d0__generated,
-        a_wpigd_skybox_load_state
-    );
+    pair_void!(new_skybox_load, a_wpigd_skybox_load_state);
 
     #[test]
     fn wpigd_skybox_load_state_boundary() {
-        fakes::boundary(old_skybox_load, new_skybox_load, 48, &|c, seed| {
+        fakes::boundary(new_skybox_load, 48, &|c, seed| {
             setup_load::<WpSkyBox>(c, seed, 0x002b_e9d0);
         });
     }

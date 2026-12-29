@@ -3919,9 +3919,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 5).
     const DATA: u32 = 0x0130_0000;
@@ -4015,7 +4013,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -4023,7 +4021,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -4734,9 +4732,35 @@ mod tests {
         }
     }
 
+    /// The `%d` formats the old bodies sprintf into a small stack buffer (`LOOKUP_FORMATS`),
+    /// as the typed code documents them: the row widget names (`ROW_NAME_PREFIXES`, in the
+    /// order the old loop tries them), the subject texts of `SetRowSubject` and the option rows
+    /// of the peak results. On hash words the format has conversions the private `sprintf`
+    /// does not know, or runs on and overwrites the saved return address.
+    fn lookup_formats(c: &mut Cpu) {
+        for (format, text) in [
+            (0x0046_e010, "UnreadMail%d"),
+            (0x0046_e020, "FAQIcon%d"),
+            (0x004a_20f8, "From%d"),
+            (0x0046_e030, "Subject%d"),
+            (0x0046_e040, "Number%d"),
+            (FMT_SUBJECT_LOSS, "Loss level %d"),
+            (FMT_SUBJECT_WIN, "Win level %d"),
+            (FMT_SUBJECT_AGGRESSION, "Aggression %d"),
+            (FMT_SUBJECT_FORESHADOW, "Foreshadow %d"),
+            (FMT_SUBJECT_BEAT_PEAK, "Beat peak %d"),
+            (0x0046_e4c0, "overlayOpt%d"),
+        ] {
+            put_string(c, format, text);
+        }
+    }
+
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3605_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if matches!(entry, 0x001e_3ec0 | 0x001e_4f70 | 0x001e_8920) {
+            lookup_formats(c);
+        }
         install_fakes();
         c.bus.write32(GATE, MAGIC);
         c.pc = entry;
@@ -5164,43 +5188,21 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    map,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), map, &[]);
             }
         };
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, float) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write32(RESULT, c.f[0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write32(RESULT, c.f[0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    map,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), map, &[]);
             }
         };
     }
@@ -5208,875 +5210,875 @@ mod tests {
     boundary_test!(
         t_001ca8a0_buy_popup_reset_params,
         0x001c_a8a0,
-        ee::s04::f_001ca8a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_reset_params_a,
         32
     );
     boundary_test!(
         t_001ca900_buy_popup_set_song_credit_params,
         0x001c_a900,
-        ee::s04::f_001ca900__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_set_song_credit_params_a,
         32
     );
     boundary_test!(
         t_001ca980_buy_popup_set_music_track_params,
         0x001c_a980,
-        ee::s04::f_001ca980__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_set_music_track_params_a,
         32
     );
     boundary_test!(
         t_001caa18_buy_popup_set_reward_item_params,
         0x001c_aa18,
-        ee::s04::f_001caa18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_set_reward_item_params_a,
         48
     );
     boundary_test!(
         t_001cab10_buy_popup_set_item_params,
         0x001c_ab10,
-        ee::s04::f_001cab10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_set_item_params_a,
         32
     );
     boundary_test!(
         t_001caba8_buy_popup_ctor,
         0x001c_aba8,
-        ee::s04::f_001caba8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_ctor_a,
         48
     );
     boundary_test!(
         t_001cac30_buy_popup_init,
         0x001c_ac30,
-        ee::s04::f_001cac30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_init_a,
         32
     );
     boundary_test!(
         t_001cac98_buy_popup_on_widget_created,
         0x001c_ac98,
-        ee::s04::f_001cac98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_on_widget_created_a,
         96
     );
     boundary_test!(
         t_001caed8_buy_popup_on_widget_notify,
         0x001c_aed8,
-        ee::s04::f_001caed8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_on_widget_notify_a,
         32
     );
     boundary_test!(
         t_001caf00_buy_popup_on_widget_action,
         0x001c_af00,
-        ee::s04::f_001caf00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_on_widget_action_a,
         48
     );
     boundary_test!(
         t_001caf58_buy_popup_set_uber_trick_params,
         0x001c_af58,
-        ee::s04::f_001caf58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_set_uber_trick_params_a,
         32
     );
     boundary_test!(
         t_001cafc0_buy_popup_set_attrib_params,
         0x001c_afc0,
-        ee::s04::f_001cafc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_set_attrib_params_a,
         32
     );
     boundary_test!(
         t_001dccf8_ui_input_base_v39,
         0x001d_ccf8,
-        ee::s04::f_001dccf8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_v39_a,
         16
     );
     boundary_test!(
         t_001ddc48_buy_popup_ctor_2,
         0x001d_dc48,
-        ee::s04::f_001ddc48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_ctor_2_a,
         32
     );
     boundary_test!(
         t_001ddc90_buy_popup_dtor,
         0x001d_dc90,
-        ee::s04::f_001ddc90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_dtor_a,
         32
     );
     boundary_test!(
         t_001ddcc8_buy_popup_set_song_credit_params_thunk,
         0x001d_dcc8,
-        ee::s04::f_001ddcc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_set_song_credit_params_thunk_a,
         32
     );
     boundary_test!(
         t_001ddce8_buy_popup_set_music_track_params_thunk,
         0x001d_dce8,
-        ee::s04::f_001ddce8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_set_music_track_params_thunk_a,
         32
     );
     boundary_test!(
         t_001ddd08_buy_popup_set_reward_item_params_thunk,
         0x001d_dd08,
-        ee::s04::f_001ddd08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_popup_set_reward_item_params_thunk_a,
         32
     );
     boundary_test!(
         t_001df3e0_rule_select_ctor_2,
         0x001d_f3e0,
-        ee::s04::f_001df3e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rule_select_ctor_2_a,
         16
     );
     boundary_test!(
         t_001df418_rule_select_dtor,
         0x001d_f418,
-        ee::s04::f_001df418__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rule_select_dtor_a,
         32
     );
     boundary_test!(
         t_001df6a8_net_ssx_world_ctor_2,
         0x001d_f6a8,
-        ee::s04::f_001df6a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         net_ssx_world_ctor_2_a,
         16
     );
     boundary_test!(
         t_001df6e8_net_ssx_world_dtor,
         0x001d_f6e8,
-        ee::s04::f_001df6e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         net_ssx_world_dtor_a,
         32
     );
     boundary_test!(
         t_001df9d8_reward_gallery_ctor_2,
         0x001d_f9d8,
-        ee::s04::f_001df9d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         reward_gallery_ctor_2_a,
         16
     );
     boundary_test!(
         t_001dfa10_reward_gallery_dtor,
         0x001d_fa10,
-        ee::s04::f_001dfa10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         reward_gallery_dtor_a,
         32
     );
     boundary_test!(
         t_001dfe30_reward_gallery_toys_ctor_2,
         0x001d_fe30,
-        ee::s04::f_001dfe30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         reward_gallery_toys_ctor_2_a,
         16
     );
     boundary_test!(
         t_001dfe68_reward_gallery_toys_dtor,
         0x001d_fe68,
-        ee::s04::f_001dfe68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         reward_gallery_toys_dtor_a,
         32
     );
     boundary_test!(
         t_001dfec8_reward_gallery_toys_get_item_record,
         0x001d_fec8,
-        ee::s04::f_001dfec8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         reward_gallery_toys_get_item_record_a,
         16
     );
     boundary_test!(
         t_001dfed8_reward_gallery_toys_get_item_price,
         0x001d_fed8,
-        ee::s04::f_001dfed8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         reward_gallery_toys_get_item_price_a,
         16
     );
     boundary_test!(
         t_001dfef0_reward_gallery_toys_get_item_field0_e,
         0x001d_fef0,
-        ee::s04::f_001dfef0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         reward_gallery_toys_get_item_field0_e_a,
         16
     );
     boundary_test!(
         t_001dfef8_reward_gallery_toys_get_item_name,
         0x001d_fef8,
-        ee::s04::f_001dfef8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         reward_gallery_toys_get_item_name_a,
         16
     );
     boundary_test!(
         t_001dffd0_preview_reward_ctor_2,
         0x001d_ffd0,
-        ee::s04::f_001dffd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         preview_reward_ctor_2_a,
         16
     );
     boundary_test!(
         t_001e0098_mountain_room_ctor_2,
         0x001e_0098,
-        ee::s04::f_001e0098__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mountain_room_ctor_2_a,
         16
     );
     boundary_test!(
         t_001e00e0_mountain_room_hide_widget48,
         0x001e_00e0,
-        ee::s04::f_001e00e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mountain_room_hide_widget48_a,
         32
     );
     boundary_test!(
         t_001e0740_feui_sound_v01,
         0x001e_0740,
-        ee::s04::f_001e0740__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         feui_sound_v01_a,
         32
     );
     boundary_test!(
         t_001e0820_mp_circuit_ctor_2,
         0x001e_0820,
-        ee::s04::f_001e0820__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mp_circuit_ctor_2_a,
         16
     );
     boundary_test!(
         t_001e0858_mp_circuit_dtor,
         0x001e_0858,
-        ee::s04::f_001e0858__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mp_circuit_dtor_a,
         32
     );
     boundary_test!(
         t_001e08d8_select_persona_ctor_2,
         0x001e_08d8,
-        ee::s04::f_001e08d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_ctor_2_a,
         16
     );
     boundary_test!(
         t_001e0918_select_persona_dtor,
         0x001e_0918,
-        ee::s04::f_001e0918__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_dtor_a,
         32
     );
     boundary_test!(
         t_001e0a08_challenge_received_popup_ctor_2,
         0x001e_0a08,
-        ee::s04::f_001e0a08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_received_popup_ctor_2_a,
         16
     );
     boundary_test!(
         t_001e0a50_challenge_received_popup_dtor,
         0x001e_0a50,
-        ee::s04::f_001e0a50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_received_popup_dtor_a,
         32
     );
     boundary_test!(
         t_001e1108_ui_input_base_dtor,
         0x001e_1108,
-        ee::s04::f_001e1108__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_dtor_a,
         32
     );
     boundary_test!(
         t_001e1298_ui_input_base_set_port,
         0x001e_1298,
-        ee::s04::f_001e1298__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_set_port_a,
         16
     );
     boundary_test!(
         t_001e3c00_message_center_ctor,
         0x001e_3c00,
-        ee::s04::f_001e3c00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_ctor_a,
         64
     );
     boundary_test!(
         t_001e3d58_message_center_init,
         0x001e_3d58,
-        ee::s04::f_001e3d58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_init_a,
         64
     );
     boundary_test!(
         t_001e3e30_message_center_shutdown,
         0x001e_3e30,
-        ee::s04::f_001e3e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_shutdown_a,
         48
     );
     boundary_test!(
         t_001e3ec0_message_center_on_widget_created,
         0x001e_3ec0,
-        ee::s04::f_001e3ec0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_on_widget_created_a,
         80
     );
     boundary_test!(
         t_001e4168_message_center_on_activate,
         0x001e_4168,
-        ee::s04::f_001e4168__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_on_activate_a,
         48
     );
     boundary_test!(
         t_001e4200_message_center_on_widget_action,
         0x001e_4200,
-        ee::s04::f_001e4200__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_on_widget_action_a,
         96
     );
     boundary_test!(
         t_001e4458_message_center_update_button_text,
         0x001e_4458,
-        ee::s04::f_001e4458__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_update_button_text_a,
         64
     );
     boundary_test!(
         t_001e4578_message_center_on_widget_notify,
         0x001e_4578,
-        ee::s04::f_001e4578__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_on_widget_notify_a,
         48
     );
     boundary_test!(
         t_001e4610_message_center_on_child_event,
         0x001e_4610,
-        ee::s04::f_001e4610__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_on_child_event_a,
         32
     );
     boundary_test!(
         t_001e4658_message_center_update_scroll_arrows,
         0x001e_4658,
-        ee::s04::f_001e4658__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_update_scroll_arrows_a,
         48
     );
     boundary_test!(
         t_001e4758_message_center_update_count_text,
         0x001e_4758,
-        ee::s04::f_001e4758__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_update_count_text_a,
         48
     );
     boundary_test!(
         t_001e4840_message_center_hide_widget,
         0x001e_4840,
-        ee::s04::f_001e4840__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_hide_widget_a,
         32
     );
     boundary_test!(
         t_001e4878_message_center_show_widget,
         0x001e_4878,
-        ee::s04::f_001e4878__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_show_widget_a,
         32
     );
     boundary_test!(
         t_001e48b0_message_center_refresh_list,
         0x001e_48b0,
-        ee::s04::f_001e48b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_refresh_list_a,
         64
     );
     boundary_test!(
         t_001e4b80_message_center_get_group_variant,
         0x001e_4b80,
-        ee::s04::f_001e4b80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_get_group_variant_a,
         48
     );
     boundary_test!(
         t_001e4c78_message_center_set_row,
         0x001e_4c78,
-        ee::s04::f_001e4c78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_set_row_a,
         96
     );
     boundary_test!(
         t_001e4f70_message_center_set_row_subject,
         0x001e_4f70,
-        ee::s04::f_001e4f70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_set_row_subject_a,
         96
     );
     boundary_test!(
         t_001e50c8_message_center_open_view_popup,
         0x001e_50c8,
-        ee::s04::f_001e50c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_open_view_popup_a,
         32
     );
     boundary_test!(
         t_001e5148_message_center_delete_message,
         0x001e_5148,
-        ee::s04::f_001e5148__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_delete_message_a,
         48
     );
     boundary_test!(
         t_001e8e70_peak_results_update,
         0x001e_8e70,
-        ee::s04::f_001e8e70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         peak_results_update_a,
         16
     );
     boundary_test!(
         t_001e8e98_peak_results_on_widget_notify,
         0x001e_8e98,
-        ee::s04::f_001e8e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         peak_results_on_widget_notify_a,
         16
     );
     boundary_test!(
         t_001e8ea8_peak_results_on_widget_action,
         0x001e_8ea8,
-        ee::s04::f_001e8ea8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         peak_results_on_widget_action_a,
         32
     );
     boundary_test!(
         t_001e8ed0_peak_results_on_activate,
         0x001e_8ed0,
-        ee::s04::f_001e8ed0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         peak_results_on_activate_a,
         16
     );
     boundary_test!(
         t_0021cae0_message_center_dtor,
         0x0021_cae0,
-        ee::s05::f_0021cae0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         message_center_dtor_a,
         32
     );
     boundary_test!(
         t_001e8920_peak_results_init,
         0x001e_8920,
-        ee::s04::f_001e8920__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         peak_results_init_a,
         64
     );
     boundary_test!(
         t_0021ce00_peak_results_dtor,
         0x0021_ce00,
-        ee::s05::f_0021ce00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         peak_results_dtor_a,
         32
     );
     boundary_test!(
         t_0021ce28_peak_results_ctor,
         0x0021_ce28,
-        ee::s05::f_0021ce28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         peak_results_ctor_a,
         32
     );
     boundary_test!(
         t_001dfa88_c_fe_state_reward_gallery_get_icon_path,
         0x001d_fa88,
-        ee::s04::f_001dfa88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_reward_gallery_get_icon_path_a,
         8
     );
     boundary_test!(
         t_001dfaa8_c_fe_state_reward_gallery_v27,
         0x001d_faa8,
-        ee::s04::f_001dfaa8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_reward_gallery_v27_a,
         8
     );
     boundary_test!(
         t_001dfad0_c_fe_state_reward_gallery_get_item_record,
         0x001d_fad0,
-        ee::s04::f_001dfad0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_reward_gallery_get_item_record_a,
         8
     );
     boundary_test!(
         t_001dfad8_c_fe_state_reward_gallery_get_item_price,
         0x001d_fad8,
-        ee::s04::f_001dfad8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_reward_gallery_get_item_price_a,
         8
     );
     boundary_test!(
         t_001dfae0_c_fe_state_reward_gallery_get_item_field0_e,
         0x001d_fae0,
-        ee::s04::f_001dfae0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_reward_gallery_get_item_field0_e_a,
         8
     );
     boundary_test!(
         t_001dfae8_c_fe_state_reward_gallery_get_item_name,
         0x001d_fae8,
-        ee::s04::f_001dfae8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_reward_gallery_get_item_name_a,
         8
     );
     boundary_test!(
         t_001e0940_c_fe_state_select_persona_v29,
         0x001e_0940,
-        ee::s04::f_001e0940__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_select_persona_v29_a,
         8
     );
     boundary_test!(
         t_001e1138_ui_input_base_v02,
         0x001e_1138,
-        ee::s04::f_001e1138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_v02_a,
         8
     );
     boundary_test!(
         t_001e1140_ui_input_base_is_start,
         0x001e_1140,
-        ee::s04::f_001e1140__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_start_a,
         8
     );
     boundary_test!(
         t_001e1148_ui_input_base_is_select,
         0x001e_1148,
-        ee::s04::f_001e1148__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_select_a,
         8
     );
     boundary_test!(
         t_001e1150_ui_input_base_is_next,
         0x001e_1150,
-        ee::s04::f_001e1150__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_next_a,
         8
     );
     boundary_test!(
         t_001e1158_ui_input_base_is_previous,
         0x001e_1158,
-        ee::s04::f_001e1158__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_previous_a,
         8
     );
     boundary_test!(
         t_001e1160_ui_input_base_is_option,
         0x001e_1160,
-        ee::s04::f_001e1160__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_option_a,
         8
     );
     boundary_test!(
         t_001e1168_ui_input_base_is_misc,
         0x001e_1168,
-        ee::s04::f_001e1168__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_misc_a,
         8
     );
     boundary_test!(
         t_001e1170_ui_input_base_is_next_held,
         0x001e_1170,
-        ee::s04::f_001e1170__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_next_held_a,
         8
     );
     boundary_test!(
         t_001e1178_ui_input_base_is_previous_held,
         0x001e_1178,
-        ee::s04::f_001e1178__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_previous_held_a,
         8
     );
     boundary_test!(
         t_001e1180_ui_input_base_is_option_held,
         0x001e_1180,
-        ee::s04::f_001e1180__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_option_held_a,
         8
     );
     boundary_test!(
         t_001e1188_ui_input_base_is_misc_held,
         0x001e_1188,
-        ee::s04::f_001e1188__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_misc_held_a,
         8
     );
     boundary_test!(
         t_001e1190_ui_input_base_is_next_released,
         0x001e_1190,
-        ee::s04::f_001e1190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_next_released_a,
         8
     );
     boundary_test!(
         t_001e1198_ui_input_base_is_previous_released,
         0x001e_1198,
-        ee::s04::f_001e1198__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_previous_released_a,
         8
     );
     boundary_test!(
         t_001e11a0_ui_input_base_is_option_released,
         0x001e_11a0,
-        ee::s04::f_001e11a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_option_released_a,
         8
     );
     boundary_test!(
         t_001e11a8_ui_input_base_is_misc_released,
         0x001e_11a8,
-        ee::s04::f_001e11a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_misc_released_a,
         8
     );
     boundary_test!(
         t_001e11b0_ui_input_base_is_up,
         0x001e_11b0,
-        ee::s04::f_001e11b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_up_a,
         8
     );
     boundary_test!(
         t_001e11b8_ui_input_base_is_down,
         0x001e_11b8,
-        ee::s04::f_001e11b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_down_a,
         8
     );
     boundary_test!(
         t_001e11c0_ui_input_base_is_left,
         0x001e_11c0,
-        ee::s04::f_001e11c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_left_a,
         8
     );
     boundary_test!(
         t_001e11c8_ui_input_base_is_right,
         0x001e_11c8,
-        ee::s04::f_001e11c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_right_a,
         8
     );
     boundary_test!(
         t_001e11d0_ui_input_base_is_up_held,
         0x001e_11d0,
-        ee::s04::f_001e11d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_up_held_a,
         8
     );
     boundary_test!(
         t_001e11d8_ui_input_base_is_down_held,
         0x001e_11d8,
-        ee::s04::f_001e11d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_down_held_a,
         8
     );
     boundary_test!(
         t_001e11e0_ui_input_base_is_left_held,
         0x001e_11e0,
-        ee::s04::f_001e11e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_left_held_a,
         8
     );
     boundary_test!(
         t_001e11e8_ui_input_base_is_right_held,
         0x001e_11e8,
-        ee::s04::f_001e11e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_right_held_a,
         8
     );
     boundary_test!(
         t_001e11f0_ui_input_base_is_r_shift1,
         0x001e_11f0,
-        ee::s04::f_001e11f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_r_shift1_a,
         8
     );
     boundary_test!(
         t_001e11f8_ui_input_base_is_r_shift2,
         0x001e_11f8,
-        ee::s04::f_001e11f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_r_shift2_a,
         8
     );
     boundary_test!(
         t_001e1200_ui_input_base_is_l_shift1,
         0x001e_1200,
-        ee::s04::f_001e1200__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_l_shift1_a,
         8
     );
     boundary_test!(
         t_001e1208_ui_input_base_is_l_shift2,
         0x001e_1208,
-        ee::s04::f_001e1208__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_l_shift2_a,
         8
     );
     boundary_test!(
         t_001e1210_ui_input_base_is_r_shift1_held,
         0x001e_1210,
-        ee::s04::f_001e1210__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_r_shift1_held_a,
         8
     );
     boundary_test!(
         t_001e1218_ui_input_base_is_r_shift2_held,
         0x001e_1218,
-        ee::s04::f_001e1218__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_r_shift2_held_a,
         8
     );
     boundary_test!(
         t_001e1220_ui_input_base_is_l_shift1_held,
         0x001e_1220,
-        ee::s04::f_001e1220__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_l_shift1_held_a,
         8
     );
     boundary_test!(
         t_001e1228_ui_input_base_is_l_shift2_held,
         0x001e_1228,
-        ee::s04::f_001e1228__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_l_shift2_held_a,
         8
     );
     boundary_test!(
         t_001e1230_ui_input_base_is_cam_zoom,
         0x001e_1230,
-        ee::s04::f_001e1230__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_cam_zoom_a,
         8
     );
     boundary_test!(
         t_001e1238_ui_input_base_is_cam_pan,
         0x001e_1238,
-        ee::s04::f_001e1238__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_cam_pan_a,
         8
     );
     boundary_test!(
         t_001e1240_ui_input_base_is_cam_rotate,
         0x001e_1240,
-        ee::s04::f_001e1240__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_cam_rotate_a,
         8
     );
     boundary_test!(
         t_001e1278_ui_input_base_is_any_button,
         0x001e_1278,
-        ee::s04::f_001e1278__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_is_any_button_a,
         8
     );
     boundary_test!(
         t_001e1280_ui_input_base_v41,
         0x001e_1280,
-        ee::s04::f_001e1280__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_v41_a,
         8
     );
     boundary_test!(
         t_001e1288_ui_input_base_v42,
         0x001e_1288,
-        ee::s04::f_001e1288__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_v42_a,
         8
     );
     boundary_test!(
         t_001e1290_ui_input_base_v43,
         0x001e_1290,
-        ee::s04::f_001e1290__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_v43_a,
         8
     );
     boundary_test!(
         t_001e12a0_ui_input_base_v45,
         0x001e_12a0,
-        ee::s04::f_001e12a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_v45_a,
         8
     );
     boundary_test!(
         t_001e8e90_ov_screen_peak_challenge_results_handle_input,
         0x001e_8e90,
-        ee::s04::f_001e8e90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_screen_peak_challenge_results_handle_input_a,
         8
     );
     boundary_test!(
         t_001dfaa0_c_fe_state_reward_gallery_v26,
         0x001d_faa0,
-        ee::s04::f_001dfaa0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_reward_gallery_v26_a,
         8
     );
     boundary_test!(
         t_001e0ab8_c_fe_state_challenge_received_popup_transition_out,
         0x001e_0ab8,
-        ee::s04::f_001e0ab8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_challenge_received_popup_transition_out_a,
         8
     );
     boundary_test!(
         t_001dfac0_c_fe_state_reward_gallery_init_buttons,
         0x001d_fac0,
-        ee::s04::f_001dfac0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_reward_gallery_init_buttons_a,
         8
     );
     boundary_test!(
         t_001dfac8_c_fe_state_reward_gallery_v29,
         0x001d_fac8,
-        ee::s04::f_001dfac8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_reward_gallery_v29_a,
         8
     );
     boundary_test!(
         t_001e0770_feui_sound_v03,
         0x001e_0770,
-        ee::s04::f_001e0770__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         feui_sound_v03_a,
         8
     );
     boundary_test!(
         t_001e0778_feui_sound_v04,
         0x001e_0778,
-        ee::s04::f_001e0778__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         feui_sound_v04_a,
         8
     );
     boundary_test!(
         t_001e0948_c_fe_state_select_persona_v32,
         0x001e_0948,
-        ee::s04::f_001e0948__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         c_fe_state_select_persona_v32_a,
         8
     );
     boundary_test!(
         t_001e12a8_ui_input_base_poll_usb_keyboard,
         0x001e_12a8,
-        ee::s04::f_001e12a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_poll_usb_keyboard_a,
         8
     );
     boundary_test!(
         t_001e1248_ui_input_base_get_cam_zoom,
         0x001e_1248,
-        ee::s04::f_001e1248__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_get_cam_zoom_a,
         8,
         float
@@ -6084,7 +6086,7 @@ mod tests {
     boundary_test!(
         t_001e1258_ui_input_base_get_cam_pan,
         0x001e_1258,
-        ee::s04::f_001e1258__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_get_cam_pan_a,
         8,
         float
@@ -6092,7 +6094,7 @@ mod tests {
     boundary_test!(
         t_001e1268_ui_input_base_get_cam_rotate,
         0x001e_1268,
-        ee::s04::f_001e1268__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_input_base_get_cam_rotate_a,
         8,
         float

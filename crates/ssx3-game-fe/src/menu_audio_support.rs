@@ -276,9 +276,7 @@ mod tests {
     const AUDIO_NEXT_MODE: u32 = 0x6090;
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V0};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f1c0;
@@ -421,7 +419,7 @@ mod tests {
 
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $old);
+                    return fakes::fall_back(c, &$previous);
                 }
                 let (first, _index) = record(c, $target, $arguments, $float);
                 mutate(c, $target, first);
@@ -433,7 +431,7 @@ mod tests {
         fake_stop,
         PREV_STOP,
         MUSIC_STOP,
-        ee::s08::f_002b3ac0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -441,7 +439,7 @@ mod tests {
         fake_fade,
         PREV_FADE,
         MUSIC_FADE_OUT,
-        ee::s08::f_002b3d48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         true
     );
@@ -449,7 +447,7 @@ mod tests {
         fake_mode,
         PREV_MODE,
         AUDIO_SET_MODE,
-        ee::s07::f_00285be0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2,
         false
     );
@@ -457,7 +455,7 @@ mod tests {
         fake_timers,
         PREV_TIMERS,
         MONITOR_KILL_TIMERS,
-        ee::s08::f_002adda0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -465,7 +463,7 @@ mod tests {
         fake_monitor_reset,
         PREV_MONITOR_RESET,
         MONITOR_RESET,
-        ee::s08::f_002adf80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2,
         false
     );
@@ -473,7 +471,7 @@ mod tests {
         fake_unload,
         PREV_UNLOAD,
         BANK_UNLOAD,
-        ee::s07::f_0028bce8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2,
         false
     );
@@ -481,7 +479,7 @@ mod tests {
         fake_pause_sfx,
         PREV_PAUSE_SFX,
         AUDIO_PAUSE_SFX,
-        ee::s08::f_0029ce28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -489,7 +487,7 @@ mod tests {
         fake_music_pause,
         PREV_MUSIC_PAUSE,
         MUSIC_PAUSE,
-        ee::s08::f_002b3a70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -497,7 +495,7 @@ mod tests {
         fake_resume,
         PREV_RESUME,
         MONITOR_RESUME,
-        ee::s08::f_002ad300__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -505,7 +503,7 @@ mod tests {
         fake_distances,
         PREV_DISTANCES,
         MONITOR_RESET_DISTANCES,
-        ee::s08::f_002ad810__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -513,7 +511,7 @@ mod tests {
         fake_triggers,
         PREV_TRIGGERS,
         TRIGGERS_ACTIVATE,
-        ee::s08::f_002b6a68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -521,7 +519,7 @@ mod tests {
         fake_speech_stop,
         PREV_SPEECH_STOP,
         SPEECH_STOP_STREAM,
-        ee::s08::f_002b0320__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -529,7 +527,7 @@ mod tests {
         fake_song_pause,
         PREV_SONG_PAUSE,
         SONG_PAUSE,
-        ee::s08::f_002b2018__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -537,7 +535,7 @@ mod tests {
         fake_song_resume,
         PREV_SONG_RESUME,
         SONG_RESUME,
-        ee::s08::f_002b2070__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -545,7 +543,7 @@ mod tests {
         fake_song_event,
         PREV_SONG_EVENT,
         SONG_POST_EVENT,
-        ee::s08::f_002b20c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         3,
         false
     );
@@ -554,9 +552,9 @@ mod tests {
 
     fn old_player_event(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_PLAYER_EVENT, ee::s08::f_002b3b88__generated);
+            return fakes::fall_back(c, &PREV_PLAYER_EVENT);
         }
-        ee::s08::f_002b3b88__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32, object: u32) {
@@ -611,7 +609,11 @@ mod tests {
         c.bus.write32(slot, TRIGGERS_ONE);
         macro_rules! hook {
             ($shard:ident, $slot:ident, $fake:ident, $previous:ident) => {
-                fakes::hook(addr_of_mut!(ee::$shard::$slot), $fake, &$previous);
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
+                    $fake,
+                    &$previous,
+                );
             };
         }
         hook!(s08, OVERRIDE_002B3AC0, fake_stop, PREV_STOP);
@@ -662,13 +664,7 @@ mod tests {
     }
 
     macro_rules! oracle {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                let return_address = c.g[RA][0] as u32;
-                $generated(c);
-                finish(c, return_address);
-            }
-
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 let return_address = c.g[RA][0] as u32;
                 $adapter(c);
@@ -677,18 +673,13 @@ mod tests {
         };
     }
 
-    oracle!(
-        old_unload,
-        new_unload,
-        ee::s07::f_00286200__generated,
-        unload_adapter
-    );
+    oracle!(new_unload, unload_adapter);
 
     #[test]
     fn unload_front_end_audio_boundary() {
         // Either mode requests a stop, neither requests a one-second fade;
         // live roots/vtable mutate at every callback; all five calls unwind.
-        fakes::boundary(old_unload, new_unload, 84, &|c, seed| {
+        fakes::boundary(new_unload, 84, &|c, seed| {
             setup(c, seed, 0x0028_6200, AUDIO);
             c.bus
                 .write32(AUDIO + AUDIO_MODE, [2, 0, 7][(seed % 3) as usize]);
@@ -705,18 +696,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_pause_game,
-        new_pause_game,
-        ee::s07::f_00289b70__generated,
-        pause_game_adapter
-    );
+    oracle!(new_pause_game, pause_game_adapter);
 
     #[test]
     fn pause_game_audio_boundary() {
         // Unpaused/already paused, whole-word this forwarding, callback
         // flag mutation, both unwind sites and the final post-callback store.
-        fakes::boundary(old_pause_game, new_pause_game, 48, &|c, seed| {
+        fakes::boundary(new_pause_game, 48, &|c, seed| {
             setup(c, seed, 0x0028_9b70, AUDIO);
             c.bus.write32(
                 AUDIO + AUDIO_GAME_PAUSED,
@@ -731,18 +717,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_resume_sfx,
-        new_resume_sfx,
-        ee::s08::f_0029ce70__generated,
-        resume_sfx_adapter
-    );
+    oracle!(new_resume_sfx, resume_sfx_adapter);
 
     #[test]
     fn resume_sfx_boundary() {
         // Clear/set including negative flags, flag cleared before callbacks,
         // a replaced sound root/trigger singleton, all three unwind sites.
-        fakes::boundary(old_resume_sfx, new_resume_sfx, 72, &|c, seed| {
+        fakes::boundary(new_resume_sfx, 72, &|c, seed| {
             setup(c, seed, 0x0029_ce70, AUDIO);
             c.bus.write32(
                 AUDIO + AUDIO_SFX_PAUSED,
@@ -759,18 +740,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_stop_speech,
-        new_stop_speech,
-        ee::s08::f_002b11b0__generated,
-        stop_speech_adapter
-    );
+    oracle!(new_stop_speech, stop_speech_adapter);
 
     #[test]
     fn stop_speech_instance_boundary() {
         // Null/present slots, wrapping low-word indices with noncanonical
         // high halves, instance/array mutation and the sole unwind site.
-        fakes::boundary(old_stop_speech, new_stop_speech, 48, &|c, seed| {
+        fakes::boundary(new_stop_speech, 48, &|c, seed| {
             setup(c, seed, 0x002b_11b0, SPEECH);
             let index = [0, 1, 7, u32::MAX][(seed % 4) as usize];
             let slot = INSTANCES.wrapping_add(index.wrapping_mul(4));
@@ -784,18 +760,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_pause_music,
-        new_pause_music,
-        ee::s08::f_002b3a70__generated,
-        pause_music_adapter
-    );
+    oracle!(new_pause_music, pause_music_adapter);
 
     #[test]
     fn pause_music_boundary() {
         // Null/present songs, noncanonical player words, callback song
         // replacement and unwind; no fictitious float or volatile outputs.
-        fakes::boundary(old_pause_music, new_pause_music, 36, &|c, seed| {
+        fakes::boundary(new_pause_music, 36, &|c, seed| {
             setup(c, seed, 0x002b_3a70, PLAYER);
             c.bus
                 .write32(PLAYER + PLAYER_SONG, if seed % 3 == 0 { 0 } else { SONG });
@@ -806,18 +777,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_resume_music,
-        new_resume_music,
-        ee::s08::f_002b3a98__generated,
-        resume_music_adapter
-    );
+    oracle!(new_resume_music, resume_music_adapter);
 
     #[test]
     fn resume_music_boundary() {
         // The independent resume entry covers the same null/present,
         // full-word input, mutation and unwind cases as pause.
-        fakes::boundary(old_resume_music, new_resume_music, 36, &|c, seed| {
+        fakes::boundary(new_resume_music, 36, &|c, seed| {
             setup(c, seed, 0x002b_3a98, PLAYER);
             c.bus
                 .write32(PLAYER + PLAYER_SONG, if seed % 3 == 0 { 0 } else { SONG });
@@ -828,12 +794,7 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_preview,
-        new_preview,
-        ee::s08::f_002b4978__generated,
-        preview_adapter
-    );
+    oracle!(new_preview, preview_adapter);
 
     fn preview_map(_: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
         if call[0] == u64::from(MUSIC_POST_EVENT) {
@@ -850,7 +811,6 @@ mod tests {
         // Negative/zero/positive event ids; wrapping indices; signed vtable
         // deltas; missing sequence/song; callback mutation and inner unwind.
         fakes::boundary_mapped(
-            old_preview,
             new_preview,
             144,
             &|c, seed| {

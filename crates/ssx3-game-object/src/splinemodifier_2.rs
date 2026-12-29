@@ -810,7 +810,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_intersect::object_call_helpers::make_cursor_live;
@@ -899,7 +898,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -908,7 +907,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -953,12 +952,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -968,10 +962,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1006,9 +997,7 @@ mod tests {
     }
 
     pair_void!(
-        old_spline_modifier_update_transform,
         new_spline_modifier_update_transform,
-        ssx3_ee::s11::f_00359830__generated,
         a_spline_modifier_update_transform
     );
 
@@ -1016,7 +1005,6 @@ mod tests {
     fn spline_modifier_update_transform_boundary() {
         const ENTRY: u32 = 0x0035_9830;
         fakes::boundary_mapped(
-            old_spline_modifier_update_transform,
             new_spline_modifier_update_transform,
             160,
             &|c, seed| {
@@ -1129,12 +1117,7 @@ mod tests {
     // reached in the 60 Hz fixtures.
 
     // `SpatialHash_Remove` is void: the `v0` the old body leaves is not compared.
-    pair_void!(
-        old_spatial_hash_remove,
-        new_spatial_hash_remove,
-        ssx3_ee::s10::f_003284b8__generated,
-        a_spatial_hash_remove
-    );
+    pair_void!(new_spatial_hash_remove, a_spatial_hash_remove);
 
     /// The old body's recursion (its own entry, by address) is a Rust call of the typed one: not
     /// compared. Its `__builtin_delete` calls are.
@@ -1149,7 +1132,6 @@ mod tests {
     fn spatial_hash_remove_boundary() {
         const ENTRY: u32 = 0x0032_84b8;
         fakes::boundary_mapped(
-            old_spatial_hash_remove,
             new_spatial_hash_remove,
             200,
             &|c, seed| {
@@ -1251,105 +1233,95 @@ mod tests {
     // word, or 1) and dirty flag retained/cleared. On half of the seeds each the cursor and the
     // modifier are live (adopted after their raw writes).
 
-    pair!(
-        old_spline_modifier_update,
-        new_spline_modifier_update,
-        ssx3_ee::s11::f_00359698__generated,
-        a_spline_modifier_update
-    );
+    pair!(new_spline_modifier_update, a_spline_modifier_update);
 
     #[test]
     fn spline_modifier_update_boundary() {
         const ENTRY: u32 = 0x0035_9698;
-        fakes::boundary(
-            old_spline_modifier_update,
-            new_spline_modifier_update,
-            144,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, SELF_UPD, 0x100 / 4);
-                let case = seed % 18;
-                let mut active = 1u32;
-                let mut stopped = 0u32;
-                let mode: u32;
-                let pos: f32;
-                let speed: f32;
-                let dt: f32;
-                let length: f32;
-                let mut accel = 0.0f32;
-                let mut accel_time: f32;
-                if case < 15 {
-                    let boundary = case / 5;
-                    mode = case % 5;
-                    pos = match boundary {
-                        0 => -60.0,
-                        1 => 5.0,
-                        _ => -49.0,
-                    };
-                    speed = 100.0;
-                    dt = 0.5;
-                    length = 10.0;
-                } else if case == 15 {
-                    active = 0;
-                    mode = r.next_u32() % 5;
-                    pos = f32::from_bits(r.f32(4.0));
-                    speed = f32::from_bits(r.f32(8.0));
-                    dt = f32::from_bits(r.f32(1.0));
-                    length = f32::from_bits(r.f32(5.0));
-                } else if case == 16 {
-                    active = 3;
-                    stopped = 0x8000_0000;
-                    mode = r.next_u32() % 5;
-                    pos = f32::from_bits(r.f32(4.0));
-                    speed = f32::from_bits(r.f32(8.0));
-                    dt = f32::from_bits(r.f32(1.0));
-                    length = f32::from_bits(r.f32(5.0));
-                } else {
-                    active = r.next_u32() | 1;
-                    stopped = if seed % 2 == 0 { 0 } else { r.next_u32() | 1 };
-                    mode = r.next_u32() % 6;
-                    pos = f32::from_bits(r.f32(8.0));
-                    speed = f32::from_bits(r.f32(40.0));
-                    dt = f32::from_bits(r.f32(0.5));
-                    length = f32::from_bits(r.f32(4.0));
-                    accel = f32::from_bits(r.f32(3.0));
-                }
-                match (seed / 18) % 3 {
-                    0 => accel_time = 0.0,
-                    1 => accel_time = -0.5,
-                    _ => accel_time = 2.0,
-                }
-                if case == 17 {
-                    accel_time = if seed % 2 == 0 { 1.25 } else { -0.25 };
-                }
-                put32(c, SELF_UPD + FORCE_TIME, accel_time.to_bits());
-                put32(c, SELF_UPD + FORCE, accel.to_bits());
-                put32(c, SELF_UPD + VELOCITY, speed.to_bits());
-                put32(c, SELF_UPD + OFFSET_DISTANCE, pos.to_bits());
-                put32(c, SELF_UPD + SPLINE_CURSOR_AT + 0xc, length.to_bits());
-                if r.next_u32() % 2 == 0 {
-                    make_cursor_live(c, SELF_UPD + SPLINE_CURSOR_AT);
-                }
-                put32(c, SELF_UPD + SEQUENCE_TYPE, mode);
-                put32(c, SELF_UPD + START, active);
-                put32(c, SELF_UPD + COMPLETE, stopped);
-                put32(c, SELF_UPD + ROOT_TRANSFORM_DIRTY, 0x1111_1111);
-                if r.next_u32() % 2 == 0 {
-                    adopt_stale::<SplineModifier>(c, SELF_UPD);
-                }
-                for i in 0..8u32 {
-                    put32(c, CFG + CFG_TICK_VALS + 4 * i, dt.to_bits());
-                }
-                let gp = c.g[GP][0] as u32;
-                put32(c, gp.wrapping_sub(GP_END_MARGIN_STOP), 0.1f32.to_bits());
-                put32(c, gp.wrapping_sub(GP_END_MARGIN_BOUNCE), 0.25f32.to_bits());
-                put32(c, gp.wrapping_sub(GP_END_MARGIN_STOP4), 0.05f32.to_bits());
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF_UPD as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_spline_modifier_update, 144, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, SELF_UPD, 0x100 / 4);
+            let case = seed % 18;
+            let mut active = 1u32;
+            let mut stopped = 0u32;
+            let mode: u32;
+            let pos: f32;
+            let speed: f32;
+            let dt: f32;
+            let length: f32;
+            let mut accel = 0.0f32;
+            let mut accel_time: f32;
+            if case < 15 {
+                let boundary = case / 5;
+                mode = case % 5;
+                pos = match boundary {
+                    0 => -60.0,
+                    1 => 5.0,
+                    _ => -49.0,
+                };
+                speed = 100.0;
+                dt = 0.5;
+                length = 10.0;
+            } else if case == 15 {
+                active = 0;
+                mode = r.next_u32() % 5;
+                pos = f32::from_bits(r.f32(4.0));
+                speed = f32::from_bits(r.f32(8.0));
+                dt = f32::from_bits(r.f32(1.0));
+                length = f32::from_bits(r.f32(5.0));
+            } else if case == 16 {
+                active = 3;
+                stopped = 0x8000_0000;
+                mode = r.next_u32() % 5;
+                pos = f32::from_bits(r.f32(4.0));
+                speed = f32::from_bits(r.f32(8.0));
+                dt = f32::from_bits(r.f32(1.0));
+                length = f32::from_bits(r.f32(5.0));
+            } else {
+                active = r.next_u32() | 1;
+                stopped = if seed % 2 == 0 { 0 } else { r.next_u32() | 1 };
+                mode = r.next_u32() % 6;
+                pos = f32::from_bits(r.f32(8.0));
+                speed = f32::from_bits(r.f32(40.0));
+                dt = f32::from_bits(r.f32(0.5));
+                length = f32::from_bits(r.f32(4.0));
+                accel = f32::from_bits(r.f32(3.0));
+            }
+            match (seed / 18) % 3 {
+                0 => accel_time = 0.0,
+                1 => accel_time = -0.5,
+                _ => accel_time = 2.0,
+            }
+            if case == 17 {
+                accel_time = if seed % 2 == 0 { 1.25 } else { -0.25 };
+            }
+            put32(c, SELF_UPD + FORCE_TIME, accel_time.to_bits());
+            put32(c, SELF_UPD + FORCE, accel.to_bits());
+            put32(c, SELF_UPD + VELOCITY, speed.to_bits());
+            put32(c, SELF_UPD + OFFSET_DISTANCE, pos.to_bits());
+            put32(c, SELF_UPD + SPLINE_CURSOR_AT + 0xc, length.to_bits());
+            if r.next_u32() % 2 == 0 {
+                make_cursor_live(c, SELF_UPD + SPLINE_CURSOR_AT);
+            }
+            put32(c, SELF_UPD + SEQUENCE_TYPE, mode);
+            put32(c, SELF_UPD + START, active);
+            put32(c, SELF_UPD + COMPLETE, stopped);
+            put32(c, SELF_UPD + ROOT_TRANSFORM_DIRTY, 0x1111_1111);
+            if r.next_u32() % 2 == 0 {
+                adopt_stale::<SplineModifier>(c, SELF_UPD);
+            }
+            for i in 0..8u32 {
+                put32(c, CFG + CFG_TICK_VALS + 4 * i, dt.to_bits());
+            }
+            let gp = c.g[GP][0] as u32;
+            put32(c, gp.wrapping_sub(GP_END_MARGIN_STOP), 0.1f32.to_bits());
+            put32(c, gp.wrapping_sub(GP_END_MARGIN_BOUNCE), 0.25f32.to_bits());
+            put32(c, gp.wrapping_sub(GP_END_MARGIN_STOP4), 0.05f32.to_bits());
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF_UPD as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MultiSplineModifier_Save. ------------------------------------------------------------
@@ -1358,18 +1330,12 @@ mod tests {
     // 64-bit stream lane; the loop re-reading count and spline array, writing each +0x78 word.
     // The typed part is live; the stream's Write sees its words through the window.
 
-    pair!(
-        old_multi_spline_modifier_save,
-        new_multi_spline_modifier_save,
-        ssx3_ee::s11::f_0035b5a8__generated,
-        a_multi_spline_modifier_save
-    );
+    pair!(new_multi_spline_modifier_save, a_multi_spline_modifier_save);
 
     #[test]
     fn multi_spline_modifier_save_boundary() {
         const ENTRY: u32 = 0x0035_b5a8;
         fakes::boundary_mapped(
-            old_multi_spline_modifier_save,
             new_multi_spline_modifier_save,
             96,
             &|c, seed| {
@@ -1439,18 +1405,12 @@ mod tests {
     // SavePath(self+0xd8, whole stream lane); returns the SavePath callee's v0. On odd seeds the
     // modifier is live: the stream's Write sees its words through the window.
 
-    pair!(
-        old_spline_modifier_save,
-        new_spline_modifier_save,
-        ssx3_ee::s11::f_00359f30__generated,
-        a_spline_modifier_save
-    );
+    pair!(new_spline_modifier_save, a_spline_modifier_save);
 
     #[test]
     fn spline_modifier_save_boundary() {
         const ENTRY: u32 = 0x0035_9f30;
         fakes::boundary_mapped(
-            old_spline_modifier_save,
             new_spline_modifier_save,
             64,
             &|c, seed| {
@@ -1504,9 +1464,7 @@ mod tests {
     // 0x7fffffff.
 
     pair!(
-        old_multi_spline_modifier_add_ref,
         new_multi_spline_modifier_add_ref,
-        ssx3_ee::s11::f_0035aad0__generated,
         a_multi_spline_modifier_add_ref
     );
 
@@ -1514,7 +1472,6 @@ mod tests {
     fn multi_spline_modifier_add_ref_boundary() {
         const ENTRY: u32 = 0x0035_aad0;
         fakes::boundary_mapped(
-            old_multi_spline_modifier_add_ref,
             new_multi_spline_modifier_add_ref,
             64,
             &|c, seed| {

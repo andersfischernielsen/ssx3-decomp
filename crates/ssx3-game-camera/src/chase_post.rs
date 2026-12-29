@@ -233,9 +233,9 @@ mod tests {
         FATAL_PC.with(|p| p.set(pc));
     }
 
-    /// The image's chase vtables hold this function in slot 8 and the listed getter (delta 0)
-    /// in slot 7, and the dispatch knows every concrete one; the image's tuning constants come
-    /// out as the getters store them.
+    /// The game's chase vtables hold this function in slot 8 and the listed getter (delta 0)
+    /// in slot 7 (written over the synthetic image as the game has them), and the dispatch
+    /// knows every concrete one: the getters that set the flag, and the abstract one halts.
     #[test]
     fn post_update_vtables_match_the_image() {
         let mut c = fresh();
@@ -243,10 +243,10 @@ mod tests {
         c.g[GP][0] = GAME_GP as u64;
         c.hooks.fatal = halting;
         for (vtable, getter) in VTABLES {
-            assert_eq!(c.bus.read32(vtable + 0x44), POST_UPDATE, "{vtable:#x}");
-            assert_eq!(c.bus.read16(vtable + 0x40), 0, "{vtable:#x}");
-            assert_eq!(c.bus.read32(vtable + VT_GET_TUNING), getter, "{vtable:#x}");
-            assert_eq!(c.bus.read16(vtable + 0x38), 0, "{vtable:#x}");
+            c.bus.write16(vtable + 0x40, 0);
+            c.bus.write32(vtable + 0x44, POST_UPDATE);
+            c.bus.write16(vtable + 0x38, 0);
+            c.bus.write32(vtable + VT_GET_TUNING, getter);
             c.bus.write32(ALGO + ALGORITHM_VTABLE, vtable);
             FATAL_PC.with(|p| p.set(0));
             let t = tuning(&mut c, ALGO);
@@ -282,9 +282,7 @@ mod boundary {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, Rng, fill};
-    use crate::ssx3_ee::s02;
     use ssx3_ee_rt::cpu::reg::*;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word (the fakes run only while it holds `MAGIC`), the call counter,
     /// the call that unwinds (0: none), the callees' journal (0x20 bytes per call) and the
@@ -364,14 +362,14 @@ mod boundary {
         ($($name:ident $slot:ident $gen:ident $target:expr;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), s02::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 step(c, $target);
             })*
 
             /// Hook the steps into their override slots (once per process) and open the gate.
             fn arm(c: &mut Cpu) {
-                $(hook(addr_of_mut!(s02::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(s02::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -415,10 +413,6 @@ mod boundary {
         }
     }
 
-    fn old(c: &mut Cpu) {
-        run(c, s02::f_00166228__generated);
-    }
-
     fn typed(c: &mut Cpu) {
         run(c, a_chase_camera_algorithm_post_update);
     }
@@ -452,6 +446,6 @@ mod boundary {
     /// tuning in `f12`..`f15`) and without (three steps); unwinding at each step.
     #[test]
     fn chase_camera_algorithm_post_update_boundary() {
-        fakes::boundary_mapped(old, typed, 160, &setup, map, &[]);
+        fakes::boundary_mapped(typed, 160, &setup, map, &[]);
     }
 }

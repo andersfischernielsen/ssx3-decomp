@@ -483,7 +483,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -580,7 +579,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::s01::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -589,7 +588,7 @@ mod tests {
             fn arm() {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::s01::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::s01::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -650,14 +649,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                if c.pc == c.g[RA][0] as u32 {
-                    let v = c.g[V0][0];
-                    put64(c, RESULT, v);
-                }
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 if c.pc == c.g[RA][0] as u32 {
@@ -679,12 +671,7 @@ mod tests {
     // 0x8000, 0xffff, random); unwinds at the profile, character and event-record calls. Not
     // reached: none.
 
-    pair_result!(
-        old_podium,
-        new_podium,
-        ssx3_ee::s01::f_00155848__generated,
-        a_be_score_int_get_event_podium_count
-    );
+    pair_result!(new_podium, a_be_score_int_get_event_podium_count);
 
     #[test]
     fn be_score_int_get_event_podium_count_boundary() {
@@ -703,7 +690,7 @@ mod tests {
             1,
         ];
         const CHAR_LOWS: [u32; 9] = [0, 1, 2, 3, 4, 5, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff];
-        fakes::boundary(old_podium, new_podium, 192, &|c, seed| {
+        fakes::boundary(new_podium, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_GET_EVENT_PODIUM_COUNT);
             let flag = if seed % 13 == 0 {
                 match (seed / 13) % 3 {
@@ -764,12 +751,7 @@ mod tests {
     // returned (including nonzero high words); unwinds at the profile, character and placement
     // calls. Not reached: none.
 
-    pair_result!(
-        old_record_result,
-        new_record_result,
-        ssx3_ee::s01::f_001559a8__generated,
-        a_be_score_int_record_event_result
-    );
+    pair_result!(new_record_result, a_be_score_int_record_event_result);
 
     #[test]
     fn be_score_int_record_event_result_boundary() {
@@ -788,7 +770,7 @@ mod tests {
             1,
         ];
         const CHAR_LOWS: [u32; 8] = [0, 1, 2, 3, 4, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff];
-        fakes::boundary(old_record_result, new_record_result, 192, &|c, seed| {
+        fakes::boundary(new_record_result, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_RECORD_EVENT_RESULT);
             let flag = if seed % 13 == 0 {
                 match (seed / 13) % 3 {
@@ -1138,16 +1120,11 @@ mod tests {
         c.g[A3][0] = event_time;
     }
 
-    pair_result!(
-        old_update_records,
-        new_update_records,
-        ssx3_ee::s01::f_00155420__generated,
-        a_be_score_int_update_records
-    );
+    pair_result!(new_update_records, a_be_score_int_update_records);
 
     #[test]
     fn be_score_int_update_records_boundary() {
-        fakes::boundary(old_update_records, new_update_records, 480, &|c, seed| {
+        fakes::boundary(new_update_records, 480, &|c, seed| {
             setup_update_records(c, seed);
         });
     }
@@ -1156,17 +1133,11 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges). Branches:
     // straight line; the incoming v0 lane is left live at normal return. Not reached: none.
 
-    pair_result!(
-        old_commit,
-        new_commit,
-        ssx3_ee::s01::f_001549e0__generated,
-        a_be_score_int_commit_001549e0
-    );
+    pair_result!(new_commit, a_be_score_int_commit_001549e0);
 
     #[test]
     fn be_score_int_commit_001549e0_boundary() {
         fakes::boundary_mapped(
-            old_commit,
             new_commit,
             16,
             &|c, seed| {
@@ -1180,17 +1151,11 @@ mod tests {
         );
     }
 
-    pair_result!(
-        old_save_state,
-        new_save_state,
-        ssx3_ee::s01::f_00155380__generated,
-        a_be_score_int_save_state_00155380
-    );
+    pair_result!(new_save_state, a_be_score_int_save_state_00155380);
 
     #[test]
     fn be_score_int_save_state_00155380_boundary() {
         fakes::boundary_mapped(
-            old_save_state,
             new_save_state,
             16,
             &|c, seed| {
@@ -1204,17 +1169,11 @@ mod tests {
         );
     }
 
-    pair_result!(
-        old_load_state,
-        new_load_state,
-        ssx3_ee::s01::f_00155388__generated,
-        a_be_score_int_load_state_00155388
-    );
+    pair_result!(new_load_state, a_be_score_int_load_state_00155388);
 
     #[test]
     fn be_score_int_load_state_00155388_boundary() {
         fakes::boundary_mapped(
-            old_load_state,
             new_load_state,
             16,
             &|c, seed| {

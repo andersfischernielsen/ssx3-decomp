@@ -158,7 +158,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x2650;
@@ -180,11 +179,7 @@ mod tests {
     /// and falls back to the generated body while the gate is off.
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_static_init),
-                ssx3_ee::s08::f_002b8818__generated,
-            );
+            return fall_back(c, prev_cell(fake_static_init));
         }
         c.g[V0][0] = sx(0);
         c.pc = c.g[RA][0] as u32;
@@ -193,11 +188,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B8818),
-                fake_static_init,
-                prev_cell(fake_static_init),
-            );
+            hook(0x002b_8818, fake_static_init, prev_cell(fake_static_init));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -239,19 +230,14 @@ mod tests {
     #[test]
     fn world_sound_collect_subtree_boundary() {
         let seeds = 48;
-        fakes::boundary(
-            ssx3_ee::s08::f_002badd0__generated,
-            a_world_sound_collect_subtree,
-            seeds,
-            &|c, seed| {
-                c.pc = 0x002b_add0;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_add0, 0);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-                collect_fixture(c, &mut r, seed);
-                c.g[A0][0] = sx(NODES);
-                c.g[A1][0] = sx(OUT);
-            },
-        );
+        fakes::boundary(a_world_sound_collect_subtree, seeds, &|c, seed| {
+            c.pc = 0x002b_add0;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_add0, 0);
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            collect_fixture(c, &mut r, seed);
+            c.g[A0][0] = sx(NODES);
+            c.g[A1][0] = sx(OUT);
+        });
     }
 
     // One branch (the static constructor call): `cWorldSound_StaticInit(1, 0xffff)`, with the
@@ -259,16 +245,11 @@ mod tests {
     #[test]
     fn cworld_sound_global_ctors_boundary() {
         let seeds = 16;
-        fakes::boundary(
-            ssx3_ee::s08::f_002baee8__generated,
-            a_cworld_sound_global_ctors,
-            seeds,
-            &|c, seed| {
-                fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_aee8, 0);
-                c.pc = 0x002b_aee8;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-                arm(c);
-            },
-        );
+        fakes::boundary(a_cworld_sound_global_ctors, seeds, &|c, seed| {
+            fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_aee8, 0);
+            c.pc = 0x002b_aee8;
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            arm(c);
+        });
     }
 }

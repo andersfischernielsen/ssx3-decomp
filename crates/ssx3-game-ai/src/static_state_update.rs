@@ -35,10 +35,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0013_6958, a_update, "RiderStati
 mod tests {
     use super::*;
     use crate::difftest::{DATA, SP as STACK, adopt_stale, fakes};
-    use crate::ssx3_ee::{s00, s01};
+
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V0, V1};
     use ssx3_game_base::vbase::VbPtr;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6b_0000;
     const MAGIC: u32 = 0x1369_58e0;
@@ -63,7 +62,7 @@ mod tests {
 
     fn fake_build(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_build), s00::f_0011e098__generated);
+            return fakes::fall_back(c, fakes::prev_cell(fake_build));
         }
         assert_eq!((c.pc, abi::r32(c, SP)), (BUILD_WORLD_MATRIX, STACK - FRAME));
         log(c, ENTRY);
@@ -94,29 +93,20 @@ mod tests {
 
     #[test]
     fn rider_static_state_update_boundary() {
-        fakes::hook(
-            addr_of_mut!(s00::OVERRIDE_0011E098),
-            fake_build,
-            fakes::prev_cell(fake_build),
-        );
-        fakes::boundary(
-            |c| run(c, s01::f_00136958__generated),
-            |c| run(c, a_update),
-            8,
-            &|c, seed| {
-                fakes::machine(c, seed, 0x0013_6958, 0);
-                c.pc = 0x0013_6958;
-                c.g[RA][0] |= 0xaced_0123_0000_0000;
-                c.bus.write32(GATE, MAGIC);
-                c.bus.write32(MODE, seed % 4);
-                c.bus.write32(STATE, seed / 4 << 31 | RIDER);
-                c.g[A0][0] = 0x1357_2468_0000_0000 | u64::from(STATE);
-                // Odd seeds: the `_vb$6cRider` word is a live typed word with wrong bytes
-                // behind it, so a raw read of it fails the test.
-                if seed % 2 == 1 {
-                    adopt_stale::<VbPtr>(c, STATE);
-                }
-            },
-        );
+        fakes::hook(0x0011_e098, fake_build, fakes::prev_cell(fake_build));
+        fakes::boundary(|c| run(c, a_update), 8, &|c, seed| {
+            fakes::machine(c, seed, 0x0013_6958, 0);
+            c.pc = 0x0013_6958;
+            c.g[RA][0] |= 0xaced_0123_0000_0000;
+            c.bus.write32(GATE, MAGIC);
+            c.bus.write32(MODE, seed % 4);
+            c.bus.write32(STATE, seed / 4 << 31 | RIDER);
+            c.g[A0][0] = 0x1357_2468_0000_0000 | u64::from(STATE);
+            // Odd seeds: the `_vb$6cRider` word is a live typed word with wrong bytes
+            // behind it, so a raw read of it fails the test.
+            if seed % 2 == 1 {
+                adopt_stale::<VbPtr>(c, STATE);
+            }
+        });
     }
 }

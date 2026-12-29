@@ -651,7 +651,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `bedbreward_2`).
@@ -673,7 +672,7 @@ mod tests {
         ($name:ident, $generated:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -681,81 +680,64 @@ mod tests {
         };
     }
 
-    callee_fake!(fake_assign_cstr, ssx3_ee::s10::f_003184e8__generated);
-    callee_fake!(fake_bx_copy, ssx3_ee::s10::f_00317fe8__generated);
-    callee_fake!(fake_strcpy, ssx3_ee::s15::f_004166f4__generated);
-    callee_fake!(fake_bx_ctor, ssx3_ee::s10::f_003182d8__generated);
-    callee_fake!(fake_bolts_init, ssx3_ee::s01::f_0014c620__generated);
-    callee_fake!(fake_rewards_ctor, ssx3_ee::s01::f_0015a778__generated);
-    callee_fake!(fake_rewards_new_ctor, ssx3_ee::s01::f_0015a488__generated);
-    callee_fake!(fake_clear_option, ssx3_ee::s01::f_0015c228__generated);
-    callee_fake!(fake_profile_dtor, ssx3_ee::s01::f_00151368__generated);
-    callee_fake!(fake_rewards_dtor, ssx3_ee::s01::f_0015a7d0__generated);
-    callee_fake!(fake_bolts_destroy, ssx3_ee::s01::f_0014c658__generated);
-    callee_fake!(fake_bx_dtor, ssx3_ee::s10::f_00318260__generated);
+    callee_fake!(
+        fake_assign_cstr,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(fake_bx_copy, ssx3_game_base::difftest::fakes::deleted_body);
+    callee_fake!(fake_strcpy, ssx3_game_base::difftest::fakes::deleted_body);
+    callee_fake!(fake_bx_ctor, ssx3_game_base::difftest::fakes::deleted_body);
+    callee_fake!(
+        fake_bolts_init,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_rewards_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_rewards_new_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_clear_option,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_profile_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_rewards_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_bolts_destroy,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(fake_bx_dtor, ssx3_game_base::difftest::fakes::deleted_body);
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0031_84e8, fake_assign_cstr, prev_cell(fake_assign_cstr));
+        hook(0x0031_7fe8, fake_bx_copy, prev_cell(fake_bx_copy));
+        hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+        hook(0x0031_82d8, fake_bx_ctor, prev_cell(fake_bx_ctor));
+        hook(0x0014_c620, fake_bolts_init, prev_cell(fake_bolts_init));
+        hook(0x0015_a778, fake_rewards_ctor, prev_cell(fake_rewards_ctor));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003184E8),
-            fake_assign_cstr,
-            prev_cell(fake_assign_cstr),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317FE8),
-            fake_bx_copy,
-            prev_cell(fake_bx_copy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-            fake_strcpy,
-            prev_cell(fake_strcpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003182D8),
-            fake_bx_ctor,
-            prev_cell(fake_bx_ctor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014C620),
-            fake_bolts_init,
-            prev_cell(fake_bolts_init),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A778),
-            fake_rewards_ctor,
-            prev_cell(fake_rewards_ctor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A488),
+            0x0015_a488,
             fake_rewards_new_ctor,
             prev_cell(fake_rewards_new_ctor),
         );
+        hook(0x0015_c228, fake_clear_option, prev_cell(fake_clear_option));
+        hook(0x0015_1368, fake_profile_dtor, prev_cell(fake_profile_dtor));
+        hook(0x0015_a7d0, fake_rewards_dtor, prev_cell(fake_rewards_dtor));
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015C228),
-            fake_clear_option,
-            prev_cell(fake_clear_option),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151368),
-            fake_profile_dtor,
-            prev_cell(fake_profile_dtor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A7D0),
-            fake_rewards_dtor,
-            prev_cell(fake_rewards_dtor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014C658),
+            0x0014_c658,
             fake_bolts_destroy,
             prev_cell(fake_bolts_destroy),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
-            fake_bx_dtor,
-            prev_cell(fake_bx_dtor),
-        );
+        hook(0x0031_8260, fake_bx_dtor, prev_cell(fake_bx_dtor));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -797,46 +779,41 @@ mod tests {
     #[test]
     fn be_static_init_destroy_boundary() {
         const ENTRY: u32 = 0x0015_b028;
-        fakes::boundary(
-            ssx3_ee::s01::f_0015b028__generated,
-            a_be_static_init_destroy,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                for &op in INIT_OPS {
-                    if let InitOp::Pool(_, off) = op {
-                        let at = GAME_GP.wrapping_add(off as u32);
-                        c.bus.write32(at, r.next_u32());
-                    }
+        fakes::boundary(a_be_static_init_destroy, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            for &op in INIT_OPS {
+                if let InitOp::Pool(_, off) = op {
+                    let at = GAME_GP.wrapping_add(off as u32);
+                    c.bus.write32(at, r.next_u32());
                 }
-                fill_words(c, &mut r, INIT_TABLES_BASE, INIT_TABLES_LEN);
-                fill_words(c, &mut r, GAME_GP.wrapping_add(0x1bc0), 0x90);
-                fill_words(c, &mut r, EXTRA_BLOCK.wrapping_add(0x284), 0x84c);
-                let (init, priority) = match seed % 4 {
-                    3 => (
-                        full64(&mut r) | 1,
-                        if seed % 8 == 7 {
-                            0xdead_beef_0000_ffff
-                        } else {
-                            0xfffe
-                        },
-                    ),
-                    2 => (0, 0xffff),
-                    _ => (
-                        if seed % 8 == 1 {
-                            1u64 << 32
-                        } else {
-                            1 + (r.next_u32() as u64 & 0xff)
-                        },
-                        0xffff,
-                    ),
-                };
-                c.g[A0][0] = init;
-                c.g[A1][0] = priority;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            fill_words(c, &mut r, INIT_TABLES_BASE, INIT_TABLES_LEN);
+            fill_words(c, &mut r, GAME_GP.wrapping_add(0x1bc0), 0x90);
+            fill_words(c, &mut r, EXTRA_BLOCK.wrapping_add(0x284), 0x84c);
+            let (init, priority) = match seed % 4 {
+                3 => (
+                    full64(&mut r) | 1,
+                    if seed % 8 == 7 {
+                        0xdead_beef_0000_ffff
+                    } else {
+                        0xfffe
+                    },
+                ),
+                2 => (0, 0xffff),
+                _ => (
+                    if seed % 8 == 1 {
+                        1u64 << 32
+                    } else {
+                        1 + (r.next_u32() as u64 & 0xff)
+                    },
+                    0xffff,
+                ),
+            };
+            c.g[A0][0] = init;
+            c.g[A1][0] = priority;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- Global-string wrappers. ----------------------------------------------------------------
@@ -846,24 +823,13 @@ mod tests {
     #[test]
     fn be_assign_global_string_1bc8_boundary() {
         const ENTRY: u32 = 0x0015_bc10;
-        fakes::boundary(
-            ssx3_ee::s01::f_0015bc10__generated,
-            a_be_assign_global_string_1bc8,
-            40,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_full64(&mut r, seed);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
-    }
-
-    fn old_copy_global_string(c: &mut Cpu) {
-        ssx3_ee::s01::f_0015bc30__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
+        fakes::boundary(a_be_assign_global_string_1bc8, 40, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_full64(&mut r, seed);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     fn new_copy_global_string(c: &mut Cpu) {
@@ -877,18 +843,13 @@ mod tests {
     #[test]
     fn be_copy_global_string_1bc8_boundary() {
         const ENTRY: u32 = 0x0015_bc30;
-        fakes::boundary(
-            old_copy_global_string,
-            new_copy_global_string,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = high_full64(&mut r, seed);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_copy_global_string, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = high_full64(&mut r, seed);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // The index lane is used low-32 (`idx << 6`, wrapping), the name lane is forwarded whole
@@ -896,29 +857,24 @@ mod tests {
     #[test]
     fn be_set_name_entry_535617_boundary() {
         const ENTRY: u32 = 0x0015_c188;
-        fakes::boundary(
-            ssx3_ee::s01::f_0015c188__generated,
-            a_be_set_name_entry_535617,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0xdead_beef_0000_0000u64 | ((r.next_u32() as u64) & 0x3f),
-                    1 => full64(&mut r),
-                    _ => (r.next_u32() as u64) & 0x7f,
-                };
-                c.g[A2][0] = high_full64(&mut r, seed);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_be_set_name_entry_535617, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = match seed % 4 {
+                0 => 0xdead_beef_0000_0000u64 | ((r.next_u32() as u64) & 0x3f),
+                1 => full64(&mut r),
+                _ => (r.next_u32() as u64) & 0x7f,
+            };
+            c.g[A2][0] = high_full64(&mut r, seed);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     macro_rules! string_wrapper_test {
         ($name:ident, $old:expr, $new:expr, $entry:expr) => {
             #[test]
             fn $name() {
-                fakes::boundary($old, $new, 32, &|c, seed| {
+                fakes::boundary($new, 32, &|c, seed| {
                     let mut r = prepare(c, seed, $entry);
                     c.g[A0][0] = full64(&mut r);
                     c.g[A1][0] = high_full64(&mut r, seed);
@@ -931,19 +887,19 @@ mod tests {
 
     string_wrapper_test!(
         be_set_string_534d48_boundary,
-        ssx3_ee::s01::f_0015c338__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_be_set_string_534d48,
         0x0015_c338
     );
     string_wrapper_test!(
         be_set_string_534dc0_boundary,
-        ssx3_ee::s01::f_0015c368__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_be_set_string_534dc0,
         0x0015_c368
     );
     string_wrapper_test!(
         be_set_string_534e38_boundary,
-        ssx3_ee::s01::f_0015c398__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_be_set_string_534e38,
         0x0015_c398
     );

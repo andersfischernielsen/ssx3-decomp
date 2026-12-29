@@ -158,10 +158,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 // =============================================================================================
-// Tests: each adapter against the generated body at the boundary (`boundary`): the `Deci2Call`
+// Tests: each adapter at the boundary (`boundary`), against its recorded outcomes: the `Deci2Call`
 // call (target, operation, buffer pointer into the stack) and the RAM outside the stack window.
 // The buffer is in the stack window, so a recording `syscall` hook also reads its first `n` words
-// at call time, and the typed run must see the same words and operation as the old run.
+// at call time, and they go into the outcome with the operation.
 // Branches: every function has one path; the fixtures vary the arguments over the full range
 // (high bits of the 16-bit and byte arguments, both signs of the byte for `ReqSend`) and
 // unwind the callee in a third of the seeds (the `Err` path).
@@ -176,12 +176,11 @@ mod tests {
     thread_local! {
         /// Buffer words seen by `Deci2Call` in the current run: (op, words).
         static SEEN: RefCell<Vec<(u64, Vec<u32>)>> = const { RefCell::new(Vec::new()) };
-        static OLD: RefCell<Vec<(u64, Vec<u32>)>> = const { RefCell::new(Vec::new()) };
         /// Words of the buffer the function under test lays out.
         static WORDS: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
     }
 
-    /// The `firmware` hook: both sides run `Deci2Call`, a firmware call (operation, buffer).
+    /// The `firmware` hook: `Deci2Call`, a firmware call (operation, buffer).
     fn recording_firmware(c: &mut Cpu, call: ssx3_ee_rt::Firmware) -> Option<i64> {
         if let ssx3_ee_rt::Firmware::Deci2Call { function, param } = call {
             let n = WORDS.with(|w| w.get());
@@ -191,35 +190,24 @@ mod tests {
         record_firmware(c, call)
     }
 
-    fn old_run(old: fn(&mut Cpu), c: &mut Cpu) {
-        SEEN.with(|s| s.borrow_mut().clear());
-        old(c);
-        OLD.with(|o| *o.borrow_mut() = SEEN.with(|s| s.borrow().clone()));
-    }
-
     fn typed_run(typed: fn(&mut Cpu), c: &mut Cpu) {
         SEEN.with(|s| s.borrow_mut().clear());
         typed(c);
         let calls = SEEN.take();
         assert_eq!(calls.len(), 1);
-        if crate::difftest::vectors::replay() {
+        {
             crate::difftest::vectors::note_debug(&calls);
-        } else {
-            assert_eq!(OLD.take(), calls, "Deci2Call operation and buffer words");
         }
     }
 
     macro_rules! deci2_test {
-        ($name:ident, $gen:ident, $old:ident, $typed:ident, $adapter:ident, $pc:expr, $salt:expr, $n:expr, $args:expr) => {
-            fn $old(c: &mut Cpu) {
-                old_run(ssx3_ee::s15::$gen, c)
-            }
+        ($name:ident, $typed:ident, $adapter:ident, $pc:expr, $salt:expr, $n:expr, $args:expr) => {
             fn $typed(c: &mut Cpu) {
                 typed_run($adapter, c)
             }
             #[test]
             fn $name() {
-                boundary($old, $typed, 200, &|c, seed| {
+                boundary($typed, 200, &|c, seed| {
                     let mut r = machine(c, seed, $salt, 1);
                     c.hooks.firmware = recording_firmware;
                     WORDS.with(|w| w.set($n));
@@ -237,8 +225,6 @@ mod tests {
 
     deci2_test!(
         sce_deci2_open_matches,
-        f_0042c8a0__generated,
-        open_old,
         open_typed,
         sce_deci2_open_a,
         0x0042_c8a0,
@@ -252,8 +238,6 @@ mod tests {
     );
     deci2_test!(
         sce_deci2_close_matches,
-        f_0042c8e8__generated,
-        close_old,
         close_typed,
         sce_deci2_close_a,
         0x0042_c8e8,
@@ -265,8 +249,6 @@ mod tests {
     );
     deci2_test!(
         sce_deci2_req_send_matches,
-        f_0042c910__generated,
-        req_send_old,
         req_send_typed,
         sce_deci2_req_send_a,
         0x0042_c910,
@@ -284,8 +266,6 @@ mod tests {
     );
     deci2_test!(
         sce_deci2_poll_matches,
-        f_0042c940__generated,
-        poll_old,
         poll_typed,
         sce_deci2_poll_a,
         0x0042_c940,
@@ -297,8 +277,6 @@ mod tests {
     );
     deci2_test!(
         sce_deci2_ex_recv_matches,
-        f_0042c968__generated,
-        ex_recv_old,
         ex_recv_typed,
         sce_deci2_ex_recv_a,
         0x0042_c968,
@@ -312,8 +290,6 @@ mod tests {
     );
     deci2_test!(
         sce_deci2_ex_send_matches,
-        f_0042c9a0__generated,
-        ex_send_old,
         ex_send_typed,
         sce_deci2_ex_send_a,
         0x0042_c9a0,
@@ -327,8 +303,6 @@ mod tests {
     );
     deci2_test!(
         sce_deci2_ex_lock_matches,
-        f_0042ca08__generated,
-        ex_lock_old,
         ex_lock_typed,
         sce_deci2_ex_lock_a,
         0x0042_ca08,
@@ -340,8 +314,6 @@ mod tests {
     );
     deci2_test!(
         sce_deci2_ex_un_lock_matches,
-        f_0042ca30__generated,
-        ex_un_lock_old,
         ex_un_lock_typed,
         sce_deci2_ex_un_lock_a,
         0x0042_ca30,
@@ -353,8 +325,6 @@ mod tests {
     );
     deci2_test!(
         deci2_kputs_matches,
-        f_0042ca58__generated,
-        kputs_old,
         kputs_typed,
         deci2_kputs_a,
         0x0042_ca58,

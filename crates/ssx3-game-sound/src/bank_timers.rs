@@ -491,7 +491,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use std::collections::BTreeSet;
 
     /// This module's fixture range, gate word and magic.
     const BASE: u32 = DATA + 0x63_0000;
@@ -506,7 +505,7 @@ mod tests {
     const TICKS: u32 = BASE + 0x10;
     /// The calls (a bit each) whose fake leaves `v0` as it finds it.
     const KEEP_V0: u32 = BASE + 0x14;
-    /// A callback that runs as generated code once its call is journalled (0: none).
+    /// A callback that runs as its port once its call is journalled (0: none).
     const REAL_BODY: u32 = BASE + 0x18;
     /// `v0`, `pc`, `sp` and `ra` after the run.
     const RESULT: u32 = BASE + 0x20;
@@ -611,19 +610,8 @@ mod tests {
 
     // --- Fake callees. ------------------------------------------------------------------------
 
-    thread_local! {
-        /// The fixture range as the unwinding fake left it.
-        static AT_UNWIND: std::cell::RefCell<Vec<u32>> =
-            const { std::cell::RefCell::new(Vec::new()) };
-    }
-
-    fn snapshot(c: &mut Cpu) -> Vec<u32> {
-        (0..SPAN / 4).map(|i| c.bus.read32(BASE + 4 * i)).collect()
-    }
-
     /// Count and journal a call: the lanes in `lanes` (bit 0 `a0` .. bit 7 `t3`, whole registers;
-    /// 0: the fixture's `LANES`) and `f12`..`f15`; not `sp`, the old bodies had frames and the
-    /// typed ones have none. Returns its number.
+    /// 0: the fixture's `LANES`) and `f12`..`f15`; not `sp`. Returns its number.
     fn journal(c: &mut Cpu, target: u32, lanes: u32) -> u32 {
         let n = c.bus.read32(FAKE_N);
         c.bus.write32(FAKE_N, n + 1);
@@ -676,8 +664,6 @@ mod tests {
             c.g[V0][0] = c.bus.read64(ANSWERS + 8 * row);
         }
         c.pc = if n == c.bus.read32(UNWIND_AT) {
-            let s = snapshot(c);
-            AT_UNWIND.with(|a| *a.borrow_mut() = s);
             0xdead_0000 | n << 4
         } else {
             c.g[RA][0] as u32
@@ -729,15 +715,15 @@ mod tests {
     }
 
     macro_rules! gated_fakes {
-        ($(($fake:ident, $target:expr, $shard:ident, $generated:ident, $slot:ident, $lanes:expr, $effect:expr)),* $(,)?) => {
+        ($(($fake:ident, $target:expr, $shard:ident, $slot:ident, $lanes:expr, $effect:expr)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                        return fall_back(c, prev_cell($fake));
                     }
                     if c.bus.read32(REAL_BODY) == $target {
                         journal(c, $target, $lanes);
-                        return ssx3_ee::$shard::$generated(c);
+                        return fall_back(c, prev_cell($fake));
                     }
                     fake_call(c, $target, $lanes, $effect);
                 }
@@ -745,8 +731,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    use std::ptr::addr_of_mut;
-                    $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, prev_cell($fake));)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }
@@ -757,44 +742,44 @@ mod tests {
     // callbacks and vtable methods, whose lanes the fixture chooses (`LANES`).
     #[rustfmt::skip]
     gated_fakes!(
-        (fake_poll_free, INSTANCE_POLL_FREE, s08, f_002abb80__generated, OVERRIDE_002ABB80, 0b1, no_effect),
-        (fake_update_3d, INSTANCE_UPDATE_3D, s08, f_002ac868__generated, OVERRIDE_002AC868, 0b11, no_effect),
-        (fake_update_instance, UPDATE_BANK_MONITOR_INSTANCE, s08, f_002ab6b0__generated, OVERRIDE_002AB6B0, 0b11, no_effect),
-        (fake_timer_update, TIMER_UPDATE, s08, f_002ab828__generated, OVERRIDE_002AB828, 0b11, no_effect),
-        (fake_timer_kill, TIMER_KILL, s08, f_002ad940__generated, OVERRIDE_002AD940, 0b1, kill_effect),
-        (fake_timer_set, TIMER_SET, s08, f_002ad888__generated, OVERRIDE_002AD888, 0xff, set_effect),
-        (fake_find_free, FIND_FREE_TIMER, s08, f_002adc30__generated, OVERRIDE_002ADC30, 0b11, no_effect),
-        (fake_tick, BANK_MONITOR_TICK, s08, f_002adc10__generated, OVERRIDE_002ADC10, 0, tick_effect),
-        (fake_update_timers, 0x002a_b8e8, s08, f_002ab8e8__generated, OVERRIDE_002AB8E8, 0, no_effect),
-        (fake_update_monitor, 0x002a_b7a0, s08, f_002ab7a0__generated, OVERRIDE_002AB7A0, 0, no_effect),
-        (fake_stop_by_owner, 0x002a_d4d8, s08, f_002ad4d8__generated, OVERRIDE_002AD4D8, 0, no_effect),
-        (fake_stop_all, 0x0028_5f48, s07, f_00285f48__generated, OVERRIDE_00285F48, 0, no_effect),
-        (fake_stop_by_callback, 0x0028_5f80, s07, f_00285f80__generated, OVERRIDE_00285F80, 0, no_effect),
-        (fake_trigger_timer, 0x0028_9448, s07, f_00289448__generated, OVERRIDE_00289448, 0, no_effect),
-        (fake_song_end, 0x0028_e088, s07, f_0028e088__generated, OVERRIDE_0028E088, 0, no_effect),
-        (fake_music_cue, 0x0028_e548, s07, f_0028e548__generated, OVERRIDE_0028E548, 0, no_effect),
-        (fake_next_song, 0x0028_e068, s07, f_0028e068__generated, OVERRIDE_0028E068, 0, no_effect),
-        (fake_delayed, 0x0029_0018, s07, f_00290018__generated, OVERRIDE_00290018, 0, no_effect),
-        (fake_base_loop, 0x0029_2cb8, s07, f_00292cb8__generated, OVERRIDE_00292CB8, 0, no_effect),
-        (fake_surface_loop, 0x0029_2da0, s07, f_00292da0__generated, OVERRIDE_00292DA0, 0, no_effect),
-        (fake_surface_remote, 0x0029_2ef8, s07, f_00292ef8__generated, OVERRIDE_00292EF8, 0, no_effect),
-        (fake_edge_loop, 0x0029_3018, s07, f_00293018__generated, OVERRIDE_00293018, 0, no_effect),
-        (fake_delayed_pitched, 0x0029_0358, s07, f_00290358__generated, OVERRIDE_00290358, 0, no_effect),
-        (fake_avalanche, 0x0029_e4a0, s08, f_0029e4a0__generated, OVERRIDE_0029E4A0, 0, no_effect),
-        (fake_rider_say, 0x002a_1388, s08, f_002a1388__generated, OVERRIDE_002A1388, 0, no_effect),
-        (fake_crowd_pitch, 0x002a_77a8, s08, f_002a77a8__generated, OVERRIDE_002A77A8, 0, no_effect),
-        (fake_midi_play, 0x002a_8b28, s08, f_002a8b28__generated, OVERRIDE_002A8B28, 0, no_effect),
-        (fake_stream_start, 0x002b_1268, s08, f_002b1268__generated, OVERRIDE_002B1268, 0, no_effect),
-        (fake_stream_wait, 0x002b_1348, s08, f_002b1348__generated, OVERRIDE_002B1348, 0, no_effect),
-        (fake_loop_timer, 0x002b_4740, s08, f_002b4740__generated, OVERRIDE_002B4740, 0, no_effect),
-        (fake_forward_slot1, 0x002b_4540, s08, f_002b4540__generated, OVERRIDE_002B4540, 0, no_effect),
-        (fake_bank_idle, 0x002b_47c0, s08, f_002b47c0__generated, OVERRIDE_002B47C0, 0, no_effect),
-        (fake_ambience_loop, 0x0029_1430, s07, f_00291430__generated, OVERRIDE_00291430, 0, no_effect),
-        (fake_wipeout_loop, 0x0029_6e18, s08, f_00296e18__generated, OVERRIDE_00296E18, 0, no_effect),
-        (fake_wipeout_loop2, 0x0029_7430, s08, f_00297430__generated, OVERRIDE_00297430, 0, no_effect),
-        (fake_boost_loop, 0x0029_8d88, s08, f_00298d88__generated, OVERRIDE_00298D88, 0, no_effect),
-        (fake_speech_timer, SPEECH_TIMER, s08, f_002a4a68__generated, OVERRIDE_002A4A68, 0, no_effect),
-        (fake_control_ramp, CONTROL_RAMP, s08, f_002b3e20__generated, OVERRIDE_002B3E20, 0, no_effect),
+        (fake_poll_free, INSTANCE_POLL_FREE, s08, OVERRIDE_002ABB80, 0b1, no_effect),
+        (fake_update_3d, INSTANCE_UPDATE_3D, s08, OVERRIDE_002AC868, 0b11, no_effect),
+        (fake_update_instance, UPDATE_BANK_MONITOR_INSTANCE, s08, OVERRIDE_002AB6B0, 0b11, no_effect),
+        (fake_timer_update, TIMER_UPDATE, s08, OVERRIDE_002AB828, 0b11, no_effect),
+        (fake_timer_kill, TIMER_KILL, s08, OVERRIDE_002AD940, 0b1, kill_effect),
+        (fake_timer_set, TIMER_SET, s08, OVERRIDE_002AD888, 0xff, set_effect),
+        (fake_find_free, FIND_FREE_TIMER, s08, OVERRIDE_002ADC30, 0b11, no_effect),
+        (fake_tick, BANK_MONITOR_TICK, s08, OVERRIDE_002ADC10, 0, tick_effect),
+        (fake_update_timers, 0x002a_b8e8, s08, OVERRIDE_002AB8E8, 0, no_effect),
+        (fake_update_monitor, 0x002a_b7a0, s08, OVERRIDE_002AB7A0, 0, no_effect),
+        (fake_stop_by_owner, 0x002a_d4d8, s08, OVERRIDE_002AD4D8, 0, no_effect),
+        (fake_stop_all, 0x0028_5f48, s07, OVERRIDE_00285F48, 0, no_effect),
+        (fake_stop_by_callback, 0x0028_5f80, s07, OVERRIDE_00285F80, 0, no_effect),
+        (fake_trigger_timer, 0x0028_9448, s07, OVERRIDE_00289448, 0, no_effect),
+        (fake_song_end, 0x0028_e088, s07, OVERRIDE_0028E088, 0, no_effect),
+        (fake_music_cue, 0x0028_e548, s07, OVERRIDE_0028E548, 0, no_effect),
+        (fake_next_song, 0x0028_e068, s07, OVERRIDE_0028E068, 0, no_effect),
+        (fake_delayed, 0x0029_0018, s07, OVERRIDE_00290018, 0, no_effect),
+        (fake_base_loop, 0x0029_2cb8, s07, OVERRIDE_00292CB8, 0, no_effect),
+        (fake_surface_loop, 0x0029_2da0, s07, OVERRIDE_00292DA0, 0, no_effect),
+        (fake_surface_remote, 0x0029_2ef8, s07, OVERRIDE_00292EF8, 0, no_effect),
+        (fake_edge_loop, 0x0029_3018, s07, OVERRIDE_00293018, 0, no_effect),
+        (fake_delayed_pitched, 0x0029_0358, s07, OVERRIDE_00290358, 0, no_effect),
+        (fake_avalanche, 0x0029_e4a0, s08, OVERRIDE_0029E4A0, 0, no_effect),
+        (fake_rider_say, 0x002a_1388, s08, OVERRIDE_002A1388, 0, no_effect),
+        (fake_crowd_pitch, 0x002a_77a8, s08, OVERRIDE_002A77A8, 0, no_effect),
+        (fake_midi_play, 0x002a_8b28, s08, OVERRIDE_002A8B28, 0, no_effect),
+        (fake_stream_start, 0x002b_1268, s08, OVERRIDE_002B1268, 0, no_effect),
+        (fake_stream_wait, 0x002b_1348, s08, OVERRIDE_002B1348, 0, no_effect),
+        (fake_loop_timer, 0x002b_4740, s08, OVERRIDE_002B4740, 0, no_effect),
+        (fake_forward_slot1, 0x002b_4540, s08, OVERRIDE_002B4540, 0, no_effect),
+        (fake_bank_idle, 0x002b_47c0, s08, OVERRIDE_002B47C0, 0, no_effect),
+        (fake_ambience_loop, 0x0029_1430, s07, OVERRIDE_00291430, 0, no_effect),
+        (fake_wipeout_loop, 0x0029_6e18, s08, OVERRIDE_00296E18, 0, no_effect),
+        (fake_wipeout_loop2, 0x0029_7430, s08, OVERRIDE_00297430, 0, no_effect),
+        (fake_boost_loop, 0x0029_8d88, s08, OVERRIDE_00298D88, 0, no_effect),
+        (fake_speech_timer, SPEECH_TIMER, s08, OVERRIDE_002A4A68, 0, no_effect),
+        (fake_control_ramp, CONTROL_RAMP, s08, OVERRIDE_002B3E20, 0, no_effect),
     );
 
     // --- Harness. -----------------------------------------------------------------------------
@@ -834,18 +819,8 @@ mod tests {
         c.bus.write64(ANSWERS + 8 * call, v0);
     }
 
-    fn calls(c: &mut Cpu) -> u32 {
-        c.bus.read32(FAKE_N)
-    }
-
-    /// Journalled argument lane `i` of call `call`.
-    fn lane(c: &mut Cpu, call: u32, i: u32) -> u64 {
-        c.bus.read64(JOURNAL + 0x60 * call + 8 + 8 * i)
-    }
-
-    fn run(seeds: u32, entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &Fix) {
+    fn run(seeds: u32, entry: u32, typed: fn(&mut Cpu), fix: &Fix) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -880,88 +855,15 @@ mod tests {
         }
     }
 
-    /// The branches the old body takes over the seeds, as `labels` reads them off the machine
-    /// after each run, are exactly `want`.
-    fn reaches(
-        seeds: u32,
-        entry: u32,
-        old: fn(&mut Cpu),
-        fix: &Fix,
-        labels: &dyn Fn(&mut Cpu, u32) -> Vec<&'static str>,
-        want: &[&'static str],
-    ) {
-        let mut seen = BTreeSet::new();
-        for seed in 0..seeds {
-            let mut c = crate::difftest::fresh();
-            setup(&mut c, seed, entry, fix);
-            old(&mut c);
-            seen.extend(labels(&mut c, seed));
-        }
-        let want: BTreeSet<&str> = want.iter().copied().collect();
-        assert_eq!(seen, want);
-    }
-
-    /// Unwinds at each call index in `at`, on every seventh seed. Both bodies must stop at that
-    /// call: no later call, nothing stored after it, `pc` the unwind address, and the same `v0`
-    /// and fixture range (not `sp`: the old body left its frame open there). Every index must be
-    /// reached.
-    fn unwinds(
-        seeds: u32,
-        entry: u32,
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        fix: &Fix,
-        at: &[u32],
-    ) {
-        for &n in at {
-            let mut reached = 0;
-            for seed in (0..seeds).step_by(7) {
-                let mut ends = Vec::new();
-                for f in [old, typed] {
-                    let mut c = crate::difftest::fresh();
-                    setup(&mut c, seed, entry, fix);
-                    put32(&mut c, UNWIND_AT, n);
-                    AT_UNWIND.with(|a| a.borrow_mut().clear());
-                    f(&mut c);
-                    if calls(&mut c) <= n {
-                        ends.push(None);
-                        continue;
-                    }
-                    let what = format!("seed {seed} unwind at call {n}");
-                    assert_eq!(calls(&mut c), n + 1, "{what}: calls after the unwind");
-                    assert_eq!(c.pc, 0xdead_0000 | n << 4, "{what}: pc");
-                    let now = snapshot(&mut c);
-                    let then = AT_UNWIND.with(|a| a.take());
-                    assert!(now == then, "{what}: stored after the unwind");
-                    ends.push(Some((c.g[V0][0], now)));
-                }
-                assert!(
-                    ends[0] == ends[1],
-                    "seed {seed} unwind at call {n}: old and typed differ"
-                );
-                reached += ends[0].is_some() as u32;
-            }
-            assert!(reached > 0, "no seed unwinds at call {n}");
-        }
-    }
-
-    /// The comparison and the unwinds again with callees that leave `v0` alone at each of the
-    /// calls `at`: the caller, or whoever sees the unwind, then finds what the function put there.
-    fn keeps_v0(
-        seeds: u32,
-        entry: u32,
-        [old, typed]: [fn(&mut Cpu); 2],
-        [old_kept, typed_kept]: [fn(&mut Cpu); 2],
-        fix: &'static Fix,
-        at: &[u32],
-    ) {
+    /// The comparison again with callees that leave `v0` alone at each of the calls `at`: the
+    /// caller then finds what the function put there.
+    fn keeps_v0(seeds: u32, entry: u32, typed_kept: fn(&mut Cpu), fix: &'static Fix, at: &[u32]) {
         for &n in at {
             let keep = move |c: &mut Cpu, r: &mut Rng, seed: u32| {
                 fix(c, r, seed);
                 put32(c, KEEP_V0, 1 << n);
             };
-            run(seeds, entry, old_kept, typed_kept, &keep);
-            unwinds(seeds, entry, old, typed, &keep, &[n]);
+            run(seeds, entry, typed_kept, &keep);
         }
     }
 
@@ -1144,35 +1046,6 @@ mod tests {
         c.g[A1][0] = sys;
     }
 
-    fn instance_labels(c: &mut Cpu, seed: u32) -> Vec<&'static str> {
-        let made = calls(c);
-        if made == 1 {
-            let free = c.bus.read64(ANSWERS);
-            return vec![match free {
-                0 => "dt not positive",
-                1 => "free",
-                _ => "free in the upper word",
-            }];
-        }
-        let index = c.bus.read16(INST + INSTANCE_CALLBACK + MEMBER_INDEX) as i16;
-        let callback = match (made, index) {
-            (2, 0) => "no callback",
-            (3, i) if i < 0 => "plain callback",
-            (3, i) if i > 0 => "virtual callback",
-            _ => "unexpected",
-        };
-        let sys = seed / (4 * 6 * 5) % 5;
-        let monitor = match (sys, lane(c, made - 1, 1)) {
-            (0 | 1, 1..) => "monitor",
-            (2, 0) => "no sound object",
-            (3, 0) => "no system",
-            (4, 1..) => "system null in the low word only",
-            _ => "unexpected",
-        };
-        vec![callback, monitor]
-    }
-
-    with_v0!(old_instance, ssx3_ee::s08::f_002ab6b0__generated);
     with_v0!(typed_instance, a_update_bank_monitor_instance);
 
     /// Reaches: free (low word, upper word only), `dt` not above zero, no callback, the plain and
@@ -1180,46 +1053,11 @@ mod tests {
     #[test]
     fn ssx_audio_system_update_bank_monitor_instance_boundary() {
         let entry = 0x002a_b6b0;
-        let old = ssx3_ee::s08::f_002ab6b0__generated;
-        run(
-            INSTANCE_SEEDS,
-            entry,
-            old_instance,
-            typed_instance,
-            &instance_fix,
-        );
-        reaches(
-            INSTANCE_SEEDS,
-            entry,
-            old,
-            &instance_fix,
-            &instance_labels,
-            &[
-                "dt not positive",
-                "free",
-                "free in the upper word",
-                "no callback",
-                "plain callback",
-                "virtual callback",
-                "monitor",
-                "no sound object",
-                "no system",
-                "system null in the low word only",
-            ],
-        );
-        unwinds(
-            INSTANCE_SEEDS,
-            entry,
-            old,
-            a_update_bank_monitor_instance,
-            &instance_fix,
-            &[0, 1, 2],
-        );
+        run(INSTANCE_SEEDS, entry, typed_instance, &instance_fix);
         keeps_v0(
             INSTANCE_SEEDS,
             entry,
-            [old, a_update_bank_monitor_instance],
-            [old_instance, typed_instance],
+            typed_instance,
             &instance_fix,
             &[1, 2],
         );
@@ -1252,46 +1090,13 @@ mod tests {
         c.g[A0][0] = wide(r, SYS);
     }
 
-    fn monitor_labels(c: &mut Cpu, seed: u32) -> Vec<&'static str> {
-        let dt = c.bus.read32(JOURNAL + 0x48);
-        vec![match (calls(c), seed % 3, dt) {
-            (64, 0, 1..) => "running",
-            (64, 1 | 2, 0) => "paused",
-            _ => "unexpected",
-        }]
-    }
-
-    with_v0!(old_monitor, ssx3_ee::s08::f_002ab7a0__generated);
     with_v0!(typed_monitor, a_update_bank_monitor);
 
     /// Reaches: running and paused, each through all 64 instances.
     #[test]
     fn ssx_audio_system_update_bank_monitor_boundary() {
         let entry = 0x002a_b7a0;
-        let old = ssx3_ee::s08::f_002ab7a0__generated;
-        run(
-            MONITOR_SEEDS,
-            entry,
-            old_monitor,
-            typed_monitor,
-            &monitor_fix,
-        );
-        reaches(
-            MONITOR_SEEDS,
-            entry,
-            old,
-            &monitor_fix,
-            &monitor_labels,
-            &["running", "paused"],
-        );
-        unwinds(
-            MONITOR_SEEDS,
-            entry,
-            old,
-            a_update_bank_monitor,
-            &monitor_fix,
-            &[0, 1, 31, 63],
-        );
+        run(MONITOR_SEEDS, entry, typed_monitor, &monitor_fix);
     }
 
     // --- BankMonitor_TimerUpdate. -------------------------------------------------------------
@@ -1339,64 +1144,14 @@ mod tests {
         c.g[A1][0] = wide(r, SYS);
     }
 
-    fn timer_labels(c: &mut Cpu, seed: u32) -> Vec<&'static str> {
-        let made = calls(c);
-        if made == 0 {
-            let active = c.bus.read32(TIMER + TIMER_ACTIVE) != 0;
-            return vec![if active { "not due" } else { "inactive" }];
-        }
-        let index = c.bus.read16(TIMER + TIMER_CALLBACK + MEMBER_INDEX) as i16;
-        let answer = seed / (3 * 6 * 5) % 4;
-        vec![
-            match index {
-                ..0 => "plain callback",
-                0 => "index zero",
-                _ => "virtual callback",
-            },
-            match (made, answer) {
-                (1, 0) => "re-armed",
-                (2, 2) => "killed by the upper word",
-                (2, 1 | 3) => "killed",
-                _ => "unexpected",
-            },
-        ]
-    }
-
-    with_v0!(old_timer, ssx3_ee::s08::f_002ab828__generated);
     with_v0!(typed_timer, a_timer_update);
 
     /// Reaches: inactive, not due, and due with every callback shape, re-armed and killed.
     #[test]
     fn bank_monitor_timer_update_boundary() {
         let entry = 0x002a_b828;
-        let old = ssx3_ee::s08::f_002ab828__generated;
-        run(TIMER_SEEDS, entry, old_timer, typed_timer, &timer_fix);
-        reaches(
-            TIMER_SEEDS,
-            entry,
-            old,
-            &timer_fix,
-            &timer_labels,
-            &[
-                "inactive",
-                "not due",
-                "plain callback",
-                "index zero",
-                "virtual callback",
-                "re-armed",
-                "killed",
-                "killed by the upper word",
-            ],
-        );
-        unwinds(TIMER_SEEDS, entry, old, a_timer_update, &timer_fix, &[0, 1]);
-        keeps_v0(
-            TIMER_SEEDS,
-            entry,
-            [old, a_timer_update],
-            [old_timer, typed_timer],
-            &timer_fix,
-            &[0, 1],
-        );
+        run(TIMER_SEEDS, entry, typed_timer, &timer_fix);
+        keeps_v0(TIMER_SEEDS, entry, typed_timer, &timer_fix, &[0, 1]);
     }
 
     /// The two callbacks that store, as their real bodies, behind the timer that calls them. Even
@@ -1410,6 +1165,11 @@ mod tests {
         };
         put32(c, REAL_BODY, real);
         put32(c, LANES, 0b1_1111);
+        // The callback constant itself (the synthetic image has hash words there): a plain
+        // function (index -1) with one of the game's deltas.
+        let delta: u16 = if real == SPEECH_TIMER { 0 } else { 280 };
+        put32(c, at, 0xffff_0000 | delta as u32);
+        put32(c, at + 4, real);
         let words = [c.bus.read32(at), c.bus.read32(at + 4)];
         assert_eq!(words[1], real);
         for (at, v) in [
@@ -1439,37 +1199,12 @@ mod tests {
     const SPEECH_WORD: u32 = 0x5818;
     const SONG: u32 = BASE + 0x2700;
 
-    fn storing_callback_labels(c: &mut Cpu, seed: u32) -> Vec<&'static str> {
-        let killed = match calls(c) {
-            1 => false,
-            2 => c.bus.read32(TIMER + TIMER_ACTIVE) == 0,
-            _ => return vec!["unexpected"],
-        };
-        let delta = c.bus.read16(SPEECH_TIMER_CALLBACK) as i16 as u32;
-        let word = c.bus.read32(SYS.wrapping_add(delta) + SPEECH_WORD);
-        vec![match (seed % 2, killed) {
-            (0, true) if word == 0 => "speech timer killed",
-            (1, false) => "ramp goes on",
-            (1, true) => "ramp killed",
-            _ => "unexpected",
-        }]
-    }
-
     /// Reaches: the speech timer's callback, which clears its word and ends the timer, and the
     /// control ramp both on its way and at its end. The songs' bytes are in the compared memory.
     #[test]
     fn bank_monitor_timer_update_runs_the_storing_callbacks() {
         let entry = 0x002a_b828;
-        let old = ssx3_ee::s08::f_002ab828__generated;
-        run(120, entry, old_timer, typed_timer, &storing_callback_fix);
-        reaches(
-            120,
-            entry,
-            old,
-            &storing_callback_fix,
-            &storing_callback_labels,
-            &["speech timer killed", "ramp goes on", "ramp killed"],
-        );
+        run(120, entry, typed_timer, &storing_callback_fix);
     }
 
     // --- SSXAudioSystem_UpdateTimers. ---------------------------------------------------------
@@ -1496,39 +1231,13 @@ mod tests {
         c.g[A0][0] = wide(r, SYS);
     }
 
-    fn timers_labels(c: &mut Cpu, seed: u32) -> Vec<&'static str> {
-        vec![match (calls(c), seed % 4) {
-            (49, 0 | 1) => "running",
-            (0, 2 | 3) => "stopped",
-            _ => "unexpected",
-        }]
-    }
-
-    with_v0!(old_timers, ssx3_ee::s08::f_002ab8e8__generated);
     with_v0!(typed_timers, a_update_timers);
 
     /// Reaches: stopped (`v0` is the flag), and running through the tick and all 48 timers.
     #[test]
     fn ssx_audio_system_update_timers_boundary() {
         let entry = 0x002a_b8e8;
-        let old = ssx3_ee::s08::f_002ab8e8__generated;
-        run(TIMERS_SEEDS, entry, old_timers, typed_timers, &timers_fix);
-        reaches(
-            TIMERS_SEEDS,
-            entry,
-            old,
-            &timers_fix,
-            &timers_labels,
-            &["running", "stopped"],
-        );
-        unwinds(
-            TIMERS_SEEDS,
-            entry,
-            old,
-            a_update_timers,
-            &timers_fix,
-            &[0, 1, 2, 24, 48],
-        );
+        run(TIMERS_SEEDS, entry, typed_timers, &timers_fix);
     }
 
     // --- BankMonitor_SndTickCallback. ---------------------------------------------------------
@@ -1543,6 +1252,17 @@ mod tests {
         let table = d.of(&[VT_SYSTEM, VT_SYSTEM_BASE, VT_MONITOR, TABLE]);
         put32(c, GAME_GP + GP_MONITOR, MONITOR);
         put32(c, OTHER_GP + GP_MONITOR, MONITOR_B);
+        // The game's three tick slots (the synthetic image has hash words there): the audio
+        // system's `SSXAudioSystem_UpdateTimers` through its two bases, the monitor's own
+        // `BankMonitor_Tick`.
+        for (vtable, delta, func) in [
+            (VT_SYSTEM, -28272i16, 0x002a_b8e8),
+            (VT_SYSTEM_BASE, -22792, 0x002a_b8e8),
+            (VT_MONITOR, 0, BANK_MONITOR_TICK),
+        ] {
+            put32(c, vtable + SLOT_TICK, delta as u16 as u32);
+            put32(c, vtable + SLOT_TICK + 4, func);
+        }
         for monitor in [MONITOR, MONITOR_B] {
             put32(c, monitor + MONITOR_VTABLE, table);
         }
@@ -1555,68 +1275,14 @@ mod tests {
         c.g[GP][0] = sx(gp);
     }
 
-    fn snd_tick_labels(c: &mut Cpu, _seed: u32) -> Vec<&'static str> {
-        let target = c.bus.read32(JOURNAL);
-        vec![
-            match lane(c, 0, 1) as u32 {
-                MONITOR => "the game's gp",
-                MONITOR_B => "another gp",
-                _ => "unexpected",
-            },
-            match (calls(c), target) {
-                (1, 0x002a_b8e8) => "audio system tick",
-                (1, 0x002a_dc10) => "monitor tick",
-                (1, NO_FUNCTION) => "other function",
-                _ => "unexpected",
-            },
-        ]
-    }
-
-    with_v0!(old_snd_tick, ssx3_ee::s08::f_002ad998__generated);
     with_v0!(typed_snd_tick, a_snd_tick_callback);
 
     /// Reaches: the one path, with every tick method the game's tables hold and both `gp` values.
     #[test]
     fn bank_monitor_snd_tick_callback_boundary() {
         let entry = 0x002a_d998;
-        let old = ssx3_ee::s08::f_002ad998__generated;
-        run(
-            SND_TICK_SEEDS,
-            entry,
-            old_snd_tick,
-            typed_snd_tick,
-            &snd_tick_fix,
-        );
-        reaches(
-            SND_TICK_SEEDS,
-            entry,
-            old,
-            &snd_tick_fix,
-            &snd_tick_labels,
-            &[
-                "the game's gp",
-                "another gp",
-                "audio system tick",
-                "monitor tick",
-                "other function",
-            ],
-        );
-        unwinds(
-            SND_TICK_SEEDS,
-            entry,
-            old,
-            a_snd_tick_callback,
-            &snd_tick_fix,
-            &[0],
-        );
-        keeps_v0(
-            SND_TICK_SEEDS,
-            entry,
-            [old, a_snd_tick_callback],
-            [old_snd_tick, typed_snd_tick],
-            &snd_tick_fix,
-            &[0],
-        );
+        run(SND_TICK_SEEDS, entry, typed_snd_tick, &snd_tick_fix);
+        keeps_v0(SND_TICK_SEEDS, entry, typed_snd_tick, &snd_tick_fix, &[0]);
     }
 
     // --- BankMonitor_AddTimer. ----------------------------------------------------------------
@@ -1658,39 +1324,12 @@ mod tests {
         c.g[A0][0] = wide(r, MONITOR);
     }
 
-    fn add_labels(c: &mut Cpu, _seed: u32) -> Vec<&'static str> {
-        let slot = c.bus.read64(ANSWERS);
-        vec![match (calls(c), slot as i64, slot as i32) {
-            (1, -1, _) => "no free timer",
-            (1, ..0, 0..) => "negative in the upper word only",
-            (2, 0.., ..0) => "negative in the low word only",
-            (2, 0.., 0..) => "started",
-            _ => "unexpected",
-        }]
-    }
-
-    with_v0!(old_add, ssx3_ee::s08::f_002adca0__generated);
     with_v0!(typed_add, a_add_timer);
 
     /// Reaches: no free timer and started, each also with disagreeing upper and low words.
     #[test]
     fn bank_monitor_add_timer_boundary() {
         let entry = 0x002a_dca0;
-        let old = ssx3_ee::s08::f_002adca0__generated;
-        run(ADD_SEEDS, entry, old_add, typed_add, &add_fix);
-        reaches(
-            ADD_SEEDS,
-            entry,
-            old,
-            &add_fix,
-            &add_labels,
-            &[
-                "no free timer",
-                "negative in the upper word only",
-                "negative in the low word only",
-                "started",
-            ],
-        );
-        unwinds(ADD_SEEDS, entry, old, a_add_timer, &add_fix, &[0, 1]);
+        run(ADD_SEEDS, entry, typed_add, &add_fix);
     }
 }

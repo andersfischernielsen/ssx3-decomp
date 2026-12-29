@@ -1774,9 +1774,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1};
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 3).
     const DATA: u32 = 0x0168_0000;
@@ -1873,7 +1871,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -1881,7 +1879,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -2302,17 +2300,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -2334,21 +2327,21 @@ mod tests {
     boundary_test!(
         ui_state_on_activate_boundary,
         0x0039_e4c0,
-        ee::s13::f_0039e4c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ui_state_on_activate_a,
         96
     );
     boundary_test!(
         rule_select_on_activate_boundary,
         0x0019_1c48,
-        ee::s02::f_00191c48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rule_select_on_activate_a,
         24
     );
     boundary_test!(
         title_init_boundary,
         0x0019_4778,
-        ee::s02::f_00194778__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         title_init_a,
         96
     );
@@ -2369,21 +2362,21 @@ mod tests {
     boundary_test!(
         career_stats_ctor_boundary,
         0x001f_54b0,
-        ee::s04::f_001f54b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_ctor_a,
         64
     );
     boundary_test!(
         career_stats_init_boundary,
         0x001f_5508,
-        ee::s04::f_001f5508__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_init_a,
         96
     );
     boundary_test!(
         career_stats_transition_in_boundary,
         0x001f_55c0,
-        ee::s04::f_001f55c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_transition_in_a,
         64,
         |c, seed, _rng| {
@@ -2393,14 +2386,14 @@ mod tests {
     boundary_test!(
         career_stats_on_activate_boundary,
         0x001f_55e8,
-        ee::s04::f_001f55e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_on_activate_a,
         48
     );
     boundary_test!(
         career_stats_on_widget_notify_boundary,
         0x001f_5618,
-        ee::s04::f_001f5618__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_on_widget_notify_a,
         40,
         |c, seed, _rng| {
@@ -2411,7 +2404,7 @@ mod tests {
     boundary_test!(
         career_stats_on_widget_action_boundary,
         0x001f_5650,
-        ee::s04::f_001f5650__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_on_widget_action_a,
         160,
         |c, seed, _rng| {
@@ -2426,7 +2419,7 @@ mod tests {
     boundary_test!(
         career_stats_handle_input_boundary,
         0x001f_56c8,
-        ee::s04::f_001f56c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_handle_input_a,
         768,
         |c, seed, rng| {
@@ -2451,7 +2444,7 @@ mod tests {
     boundary_test!(
         career_stats_show_page_boundary,
         0x001f_5a38,
-        ee::s04::f_001f5a38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_show_page_a,
         160,
         |c, seed, _rng| {
@@ -2464,7 +2457,7 @@ mod tests {
     boundary_test!(
         career_stats_select_page_boundary,
         0x001f_5ba8,
-        ee::s04::f_001f5ba8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_select_page_a,
         192,
         |c, seed, _rng| {
@@ -2474,7 +2467,7 @@ mod tests {
     boundary_test!(
         career_stats_set_text_boundary,
         0x001f_6840,
-        ee::s04::f_001f6840__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_set_text_a,
         64,
         |c, seed, _rng| {
@@ -2489,21 +2482,21 @@ mod tests {
     boundary_test!(
         career_stats_count_medals_boundary,
         0x001f_6f30,
-        ee::s04::f_001f6f30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_count_medals_a,
         192
     );
     boundary_test!(
         career_stats_ctor_2_boundary,
         0x0022_0e58,
-        ee::s05::f_00220e58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_ctor_2_a,
         32
     );
     boundary_test!(
         career_stats_dtor_boundary,
         0x0022_0e90,
-        ee::s05::f_00220e90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         career_stats_dtor_a,
         32
     );
@@ -2541,7 +2534,7 @@ mod tests {
     boundary_test!(
         hud_meter_set_rect_boundary,
         0x0020_ec18,
-        ee::s05::f_0020ec18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         hud_meter_set_rect_a,
         256,
         |c, seed, rng| {
@@ -2559,7 +2552,7 @@ mod tests {
     boundary_test!(
         hud_meter_ctor_boundary,
         0x0020_eaa0,
-        ee::s05::f_0020eaa0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         hud_meter_ctor_a,
         160,
         |c, seed, rng| {
@@ -2577,7 +2570,7 @@ mod tests {
     boundary_test!(
         hud_meter_dtor_boundary,
         0x0020_eb08,
-        ee::s05::f_0020eb08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         hud_meter_dtor_a,
         160,
         |c, seed, _rng| {
@@ -2606,7 +2599,7 @@ mod tests {
     boundary_test!(
         load_state_init_boundary,
         0x0024_5b80,
-        ee::s06::f_00245b80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_state_init_a,
         240,
         |c, seed, _rng| {
@@ -2619,7 +2612,7 @@ mod tests {
     boundary_test!(
         load_state_on_widget_created_boundary,
         0x0024_5cd0,
-        ee::s06::f_00245cd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_state_on_widget_created_a,
         96,
         |c, seed, _rng| {
@@ -2643,9 +2636,7 @@ mod tests {
 mod n35_pages {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SPRINTF: u32 = 0x0041_7828;
@@ -2716,11 +2707,9 @@ mod n35_pages {
 
     fn run_generated(c: &mut Cpu, target: u32) {
         match target {
-            HIDE_OBJECT => ee::s13::f_0039e8b8__generated(c),
-            SHOW_OBJECT => ee::s13::f_0039e948__generated(c),
-            SET_STRING => ee::s13::f_003a0c50__generated(c),
-            BUILD_NAME => ee::s00::f_00116950__generated(c),
-            MEM_SET => ee::s14::f_003e6448__generated(c),
+            SET_STRING => ssx3_game_base::difftest::fakes::deleted_body(c),
+            BUILD_NAME => ssx3_game_base::difftest::fakes::deleted_body(c),
+            MEM_SET => ssx3_game_base::difftest::fakes::deleted_body(c),
             _ => unreachable!(),
         }
     }
@@ -2752,18 +2741,25 @@ mod n35_pages {
     fn fake(c: &mut Cpu, target: u32) {
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         match target {
-            SPRINTF => return fakes::fold(c, ee::s15::f_00417828__generated),
+            SPRINTF => return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body),
             STR_HASH => {
                 if in_stack(args[0]) {
-                    return fakes::fold(c, ee::s10::f_00317670__generated);
+                    return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
                 }
                 // A static label is hashed on both sides. Use the installed hash.
-                return fakes::fall_back(c, &P_HASH, ee::s10::f_00317670__generated);
+                return fakes::fall_back(c, &P_HASH);
             }
-            HIDE_OBJECT | SHOW_OBJECT | SET_STRING | BUILD_NAME | MEM_SET => {
-                return run_generated(c, target);
+            // The typed side calls Hide/Show by address too (constant names): both sides run the
+            // installed ports, which replay has as well.
+            HIDE_OBJECT => {
+                return fakes::fall_back(c, &P_HIDE);
             }
-            BONUS_NAME => return fakes::fold(c, ee::s00::f_00116e08__generated),
+            SHOW_OBJECT => {
+                return fakes::fall_back(c, &P_SHOW);
+            }
+            // Only the old pages call these (the typed side owns them as values).
+            SET_STRING | BUILD_NAME | MEM_SET => return run_generated(c, target),
+            BONUS_NAME => return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body),
             _ => {}
         }
         let seed = c.bus.read32(SEED);
@@ -2829,13 +2825,13 @@ mod n35_pages {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, $generated);
+                        return fakes::fall_back(c, &$previous);
                     }
                     fake(c, $target);
                 }
             )*
             fn install() {
-                $(fakes::hook(addr_of_mut!($slot), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$previous);)*
             }
         };
     }
@@ -2845,168 +2841,168 @@ mod n35_pages {
             hash,
             P_HASH,
             ee::s10::OVERRIDE_00317670,
-            ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STR_HASH
         ),
         (
             sprintf_hook,
             P_FORMAT,
             ee::s15::OVERRIDE_00417828,
-            ee::s15::f_00417828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SPRINTF
         ),
         (
             hide,
             P_HIDE,
             ee::s13::OVERRIDE_0039E8B8,
-            ee::s13::f_0039e8b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             HIDE_OBJECT
         ),
         (
             show,
             P_SHOW,
             ee::s13::OVERRIDE_0039E948,
-            ee::s13::f_0039e948__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SHOW_OBJECT
         ),
         (
             set_string_hook,
             P_SET_STRING,
             ee::s13::OVERRIDE_003A0C50,
-            ee::s13::f_003a0c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_STRING
         ),
         (
             first,
             P_FIRST,
             ee::s13::OVERRIDE_00397840,
-            ee::s13::f_00397840__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LIST_FIRST
         ),
         (
             find,
             P_FIND,
             ee::s13::OVERRIDE_0039D860,
-            ee::s13::f_0039d860__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FIND_OBJECT
         ),
         (
             backend,
             P_BACKEND,
             ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             BE_GET_INSTANCE
         ),
         (
             interface,
             P_INTERFACE,
             ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             BE_GET_INTERFACE
         ),
         (
             character,
             P_CHARACTER,
             ee::s01::OVERRIDE_0014A080,
-            ee::s01::f_0014a080__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_CHARACTER_ID
         ),
         (
             best,
             P_BEST,
             ee::s01::OVERRIDE_00155288,
-            ee::s01::f_00155288__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_BEST_RECORDS
         ),
         (
             track,
             P_TRACK,
             ee::s01::OVERRIDE_00144C60,
-            ee::s01::f_00144c60__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_TRACK_NAME
         ),
         (
             kind,
             P_KIND,
             ee::s01::OVERRIDE_00145870,
-            ee::s01::f_00145870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MAP_EVENT_TYPE
         ),
         (
             record,
             P_RECORD,
             ee::s01::OVERRIDE_001456A0,
-            ee::s01::f_001456a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_EVENT_RECORD
         ),
         (
             allocate,
             P_ALLOCATE,
             ee::s10::OVERRIDE_00317E30,
-            ee::s10::f_00317e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ALLOCATE
         ),
         (
             free,
             P_FREE,
             ee::s10::OVERRIDE_00317E98,
-            ee::s10::f_00317e98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FREE
         ),
         (
             free_text,
             P_FREE_TEXT,
             ee::s13::OVERRIDE_003A0B38,
-            ee::s13::f_003a0b38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FREE_TEXT
         ),
         (
             count_lines,
             P_COUNT_LINES,
             ee::s13::OVERRIDE_003A0B90,
-            ee::s13::f_003a0b90__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             COUNT_LINES
         ),
         (
             text_id,
             P_TEXT_ID,
             ee::s13::OVERRIDE_003A1000,
-            ee::s13::f_003a1000__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_TEXT_BY_ID
         ),
         (
             mem_set,
             P_MEM_SET,
             ee::s14::OVERRIDE_003E6448,
-            ee::s14::f_003e6448__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MEM_SET
         ),
         (
             build_name,
             P_BUILD_NAME,
             ee::s00::OVERRIDE_00116950,
-            ee::s00::f_00116950__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             BUILD_NAME
         ),
         (
             bonus_name,
             P_BONUS_NAME,
             ee::s00::OVERRIDE_00116E08,
-            ee::s00::f_00116e08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             BONUS_NAME
         ),
         (
             record_level,
             P_RECORD_LEVEL,
             ee::s01::OVERRIDE_001552B0,
-            ee::s01::f_001552b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_RECORD_LEVEL
         ),
         (
             min_sec,
             P_MIN_SEC,
             ee::s05::OVERRIDE_0020A1A8,
-            ee::s05::f_0020a1a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FORMAT_MIN_SEC
         ),
     );
@@ -3059,6 +3055,79 @@ mod n35_pages {
         rng
     }
 
+    /// Free fixture words between the widgets and the allocation arena: the level names and the
+    /// trick-name parts the highlights page reads through the image's pointer tables.
+    const LEVEL_TEXT: u32 = BASE + 0x3000;
+    const TRICK_PARTS: u32 = BASE + 0x3100;
+
+    /// The image data the three row pages read, which the synthetic image does not hold: the
+    /// widget names and the row-name and text formats (this fixture's own names; on hash words
+    /// the old `sprintf` overruns its stack buffers), the highlight level-name and trick tables,
+    /// the bonus table's trick words, and the trick-name part tables (`Trick_BuildName`'s
+    /// pointers, `0x43cf40..0x43d3a0` and `gp - 0x2100`), each pointing at a one-letter part.
+    fn page_data(c: &mut Cpu) {
+        for (at, text) in [
+            (FMT_INT, "%d"),
+            (FMT_COUNT, "%d/%d"),
+            (FMT_JAM, "%s Jam"),
+            (FS_ARROW_UP, "fsArrowUp"),
+            (FS_ARROW_DOWN, "fsArrowDown"),
+            (FS_HEADER, "fsHeader"),
+            (FS_FORMAT_PEAK, "fsPeak%d"),
+            (FS_FORMAT_TRACK, "fsTrack%d"),
+            (FS_FORMAT_POINTS, "fsPoints%d"),
+            (FS_FORMAT_MEDAL, "fsMedal%d"),
+            (RACE_ARROW_UP, "raceArrowUp"),
+            (RACE_ARROW_DOWN, "raceArrowDown"),
+            (RACE_HEADER, "raceHeader"),
+            (RACE_FORMAT_PEAK, "racePeak%d"),
+            (RACE_FORMAT_TRACK, "raceTrack%d"),
+            (RACE_FORMAT_MEDAL, "raceMedal%d"),
+            (RACE_FORMAT_TIME, "rTime%d"),
+            (RACE_FORMAT_JAM, "%s Race"),
+            (HL_ARROW_UP, "hlArrowUp"),
+            (HL_ARROW_DOWN, "hlArrowDown"),
+            (HL_FORMAT_SLOT, "hlSlt%d"),
+            (HL_FORMAT_LEVEL_NAME, "%s%d"),
+            (HL_FORMAT_ON, "hlOn%d"),
+            (HL_FORMAT_OFF, "hlOff%d"),
+            (HL_FORMAT_TRICK_SLOT, "hlTrk%d"),
+            (HL_FORMAT_TRICK_TEXT, "[%s]"),
+            (HL_FORMAT_REQ_SLOT, "hlReq%d"),
+            (HL_LOCKED_TEXT_ID, "hlLocked"),
+        ] {
+            difftest::put_c_str(c, at, text);
+        }
+        for level in 0..8u32 {
+            let name = LEVEL_TEXT + 0x10 * level;
+            difftest::put_c_str(c, name, &format!("Level{level}"));
+            c.bus.write32(HL_LEVEL_NAMES + 4 * level, name);
+        }
+        // Trick words with small ids; every third bonus entry names one of them (a hit).
+        for step in 0..24u32 {
+            c.bus.write32(HL_TRICKS + 4 * step, 1 + step % 7);
+        }
+        for entry in 0..BONUS_COUNT {
+            let word = if entry % 3 == 0 {
+                1 + entry % 7
+            } else {
+                0x100 + entry
+            };
+            c.bus.write32(BONUS_TABLE + BONUS_SIZE * entry, word);
+        }
+        for (k, letter) in ('a'..='p').enumerate() {
+            difftest::put_c_str(c, TRICK_PARTS + 2 * k as u32, &letter.to_string());
+        }
+        let part = |k: u32| TRICK_PARTS + 2 * (k % 16);
+        for (k, slot) in (0x0043_cf40..0x0043_d3a0u32).step_by(4).enumerate() {
+            c.bus.write32(slot, part(k as u32));
+        }
+        for k in 0..2u32 {
+            c.bus
+                .write32(difftest::GAME_GP - 0x2100 + 4 * k, part(k + 5));
+        }
+    }
+
     /// What the old chain writes and the owned engine does not: the stack below the fixture's
     /// frame (the `sprintf` and text frames) and `vfprintf`'s own statics (the float digit
     /// buffer and the two buffered-write iov blocks).
@@ -3067,11 +3136,6 @@ mod n35_pages {
             difftest::SP - 0x4000..difftest::SP,
             0x0052_adf0..0x0052_afa0,
         ]
-    }
-
-    fn old_freestyle(c: &mut Cpu) {
-        ee::s04::f_001f6490__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_freestyle(c: &mut Cpu) {
@@ -3087,11 +3151,11 @@ mod n35_pages {
     #[test]
     fn show_freestyle_page_boundary() {
         fakes::boundary_mapped(
-            old_freestyle,
             new_freestyle,
             96,
             &|c, seed| {
                 let mut rng = setup(c, seed, 0x001f_6490);
+                page_data(c);
                 let scroll = [0i32, 1, 2, 4, 7, 8, 11, -3, 0][(seed % 9) as usize];
                 let rows = [0i32, 1, 5, 8, 12, 12, 3, 12, 14][((seed / 3 + seed) % 9) as usize];
                 c.bus.write32(STATE + CS_FREESTYLE_ROW, scroll as u32);
@@ -3103,10 +3167,6 @@ mod n35_pages {
             map_producers,
             &skips(),
         );
-    }
-
-    fn old_records(c: &mut Cpu) {
-        ee::s04::f_001f6890__generated(c);
     }
 
     fn new_records(c: &mut Cpu) {
@@ -3121,7 +3181,6 @@ mod n35_pages {
     #[test]
     fn show_records_page_boundary() {
         fakes::boundary_mapped(
-            old_records,
             new_records,
             96,
             &|c, seed| {
@@ -3155,10 +3214,6 @@ mod n35_pages {
             &skips(),
         );
     }
-    fn old_highlights(c: &mut Cpu) {
-        ee::s04::f_001f5da0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_highlights(c: &mut Cpu) {
         career_stats_show_highlights_page_a(c);
@@ -3175,22 +3230,17 @@ mod n35_pages {
     #[test]
     fn show_highlights_page_boundary() {
         fakes::boundary_mapped(
-            old_highlights,
             new_highlights,
             96,
             &|c, seed| {
                 setup(c, seed, 0x001f_5da0);
+                page_data(c);
                 let scroll = [0i32, 1, 2, 3, 5, 9, 14, 18, 20, 21][(seed % 10) as usize];
                 c.bus.write32(STATE + CS_HIGHLIGHT_ROW, scroll as u32);
             },
             map_producers,
             &skips(),
         );
-    }
-
-    fn old_race(c: &mut Cpu) {
-        ee::s04::f_001f60e0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_race(c: &mut Cpu) {
@@ -3205,11 +3255,11 @@ mod n35_pages {
     #[test]
     fn show_race_page_boundary() {
         fakes::boundary_mapped(
-            old_race,
             new_race,
             96,
             &|c, seed| {
                 let mut rng = setup(c, seed, 0x001f_60e0);
+                page_data(c);
                 let scroll = [0i32, 1, 2, 3, 5, 7, -2, 0, 4][(seed % 9) as usize];
                 let rows = [0i32, 1, 5, 8, 8, 12, 3, 7, 2][((seed / 3 + seed) % 9) as usize];
                 c.bus.write32(STATE + CS_RACE_ROW, scroll as u32);

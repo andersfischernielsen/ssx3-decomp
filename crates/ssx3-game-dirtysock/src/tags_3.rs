@@ -994,7 +994,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1086,7 +1085,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let v = next_script(c);
                     c.g[V0][0] = sx(v);
@@ -1096,7 +1095,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1116,12 +1115,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1130,54 +1124,14 @@ mod tests {
         };
     }
 
-    v0_pair!(
-        old_printf,
-        new_printf,
-        ssx3_ee::s14::f_003ecbd8__generated,
-        a_tag_field_printf
-    );
-    v0_pair!(
-        old_get_number,
-        new_get_number,
-        ssx3_ee::s14::f_003ecf30__generated,
-        a_tag_field_get_number
-    );
-    v0_pair!(
-        old_get_flags,
-        new_get_flags,
-        ssx3_ee::s14::f_003ecfb0__generated,
-        a_tag_field_get_flags
-    );
-    v0_pair!(
-        old_get_address,
-        new_get_address,
-        ssx3_ee::s14::f_003ecff8__generated,
-        a_tag_field_get_address
-    );
-    v0_pair!(
-        old_get_token,
-        new_get_token,
-        ssx3_ee::s14::f_003ed070__generated,
-        a_tag_field_get_token
-    );
-    v0_pair!(
-        old_get_delim,
-        new_get_delim,
-        ssx3_ee::s14::f_003ed0f8__generated,
-        a_tag_field_get_delim
-    );
-    v0_pair!(
-        old_get_string,
-        new_get_string,
-        ssx3_ee::s14::f_003ed378__generated,
-        a_tag_field_get_string
-    );
-    v0_pair!(
-        old_decode_hex,
-        new_decode_hex,
-        ssx3_ee::s14::f_003ed578__generated,
-        a_tag_field_decode_hex
-    );
+    v0_pair!(new_printf, a_tag_field_printf);
+    v0_pair!(new_get_number, a_tag_field_get_number);
+    v0_pair!(new_get_flags, a_tag_field_get_flags);
+    v0_pair!(new_get_address, a_tag_field_get_address);
+    v0_pair!(new_get_token, a_tag_field_get_token);
+    v0_pair!(new_get_delim, a_tag_field_get_delim);
+    v0_pair!(new_get_string, a_tag_field_get_string);
+    v0_pair!(new_decode_hex, a_tag_field_decode_hex);
 
     // --- TagFieldPrintf (0x3ecbd8). -----------------------------------------------------------
     // Branches: empty format (first byte 0); lengths 0/1 (skip), 2, 6, 0x21, 0x22 and -1
@@ -1193,7 +1147,7 @@ mod tests {
     fn tag_field_printf_boundary() {
         const SEEDS: u32 = 18 * 7;
         assert_eq!(SEEDS, 126, "format x length");
-        fakes::boundary(old_printf, new_printf, SEEDS, &|c, seed| {
+        fakes::boundary(new_printf, SEEDS, &|c, seed| {
             prepare_calls(c, seed, 0x003e_cbd8);
             c.bus.write8(GAME_GP.wrapping_add(FIELD_SEP_GP), b'\n');
             let fmts: &[&[u8]] = &[
@@ -1294,7 +1248,6 @@ mod tests {
             b"--5",
         ];
         fakes::boundary_mapped(
-            old_get_number,
             new_get_number,
             SEEDS,
             &|c, seed| {
@@ -1330,7 +1283,6 @@ mod tests {
             b"A\xffZ", b"\x80", b"3A",
         ];
         fakes::boundary_mapped(
-            old_get_flags,
             new_get_flags,
             SEEDS,
             &|c, seed| {
@@ -1380,7 +1332,6 @@ mod tests {
             b"9",
         ];
         fakes::boundary_mapped(
-            old_get_address,
             new_get_address,
             SEEDS,
             &|c, seed| {
@@ -1434,7 +1385,6 @@ mod tests {
             b"A!~B",
         ];
         fakes::boundary_mapped(
-            old_get_token,
             new_get_token,
             SEEDS,
             &|c, seed| {
@@ -1468,7 +1418,6 @@ mod tests {
         const SEEDS: u32 = 14 * 6;
         assert_eq!(SEEDS, 84, "text x buffer/length combo");
         fakes::boundary_mapped(
-            old_decode_hex,
             new_decode_hex,
             SEEDS,
             &|c, seed| {
@@ -1520,7 +1469,7 @@ mod tests {
     fn tag_field_get_delim_boundary() {
         const SEEDS: u32 = 9 * 7 * 3;
         assert_eq!(SEEDS, 189, "sample x group x data flag");
-        fakes::boundary(old_get_delim, new_get_delim, SEEDS, &|c, seed| {
+        fakes::boundary(new_get_delim, SEEDS, &|c, seed| {
             prepare_calls(c, seed, 0x003e_d0f8);
             seed_hex_tables(c);
             let samples: &[&[u8]] = &[
@@ -1577,7 +1526,7 @@ mod tests {
     fn tag_field_get_string_boundary() {
         const SEEDS: u32 = 7 * 8 * 3;
         assert_eq!(SEEDS, 168, "sample x group x data flag");
-        fakes::boundary(old_get_string, new_get_string, SEEDS, &|c, seed| {
+        fakes::boundary(new_get_string, SEEDS, &|c, seed| {
             prepare_calls(c, seed, 0x003e_d378);
             seed_hex_tables(c);
             let samples: &[&[u8]] = &[
@@ -1635,7 +1584,6 @@ mod tests {
         ];
         // Only measuring a default calls out. Keep the other seeds for the loop heads.
         fakes::boundary_mapped(
-            old_get_string,
             new_get_string,
             // Finish with default copy and default measurement (the strlen call).
             3 * cases.len() as u32 + 2,

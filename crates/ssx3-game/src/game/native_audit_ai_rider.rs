@@ -206,7 +206,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes;
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
 
@@ -218,6 +218,9 @@ mod tests {
     const OWNER: u32 = DATA + 0x5_2000;
     const MODEL: u32 = DATA + 0x5_8000;
     const CONTROLLER_VT: u32 = DATA + 0x5_9000;
+    /// The gate word of the fakes below (the ports run when it is off) and its magic.
+    const GATE: u32 = DATA + 0x5_a000;
+    const MAGIC: u32 = 0x4e38_0a00;
 
     // Call records are compared as the oracle records them, kernel services as the kernel
     // boundary maps them (`fakes::kernel_map`); no record is rewritten. `same_call` compares the
@@ -231,8 +234,41 @@ mod tests {
     //   RiderBase_HandleSubStateInput (`move a2,a0` first; its handlers never read `a3`),
     //   0x310530 RiderModel_SetPosition (`move a2,a0` first), and the controller's slot-1
     //   methods 0x127998 / 0x10a768, whose stand-in here is `fakes::FAKE` (they read `a0` / `a1`).
-    // Calls below these (the jump-out fake for a state handler, nested `RiderBase_*` callees)
-    // are compared with every register.
+    // The `RiderBase_*` callees of the tested bodies are the same ports on both sides; with the
+    // jump tables of the real executable they would run the real state handlers on the fixture's
+    // owner (they loop or wander on it: `Rider_SetSubState` never ended). The fixtures of
+    // `Rider_SetSubState`, `Rider_UpdateMainState`, `Rider_ProcessControlInput` and
+    // `Rider_PostUpdateMainState` therefore answer those callees with gated fakes: the call
+    // itself is still recorded at its entry, with its arguments, and compared. The handlers
+    // have their own boundary tests (`ssx3-game-ai`'s `computer_3`, `native_audit_ai_early`).
+
+    macro_rules! gated_fakes {
+        ($($name:ident $slot:ident $gen:ident;)*) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if c.bus.read32(GATE) != MAGIC {
+                        return fall_back(c, prev_cell($name));
+                    }
+                    c.g[V0][0] = 0;
+                    c.pc = c.g[RA][0] as u32;
+                }
+            )*
+
+            /// Hook the fakes into the override slots (once per process) and open the gate for
+            /// this machine.
+            fn arm(c: &mut Cpu) {
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s00::$slot)), $name, prev_cell($name));)*
+                c.bus.write32(GATE, MAGIC);
+            }
+        };
+    }
+
+    gated_fakes! {
+        fake_base_set_sub OVERRIDE_00111538 f_00111538__generated;
+        fake_base_update_main OVERRIDE_00111408 f_00111408__generated;
+        fake_base_post_update_main OVERRIDE_001114A0 f_001114a0__generated;
+        fake_base_handle_sub_input OVERRIDE_00111728 f_00111728__generated;
+    }
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -245,9 +281,8 @@ mod tests {
         }
     }
 
-    /// The rider and its owner; the state switches of the `RiderBase` bodies read their jump
-    /// tables from empty RAM, so every handler lands in the jump-out fake. The main and sub state
-    /// words are small (the table range) or, now and then, anything.
+    /// The rider and its owner. The main and sub state words are small (the table range) or, now
+    /// and then, anything.
     fn rider_owner(c: &mut Cpu, r: &mut Rng) {
         put32(c, RIDER + RIDER_OWNER, OWNER);
         for off in [0xde0, 0xde4] {
@@ -263,9 +298,12 @@ mod tests {
     /// The fixture of `Rider_SetMainState` and `Rider_SetSubState`: a random state word of the
     /// owner (both in and out of the table range the `RiderBase` switches test) and a new
     /// state 0..7 (the argument reaches the callee).
-    fn set_state_setup(c: &mut Cpu, seed: u32, entry: u32, salt: u64) {
+    fn set_state_setup(c: &mut Cpu, seed: u32, entry: u32, salt: u64, fake: bool) {
         c.pc = entry;
         let mut r = fakes::machine(c, seed, salt, 0);
+        if fake {
+            arm(c);
+        }
         rider_owner(c, &mut r);
         let state = r.next_u32() % 7;
         args(c, &[RIDER, state]);
@@ -274,10 +312,9 @@ mod tests {
     #[test]
     fn rider_set_main_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_0011fe78__generated,
             a_rider_set_main_state,
             SEEDS,
-            &|c, seed| set_state_setup(c, seed, 0x0011_fe78, 0x4e38_0a01),
+            &|c, seed| set_state_setup(c, seed, 0x0011_fe78, 0x4e38_0a01, false),
             fakes::kernel_map,
             &[],
         );
@@ -286,25 +323,25 @@ mod tests {
     #[test]
     fn rider_set_sub_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_0011fec8__generated,
             a_rider_set_sub_state,
             SEEDS,
-            &|c, seed| set_state_setup(c, seed, 0x0011_fec8, 0x4e38_0a02),
+            &|c, seed| set_state_setup(c, seed, 0x0011_fec8, 0x4e38_0a02, true),
             fakes::kernel_map,
             &[],
         );
     }
 
-    /// The main state update of an owner in a random state (the `RiderBase` switch, the
-    /// jump-out fake for every state).
+    /// The main state update of an owner in a random state (`RiderBase_UpdateMainState` faked:
+    /// its call and the owner it gets are compared).
     #[test]
     fn rider_update_main_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_001216e0__generated,
             a_rider_update_main_state,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0012_16e0;
                 let mut r = fakes::machine(c, seed, 0x4e38_0a03, 0);
+                arm(c);
                 rider_owner(c, &mut r);
                 args(c, &[RIDER]);
             },
@@ -315,17 +352,19 @@ mod tests {
 
     /// The controller's method table (slot 1 at `+8`: a random delta, signed and word aligned, and
     /// the fake method), or none (`+0xde8` empty: the call goes to address 0); a random sub state
-    /// of the owner for the input handler. The controller's `this` (owner + delta) and the
-    /// record the handler gets are compared (the record is on the stack on both sides: the
-    /// oracle counts stack pointers below `sp` as equal).
+    /// of the owner for the input handler (`RiderBase_HandleSubStateInput` faked). The
+    /// controller's `this` (owner + delta) and the record the handler gets are compared (the
+    /// record is on the stack on both sides: the oracle counts stack pointers below `sp` as
+    /// equal).
     #[test]
     fn rider_process_control_input_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_00121068__generated,
             a_rider_process_control_input,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0012_1068;
                 let mut r = fakes::machine(c, seed, 0x4e38_0a04, 0);
+                arm(c);
                 rider_owner(c, &mut r);
                 if seed % 5 != 0 {
                     let delta = match r.next_u32() % 4 {
@@ -347,15 +386,17 @@ mod tests {
     /// The model position compared lane by lane with the origin vec4: all lanes equal (the
     /// model is not moved), equal up to a random lane (`-0` and `+0`, denormals, exponent 255,
     /// small values), each lane the first to differ; an empty model (no nodes to move), so the
-    /// call is compared by its arguments (the model, the position address).
+    /// call is compared by its arguments (the model, the position address);
+    /// `RiderBase_PostUpdateMainState` faked.
     #[test]
     fn rider_post_update_main_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_00121750__generated,
             a_rider_post_update_main_state,
             600,
             &|c, seed| {
+                c.pc = 0x0012_1750;
                 let mut r = fakes::machine(c, seed, 0x4e38_0a05, 0);
+                arm(c);
                 rider_owner(c, &mut r);
                 put32(c, RIDER + RIDER_MODEL, MODEL);
                 put32(c, MODEL + 8, 0);

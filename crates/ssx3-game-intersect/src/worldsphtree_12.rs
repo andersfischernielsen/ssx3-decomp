@@ -831,7 +831,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let n = journal(c, $tag, &[$($reg),*]);
                     let effect: fn(&mut Cpu, u32) = $effect;
@@ -844,7 +844,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -895,15 +895,8 @@ mod tests {
 
     // A scrambled machine at `entry`, the game's image loaded (the `.lit4` pool), the fakes
     // armed, the world set up, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        calls: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, calls: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1026,7 +1019,6 @@ mod tests {
 
     // --- AnimObject_ctor. ------------------------------------------------------------------------
 
-    wrapped64!(old_anim_object_ctor, ssx3_ee::s11::f_00341aa0__generated);
     wrapped64!(typed_anim_object_ctor, a_anim_object_ctor);
 
     // Branches: the scripted flag zero or not (the base constructor's `t0`: 0 or 1, journaled);
@@ -1048,75 +1040,68 @@ mod tests {
     // unwinds at one of the calls.
     #[test]
     fn anim_object_ctor_boundary() {
-        run(
-            old_anim_object_ctor,
-            typed_anim_object_ctor,
-            0x0034_1aa0,
-            4,
-            &|c, r| {
-                ctor_world(c, r);
-                let def = match r.next_u32() % 6 {
-                    0 => THIS + pick(r, &[4, 8, 0x10, 0x14, 0x1c, 0x20, 0x28]),
-                    _ => DEF,
-                };
-                fill(c, r, DEF, 0x10);
-                let id = r.next_u32();
-                put32(c, DEF + D_ID, id);
-                let direction = pick(r, &[0, 1, 1, 2, 0xffff_ffff, 0x8000_0001]);
-                put32(c, DEF + D_DIRECTION, direction);
-                for off in [D_MIN, D_MAX, D_SPEED, D_VALUE] {
-                    let v = fpick(r, &FLOATS);
-                    put32(c, DEF + off, v);
-                }
-                let spread = fpick(r, &[0.0, 0.0, -0.0, 1.0, 5.0, -2.0]);
-                put32(c, DEF + D_SPEED_VAR, spread);
-                let random = pick(r, &[0, 0, 1, 0x8000_0000, 0xffff_ffff]);
-                put32(c, DEF + D_RANDOM, random);
-                let scripted = pick(r, &[0, 1, 1, 0xffff_ffff, 0x8000_0000, 0x10]);
-                put32(c, DEF + D_SCRIPTED, scripted);
-                rate_alias(c, r, &[THIS, THIS + 8, THIS + 0xc]);
-                lits(
-                    c,
-                    r,
-                    &[LIT_MIN, LIT_MAX, LIT_VALUE, LIT_SPEED_VAR, LIT_SPEED],
-                );
-                let fv = float_bits();
-                plan(
-                    c,
-                    r,
-                    4,
-                    &[
-                        (def + D_MIN, fv.as_slice()),
-                        (def + D_MAX, fv.as_slice()),
-                        (def + D_SPEED, fv.as_slice()),
-                        (def + D_SPEED_VAR, fv.as_slice()),
-                        (def + D_VALUE, fv.as_slice()),
-                        (def + D_DIRECTION, &[0, 1, 2]),
-                        (def + D_RANDOM, &[0, 1]),
-                        (def + D_ID, &[0x1234, 0xffff_8001]),
-                        (NODES[0] + NODE_INFO, &[INFOS[1], INFOS[0]]),
-                        (INFOS[0] + INFO_LIMIT, fv.as_slice()),
-                        (INFOS[1] + INFO_LIMIT, fv.as_slice()),
-                        (GAME_GP + GP_RATE, &[RATES[1], RATES[0]]),
-                        (RATES[0] + RATE_PER_SECOND, &PER_SECOND),
-                        (RATES[1] + RATE_PER_SECOND, &PER_SECOND),
-                        (
-                            THIS + A_FLAGS - 2,
-                            &[0, 0x0000_ffff, 0x8000_0000, 0xffff_0000],
-                        ),
-                    ],
-                );
-                let (this, a1, a2) = (junk(r, THIS), word64(r), word64(r));
-                let node = junk(r, NODES[0]);
-                args64(c, &[this, a1, a2, node]);
-                c.g[T0][0] = junk(r, def);
-            },
-        );
+        run(typed_anim_object_ctor, 0x0034_1aa0, 4, &|c, r| {
+            ctor_world(c, r);
+            let def = match r.next_u32() % 6 {
+                0 => THIS + pick(r, &[4, 8, 0x10, 0x14, 0x1c, 0x20, 0x28]),
+                _ => DEF,
+            };
+            fill(c, r, DEF, 0x10);
+            let id = r.next_u32();
+            put32(c, DEF + D_ID, id);
+            let direction = pick(r, &[0, 1, 1, 2, 0xffff_ffff, 0x8000_0001]);
+            put32(c, DEF + D_DIRECTION, direction);
+            for off in [D_MIN, D_MAX, D_SPEED, D_VALUE] {
+                let v = fpick(r, &FLOATS);
+                put32(c, DEF + off, v);
+            }
+            let spread = fpick(r, &[0.0, 0.0, -0.0, 1.0, 5.0, -2.0]);
+            put32(c, DEF + D_SPEED_VAR, spread);
+            let random = pick(r, &[0, 0, 1, 0x8000_0000, 0xffff_ffff]);
+            put32(c, DEF + D_RANDOM, random);
+            let scripted = pick(r, &[0, 1, 1, 0xffff_ffff, 0x8000_0000, 0x10]);
+            put32(c, DEF + D_SCRIPTED, scripted);
+            rate_alias(c, r, &[THIS, THIS + 8, THIS + 0xc]);
+            lits(
+                c,
+                r,
+                &[LIT_MIN, LIT_MAX, LIT_VALUE, LIT_SPEED_VAR, LIT_SPEED],
+            );
+            let fv = float_bits();
+            plan(
+                c,
+                r,
+                4,
+                &[
+                    (def + D_MIN, fv.as_slice()),
+                    (def + D_MAX, fv.as_slice()),
+                    (def + D_SPEED, fv.as_slice()),
+                    (def + D_SPEED_VAR, fv.as_slice()),
+                    (def + D_VALUE, fv.as_slice()),
+                    (def + D_DIRECTION, &[0, 1, 2]),
+                    (def + D_RANDOM, &[0, 1]),
+                    (def + D_ID, &[0x1234, 0xffff_8001]),
+                    (NODES[0] + NODE_INFO, &[INFOS[1], INFOS[0]]),
+                    (INFOS[0] + INFO_LIMIT, fv.as_slice()),
+                    (INFOS[1] + INFO_LIMIT, fv.as_slice()),
+                    (GAME_GP + GP_RATE, &[RATES[1], RATES[0]]),
+                    (RATES[0] + RATE_PER_SECOND, &PER_SECOND),
+                    (RATES[1] + RATE_PER_SECOND, &PER_SECOND),
+                    (
+                        THIS + A_FLAGS - 2,
+                        &[0, 0x0000_ffff, 0x8000_0000, 0xffff_0000],
+                    ),
+                ],
+            );
+            let (this, a1, a2) = (junk(r, THIS), word64(r), word64(r));
+            let node = junk(r, NODES[0]);
+            args64(c, &[this, a1, a2, node]);
+            c.g[T0][0] = junk(r, def);
+        });
     }
 
     // --- AnimObject_dtor. ------------------------------------------------------------------------
 
-    wrapped!(old_anim_object_dtor, ssx3_ee::s11::f_00341cf0__generated);
     wrapped!(typed_anim_object_dtor, a_anim_object_dtor);
 
     // Branches: the delete flags with bit 0 set (the delete gets `this` whole) and clear, other
@@ -1127,23 +1112,16 @@ mod tests {
     // destructor or the delete.
     #[test]
     fn anim_object_dtor_boundary() {
-        run(
-            old_anim_object_dtor,
-            typed_anim_object_dtor,
-            0x0034_1cf0,
-            2,
-            &|c, r| {
-                fill(c, r, THIS - 0x40, 0x50);
-                let this = junk(r, THIS);
-                let flags = pick_flags(r);
-                args64(c, &[this, flags]);
-            },
-        );
+        run(typed_anim_object_dtor, 0x0034_1cf0, 2, &|c, r| {
+            fill(c, r, THIS - 0x40, 0x50);
+            let this = junk(r, THIS);
+            let flags = pick_flags(r);
+            args64(c, &[this, flags]);
+        });
     }
 
     // --- AnimTeeter_Save. ------------------------------------------------------------------------
 
-    wrapped!(old_anim_teeter_save, ssx3_ee::s11::f_00342718__generated);
     wrapped!(typed_anim_teeter_save, a_anim_teeter_save);
 
     // Branches: the base saver with `this + 0x30` and the stream whole (a pointer with a random
@@ -1155,42 +1133,35 @@ mod tests {
     // in seven unwinds in the base saver or the write.
     #[test]
     fn anim_teeter_save_boundary() {
-        run(
-            old_anim_teeter_save,
-            typed_anim_teeter_save,
-            0x0034_2718,
-            2,
-            &|c, r| {
-                fill(c, r, THIS - 0x40, 0x50);
-                fill(c, r, STREAM, 0x10);
-                put32(c, STREAM, STREAM_VTS[0]);
-                for vt in STREAM_VTS {
-                    fill(c, r, vt, 0x10);
-                    let adjustment = pick(r, &ADJUSTMENTS) | r.next_u32() << 16;
-                    put32(c, vt + STREAM_WRITE, adjustment);
-                    put32(c, vt + STREAM_WRITE + 4, REPLAY_WRITE);
-                }
-                plan(
-                    c,
-                    r,
-                    2,
-                    &[
-                        (STREAM, &[STREAM_VTS[1], STREAM_VTS[0]]),
-                        (
-                            STREAM_VTS[0] + STREAM_WRITE,
-                            &[0x10, 0xfff8, 0x7ffc, 0x1_8000, 0xffff_0004],
-                        ),
-                    ],
-                );
-                let (this, stream) = (junk(r, THIS), junk(r, STREAM));
-                args64(c, &[this, stream]);
-            },
-        );
+        run(typed_anim_teeter_save, 0x0034_2718, 2, &|c, r| {
+            fill(c, r, THIS - 0x40, 0x50);
+            fill(c, r, STREAM, 0x10);
+            put32(c, STREAM, STREAM_VTS[0]);
+            for vt in STREAM_VTS {
+                fill(c, r, vt, 0x10);
+                let adjustment = pick(r, &ADJUSTMENTS) | r.next_u32() << 16;
+                put32(c, vt + STREAM_WRITE, adjustment);
+                put32(c, vt + STREAM_WRITE + 4, REPLAY_WRITE);
+            }
+            plan(
+                c,
+                r,
+                2,
+                &[
+                    (STREAM, &[STREAM_VTS[1], STREAM_VTS[0]]),
+                    (
+                        STREAM_VTS[0] + STREAM_WRITE,
+                        &[0x10, 0xfff8, 0x7ffc, 0x1_8000, 0xffff_0004],
+                    ),
+                ],
+            );
+            let (this, stream) = (junk(r, THIS), junk(r, STREAM));
+            args64(c, &[this, stream]);
+        });
     }
 
     // --- Debounce_ctor_2. ------------------------------------------------------------------------
 
-    wrapped64!(old_debounce_ctor_2, ssx3_ee::s11::f_00342c08__generated);
     wrapped64!(typed_debounce_ctor_2, a_debounce_ctor_2);
 
     // Branches: the modifier constructor with `this`, `a1` and the node whole, `a2 = 0`; the
@@ -1207,53 +1178,46 @@ mod tests {
     // take-over.
     #[test]
     fn debounce_ctor_2_boundary() {
-        run(
-            old_debounce_ctor_2,
-            typed_debounce_ctor_2,
-            0x0034_2c08,
-            2,
-            &|c, r| {
-                ctor_world(c, r);
-                let def = match r.next_u32() % 5 {
-                    0 => THIS + pick(r, &[8, 0x24]),
-                    _ => DEF,
-                };
-                fill(c, r, DEF, 0x10);
-                let time = fpick(r, &FLOATS);
-                put32(c, DEF + DBD_TIME, time);
-                let word = r.next_u32();
-                put32(c, DEF + DBD_WORD, word);
-                let mode = pick(r, &[0, 0, 1, 1, 2, 3, 0x8000_0000, 0xffff_ffff]);
-                put32(c, DEF + DBD_MODE, mode);
-                rate_alias(c, r, &[THIS - 4, THIS + 0x1c]);
-                let fv = float_bits();
-                plan(
-                    c,
-                    r,
-                    2,
-                    &[
-                        (def + DBD_TIME, fv.as_slice()),
-                        (def + DBD_WORD, &[0, 0x1234_5678]),
-                        (def + DBD_MODE, &[0, 1, 2, 3]),
-                        (THIS + DB_NODE, &[NODES[1], NODES[0]]),
-                        (NODES[0] + NODE_FLAGS, &NODE_FLAG_WORDS),
-                        (NODES[1] + NODE_FLAGS, &NODE_FLAG_WORDS),
-                        (GAME_GP + GP_RATE, &[RATES[1], RATES[0]]),
-                        (RATES[0] + RATE_PER_SECOND, &PER_SECOND),
-                        (RATES[1] + RATE_PER_SECOND, &PER_SECOND),
-                    ],
-                );
-                let (this, a1) = (junk(r, THIS), word64(r));
-                let node = junk(r, NODES[0]);
-                args64(c, &[this, a1, node, junk(r, def)]);
-                c.g[T0][0] = junk(r, SRC);
-            },
-        );
+        run(typed_debounce_ctor_2, 0x0034_2c08, 2, &|c, r| {
+            ctor_world(c, r);
+            let def = match r.next_u32() % 5 {
+                0 => THIS + pick(r, &[8, 0x24]),
+                _ => DEF,
+            };
+            fill(c, r, DEF, 0x10);
+            let time = fpick(r, &FLOATS);
+            put32(c, DEF + DBD_TIME, time);
+            let word = r.next_u32();
+            put32(c, DEF + DBD_WORD, word);
+            let mode = pick(r, &[0, 0, 1, 1, 2, 3, 0x8000_0000, 0xffff_ffff]);
+            put32(c, DEF + DBD_MODE, mode);
+            rate_alias(c, r, &[THIS - 4, THIS + 0x1c]);
+            let fv = float_bits();
+            plan(
+                c,
+                r,
+                2,
+                &[
+                    (def + DBD_TIME, fv.as_slice()),
+                    (def + DBD_WORD, &[0, 0x1234_5678]),
+                    (def + DBD_MODE, &[0, 1, 2, 3]),
+                    (THIS + DB_NODE, &[NODES[1], NODES[0]]),
+                    (NODES[0] + NODE_FLAGS, &NODE_FLAG_WORDS),
+                    (NODES[1] + NODE_FLAGS, &NODE_FLAG_WORDS),
+                    (GAME_GP + GP_RATE, &[RATES[1], RATES[0]]),
+                    (RATES[0] + RATE_PER_SECOND, &PER_SECOND),
+                    (RATES[1] + RATE_PER_SECOND, &PER_SECOND),
+                ],
+            );
+            let (this, a1) = (junk(r, THIS), word64(r));
+            let node = junk(r, NODES[0]);
+            args64(c, &[this, a1, node, junk(r, def)]);
+            c.g[T0][0] = junk(r, SRC);
+        });
     }
 
     // --- AnimTeeter_ctor. ------------------------------------------------------------------------
 
-    wrapped64!(old_anim_teeter_ctor, ssx3_ee::s11::f_003421a0__generated);
     wrapped64!(typed_anim_teeter_ctor, a_anim_teeter_ctor);
 
     // Branches: the base constructor with `this + 0x30`, `a1`, 4 and the object whole and `t0 =
@@ -1270,64 +1234,58 @@ mod tests {
     // duration call.
     #[test]
     fn anim_teeter_ctor_boundary() {
-        run(
-            old_anim_teeter_ctor,
-            typed_anim_teeter_ctor,
-            0x0034_21a0,
-            2,
-            &|c, r| {
-                ctor_world(c, r);
-                let def = match r.next_u32() % 6 {
-                    0 => THIS + pick(r, &[4, 8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x24]),
-                    _ => DEF,
-                };
-                fill(c, r, DEF, 0x10);
-                for off in [
-                    TD_TIME,
-                    TD_RATE,
-                    TD_SPEED,
-                    TD_STRENGTH,
-                    TD_SCALE,
-                    TD_LEAN,
-                    TD_LO,
-                    TD_HI,
-                ] {
-                    let v = fpick(r, &FLOATS);
-                    put32(c, DEF + off, v);
-                }
-                rate_alias(c, r, &[THIS - 8, THIS - 4, THIS + 8]);
-                lits(c, r, &[LIT_T_LO, LIT_T_HI, LIT_T_TIME, LIT_T_SPEED]);
-                let fv = float_bits();
-                plan(
-                    c,
-                    r,
-                    2,
-                    &[
-                        (def + TD_TIME, fv.as_slice()),
-                        (def + TD_RATE, fv.as_slice()),
-                        (def + TD_SPEED, fv.as_slice()),
-                        (def + TD_STRENGTH, fv.as_slice()),
-                        (def + TD_SCALE, fv.as_slice()),
-                        (def + TD_LEAN, fv.as_slice()),
-                        (def + TD_COUNT, &[0, 0x1234_5678, 0xffff_ffff]),
-                        (def + TD_LO, fv.as_slice()),
-                        (def + TD_HI, fv.as_slice()),
-                        (NODES[0] + NODE_INFO, &[INFOS[1], INFOS[0]]),
-                        (INFOS[0] + INFO_LIMIT, fv.as_slice()),
-                        (INFOS[1] + INFO_LIMIT, fv.as_slice()),
-                        (GAME_GP + GP_RATE, &[RATES[1], RATES[0]]),
-                        (RATES[0] + RATE_PER_SECOND, &PER_SECOND),
-                        (RATES[1] + RATE_PER_SECOND, &PER_SECOND),
-                        (
-                            THIS + T_FLAGS - 2,
-                            &[0, 0x0000_ffff, 0x8000_0000, 0xffff_0000],
-                        ),
-                    ],
-                );
-                let (this, a1) = (junk(r, THIS), word64(r));
-                let obj = junk(r, NODES[0]);
-                args64(c, &[this, a1, obj, junk(r, def)]);
-            },
-        );
+        run(typed_anim_teeter_ctor, 0x0034_21a0, 2, &|c, r| {
+            ctor_world(c, r);
+            let def = match r.next_u32() % 6 {
+                0 => THIS + pick(r, &[4, 8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x24]),
+                _ => DEF,
+            };
+            fill(c, r, DEF, 0x10);
+            for off in [
+                TD_TIME,
+                TD_RATE,
+                TD_SPEED,
+                TD_STRENGTH,
+                TD_SCALE,
+                TD_LEAN,
+                TD_LO,
+                TD_HI,
+            ] {
+                let v = fpick(r, &FLOATS);
+                put32(c, DEF + off, v);
+            }
+            rate_alias(c, r, &[THIS - 8, THIS - 4, THIS + 8]);
+            lits(c, r, &[LIT_T_LO, LIT_T_HI, LIT_T_TIME, LIT_T_SPEED]);
+            let fv = float_bits();
+            plan(
+                c,
+                r,
+                2,
+                &[
+                    (def + TD_TIME, fv.as_slice()),
+                    (def + TD_RATE, fv.as_slice()),
+                    (def + TD_SPEED, fv.as_slice()),
+                    (def + TD_STRENGTH, fv.as_slice()),
+                    (def + TD_SCALE, fv.as_slice()),
+                    (def + TD_LEAN, fv.as_slice()),
+                    (def + TD_COUNT, &[0, 0x1234_5678, 0xffff_ffff]),
+                    (def + TD_LO, fv.as_slice()),
+                    (def + TD_HI, fv.as_slice()),
+                    (NODES[0] + NODE_INFO, &[INFOS[1], INFOS[0]]),
+                    (INFOS[0] + INFO_LIMIT, fv.as_slice()),
+                    (INFOS[1] + INFO_LIMIT, fv.as_slice()),
+                    (GAME_GP + GP_RATE, &[RATES[1], RATES[0]]),
+                    (RATES[0] + RATE_PER_SECOND, &PER_SECOND),
+                    (RATES[1] + RATE_PER_SECOND, &PER_SECOND),
+                    (
+                        THIS + T_FLAGS - 2,
+                        &[0, 0x0000_ffff, 0x8000_0000, 0xffff_0000],
+                    ),
+                ],
+            );
+            let (this, a1) = (junk(r, THIS), word64(r));
+            let obj = junk(r, NODES[0]);
+            args64(c, &[this, a1, obj, junk(r, def)]);
+        });
     }
 }

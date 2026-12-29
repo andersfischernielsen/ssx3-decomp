@@ -454,7 +454,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, V0};
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::vbase::VbPtr;
@@ -540,7 +539,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -549,7 +548,7 @@ mod tests {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
                     $(hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );)*
@@ -631,14 +630,8 @@ mod tests {
 
     // --- Fixtures. -----------------------------------------------------------------------------
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -739,7 +732,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_anim_event_sound50_boundary() {
         run(
-            ssx3_ee::s08::f_0029bcf8__generated,
             a_ssx_audio_system_play_anim_event_sound50,
             0x0029_bcf8,
             256,
@@ -753,7 +745,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_anim_event_sound52_boundary() {
         run(
-            ssx3_ee::s08::f_0029c088__generated,
             a_ssx_audio_system_play_anim_event_sound52,
             0x0029_c088,
             256,
@@ -762,11 +753,6 @@ mod tests {
     }
 
     // --- SetMissionMenuFlag boundary. ----------------------------------------------------------
-
-    fn old_set_flag(c: &mut Cpu) {
-        ssx3_ee::s08::f_0029d6d0__generated(c);
-        c.bus.write32(RES, c.g[V0][0] as u32);
-    }
 
     fn new_set_flag(c: &mut Cpu) {
         a_ssxaudio_set_mission_menu_flag(c);
@@ -777,7 +763,6 @@ mod tests {
     #[test]
     fn ssxaudio_set_mission_menu_flag_boundary() {
         fakes::boundary_mapped(
-            old_set_flag,
             new_set_flag,
             96,
             &|c, seed| {
@@ -811,7 +796,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_on_mission_end_boundary() {
         run(
-            ssx3_ee::s08::f_0029d6e0__generated,
             a_ssx_audio_system_on_mission_end,
             MISSION_END,
             512,

@@ -207,9 +207,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3880;
     const MAGIC: u32 = 0x5e47_0001;
@@ -224,46 +222,30 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
-        fakes::fold(c, ssx3_ee::s15::f_00416210__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
-        fakes::fold(c, ssx3_ee::s15::f_0041605c__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     /// The page swizzlers are boundary-tested against their generated bodies in `lightman_4`;
     /// here the old whole-texture body runs them as the typed pages.
     fn fake_page_t4(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_page_t4),
-                ssx3_ee::s12::f_0038f9c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_page_t4));
         }
         fakes::fold(c, crate::lightman_4::a_tex_man_swizzle_t4_page)
     }
 
     fn fake_page_t8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_page_t8),
-                ssx3_ee::s12::f_0038fc48__generated,
-            );
+            return fall_back(c, prev_cell(fake_page_t8));
         }
         fakes::fold(c, crate::lightman_4::a_tex_man_swizzle_t8_page)
     }
@@ -271,26 +253,10 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F9C0),
-                fake_page_t4,
-                prev_cell(fake_page_t4),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038FC48),
-                fake_page_t8,
-                prev_cell(fake_page_t8),
-            );
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0038_f9c0, fake_page_t4, prev_cell(fake_page_t4));
+            hook(0x0038_fc48, fake_page_t8, prev_cell(fake_page_t8));
         });
     }
 
@@ -348,7 +314,6 @@ mod tests {
     #[test]
     fn tex_man_swizzle_t4_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_0038fed0__generated,
             a_tex_man_swizzle_t4,
             48,
             &|c, seed| setup(c, seed, 0x0038_fed0),
@@ -362,7 +327,6 @@ mod tests {
     #[test]
     fn tex_man_swizzle_t8_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00390198__generated,
             a_tex_man_swizzle_t8,
             48,
             &|c, seed| setup(c, seed, 0x0039_0198),

@@ -1092,7 +1092,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
     const GATE: u32 = DATA + 0x3580;
@@ -1208,7 +1207,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1220,7 +1219,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident, $cell:expr) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1321,145 +1320,53 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231F80),
+                0x0023_1f80,
                 fake_loader_advance,
                 prev_cell(fake_loader_advance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231FC0),
+                0x0023_1fc0,
                 fake_loader_render,
                 prev_cell(fake_loader_render),
             );
+            hook(0x0023_1cd0, fake_app_ctor, prev_cell(fake_app_ctor));
+            hook(0x0023_1cb0, fake_app_update, prev_cell(fake_app_update));
+            hook(0x0023_1cf0, fake_app_try_exit, prev_cell(fake_app_try_exit));
+            hook(0x0023_1d60, fake_render_fade, prev_cell(fake_render_fade));
+            hook(0x0023_2ae0, fake_start_ctor, prev_cell(fake_start_ctor));
+            hook(0x0018_6a08, fake_00186a08, prev_cell(fake_00186a08));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231CD0),
-                fake_app_ctor,
-                prev_cell(fake_app_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231CB0),
-                fake_app_update,
-                prev_cell(fake_app_update),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231CF0),
-                fake_app_try_exit,
-                prev_cell(fake_app_try_exit),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231D60),
-                fake_render_fade,
-                prev_cell(fake_render_fade),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00232AE0),
-                fake_start_ctor,
-                prev_cell(fake_start_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s02::OVERRIDE_00186A08),
-                fake_00186a08,
-                prev_cell(fake_00186a08),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_002281D8),
+                0x0022_81d8,
                 fake_start_game_load,
                 prev_cell(fake_start_game_load),
             );
+            hook(0x0028_b180, fake_audio_get, prev_cell(fake_audio_get));
+            hook(0x0028_f768, fake_audio_28f768, prev_cell(fake_audio_28f768));
+            hook(0x0028_fa98, fake_audio_28fa98, prev_cell(fake_audio_28fa98));
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
+            hook(0x0031_6ef8, fake_set_next, prev_cell(fake_set_next));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0032_6ca0, fake_326ca0, prev_cell(fake_326ca0));
+            hook(0x0032_6cc8, fake_326cc8, prev_cell(fake_326cc8));
+            hook(0x0036_9ff8, fake_369ff8, prev_cell(fake_369ff8));
+            hook(0x0036_a020, fake_36a020, prev_cell(fake_36a020));
+            hook(0x0039_7b08, fake_ui_ctor, prev_cell(fake_ui_ctor));
+            hook(0x0039_7b70, fake_ui_release, prev_cell(fake_ui_release));
+            hook(0x0039_7c40, fake_ui_load_file, prev_cell(fake_ui_load_file));
+            hook(0x0039_7df8, fake_ui_hide, prev_cell(fake_ui_hide));
+            hook(0x0039_8038, fake_ui_update, prev_cell(fake_ui_update));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
-                fake_audio_get,
-                prev_cell(fake_audio_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028F768),
-                fake_audio_28f768,
-                prev_cell(fake_audio_28f768),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028FA98),
-                fake_audio_28fa98,
-                prev_cell(fake_audio_28fa98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00316EF8),
-                fake_set_next,
-                prev_cell(fake_set_next),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326CA0),
-                fake_326ca0,
-                prev_cell(fake_326ca0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326CC8),
-                fake_326cc8,
-                prev_cell(fake_326cc8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00369FF8),
-                fake_369ff8,
-                prev_cell(fake_369ff8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036A020),
-                fake_36a020,
-                prev_cell(fake_36a020),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397B08),
-                fake_ui_ctor,
-                prev_cell(fake_ui_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397B70),
-                fake_ui_release,
-                prev_cell(fake_ui_release),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397C40),
-                fake_ui_load_file,
-                prev_cell(fake_ui_load_file),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397DF8),
-                fake_ui_hide,
-                prev_cell(fake_ui_hide),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00398038),
-                fake_ui_update,
-                prev_cell(fake_ui_update),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039E2A0),
+                0x0039_e2a0,
                 fake_ui_state_ctor,
                 prev_cell(fake_ui_state_ctor),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F400),
-                fake_ui_push,
-                prev_cell(fake_ui_push),
-            );
+            hook(0x0039_f400, fake_ui_push, prev_cell(fake_ui_push));
         });
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1467,12 +1374,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1512,121 +1414,95 @@ mod tests {
     // answer); first and second 326cc8 result fields zero/nonzero; module ready flag written.
     // Event/unwind paths not reached.
 
-    pair_void!(
-        old_pre_start_screen_update,
-        new_pre_start_screen_update,
-        ssx3_ee::s06::f_00232348__generated,
-        a_pre_start_screen_update
-    );
+    pair_void!(new_pre_start_screen_update, a_pre_start_screen_update);
 
     #[test]
     fn pre_start_screen_update_boundary() {
         arm();
-        fakes::boundary(
-            old_pre_start_screen_update,
-            new_pre_start_screen_update,
-            64,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2348);
-                put32(c, SELF, r.next_u32());
-                put32(
-                    c,
-                    SELF + PRESTART_TIMER,
-                    [0u32, 0x3f00_0000, 0x3f7f_0000, 0x3f80_0000][(seed as usize / 5) % 4],
-                );
-                put32(c, SELF + PRESTART_NEXT, OBJA);
-                put32(c, OBJA + PRESTART_MODULE_STATE, 0);
-                put32(
-                    c,
-                    GAME_GP.wrapping_sub(0x5198),
-                    [0x3daa_aaab, 0x3f80_0000, 0xbf80_0000][(seed % 3) as usize],
-                );
-                put32(c, GAME_GP.wrapping_sub(0x5194), 0x3d2a_aaab);
-                put32(c, GAME_GP.wrapping_sub(0x5190), 0x3e19_999a);
-                put32(c, APP + APP_NEXT_MODULE, if seed % 4 == 0 { 0 } else { 1 });
-                put32(
-                    c,
-                    PAD + PAD_LOADING_COUNT,
-                    [0u32, 0xffff_ffff, 1, 5][(seed as usize / 7) % 4],
-                );
-                let count_answer: u64 = match (seed / 11) % 5 {
-                    0 => 0,
-                    1 => 10,
-                    2 => 11,
-                    3 => 12,
-                    _ => 0xffff_ffff_0000_0005,
-                };
-                script(c, C_326CA0, &[count_answer]);
-                let zero = OBJA;
-                put32(c, zero + 0x20, 0);
-                put32(c, zero + 0x28, 0);
-                let nonzero = OBJB;
-                put32(c, nonzero + 0x20, 0x3f80_0000);
-                put32(c, nonzero + 0x28, 0x3f80_0000);
-                let first = if (seed / 3) % 2 == 0 { zero } else { nonzero };
-                let second = if (seed / 4) % 2 == 0 { zero } else { nonzero };
-                script(c, C_326CC8, &[first as u64, second as u64]);
-                script(c, C_ALLOC, &[ptr_hi(OBJA, high_bits(&mut r, seed))]);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_pre_start_screen_update, 64, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2348);
+            put32(c, SELF, r.next_u32());
+            put32(
+                c,
+                SELF + PRESTART_TIMER,
+                [0u32, 0x3f00_0000, 0x3f7f_0000, 0x3f80_0000][(seed as usize / 5) % 4],
+            );
+            put32(c, SELF + PRESTART_NEXT, OBJA);
+            put32(c, OBJA + PRESTART_MODULE_STATE, 0);
+            put32(
+                c,
+                GAME_GP.wrapping_sub(0x5198),
+                [0x3daa_aaab, 0x3f80_0000, 0xbf80_0000][(seed % 3) as usize],
+            );
+            put32(c, GAME_GP.wrapping_sub(0x5194), 0x3d2a_aaab);
+            put32(c, GAME_GP.wrapping_sub(0x5190), 0x3e19_999a);
+            put32(c, APP + APP_NEXT_MODULE, if seed % 4 == 0 { 0 } else { 1 });
+            put32(
+                c,
+                PAD + PAD_LOADING_COUNT,
+                [0u32, 0xffff_ffff, 1, 5][(seed as usize / 7) % 4],
+            );
+            let count_answer: u64 = match (seed / 11) % 5 {
+                0 => 0,
+                1 => 10,
+                2 => 11,
+                3 => 12,
+                _ => 0xffff_ffff_0000_0005,
+            };
+            script(c, C_326CA0, &[count_answer]);
+            let zero = OBJA;
+            put32(c, zero + 0x20, 0);
+            put32(c, zero + 0x28, 0);
+            let nonzero = OBJB;
+            put32(c, nonzero + 0x20, 0x3f80_0000);
+            put32(c, nonzero + 0x28, 0x3f80_0000);
+            let first = if (seed / 3) % 2 == 0 { zero } else { nonzero };
+            let second = if (seed / 4) % 2 == 0 { zero } else { nonzero };
+            script(c, C_326CC8, &[first as u64, second as u64]);
+            script(c, C_ALLOC, &[ptr_hi(OBJA, high_bits(&mut r, seed))]);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- PreStartScreen_Render. ----------------------------------------------------------------
     // Branches: active query zero vs nonzero; v-table slots 0x88, 0x78 (with zero vector on the
     // stack), and 0xa0. Event/unwind paths not reached.
 
-    pair_u64!(
-        old_pre_start_screen_render,
-        new_pre_start_screen_render,
-        ssx3_ee::s06::f_00232488__generated,
-        a_pre_start_screen_render
-    );
+    pair_u64!(new_pre_start_screen_render, a_pre_start_screen_render);
 
     #[test]
     fn pre_start_screen_render_boundary() {
         arm();
-        fakes::boundary(
-            old_pre_start_screen_render,
-            new_pre_start_screen_render,
-            32,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2488);
-                put32(c, GFX + GFX_VTABLE, VT);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_ACTIVE, delta, 0);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_VEC_SEND, delta, 1);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_FRAME_BEGIN, delta, 2);
-                vans(
-                    c,
-                    0,
-                    if seed % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() as u64 | 1
-                    },
-                );
-            },
-        );
+        fakes::boundary(new_pre_start_screen_render, 32, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2488);
+            put32(c, GFX + GFX_VTABLE, VT);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_ACTIVE, delta, 0);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_VEC_SEND, delta, 1);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_FRAME_BEGIN, delta, 2);
+            vans(
+                c,
+                0,
+                if seed % 2 == 0 {
+                    0
+                } else {
+                    r.next_u32() as u64 | 1
+                },
+            );
+        });
     }
 
     // --- PreStartScreen_TryExit. ---------------------------------------------------------------
     // Leaf. Branches: timer < 0.75 (return 0) vs >= 0.75 (return 1), including edges.
 
-    pair_u64!(
-        old_pre_start_screen_try_exit,
-        new_pre_start_screen_try_exit,
-        ssx3_ee::s06::f_00232510__generated,
-        a_pre_start_screen_try_exit
-    );
+    pair_u64!(new_pre_start_screen_try_exit, a_pre_start_screen_try_exit);
 
     #[test]
     fn pre_start_screen_try_exit_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_pre_start_screen_try_exit,
             new_pre_start_screen_try_exit,
             32,
             &|c, seed| {
@@ -1644,122 +1520,86 @@ mod tests {
     // --- InitLoadScreen_dtor. ------------------------------------------------------------------
     // Branches: flags bit 0 clear (store only) vs set (delete with whole this/flag).
 
-    pair_void!(
-        old_init_load_screen_dtor,
-        new_init_load_screen_dtor,
-        ssx3_ee::s06::f_00232538__generated,
-        a_init_load_screen_dtor
-    );
+    pair_void!(new_init_load_screen_dtor, a_init_load_screen_dtor);
 
     #[test]
     fn init_load_screen_dtor_boundary() {
         arm();
-        fakes::boundary(
-            old_init_load_screen_dtor,
-            new_init_load_screen_dtor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_2538);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-                let flag = full64(&mut r);
-                c.g[A1][0] = if seed % 2 == 0 { flag & !1 } else { flag | 1 };
-            },
-        );
+        fakes::boundary(new_init_load_screen_dtor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_2538);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+            let flag = full64(&mut r);
+            c.g[A1][0] = if seed % 2 == 0 { flag & !1 } else { flag | 1 };
+        });
     }
 
     // --- InitLoadScreen_Update. ----------------------------------------------------------------
     // Branches: done flag (+8) clear/faded in vs set/faded out; clamp to 0/1; app next module
     // none/present; start-screen ctor mode 2 vs 0; alloc/ctor whole pointers and their high bits.
 
-    pair_void!(
-        old_init_load_screen_update,
-        new_init_load_screen_update,
-        ssx3_ee::s06::f_00232588__generated,
-        a_init_load_screen_update
-    );
+    pair_void!(new_init_load_screen_update, a_init_load_screen_update);
 
     #[test]
     fn init_load_screen_update_boundary() {
         arm();
-        fakes::boundary(
-            old_init_load_screen_update,
-            new_init_load_screen_update,
-            64,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2588);
-                put32(c, SELF + INIT_DONE, if seed % 2 == 0 { 1 } else { 0 });
-                put32(
-                    c,
-                    SELF + INIT_MODE,
-                    if seed % 3 == 0 { 0 } else { r.next_u32() },
-                );
-                put32(c, APP + APP_LOAD_INDICATOR, LOADER);
-                put32(
-                    c,
-                    LOADER + LOADER_LEVEL,
-                    [0x3f00_0000, 0x3f7e_0000, 0, 0x3f80_0000][(seed as usize / 4) % 4],
-                );
-                put32(c, APP + APP_NEXT_MODULE, if seed % 4 == 0 { 0 } else { 1 });
-                script(c, C_ALLOC, &[ptr_hi(ALLOC_A, high_bits(&mut r, seed))]);
-                script(c, C_START_CTOR, &[ptr_hi(ALLOC_B, high_bits(&mut r, seed))]);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_init_load_screen_update, 64, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2588);
+            put32(c, SELF + INIT_DONE, if seed % 2 == 0 { 1 } else { 0 });
+            put32(
+                c,
+                SELF + INIT_MODE,
+                if seed % 3 == 0 { 0 } else { r.next_u32() },
+            );
+            put32(c, APP + APP_LOAD_INDICATOR, LOADER);
+            put32(
+                c,
+                LOADER + LOADER_LEVEL,
+                [0x3f00_0000, 0x3f7e_0000, 0, 0x3f80_0000][(seed as usize / 4) % 4],
+            );
+            put32(c, APP + APP_NEXT_MODULE, if seed % 4 == 0 { 0 } else { 1 });
+            script(c, C_ALLOC, &[ptr_hi(ALLOC_A, high_bits(&mut r, seed))]);
+            script(c, C_START_CTOR, &[ptr_hi(ALLOC_B, high_bits(&mut r, seed))]);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- InitLoadScreen_Render. ----------------------------------------------------------------
     // Branches: active query zero vs nonzero; v-table slots 0x88, 0x78, 0xa0.
 
-    pair_u64!(
-        old_init_load_screen_render,
-        new_init_load_screen_render,
-        ssx3_ee::s06::f_00232650__generated,
-        a_init_load_screen_render
-    );
+    pair_u64!(new_init_load_screen_render, a_init_load_screen_render);
 
     #[test]
     fn init_load_screen_render_boundary() {
         arm();
-        fakes::boundary(
-            old_init_load_screen_render,
-            new_init_load_screen_render,
-            32,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2650);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_ACTIVE, delta, 0);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_VEC_SEND, delta, 1);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_FRAME_BEGIN, delta, 2);
-                vans(
-                    c,
-                    0,
-                    if seed % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() as u64 | 1
-                    },
-                );
-            },
-        );
+        fakes::boundary(new_init_load_screen_render, 32, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2650);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_ACTIVE, delta, 0);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_VEC_SEND, delta, 1);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_FRAME_BEGIN, delta, 2);
+            vans(
+                c,
+                0,
+                if seed % 2 == 0 {
+                    0
+                } else {
+                    r.next_u32() as u64 | 1
+                },
+            );
+        });
     }
 
     // --- InitLoadScreen_TryExit. ---------------------------------------------------------------
     // Leaf. Branches: loader progress zero vs nonzero, done flag written.
 
-    pair_u64!(
-        old_init_load_screen_try_exit,
-        new_init_load_screen_try_exit,
-        ssx3_ee::s06::f_002326d8__generated,
-        a_init_load_screen_try_exit
-    );
+    pair_u64!(new_init_load_screen_try_exit, a_init_load_screen_try_exit);
 
     #[test]
     fn init_load_screen_try_exit_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_init_load_screen_try_exit,
             new_init_load_screen_try_exit,
             32,
             &|c, seed| {
@@ -1781,9 +1621,7 @@ mod tests {
     // Leaf. No branches; stores +4 zero then v-table `0x47d8a8`, returns whole incoming self.
 
     pair_u64!(
-        old_c_pre_game_load_screen_ctor,
         new_c_pre_game_load_screen_ctor,
-        ssx3_ee::s06::f_00232720__generated,
         a_c_pre_game_load_screen_ctor
     );
 
@@ -1791,7 +1629,6 @@ mod tests {
     fn c_pre_game_load_screen_ctor_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_c_pre_game_load_screen_ctor,
             new_c_pre_game_load_screen_ctor,
             32,
             &|c, seed| {
@@ -1808,18 +1645,12 @@ mod tests {
     // --- cPreFELoadScreen_ctor. ----------------------------------------------------------------
     // Leaf. No branches; stores +4 zero then v-table `0x47d860`, returns whole incoming self.
 
-    pair_u64!(
-        old_c_pre_fe_load_screen_ctor,
-        new_c_pre_fe_load_screen_ctor,
-        ssx3_ee::s06::f_00232738__generated,
-        a_c_pre_fe_load_screen_ctor
-    );
+    pair_u64!(new_c_pre_fe_load_screen_ctor, a_c_pre_fe_load_screen_ctor);
 
     #[test]
     fn c_pre_fe_load_screen_ctor_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_c_pre_fe_load_screen_ctor,
             new_c_pre_fe_load_screen_ctor,
             32,
             &|c, seed| {
@@ -1837,61 +1668,42 @@ mod tests {
     // Branches: flags bit 0 clear vs set (delete with whole this/flag).
 
     pair_void!(
-        old_c_pre_game_load_screen_dtor,
         new_c_pre_game_load_screen_dtor,
-        ssx3_ee::s06::f_00232750__generated,
         a_c_pre_game_load_screen_dtor
     );
 
     #[test]
     fn c_pre_game_load_screen_dtor_boundary() {
         arm();
-        fakes::boundary(
-            old_c_pre_game_load_screen_dtor,
-            new_c_pre_game_load_screen_dtor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_2750);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-                let flag = full64(&mut r);
-                c.g[A1][0] = if seed % 2 == 0 { flag & !1 } else { flag | 1 };
-            },
-        );
+        fakes::boundary(new_c_pre_game_load_screen_dtor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_2750);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+            let flag = full64(&mut r);
+            c.g[A1][0] = if seed % 2 == 0 { flag & !1 } else { flag | 1 };
+        });
     }
 
     // --- cPreFELoadScreen_dtor. ----------------------------------------------------------------
     // Branches: flags bit 0 clear vs set (delete with whole this/flag).
 
-    pair_void!(
-        old_c_pre_fe_load_screen_dtor,
-        new_c_pre_fe_load_screen_dtor,
-        ssx3_ee::s06::f_00232780__generated,
-        a_c_pre_fe_load_screen_dtor
-    );
+    pair_void!(new_c_pre_fe_load_screen_dtor, a_c_pre_fe_load_screen_dtor);
 
     #[test]
     fn c_pre_fe_load_screen_dtor_boundary() {
         arm();
-        fakes::boundary(
-            old_c_pre_fe_load_screen_dtor,
-            new_c_pre_fe_load_screen_dtor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_2780);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-                let flag = full64(&mut r);
-                c.g[A1][0] = if seed % 2 == 0 { flag & !1 } else { flag | 1 };
-            },
-        );
+        fakes::boundary(new_c_pre_fe_load_screen_dtor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_2780);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+            let flag = full64(&mut r);
+            c.g[A1][0] = if seed % 2 == 0 { flag & !1 } else { flag | 1 };
+        });
     }
 
     // --- cPreGameLoadScreen_TryExit. -----------------------------------------------------------
     // Leaf. Branches: loader progress zero vs nonzero, done flag at +4 written.
 
     pair_u64!(
-        old_cpre_game_load_screen_try_exit,
         new_cpre_game_load_screen_try_exit,
-        ssx3_ee::s06::f_002327b0__generated,
         a_cpre_game_load_screen_try_exit
     );
 
@@ -1899,7 +1711,6 @@ mod tests {
     fn cpre_game_load_screen_try_exit_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_cpre_game_load_screen_try_exit,
             new_cpre_game_load_screen_try_exit,
             32,
             &|c, seed| {
@@ -1921,9 +1732,7 @@ mod tests {
     // Leaf. Branches: loader progress zero vs nonzero, done flag at +4 written.
 
     pair_u64!(
-        old_cpre_fe_load_screen_try_exit,
         new_cpre_fe_load_screen_try_exit,
-        ssx3_ee::s06::f_002327e8__generated,
         a_cpre_fe_load_screen_try_exit
     );
 
@@ -1931,7 +1740,6 @@ mod tests {
     fn cpre_fe_load_screen_try_exit_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_cpre_fe_load_screen_try_exit,
             new_cpre_fe_load_screen_try_exit,
             32,
             &|c, seed| {
@@ -1953,76 +1761,62 @@ mod tests {
     // Branches: active query zero vs nonzero; v-table slots 0x88, 0x78, 0xa0.
 
     pair_u64!(
-        old_c_pre_game_load_screen_render,
         new_c_pre_game_load_screen_render,
-        ssx3_ee::s06::f_00232820__generated,
         a_c_pre_game_load_screen_render
     );
 
     #[test]
     fn c_pre_game_load_screen_render_boundary() {
         arm();
-        fakes::boundary(
-            old_c_pre_game_load_screen_render,
-            new_c_pre_game_load_screen_render,
-            32,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2820);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_ACTIVE, delta, 0);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_VEC_SEND, delta, 1);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_FRAME_BEGIN, delta, 2);
-                vans(
-                    c,
-                    0,
-                    if seed % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() as u64 | 1
-                    },
-                );
-            },
-        );
+        fakes::boundary(new_c_pre_game_load_screen_render, 32, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2820);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_ACTIVE, delta, 0);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_VEC_SEND, delta, 1);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_FRAME_BEGIN, delta, 2);
+            vans(
+                c,
+                0,
+                if seed % 2 == 0 {
+                    0
+                } else {
+                    r.next_u32() as u64 | 1
+                },
+            );
+        });
     }
 
     // --- cPreFELoadScreen_Render. --------------------------------------------------------------
     // Branches: active query zero vs nonzero; v-table slots 0x88, 0x78, 0xa0.
 
     pair_u64!(
-        old_c_pre_fe_load_screen_render,
         new_c_pre_fe_load_screen_render,
-        ssx3_ee::s06::f_002328a8__generated,
         a_c_pre_fe_load_screen_render
     );
 
     #[test]
     fn c_pre_fe_load_screen_render_boundary() {
         arm();
-        fakes::boundary(
-            old_c_pre_fe_load_screen_render,
-            new_c_pre_fe_load_screen_render,
-            32,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_28a8);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_ACTIVE, delta, 0);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_VEC_SEND, delta, 1);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_FRAME_BEGIN, delta, 2);
-                vans(
-                    c,
-                    0,
-                    if seed % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() as u64 | 1
-                    },
-                );
-            },
-        );
+        fakes::boundary(new_c_pre_fe_load_screen_render, 32, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_28a8);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_ACTIVE, delta, 0);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_VEC_SEND, delta, 1);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_FRAME_BEGIN, delta, 2);
+            vans(
+                c,
+                0,
+                if seed % 2 == 0 {
+                    0
+                } else {
+                    r.next_u32() as u64 | 1
+                },
+            );
+        });
     }
 
     // --- cPreGameLoadScreen_Update. ------------------------------------------------------------
@@ -2030,32 +1824,25 @@ mod tests {
     // pre-game module constructor/store (vtable 0x47d788, cleared +0xc/+0x10/+0x14).
 
     pair_void!(
-        old_c_pre_game_load_screen_update,
         new_c_pre_game_load_screen_update,
-        ssx3_ee::s06::f_00232930__generated,
         a_c_pre_game_load_screen_update
     );
 
     #[test]
     fn c_pre_game_load_screen_update_boundary() {
         arm();
-        fakes::boundary(
-            old_c_pre_game_load_screen_update,
-            new_c_pre_game_load_screen_update,
-            64,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2930);
-                put32(c, SELF + PRE_LOAD_FLAG, if seed % 2 == 0 { 1 } else { 0 });
-                put32(
-                    c,
-                    LOADER + LOADER_LEVEL,
-                    [0x3f00_0000, 0x3f7e_0000, 0, 0x3f80_0000][(seed as usize / 4) % 4],
-                );
-                put32(c, APP + APP_NEXT_MODULE, if seed % 4 == 0 { 0 } else { 1 });
-                script(c, C_ALLOC, &[ptr_hi(ALLOC_C, high_bits(&mut r, seed))]);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_c_pre_game_load_screen_update, 64, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2930);
+            put32(c, SELF + PRE_LOAD_FLAG, if seed % 2 == 0 { 1 } else { 0 });
+            put32(
+                c,
+                LOADER + LOADER_LEVEL,
+                [0x3f00_0000, 0x3f7e_0000, 0, 0x3f80_0000][(seed as usize / 4) % 4],
+            );
+            put32(c, APP + APP_NEXT_MODULE, if seed % 4 == 0 { 0 } else { 1 });
+            script(c, C_ALLOC, &[ptr_hi(ALLOC_C, high_bits(&mut r, seed))]);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- cPreFELoadScreen_Update. --------------------------------------------------------------
@@ -2063,32 +1850,25 @@ mod tests {
     // front-end module constructor/store (vtable 0x47d740, cleared +0xc/+0x10/+0x14).
 
     pair_void!(
-        old_c_pre_fe_load_screen_update,
         new_c_pre_fe_load_screen_update,
-        ssx3_ee::s06::f_00232a08__generated,
         a_c_pre_fe_load_screen_update
     );
 
     #[test]
     fn c_pre_fe_load_screen_update_boundary() {
         arm();
-        fakes::boundary(
-            old_c_pre_fe_load_screen_update,
-            new_c_pre_fe_load_screen_update,
-            64,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2a08);
-                put32(c, SELF + PRE_LOAD_FLAG, if seed % 2 == 0 { 1 } else { 0 });
-                put32(
-                    c,
-                    LOADER + LOADER_LEVEL,
-                    [0x3f00_0000, 0x3f7e_0000, 0, 0x3f80_0000][(seed as usize / 4) % 4],
-                );
-                put32(c, APP + APP_NEXT_MODULE, if seed % 4 == 0 { 0 } else { 1 });
-                script(c, C_ALLOC, &[ptr_hi(ALLOC_C, high_bits(&mut r, seed))]);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_c_pre_fe_load_screen_update, 64, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2a08);
+            put32(c, SELF + PRE_LOAD_FLAG, if seed % 2 == 0 { 1 } else { 0 });
+            put32(
+                c,
+                LOADER + LOADER_LEVEL,
+                [0x3f00_0000, 0x3f7e_0000, 0, 0x3f80_0000][(seed as usize / 4) % 4],
+            );
+            put32(c, APP + APP_NEXT_MODULE, if seed % 4 == 0 { 0 } else { 1 });
+            script(c, C_ALLOC, &[ptr_hi(ALLOC_C, high_bits(&mut r, seed))]);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- StartScreen_Load. ---------------------------------------------------------------------
@@ -2096,247 +1876,177 @@ mod tests {
     // mode `+0x18` 0 (memory-card state), 2 (plain UIState), other (none). Includes high bits in
     // the allocator/ctor/item results.
 
-    pair_void!(
-        old_start_screen_load,
-        new_start_screen_load,
-        ssx3_ee::s06::f_00232b28__generated,
-        a_start_screen_load
-    );
+    pair_void!(new_start_screen_load, a_start_screen_load);
 
     #[test]
     fn start_screen_load_boundary() {
         arm();
-        fakes::boundary(
-            old_start_screen_load,
-            new_start_screen_load,
-            64,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2b28);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_LOAD_SCREEN, delta, 0);
-                put32(
-                    c,
-                    SELF + START_MODE,
-                    [0u32, 2, 1, 3, 0xffff_ffff][seed as usize % 5],
-                );
-                put32(c, SELF + START_ENGINE, r.next_u32());
-                script(
-                    c,
-                    C_ALLOC,
-                    &[
-                        ptr_hi(ALLOC_A, high_bits(&mut r, seed)),
-                        ptr_hi(ALLOC_B, high_bits(&mut r, seed)),
-                        ptr_hi(ALLOC_C, high_bits(&mut r, seed)),
-                    ],
-                );
-                script(c, C_UI_CTOR, &[ptr_hi(ALLOC_D, high_bits(&mut r, seed))]);
-                script(c, C_ITEM, &[ptr_hi(OBJA, high_bits(&mut r, seed))]);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_start_screen_load, 64, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2b28);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_LOAD_SCREEN, delta, 0);
+            put32(
+                c,
+                SELF + START_MODE,
+                [0u32, 2, 1, 3, 0xffff_ffff][seed as usize % 5],
+            );
+            put32(c, SELF + START_ENGINE, r.next_u32());
+            script(
+                c,
+                C_ALLOC,
+                &[
+                    ptr_hi(ALLOC_A, high_bits(&mut r, seed)),
+                    ptr_hi(ALLOC_B, high_bits(&mut r, seed)),
+                    ptr_hi(ALLOC_C, high_bits(&mut r, seed)),
+                ],
+            );
+            script(c, C_UI_CTOR, &[ptr_hi(ALLOC_D, high_bits(&mut r, seed))]);
+            script(c, C_ITEM, &[ptr_hi(OBJA, high_bits(&mut r, seed))]);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- StartScreen_Enter. --------------------------------------------------------------------
     // Straight line: world start, counter/flag clears, zero-vector send slot. No branches beyond
     // unwinds (not reached).
 
-    pair_void!(
-        old_start_screen_enter,
-        new_start_screen_enter,
-        ssx3_ee::s06::f_00232c98__generated,
-        a_start_screen_enter
-    );
+    pair_void!(new_start_screen_enter, a_start_screen_enter);
 
     #[test]
     fn start_screen_enter_boundary() {
         arm();
-        fakes::boundary(
-            old_start_screen_enter,
-            new_start_screen_enter,
-            32,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2c98);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_VEC_SEND, delta, 0);
-                put32(c, SELF + START_FRAMES, r.next_u32());
-                put32(c, GAME_GP.wrapping_add(0x1234), r.next_u32());
-                put32(c, GAME_GP.wrapping_add(0x14e8), r.next_u32());
-                put32(c, GAME_GP.wrapping_add(0x12d8), r.next_u32());
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_start_screen_enter, 32, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2c98);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_VEC_SEND, delta, 0);
+            put32(c, SELF + START_FRAMES, r.next_u32());
+            put32(c, GAME_GP.wrapping_add(0x1234), r.next_u32());
+            put32(c, GAME_GP.wrapping_add(0x14e8), r.next_u32());
+            put32(c, GAME_GP.wrapping_add(0x12d8), r.next_u32());
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- StartScreen_TryExit. ------------------------------------------------------------------
     // Branchless forwarding to AppModule_TryExit with the whole incoming self; returns its whole
     // 64-bit result (including nonzero high word from the scripted answer).
 
-    pair_u64!(
-        old_start_screen_try_exit,
-        new_start_screen_try_exit,
-        ssx3_ee::s06::f_00232cf8__generated,
-        a_start_screen_try_exit
-    );
+    pair_u64!(new_start_screen_try_exit, a_start_screen_try_exit);
 
     #[test]
     fn start_screen_try_exit_boundary() {
         arm();
-        fakes::boundary(
-            old_start_screen_try_exit,
-            new_start_screen_try_exit,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_2cf8);
-                let answer = if seed % 2 == 0 {
-                    r.next_u32() as u64
-                } else {
-                    full64(&mut r)
-                };
-                script(c, C_TRY_EXIT, &[answer]);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_start_screen_try_exit, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_2cf8);
+            let answer = if seed % 2 == 0 {
+                r.next_u32() as u64
+            } else {
+                full64(&mut r)
+            };
+            script(c, C_TRY_EXIT, &[answer]);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- StartScreen_Update. -------------------------------------------------------------------
     // Branchless: app module update, UI engine update (engine pointer may be zero), frame counter
     // increment including wrap.
 
-    pair_void!(
-        old_start_screen_update,
-        new_start_screen_update,
-        ssx3_ee::s06::f_00232d18__generated,
-        a_start_screen_update
-    );
+    pair_void!(new_start_screen_update, a_start_screen_update);
 
     #[test]
     fn start_screen_update_boundary() {
         arm();
-        fakes::boundary(
-            old_start_screen_update,
-            new_start_screen_update,
-            32,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2d18);
-                put32(
-                    c,
-                    SELF + START_ENGINE,
-                    if seed % 4 == 0 { 0 } else { ALLOC_A },
-                );
-                put32(
-                    c,
-                    SELF + START_FRAMES,
-                    if seed % 7 == 0 {
-                        u32::MAX
-                    } else {
-                        r.next_u32()
-                    },
-                );
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_start_screen_update, 32, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2d18);
+            put32(
+                c,
+                SELF + START_ENGINE,
+                if seed % 4 == 0 { 0 } else { ALLOC_A },
+            );
+            put32(
+                c,
+                SELF + START_FRAMES,
+                if seed % 7 == 0 {
+                    u32::MAX
+                } else {
+                    r.next_u32()
+                },
+            );
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- StartScreen_Unload. -------------------------------------------------------------------
     // Branches: UI engine `+0xc` zero (no release, only clear) vs nonzero (release with flag 3);
     // v-table slot 0x98; world teardown.
 
-    pair_void!(
-        old_start_screen_unload,
-        new_start_screen_unload,
-        ssx3_ee::s06::f_00232d50__generated,
-        a_start_screen_unload
-    );
+    pair_void!(new_start_screen_unload, a_start_screen_unload);
 
     #[test]
     fn start_screen_unload_boundary() {
         arm();
-        fakes::boundary(
-            old_start_screen_unload,
-            new_start_screen_unload,
-            32,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2d50);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_FRAME_END, delta, 0);
-                put32(
-                    c,
-                    SELF + START_ENGINE,
-                    if seed % 2 == 0 { 0 } else { ALLOC_A },
-                );
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_start_screen_unload, 32, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2d50);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_FRAME_END, delta, 0);
+            put32(
+                c,
+                SELF + START_ENGINE,
+                if seed % 2 == 0 { 0 } else { ALLOC_A },
+            );
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- StartScreen_Render. -------------------------------------------------------------------
     // Branches: active query zero vs nonzero; AppModule_RenderFade result zero (UI hide call) vs
     // nonzero (no hide); final frame-begin call; returns 1 active / 0 inactive.
 
-    pair_u64!(
-        old_start_screen_render,
-        new_start_screen_render,
-        ssx3_ee::s06::f_00232da8__generated,
-        a_start_screen_render
-    );
+    pair_u64!(new_start_screen_render, a_start_screen_render);
 
     #[test]
     fn start_screen_render_boundary() {
         arm();
-        fakes::boundary(
-            old_start_screen_render,
-            new_start_screen_render,
-            48,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_2da8);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_ACTIVE, delta, 0);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_FRAME_BEGIN, delta, 1);
-                let active = match seed % 3 {
-                    0 => 0u64,
-                    1 => 1,
-                    _ => r.next_u32() as u64 | 1,
-                };
-                vans(c, 0, active);
-                let fade = if (seed / 3) % 2 == 0 {
-                    0u64
-                } else {
-                    full64(&mut r) | 1
-                };
-                script(c, C_RENDER_FADE, &[fade]);
-                put32(c, SELF + START_ENGINE, ALLOC_A);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_start_screen_render, 48, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_2da8);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_ACTIVE, delta, 0);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_FRAME_BEGIN, delta, 1);
+            let active = match seed % 3 {
+                0 => 0u64,
+                1 => 1,
+                _ => r.next_u32() as u64 | 1,
+            };
+            vans(c, 0, active);
+            let fade = if (seed / 3) % 2 == 0 {
+                0u64
+            } else {
+                full64(&mut r) | 1
+            };
+            script(c, C_RENDER_FADE, &[fade]);
+            put32(c, SELF + START_ENGINE, ALLOC_A);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- cGameLoadScreen_Enter. ----------------------------------------------------------------
     // Straight line: graphics load, app game-load start, flag clear, zero-vector send slot, audio
     // singleton get and audio call with the whole returned pointer (high word preserved).
 
-    pair_void!(
-        old_c_game_load_screen_enter,
-        new_c_game_load_screen_enter,
-        ssx3_ee::s06::f_00233260__generated,
-        a_c_game_load_screen_enter
-    );
+    pair_void!(new_c_game_load_screen_enter, a_c_game_load_screen_enter);
 
     #[test]
     fn c_game_load_screen_enter_boundary() {
         arm();
-        fakes::boundary(
-            old_c_game_load_screen_enter,
-            new_c_game_load_screen_enter,
-            32,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_3260);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_VEC_SEND, delta, 0);
-                put32(c, GAME_GP.wrapping_add(0x1234), r.next_u32());
-                script(c, C_AUDIO, &[ptr_hi(ALLOC_A, high_bits(&mut r, seed))]);
-            },
-        );
+        fakes::boundary(new_c_game_load_screen_enter, 32, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_3260);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_VEC_SEND, delta, 0);
+            put32(c, GAME_GP.wrapping_add(0x1234), r.next_u32());
+            script(c, C_AUDIO, &[ptr_hi(ALLOC_A, high_bits(&mut r, seed))]);
+        });
     }
 
     // --- cGameLoadScreen_Unload. ---------------------------------------------------------------
@@ -2345,32 +2055,22 @@ mod tests {
     // 0x190; final audio call carries `f12 = 1.0f`. Event back edge never due at the fixture's
     // cycle budget; unwind paths not reached.
 
-    pair_void!(
-        old_c_game_load_screen_unload,
-        new_c_game_load_screen_unload,
-        ssx3_ee::s06::f_002332e8__generated,
-        a_c_game_load_screen_unload
-    );
+    pair_void!(new_c_game_load_screen_unload, a_c_game_load_screen_unload);
 
     #[test]
     fn c_game_load_screen_unload_boundary() {
         arm();
-        fakes::boundary(
-            old_c_game_load_screen_unload,
-            new_c_game_load_screen_unload,
-            64,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x0023_32e8);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_FRAME_END, delta, 0);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                vslot(c, VT, VT_UNLOAD_OBJECT, delta, 1);
-                put32(c, SELF + SCREEN_UI, if seed & 1 == 0 { 0 } else { ALLOC_A });
-                put32(c, SELF + SCREEN_SUB_0, if seed & 2 == 0 { 0 } else { OBJA });
-                put32(c, SELF + SCREEN_SUB_1, if seed & 4 == 0 { 0 } else { OBJB });
-                script(c, C_AUDIO, &[ptr_hi(ALLOC_C, high_bits(&mut r, seed))]);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_c_game_load_screen_unload, 64, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x0023_32e8);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_FRAME_END, delta, 0);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            vslot(c, VT, VT_UNLOAD_OBJECT, delta, 1);
+            put32(c, SELF + SCREEN_UI, if seed & 1 == 0 { 0 } else { ALLOC_A });
+            put32(c, SELF + SCREEN_SUB_0, if seed & 2 == 0 { 0 } else { OBJA });
+            put32(c, SELF + SCREEN_SUB_1, if seed & 4 == 0 { 0 } else { OBJB });
+            script(c, C_AUDIO, &[ptr_hi(ALLOC_C, high_bits(&mut r, seed))]);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 }

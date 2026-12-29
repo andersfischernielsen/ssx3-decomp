@@ -904,7 +904,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1020,7 +1019,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1029,7 +1028,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1159,12 +1158,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1174,13 +1168,12 @@ mod tests {
     }
 
     fn run_case(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = prepare(c, seed, entry);
             fix(c, &mut r, seed);
             arm(c);
@@ -1188,14 +1181,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1221,17 +1212,11 @@ mod tests {
         }
     }
 
-    pair!(
-        old_tag_escaped,
-        new_tag_escaped,
-        ssx3_ee::s06::f_00259288__generated,
-        a_tag_field_set_string_escaped
-    );
+    pair!(new_tag_escaped, a_tag_field_set_string_escaped);
 
     #[test]
     fn tag_field_set_string_escaped_boundary() {
         fakes::boundary_mapped(
-            old_tag_escaped,
             new_tag_escaped,
             48,
             &|c, seed| {
@@ -1273,85 +1258,52 @@ mod tests {
     // Leaf: writes the four cleared bytes/word at the object offsets, leaves -1 in v0, high
     // argument bits ignored in the address.
 
-    pair!(
-        old_clear_login,
-        new_clear_login,
-        ssx3_ee::s06::f_00261058__generated,
-        a_buddy_man_clear_login
-    );
+    pair!(new_clear_login, a_buddy_man_clear_login);
 
     #[test]
     fn buddy_man_clear_login_boundary() {
-        run_leaf(
-            old_clear_login,
-            new_clear_login,
-            0x0026_1058,
-            16,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x80 / 4);
-                let hi = if seed % 2 == 0 {
-                    0x1234_5678_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | OBJ.wrapping_add(4 * (seed % 4)) as u64;
-            },
-        );
+        run_leaf(new_clear_login, 0x0026_1058, 16, &|c, r, seed| {
+            fill(c, r, OBJ, 0x80 / 4);
+            let hi = if seed % 2 == 0 {
+                0x1234_5678_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | OBJ.wrapping_add(4 * (seed % 4)) as u64;
+        });
     }
 
     // --- cVoipMan_ctor. -----------------------------------------------------------------------
     // Leaf: clears the two leading words, returns the whole 64-bit incoming `this`.
 
-    pair!(
-        old_voip_ctor,
-        new_voip_ctor,
-        ssx3_ee::s07::f_00266d00__generated,
-        a_c_voip_man_ctor
-    );
+    pair!(new_voip_ctor, a_c_voip_man_ctor);
 
     #[test]
     fn c_voip_man_ctor_boundary() {
-        run_leaf(
-            old_voip_ctor,
-            new_voip_ctor,
-            0x0026_6d00,
-            16,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x20 / 4);
-                let hi = if seed % 3 == 0 {
-                    0x8000_0000_0000_0000u64 | full64(r)
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | OBJ.wrapping_add(8 * (seed % 3)) as u64;
-            },
-        );
+        run_leaf(new_voip_ctor, 0x0026_6d00, 16, &|c, r, seed| {
+            fill(c, r, OBJ, 0x20 / 4);
+            let hi = if seed % 3 == 0 {
+                0x8000_0000_0000_0000u64 | full64(r)
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | OBJ.wrapping_add(8 * (seed % 3)) as u64;
+        });
     }
 
     // --- LobbyMan_GetLanguage. ----------------------------------------------------------------
     // Leaf: the `.rodata` language string pointer.
 
-    pair!(
-        old_get_language,
-        new_get_language,
-        ssx3_ee::s06::f_00259198__generated,
-        a_lobby_man_get_language
-    );
+    pair!(new_get_language, a_lobby_man_get_language);
 
     #[test]
     fn lobby_man_get_language_boundary() {
-        run_leaf(
-            old_get_language,
-            new_get_language,
-            0x0025_9198,
-            8,
-            &|c, r, _seed| {
-                c.g[A0][0] = full64(r);
-                c.g[A1][0] = full64(r);
-                c.g[A2][0] = full64(r);
-                c.g[A3][0] = full64(r);
-            },
-        );
+        run_leaf(new_get_language, 0x0025_9198, 8, &|c, r, _seed| {
+            c.g[A0][0] = full64(r);
+            c.g[A1][0] = full64(r);
+            c.g[A2][0] = full64(r);
+            c.g[A3][0] = full64(r);
+        });
     }
 
     // --- LobbyMan_OnDisconnect. ---------------------------------------------------------------
@@ -1361,65 +1313,54 @@ mod tests {
     // placement-new `second + 8 == 0` skip branch needs pointer 0xfffffff8 and is unreachable
     // for a valid allocation.
 
-    pair!(
-        old_on_disconnect,
-        new_on_disconnect,
-        ssx3_ee::s06::f_002598c8__generated,
-        a_lobby_man_on_disconnect
-    );
+    pair!(new_on_disconnect, a_lobby_man_on_disconnect);
 
     #[test]
     fn lobby_man_on_disconnect_boundary() {
-        run_case(
-            old_on_disconnect,
-            new_on_disconnect,
-            0x0025_98c8,
-            96,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x120 / 4);
-                fill(c, r, MSG, 0x40 / 4);
-                fill(c, r, HEAD, 0x40 / 4);
-                fill(c, r, TAIL, 0x40 / 4);
-                fill(c, r, NODE_A, 0x40 / 4);
-                fill(c, r, NODE_B, 0x40 / 4);
-                fill(c, r, SETUP, 0x20 / 4);
-                put32(c, OBJ + L_EVENT_HEAD, HEAD);
-                put32(c, HEAD + 4, TAIL);
-                put32(c, TAIL, 0);
-                let code_lo = if seed % 4 == 0 {
-                    0x1234_5678u32
-                } else {
-                    0x6469_7363u32
-                };
-                put32(c, MSG + 4, code_lo);
-                let first = if seed % 7 == 0 { NODE_A } else { NODE_A + 0x20 };
-                let second = if seed % 7 == 0 {
-                    NODE_A
-                } else if seed % 3 == 0 {
-                    NODE_B
-                } else {
-                    NODE_B + 0x10
-                };
-                let hi1 = if seed % 2 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                put64(c, CFG + CFG_ALLOC_RES, hi1 | first as u64);
-                put64(c, CFG + CFG_ALLOC_RES + 8, second as u64);
-                put32(c, SETUP, if seed % 2 == 0 { 0 } else { 0x8000_0001 });
-                let setup_full = (pick_full(r, seed) & 0xffff_ffff_0000_0000) | SETUP as u64;
-                put64(c, CFG + CFG_SETUP_RET, setup_full);
-                put64(c, CFG + CFG_ABORT_RET, pick_full(r, seed / 3));
-                let hi_self = if seed % 5 == 0 {
-                    0x1111_2222_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi_self | OBJ as u64;
-                c.g[A1][0] = full64(r) & 0xffff_ffff_0000_0000 | MSG as u64;
-            },
-        );
+        run_case(new_on_disconnect, 0x0025_98c8, 96, &|c, r, seed| {
+            fill(c, r, OBJ, 0x120 / 4);
+            fill(c, r, MSG, 0x40 / 4);
+            fill(c, r, HEAD, 0x40 / 4);
+            fill(c, r, TAIL, 0x40 / 4);
+            fill(c, r, NODE_A, 0x40 / 4);
+            fill(c, r, NODE_B, 0x40 / 4);
+            fill(c, r, SETUP, 0x20 / 4);
+            put32(c, OBJ + L_EVENT_HEAD, HEAD);
+            put32(c, HEAD + 4, TAIL);
+            put32(c, TAIL, 0);
+            let code_lo = if seed % 4 == 0 {
+                0x1234_5678u32
+            } else {
+                0x6469_7363u32
+            };
+            put32(c, MSG + 4, code_lo);
+            let first = if seed % 7 == 0 { NODE_A } else { NODE_A + 0x20 };
+            let second = if seed % 7 == 0 {
+                NODE_A
+            } else if seed % 3 == 0 {
+                NODE_B
+            } else {
+                NODE_B + 0x10
+            };
+            let hi1 = if seed % 2 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            put64(c, CFG + CFG_ALLOC_RES, hi1 | first as u64);
+            put64(c, CFG + CFG_ALLOC_RES + 8, second as u64);
+            put32(c, SETUP, if seed % 2 == 0 { 0 } else { 0x8000_0001 });
+            let setup_full = (pick_full(r, seed) & 0xffff_ffff_0000_0000) | SETUP as u64;
+            put64(c, CFG + CFG_SETUP_RET, setup_full);
+            put64(c, CFG + CFG_ABORT_RET, pick_full(r, seed / 3));
+            let hi_self = if seed % 5 == 0 {
+                0x1111_2222_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi_self | OBJ as u64;
+            c.g[A1][0] = full64(r) & 0xffff_ffff_0000_0000 | MSG as u64;
+        });
     }
 
     // --- LobbyMan_CreatePeerTable. ------------------------------------------------------------
@@ -1428,119 +1369,97 @@ mod tests {
     // zero, and the full advert path (third record lookup + NetGameUtilAdvert with the whole
     // pointer in a2).
 
-    pair!(
-        old_create_peer_table,
-        new_create_peer_table,
-        ssx3_ee::s06::f_0025a650__generated,
-        a_lobby_man_create_peer_table
-    );
+    pair!(new_create_peer_table, a_lobby_man_create_peer_table);
 
     #[test]
     fn lobby_man_create_peer_table_boundary() {
-        run_case(
-            old_create_peer_table,
-            new_create_peer_table,
-            0x0025_a650,
-            96,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x120 / 4);
-                fill(c, r, NODE_A, 0x20 / 4);
-                put_str(c, STR_A, b"abc");
-                put_str(c, STR_B, b"");
-                put_str(c, STR_C, b"persdata");
-                put32(c, OBJ + L_LOBBY_API, API);
-                let mode = seed % 12;
-                put32(c, OBJ + L_LOGGED_IN, if mode == 0 { 0 } else { 1 });
-                let cfg_present = match mode {
-                    1 => 0x8000_0001u32,
-                    2 => r.next_u32() | 1,
-                    _ => 0,
-                };
-                put32(c, OBJ + L_CONFIG, cfg_present);
-                let first = if mode == 3 {
-                    0
-                } else {
-                    let hi = if seed % 2 == 0 {
-                        0x2222_3333_0000_0000u64
-                    } else {
-                        0
-                    };
-                    hi | STR_A as u64
-                };
-                let second = if mode == 4 {
-                    0x3333_4444_0000_0000u64 | STR_B as u64
-                } else {
-                    0x4444_5555_0000_0000u64 | STR_C as u64
-                };
-                let third = 0x5555_6666_0000_0000u64 | STR_C as u64;
-                put64(c, CFG + CFG_8A70_RES, first);
-                put64(c, CFG + CFG_8A70_RES + 8, second);
-                put64(c, CFG + CFG_8A70_RES + 16, third);
-                let util = if mode == 5 {
-                    0
-                } else {
-                    let hi = if seed % 3 == 0 {
-                        0xdead_beef_0000_0000u64
-                    } else {
-                        0
-                    };
-                    hi | NODE_A as u64
-                };
-                put64(c, CFG + CFG_UTIL_RET, util);
-                put64(c, CFG + CFG_ADVERT_RET, pick_full(r, seed));
-                let hi_self = if seed % 4 == 0 {
-                    0x7777_8888_0000_0000u64
+        run_case(new_create_peer_table, 0x0025_a650, 96, &|c, r, seed| {
+            fill(c, r, OBJ, 0x120 / 4);
+            fill(c, r, NODE_A, 0x20 / 4);
+            put_str(c, STR_A, b"abc");
+            put_str(c, STR_B, b"");
+            put_str(c, STR_C, b"persdata");
+            put32(c, OBJ + L_LOBBY_API, API);
+            let mode = seed % 12;
+            put32(c, OBJ + L_LOGGED_IN, if mode == 0 { 0 } else { 1 });
+            let cfg_present = match mode {
+                1 => 0x8000_0001u32,
+                2 => r.next_u32() | 1,
+                _ => 0,
+            };
+            put32(c, OBJ + L_CONFIG, cfg_present);
+            let first = if mode == 3 {
+                0
+            } else {
+                let hi = if seed % 2 == 0 {
+                    0x2222_3333_0000_0000u64
                 } else {
                     0
                 };
-                c.g[A0][0] = hi_self | OBJ as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                hi | STR_A as u64
+            };
+            let second = if mode == 4 {
+                0x3333_4444_0000_0000u64 | STR_B as u64
+            } else {
+                0x4444_5555_0000_0000u64 | STR_C as u64
+            };
+            let third = 0x5555_6666_0000_0000u64 | STR_C as u64;
+            put64(c, CFG + CFG_8A70_RES, first);
+            put64(c, CFG + CFG_8A70_RES + 8, second);
+            put64(c, CFG + CFG_8A70_RES + 16, third);
+            let util = if mode == 5 {
+                0
+            } else {
+                let hi = if seed % 3 == 0 {
+                    0xdead_beef_0000_0000u64
+                } else {
+                    0
+                };
+                hi | NODE_A as u64
+            };
+            put64(c, CFG + CFG_UTIL_RET, util);
+            put64(c, CFG + CFG_ADVERT_RET, pick_full(r, seed));
+            let hi_self = if seed % 4 == 0 {
+                0x7777_8888_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi_self | OBJ as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- LobbyMan_DestroyPeerTable. -----------------------------------------------------------
     // Branches: no config (leaves v0 untouched), config present positive and sign-extended
     // negative (destroys, clears, whole callee return).
 
-    pair!(
-        old_destroy_peer_table,
-        new_destroy_peer_table,
-        ssx3_ee::s06::f_0025a6f8__generated,
-        a_lobby_man_destroy_peer_table
-    );
+    pair!(new_destroy_peer_table, a_lobby_man_destroy_peer_table);
 
     #[test]
     fn lobby_man_destroy_peer_table_boundary() {
-        run_case(
-            old_destroy_peer_table,
-            new_destroy_peer_table,
-            0x0025_a6f8,
-            64,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x120 / 4);
-                let cfg = if seed % 2 == 0 {
-                    0
-                } else if seed % 4 == 1 {
-                    0x8000_0000u32 | (NODE_A + 4 * (seed % 8))
-                } else {
-                    NODE_A + 4 * (seed % 8)
-                };
-                put32(c, OBJ + L_CONFIG, cfg);
-                put64(c, CFG + CFG_DESTROY_RET, pick_full(r, seed));
-                let hi_self = if seed % 3 == 0 {
-                    0x1234_0000_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi_self | OBJ as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_case(new_destroy_peer_table, 0x0025_a6f8, 64, &|c, r, seed| {
+            fill(c, r, OBJ, 0x120 / 4);
+            let cfg = if seed % 2 == 0 {
+                0
+            } else if seed % 4 == 1 {
+                0x8000_0000u32 | (NODE_A + 4 * (seed % 8))
+            } else {
+                NODE_A + 4 * (seed % 8)
+            };
+            put32(c, OBJ + L_CONFIG, cfg);
+            put64(c, CFG + CFG_DESTROY_RET, pick_full(r, seed));
+            let hi_self = if seed % 3 == 0 {
+                0x1234_0000_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi_self | OBJ as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- LobbyMan_LookupPeerAddr. -------------------------------------------------------------
@@ -1548,41 +1467,30 @@ mod tests {
     // (returns a2 whole), low-word nonzero and high-word-only nonzero (must replace a2, full
     // 64-bit comparison); a1 forwarded whole in a2.
 
-    pair!(
-        old_lookup_peer_addr,
-        new_lookup_peer_addr,
-        ssx3_ee::s06::f_0025a730__generated,
-        a_lobby_man_lookup_peer_addr
-    );
+    pair!(new_lookup_peer_addr, a_lobby_man_lookup_peer_addr);
 
     #[test]
     fn lobby_man_lookup_peer_addr_boundary() {
-        run_case(
-            old_lookup_peer_addr,
-            new_lookup_peer_addr,
-            0x0025_a730,
-            64,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x120 / 4);
-                let cfg = if seed % 5 == 0 {
-                    0
-                } else {
-                    0x8000_0000u32 | (NODE_A + 4 * (seed % 4))
-                };
-                put32(c, OBJ + L_CONFIG, cfg);
-                let loc = match seed % 4 {
-                    0 => 0,
-                    1 => 0x0000_0001_0000_0000u64,
-                    2 => 0xffff_ffff_0000_0000u64,
-                    _ => pick_full(r, seed),
-                };
-                put64(c, CFG + CFG_LOCATE_RET, loc);
-                c.g[A0][0] = 0x5555_0000_0000_0000u64 | OBJ as u64;
-                c.g[A1][0] = pick_full(r, seed / 2);
-                c.g[A2][0] = pick_full(r, seed / 3);
-                c.g[A3][0] = 0;
-            },
-        );
+        run_case(new_lookup_peer_addr, 0x0025_a730, 64, &|c, r, seed| {
+            fill(c, r, OBJ, 0x120 / 4);
+            let cfg = if seed % 5 == 0 {
+                0
+            } else {
+                0x8000_0000u32 | (NODE_A + 4 * (seed % 4))
+            };
+            put32(c, OBJ + L_CONFIG, cfg);
+            let loc = match seed % 4 {
+                0 => 0,
+                1 => 0x0000_0001_0000_0000u64,
+                2 => 0xffff_ffff_0000_0000u64,
+                _ => pick_full(r, seed),
+            };
+            put64(c, CFG + CFG_LOCATE_RET, loc);
+            c.g[A0][0] = 0x5555_0000_0000_0000u64 | OBJ as u64;
+            c.g[A1][0] = pick_full(r, seed / 2);
+            c.g[A2][0] = pick_full(r, seed / 3);
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- LobbyMan_ReleaseSnapshotLists. -------------------------------------------------------
@@ -1590,48 +1498,37 @@ mod tests {
     // (return 0 or whole callee answer), call arguments (a1 = 4, a2 = entry whole) and slot
     // clearing. Event back-edge check stays but no 60 Hz fixture makes an event due.
 
-    pair!(
-        old_release_snapshots,
-        new_release_snapshots,
-        ssx3_ee::s06::f_0025a850__generated,
-        a_lobby_man_release_snapshot_lists
-    );
+    pair!(new_release_snapshots, a_lobby_man_release_snapshot_lists);
 
     #[test]
     fn lobby_man_release_snapshot_lists_boundary() {
-        run_case(
-            old_release_snapshots,
-            new_release_snapshots,
-            0x0025_a850,
-            64,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x300 / 4);
-                put32(c, OBJ + L_LOBBY_API, API);
-                for i in 0..29u32 {
-                    let slot = OBJ + L_RANK_SNAPSHOT + 4 * i;
-                    let x = (seed
-                        .wrapping_mul(3)
-                        .wrapping_add(i.wrapping_mul(13))
-                        .wrapping_add(i / 3))
-                        % 7;
-                    let v = if x < 2 {
-                        0
-                    } else if (i + seed) % 5 == 0 {
-                        0xffff_ffffu32
-                    } else if (i + seed) % 3 == 0 {
-                        0x8000_0000u32 | (NODE_A + 4 * i)
-                    } else {
-                        NODE_B + 4 * i
-                    };
-                    put32(c, slot, v);
-                }
-                put64(c, CFG + CFG_CLOSE_RET, pick_full(r, seed));
-                c.g[A0][0] = 0x0000_0001_0000_0000u64 | OBJ as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_case(new_release_snapshots, 0x0025_a850, 64, &|c, r, seed| {
+            fill(c, r, OBJ, 0x300 / 4);
+            put32(c, OBJ + L_LOBBY_API, API);
+            for i in 0..29u32 {
+                let slot = OBJ + L_RANK_SNAPSHOT + 4 * i;
+                let x = (seed
+                    .wrapping_mul(3)
+                    .wrapping_add(i.wrapping_mul(13))
+                    .wrapping_add(i / 3))
+                    % 7;
+                let v = if x < 2 {
+                    0
+                } else if (i + seed) % 5 == 0 {
+                    0xffff_ffffu32
+                } else if (i + seed) % 3 == 0 {
+                    0x8000_0000u32 | (NODE_A + 4 * i)
+                } else {
+                    NODE_B + 4 * i
+                };
+                put32(c, slot, v);
+            }
+            put64(c, CFG + CFG_CLOSE_RET, pick_full(r, seed));
+            c.g[A0][0] = 0x0000_0001_0000_0000u64 | OBJ as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- LobbyMan_DestroyLists. ---------------------------------------------------------------
@@ -1639,85 +1536,63 @@ mod tests {
     // present (virtual +0xc call to a synthetic target), whole return from the release call
     // or the virtual free.
 
-    pair!(
-        old_destroy_lists,
-        new_destroy_lists,
-        ssx3_ee::s06::f_0025a8b0__generated,
-        a_lobby_man_destroy_lists
-    );
+    pair!(new_destroy_lists, a_lobby_man_destroy_lists);
 
     #[test]
     fn lobby_man_destroy_lists_boundary() {
-        run_case(
-            old_destroy_lists,
-            new_destroy_lists,
-            0x0025_a8b0,
-            96,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x120 / 4);
-                fill(c, r, LIST, 0x100 / 4);
-                fill(c, r, LOOKUP, 0x40 / 4);
-                put32(c, OBJ + L_LOBBY_API, API);
-                let mask = (seed % 8) as u32;
-                put32(c, OBJ + L_ROOM_LIST, if mask & 1 != 0 { LIST } else { 0 });
-                put32(
-                    c,
-                    OBJ + L_USER_LIST,
-                    if mask & 2 != 0 { LIST + 0x40 } else { 0 },
-                );
-                put32(
-                    c,
-                    OBJ + L_RANK_LIST,
-                    if mask & 4 != 0 { LIST + 0x80 } else { 0 },
-                );
-                let has_lookup = seed % 3 != 0;
-                put32(c, OBJ + L_HOST_LOOKUP, if has_lookup { LOOKUP } else { 0 });
-                put32(c, LOOKUP + HOSTENT_FREE, VIRT_TARGET);
-                put64(c, CFG + CFG_CLOSE_RET, pick_full(r, seed));
-                put64(c, CFG + CFG_RELEASE_RET, pick_full(r, seed / 2));
-                c.g[A0][0] = 0x1234_5678_0000_0000u64 | OBJ as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_case(new_destroy_lists, 0x0025_a8b0, 96, &|c, r, seed| {
+            fill(c, r, OBJ, 0x120 / 4);
+            fill(c, r, LIST, 0x100 / 4);
+            fill(c, r, LOOKUP, 0x40 / 4);
+            put32(c, OBJ + L_LOBBY_API, API);
+            let mask = (seed % 8) as u32;
+            put32(c, OBJ + L_ROOM_LIST, if mask & 1 != 0 { LIST } else { 0 });
+            put32(
+                c,
+                OBJ + L_USER_LIST,
+                if mask & 2 != 0 { LIST + 0x40 } else { 0 },
+            );
+            put32(
+                c,
+                OBJ + L_RANK_LIST,
+                if mask & 4 != 0 { LIST + 0x80 } else { 0 },
+            );
+            let has_lookup = seed % 3 != 0;
+            put32(c, OBJ + L_HOST_LOOKUP, if has_lookup { LOOKUP } else { 0 });
+            put32(c, LOOKUP + HOSTENT_FREE, VIRT_TARGET);
+            put64(c, CFG + CFG_CLOSE_RET, pick_full(r, seed));
+            put64(c, CFG + CFG_RELEASE_RET, pick_full(r, seed / 2));
+            c.g[A0][0] = 0x1234_5678_0000_0000u64 | OBJ as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- LobbyMan_DestroyLobbyApi. ------------------------------------------------------------
     // Branches: no lobby api (returns the destroy-lists whole result), api present (reset
     // then destroy calls, clear field, returns Destroy's whole result; reloaded api pointer).
 
-    pair!(
-        old_destroy_lobby_api,
-        new_destroy_lobby_api,
-        ssx3_ee::s06::f_0025aa98__generated,
-        a_lobby_man_destroy_lobby_api
-    );
+    pair!(new_destroy_lobby_api, a_lobby_man_destroy_lobby_api);
 
     #[test]
     fn lobby_man_destroy_lobby_api_boundary() {
-        run_case(
-            old_destroy_lobby_api,
-            new_destroy_lobby_api,
-            0x0025_aa98,
-            64,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x120 / 4);
-                let api = if seed % 2 == 0 {
-                    0
-                } else {
-                    0x8000_0000u32 | API
-                };
-                put32(c, OBJ + L_LOBBY_API, api);
-                put64(c, CFG + CFG_LISTDEST_RET, pick_full(r, seed));
-                put64(c, CFG + CFG_RESET_RET, pick_full(r, seed / 2));
-                put64(c, CFG + CFG_LDEST_ROY_RET, pick_full(r, seed / 3));
-                c.g[A0][0] = 0xdead_0000_0000_0000u64 | OBJ as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_case(new_destroy_lobby_api, 0x0025_aa98, 64, &|c, r, seed| {
+            fill(c, r, OBJ, 0x120 / 4);
+            let api = if seed % 2 == 0 {
+                0
+            } else {
+                0x8000_0000u32 | API
+            };
+            put32(c, OBJ + L_LOBBY_API, api);
+            put64(c, CFG + CFG_LISTDEST_RET, pick_full(r, seed));
+            put64(c, CFG + CFG_RESET_RET, pick_full(r, seed / 2));
+            put64(c, CFG + CFG_LDEST_ROY_RET, pick_full(r, seed / 3));
+            c.g[A0][0] = 0xdead_0000_0000_0000u64 | OBJ as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- LobbyMan_SendRequest. ----------------------------------------------------------------
@@ -1725,43 +1600,32 @@ mod tests {
     // a3, t0 = self and api in a0, request id store, whole return. The 5th argument (t0) is
     // journaled by the fake in RAM.
 
-    pair!(
-        old_send_request,
-        new_send_request,
-        ssx3_ee::s06::f_0025b608__generated,
-        a_lobby_man_send_request
-    );
+    pair!(new_send_request, a_lobby_man_send_request);
 
     #[test]
     fn lobby_man_send_request_boundary() {
-        run_case(
-            old_send_request,
-            new_send_request,
-            0x0025_b608,
-            32,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x120 / 4);
-                put32(c, OBJ + L_LOBBY_API, 0x8000_0000u32 | API);
-                put64(c, CFG + CFG_SEND_RET, pick_full(r, seed));
-                let hi = if seed % 2 == 0 {
-                    0xfeed_face_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | OBJ as u64;
-                c.g[A1][0] = pick_full(r, seed / 2);
-                c.g[A2][0] = pick_full(r, seed / 3);
-                c.g[A3][0] = pick_full(r, seed / 5);
-                c.g[T0][0] = pick_full(r, seed / 7);
-                c.f[12] = match seed % 5 {
-                    0 => 0,
-                    1 => 0x41a0_0000,
-                    2 => 0x8000_0001,
-                    3 => 0x7f80_0000,
-                    _ => r.next_u32(),
-                };
-            },
-        );
+        run_case(new_send_request, 0x0025_b608, 32, &|c, r, seed| {
+            fill(c, r, OBJ, 0x120 / 4);
+            put32(c, OBJ + L_LOBBY_API, 0x8000_0000u32 | API);
+            put64(c, CFG + CFG_SEND_RET, pick_full(r, seed));
+            let hi = if seed % 2 == 0 {
+                0xfeed_face_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | OBJ as u64;
+            c.g[A1][0] = pick_full(r, seed / 2);
+            c.g[A2][0] = pick_full(r, seed / 3);
+            c.g[A3][0] = pick_full(r, seed / 5);
+            c.g[T0][0] = pick_full(r, seed / 7);
+            c.f[12] = match seed % 5 {
+                0 => 0,
+                1 => 0x41a0_0000,
+                2 => 0x8000_0001,
+                3 => 0x7f80_0000,
+                _ => r.next_u32(),
+            };
+        });
     }
 
     // --- LobbyMan_Destroy. --------------------------------------------------------------------
@@ -1769,16 +1633,11 @@ mod tests {
     // (reload after call) with and without destructor, comm singleton absent/present (whole
     // return from cGameComm_Destroy or zero).
 
-    pair!(
-        old_destroy,
-        new_destroy,
-        ssx3_ee::s06::f_0025b688__generated,
-        a_lobby_man_destroy
-    );
+    pair!(new_destroy, a_lobby_man_destroy);
 
     #[test]
     fn lobby_man_destroy_boundary() {
-        run_case(old_destroy, new_destroy, 0x0025_b688, 64, &|c, r, seed| {
+        run_case(new_destroy, 0x0025_b688, 64, &|c, r, seed| {
             fill(c, r, OBJ, 0x120 / 4);
             let lobby = if seed % 4 == 0 { 0 } else { OBJ + 0x20 };
             let comm = if seed % 3 == 0 { 0 } else { NODE_B };
@@ -1802,32 +1661,21 @@ mod tests {
     // Branches: lobby api absent (returns 0) and present (destroy calls, whole return); peer
     // table call with the whole self pointer; flags cleared.
 
-    pair!(
-        old_disconnect,
-        new_disconnect,
-        ssx3_ee::s06::f_0025b800__generated,
-        a_lobby_man_disconnect
-    );
+    pair!(new_disconnect, a_lobby_man_disconnect);
 
     #[test]
     fn lobby_man_disconnect_boundary() {
-        run_case(
-            old_disconnect,
-            new_disconnect,
-            0x0025_b800,
-            64,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x120 / 4);
-                let api = if seed % 2 == 0 { 0 } else { API };
-                put32(c, OBJ + L_LOBBY_API, api);
-                put64(c, CFG + CFG_PEERDEST_RET, pick_full(r, seed));
-                put64(c, CFG + CFG_LOBAPI_RET, pick_full(r, seed / 2));
-                c.g[A0][0] = 0x3333_4444_0000_0000u64 | OBJ as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_case(new_disconnect, 0x0025_b800, 64, &|c, r, seed| {
+            fill(c, r, OBJ, 0x120 / 4);
+            let api = if seed % 2 == 0 { 0 } else { API };
+            put32(c, OBJ + L_LOBBY_API, api);
+            put64(c, CFG + CFG_PEERDEST_RET, pick_full(r, seed));
+            put64(c, CFG + CFG_LOBAPI_RET, pick_full(r, seed / 2));
+            c.g[A0][0] = 0x3333_4444_0000_0000u64 | OBJ as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Reply callbacks. --------------------------------------------------------------------
@@ -1837,12 +1685,12 @@ mod tests {
     // branch needs pointer 0xfffffff8 (unreachable for a valid allocation).
 
     macro_rules! reply_test {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident, $entry:expr, $name:ident) => {
-            pair!($old, $new, $oldf, $adm);
+        ($new:ident, $adm:ident, $entry:expr, $name:ident) => {
+            pair!($new, $adm);
 
             #[test]
             fn $name() {
-                run_case($old, $new, $entry, 48, &|c, r, seed| {
+                run_case($new, $entry, 48, &|c, r, seed| {
                     fill(c, r, OBJ, 0x120 / 4);
                     fill(c, r, HEAD, 0x40 / 4);
                     fill(c, r, TAIL, 0x40 / 4);
@@ -1877,27 +1725,21 @@ mod tests {
     }
 
     reply_test!(
-        old_edit_account_reply,
         new_edit_account_reply,
-        ssx3_ee::s06::f_0025c0c0__generated,
         a_lobby_man_on_edit_account_reply,
         0x0025_c0c0,
         lobby_man_on_edit_account_reply_boundary
     );
 
     reply_test!(
-        old_lost_by_email_reply,
         new_lost_by_email_reply,
-        ssx3_ee::s06::f_0025c2d8__generated,
         a_lobby_man_on_lost_by_email_reply,
         0x0025_c2d8,
         lobby_man_on_lost_by_email_reply_boundary
     );
 
     reply_test!(
-        old_lost_by_name_reply,
         new_lost_by_name_reply,
-        ssx3_ee::s06::f_0025c4f0__generated,
         a_lobby_man_on_lost_by_name_reply,
         0x0025_c4f0,
         lobby_man_on_lost_by_name_reply_boundary
@@ -1908,9 +1750,8 @@ mod tests {
 #[cfg(test)]
 mod request_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        INFO, LOBBY, NAMES, alone, boundary, interrupt, name, put32, setup, text,
+        INFO, LOBBY, NAMES, alone, boundary, disarm, interrupt, name, put32, setup, text,
     };
 
     /// An apostrophe-led text of `len` characters. The original has room for 254.
@@ -1925,7 +1766,7 @@ mod request_tests {
         const NORMAL: u32 = NAMES + 2;
         const LONGEST: u32 = NORMAL + 2;
         boundary(
-            s06::f_0025aae0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_send_chat,
             LONGEST + 2,
             &|c, seed| {
@@ -1960,6 +1801,7 @@ mod request_tests {
         ] {
             let mut c = crate::difftest::fresh();
             setup(&mut c, 0, 0x0025_aae0, 0x200);
+            crate::tags::data::lobby_data(&mut c);
             let chat = quoted(len);
             c.g[A1][0] = sx(text(&mut c, 0, &chat));
             if stop {
@@ -1986,12 +1828,13 @@ mod request_tests {
         const NORMAL: u32 = 44;
         const CALLS: u32 = 3;
         boundary(
-            s06::f_0025bf18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_edit_account,
             // Interrupt it with the mail unchanged, then changed.
             NORMAL + 4 * CALLS,
             &|c, seed| {
                 setup(c, seed, 0x0025_bf18, 0x200);
+                crate::tags::data::lobby_data(c);
                 c.g[A1][0] = 0x1122_3344_0000_0000 | u64::from(INFO);
                 let user = name(c, seed, 0, 0x200) as u32;
                 put32(c, LOBBY + 0x48, user);
@@ -2035,6 +1878,9 @@ mod request_tests {
             for before in [&b""[..], b"TEXT=old\nNAME=x\n"] {
                 let mut c = crate::difftest::fresh();
                 setup(&mut c, 0, 0x0025_9288, 0x200);
+                crate::tags::data::lobby_data(&mut c);
+                // Typed code on both sides: the lobby's fakes stay out of the setter's calls.
+                disarm(&mut c);
                 let (value, frame) = match case.checked_sub(NAMES) {
                     None => (name(&mut c, case, 0, 0x200), 0x140),
                     Some(i) => {
@@ -2099,7 +1945,6 @@ mod request_tests {
 mod reply_tests {
     use super::*;
     use crate::difftest::fresh;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         LOBBY, ROOM, ROUNDS, as_reply, boundary, interrupt, poke, reply, setup, text,
     };
@@ -2125,7 +1970,7 @@ mod reply_tests {
             (128..=150).collect(),
         ];
         boundary(
-            s06::f_00259310__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_tag_field_get_string_unescaped,
             2 * texts.len() as u32,
             &|c, seed| {
@@ -2229,7 +2074,7 @@ mod reply_tests {
         const CALLS: u32 = 4;
         let normal = lists.len() as u32;
         boundary(
-            s06::f_0025bc48__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_parse_name_suggestions,
             normal + COUNTS.len() as u32 + ROUNDS * CALLS,
             &|c, seed| {
@@ -2241,6 +2086,7 @@ mod reply_tests {
                     0,
                     &[("X", Some(b"1")), ("OPTS", list)],
                 );
+                crate::tags::data::lobby_data(c);
                 let Some(n) = seed.checked_sub(normal) else {
                     return;
                 };

@@ -553,7 +553,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back($c, fakes::prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fakes::fall_back($c, fakes::prev_cell($name));
                     }
                     $body
                 }
@@ -564,7 +564,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         fakes::hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             fakes::prev_cell($name),
                         );
@@ -817,12 +817,9 @@ mod tests {
     /// non-negative square root) and callee unwind paths.
     #[test]
     fn bounded_camera_algorithm_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00174200__generated,
-            a_bounded_camera_algorithm_update,
-            SEEDS,
-            &|c, seed| update_fixture(c, seed),
-        );
+        fakes::boundary(a_bounded_camera_algorithm_update, SEEDS, &|c, seed| {
+            update_fixture(c, seed)
+        });
     }
 
     /// `BoundedCameraAlgorithm_ResetForRider` against the generated body. Branches reached: the
@@ -835,7 +832,6 @@ mod tests {
     #[test]
     fn bounded_camera_algorithm_reset_for_rider_boundary() {
         fakes::boundary(
-            ssx3_ee::s02::f_001744b0__generated,
             a_bounded_camera_algorithm_reset_for_rider,
             SEEDS,
             &|c, seed| {

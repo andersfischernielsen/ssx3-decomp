@@ -1070,7 +1070,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1123,7 +1122,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $slot:ident, $gen:ident, $mut_off:expr) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1138,7 +1137,7 @@ mod tests {
     /// velocity calculation (the generic fake-det result has a zero low nibble).
     fn fake_rand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rand), ssx3_ee::s10::f_003177f0__generated);
+            return fall_back(c, prev_cell(fake_rand));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MESH_RAND, ra);
@@ -1218,49 +1217,28 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0031_77f0, fake_rand, prev_cell(fake_rand));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
-                fake_rand,
-                prev_cell(fake_rand),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FB00),
+                0x0034_fb00,
                 fake_world_obj_ctor,
                 prev_cell(fake_world_obj_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FBF0),
+                0x0034_fbf0,
                 fake_world_obj_dtor,
                 prev_cell(fake_world_obj_dtor),
             );
+            hook(0x0035_13d0, fake_clear, prev_cell(fake_clear));
+            hook(0x0035_1398, fake_set_source, prev_cell(fake_set_source));
+            hook(0x0035_1538, fake_evaluate, prev_cell(fake_evaluate));
+            hook(0x0035_1330, fake_ctor, prev_cell(fake_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003513D0),
-                fake_clear,
-                prev_cell(fake_clear),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351398),
-                fake_set_source,
-                prev_cell(fake_set_source),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351538),
-                fake_evaluate,
-                prev_cell(fake_evaluate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351330),
-                fake_ctor,
-                prev_cell(fake_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351800),
+                0x0035_1800,
                 fake_evaluate_matrix,
                 prev_cell(fake_evaluate_matrix),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351A60),
+                0x0035_1a60,
                 fake_evaluate_channels,
                 prev_cell(fake_evaluate_channels),
             );
@@ -1281,12 +1259,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1296,10 +1269,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1554,17 +1524,11 @@ mod tests {
         }
     }
 
-    pair_u64!(
-        old_mesh_anim_ctor_2,
-        new_mesh_anim_ctor_2,
-        ssx3_ee::s11::f_00351b40__generated,
-        a_mesh_anim_ctor_2
-    );
+    pair_u64!(new_mesh_anim_ctor_2, a_mesh_anim_ctor_2);
 
     #[test]
     fn mesh_anim_ctor_2_boundary() {
         fakes::boundary_mapped(
-            old_mesh_anim_ctor_2,
             new_mesh_anim_ctor_2,
             240,
             &|c, seed| {
@@ -1580,17 +1544,11 @@ mod tests {
     // Branches: none (two real MEM_fill calls and the between-word clear); self high bits and
     // the forwarded live `a3` lane are checked.
 
-    pair_void!(
-        old_intersect_info_clear,
-        new_intersect_info_clear,
-        ssx3_ee::s11::f_003513d0__generated,
-        a_intersect_info_clear
-    );
+    pair_void!(new_intersect_info_clear, a_intersect_info_clear);
 
     #[test]
     fn intersect_info_clear_boundary() {
         fakes::boundary_mapped(
-            old_intersect_info_clear,
             new_intersect_info_clear,
             48,
             &|c, seed| {
@@ -1614,17 +1572,11 @@ mod tests {
     // not reached at 60 Hz. The fake RNG answers from the call index, so both sides see the same
     // sequence. No typed-only branch.
 
-    pair_u64!(
-        old_mesh_anim_randomize_nodes,
-        new_mesh_anim_randomize_nodes,
-        ssx3_ee::s11::f_00352230__generated,
-        a_mesh_anim_randomize_nodes
-    );
+    pair_u64!(new_mesh_anim_randomize_nodes, a_mesh_anim_randomize_nodes);
 
     #[test]
     fn mesh_anim_randomize_nodes_boundary() {
         fakes::boundary_mapped(
-            old_mesh_anim_randomize_nodes,
             new_mesh_anim_randomize_nodes,
             120,
             &|c, seed| {
@@ -1679,17 +1631,11 @@ mod tests {
     // Branches: none inside (vtable store then the gated destructor call); flag/full lanes and
     // high bits in `self` are forwarded to the callee.
 
-    pair_void!(
-        old_mesh_anim_v01,
-        new_mesh_anim_v01,
-        ssx3_ee::s11::f_00352208__generated,
-        a_mesh_anim_v01
-    );
+    pair_void!(new_mesh_anim_v01, a_mesh_anim_v01);
 
     #[test]
     fn mesh_anim_v01_boundary() {
         fakes::boundary_mapped(
-            old_mesh_anim_v01,
             new_mesh_anim_v01,
             64,
             &|c, seed| {
@@ -1712,16 +1658,13 @@ mod tests {
     // `+0x78` word and the flag word read after the copy are compared, and the live `v0`.
 
     pair_u64!(
-        old_instances_man_copy_instance,
         new_instances_man_copy_instance,
-        ssx3_ee::s11::f_00351270__generated,
         a_instances_man_copy_instance
     );
 
     #[test]
     fn instances_man_copy_instance_boundary() {
         fakes::boundary_mapped(
-            old_instances_man_copy_instance,
             new_instances_man_copy_instance,
             80,
             &|c, seed| {
@@ -1754,17 +1697,11 @@ mod tests {
     // lanes forwarded to every call, `f12` set only before Evaluate, and optional cfg-driven
     // mutations from the fake callees prove the table store happens before the calls.
 
-    pair_u64!(
-        old_intersect_info_ctor,
-        new_intersect_info_ctor,
-        ssx3_ee::s11::f_00351330__generated,
-        a_intersect_info_ctor
-    );
+    pair_u64!(new_intersect_info_ctor, a_intersect_info_ctor);
 
     #[test]
     fn intersect_info_ctor_boundary() {
         fakes::boundary_mapped(
-            old_intersect_info_ctor,
             new_intersect_info_ctor,
             96,
             &|c, seed| {
@@ -1801,16 +1738,13 @@ mod tests {
     // random aligned), high bits in both `self` and `obj`, `a1=obj`, `a2=0x40`, `a3=obj`.
 
     pair_void!(
-        old_intersect_info_save_channels,
         new_intersect_info_save_channels,
-        ssx3_ee::s11::f_00351410__generated,
         a_intersect_info_save_channels
     );
 
     #[test]
     fn intersect_info_save_channels_boundary() {
         fakes::boundary_mapped(
-            old_intersect_info_save_channels,
             new_intersect_info_save_channels,
             64,
             &|c, seed| {
@@ -1840,16 +1774,13 @@ mod tests {
     }
 
     pair_void!(
-        old_intersect_info_load_channels,
         new_intersect_info_load_channels,
-        ssx3_ee::s11::f_00351448__generated,
         a_intersect_info_load_channels
     );
 
     #[test]
     fn intersect_info_load_channels_boundary() {
         fakes::boundary_mapped(
-            old_intersect_info_load_channels,
             new_intersect_info_load_channels,
             64,
             &|c, seed| {
@@ -1883,17 +1814,11 @@ mod tests {
     // `a2`/`a3` lanes, the matrix copies 0x4ff1a0 into `self+0x90`, `obj` is stored at `+0x40`,
     // `f12` reaches both calls; cfg-driven mutations check the store/copy ordering on some seeds.
 
-    pair_u64!(
-        old_intersect_info_ctor_2,
-        new_intersect_info_ctor_2,
-        ssx3_ee::s11::f_00351480__generated,
-        a_intersect_info_ctor_2
-    );
+    pair_u64!(new_intersect_info_ctor_2, a_intersect_info_ctor_2);
 
     #[test]
     fn intersect_info_ctor_2_boundary() {
         fakes::boundary_mapped(
-            old_intersect_info_ctor_2,
             new_intersect_info_ctor_2,
             80,
             &|c, seed| {
@@ -1940,17 +1865,11 @@ mod tests {
     // forwarded to the constructor, the channel table stored at `+0x84`, `f12` restored before
     // the channel evaluation; cfg-driven mutations check ordering on some seeds.
 
-    pair_u64!(
-        old_intersect_info_ctor_3,
-        new_intersect_info_ctor_3,
-        ssx3_ee::s11::f_00351a10__generated,
-        a_intersect_info_ctor_3
-    );
+    pair_u64!(new_intersect_info_ctor_3, a_intersect_info_ctor_3);
 
     #[test]
     fn intersect_info_ctor_3_boundary() {
         fakes::boundary_mapped(
-            old_intersect_info_ctor_3,
             new_intersect_info_ctor_3,
             80,
             &|c, seed| {
@@ -1992,16 +1911,13 @@ mod tests {
     // `IntersectInfo_Evaluate` call, and the callee's live `v0` is passed back.
 
     pair_u64!(
-        old_intersect_info_evaluate_channels,
         new_intersect_info_evaluate_channels,
-        ssx3_ee::s11::f_00351a60__generated,
         a_intersect_info_evaluate_channels
     );
 
     #[test]
     fn intersect_info_evaluate_channels_boundary() {
         fakes::boundary_mapped(
-            old_intersect_info_evaluate_channels,
             new_intersect_info_evaluate_channels,
             48,
             &|c, seed| {

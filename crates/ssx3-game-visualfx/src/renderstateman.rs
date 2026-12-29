@@ -652,7 +652,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use crate::view_colours::wp_fixture::getter_boundary;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -706,10 +705,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident $(,)?) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -717,12 +713,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident $(,)?) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -768,7 +759,7 @@ mod tests {
                 $test,
                 WpFog,
                 entry $entry,
-                old ssx3_ee::s09::$old,
+                old ssx3_game_base::difftest::fakes::deleted_body,
                 typed $typed,
                 holder WP_HOLDER_FOG,
                 slot $slot,
@@ -817,7 +808,7 @@ mod tests {
                 $test,
                 WpScreenTint,
                 entry $entry,
-                old ssx3_ee::s09::$old,
+                old ssx3_game_base::difftest::fakes::deleted_body,
                 typed $typed,
                 holder WP_HOLDER_SCREEN,
                 slot $slot,
@@ -881,7 +872,7 @@ mod tests {
         world_painter_get_lighting28_boundary,
         WpLighting,
         entry 0x002e_eff0,
-        old ssx3_ee::s09::f_002eeff0__generated,
+        old ssx3_game_base::difftest::fakes::deleted_body,
         typed a_world_painter_get_lighting28,
         holder WP_HOLDER_IRRADIANCE,
         slot 0x148,
@@ -895,7 +886,7 @@ mod tests {
                 $test,
                 WpLighting,
                 entry $entry,
-                old ssx3_ee::s09::$old,
+                old ssx3_game_base::difftest::fakes::deleted_body,
                 typed $typed,
                 holder WP_HOLDER_IRRADIANCE,
                 slot $slot,
@@ -936,17 +927,11 @@ mod tests {
     // whole 64-bit nonzero test (0, 1, low sign bit, high-only nonzero, high sign bit, random)
     // and both gp stores.
 
-    pair_u64!(
-        old_mode,
-        new_mode,
-        ssx3_ee::s09::f_002ef368__generated,
-        a_world_painter_set_script_surface_mode
-    );
+    pair_u64!(new_mode, a_world_painter_set_script_surface_mode);
 
     #[test]
     fn world_painter_set_script_surface_mode_boundary() {
         fakes::boundary_mapped(
-            old_mode,
             new_mode,
             64,
             &|c, seed| {
@@ -974,16 +959,11 @@ mod tests {
     // (empty/long, low pointer plus nonzero high bits, and high-only nonzero passing pointer 0);
     // the real strcpy is composed on both sides. No unreached branches.
 
-    pair_void!(
-        old_irradiance,
-        new_irradiance,
-        ssx3_ee::s09::f_002ef378__generated,
-        a_world_painter_set_irradiance_override
-    );
+    pair_void!(new_irradiance, a_world_painter_set_irradiance_override);
 
     #[test]
     fn world_painter_set_irradiance_override_boundary() {
-        fakes::boundary(old_irradiance, new_irradiance, 64, &|c, seed| {
+        fakes::boundary(new_irradiance, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002e_f378);
             let dest = GAME_GP.wrapping_add(GP_CUSTOM_IRRADIANCE_TEXT);
             fill(c, &mut r, dest, 0x40 / 4);
@@ -1016,17 +996,11 @@ mod tests {
     // random) -> mode 0x19 and v0=0; all four field stores (start/head/count/len); the part's
     // `_vb$` word raw or a live typed word. No unreached branches.
 
-    pair_u64!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s09::f_002ef6a0__generated,
-        a_c_air_streamer_fx_reset
-    );
+    pair_u64!(new_reset, a_c_air_streamer_fx_reset);
 
     #[test]
     fn c_air_streamer_fx_reset_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             64,
             &|c, seed| {
@@ -1068,11 +1042,7 @@ mod tests {
 
     fn fake_rider_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_main_state),
-                ssx3_ee::s00::f_0011fe98__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_main_state));
         }
         let v = c.bus.read32(CFG_STATE);
         c.g[V0][0] = sx(v);
@@ -1081,11 +1051,7 @@ mod tests {
 
     fn fake_ai_frame_counter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ai_frame_counter),
-                ssx3_ee::s00::f_001298c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_ai_frame_counter));
         }
         let v = c.bus.read32(CFG_FRAME);
         c.g[V0][0] = sx(v);
@@ -1093,29 +1059,23 @@ mod tests {
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+            0x0011_fe98,
             fake_rider_main_state,
             prev_cell(fake_rider_main_state),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_001298C8),
+            0x0012_98c8,
             fake_ai_frame_counter,
             prev_cell(fake_ai_frame_counter),
         );
     }
 
-    pair_u64!(
-        old_update,
-        new_update,
-        ssx3_ee::s09::f_002ef6d0__generated,
-        a_c_air_streamer_fx_update
-    );
+    pair_u64!(new_update, a_c_air_streamer_fx_update);
 
     #[test]
     fn c_air_streamer_fx_update_boundary() {
-        fakes::boundary(old_update, new_update, 128, &|c, seed| {
+        fakes::boundary(new_update, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x002e_f6d0);
             arm();
             c.bus.write32(GATE, MAGIC);

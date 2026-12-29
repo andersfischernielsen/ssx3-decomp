@@ -346,7 +346,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod request_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         Clock, LOBBY, ROOM, answer, boundary, clock, interrupt, poke, put32, setup, text,
     };
@@ -359,10 +358,72 @@ mod request_tests {
     const BLOCKS: [u32; 2] = [ROOM + 0x60c, ROOM + 0x810];
     const NEXT_COMM: u32 = ROOM + 0xa14;
 
+    /// The game data a report reads, in place of the synthetic image's words: the field names
+    /// (short ones of our own: the old field writers build each field in a frame of their own,
+    /// which a name of hash words overruns), the date format (0x496a40) and the month lengths
+    /// (0x4969e0, the row of a 366-day year first) of `TagFieldSetDate`.
+    fn report_data(c: &mut Cpu) {
+        use crate::difftest::{put_c_str, put_words};
+        let names: &[(u64, &str)] = &[
+            (TAG_WHEN, "WHEN"),
+            (TAG_REPT, "REPT"),
+            (TAG_AUTH, "AUTH"),
+            (TAG_COMMERR, "COMMERR"),
+            (TAG_SCOMERR, "SCOMERR"),
+            (TAG_PINGRSLT, "PINGRSLT"),
+            (TAG_STALLCNT, "STALLCNT"),
+            (TAG_CERRSTAT, "CERRSTAT"),
+            (TAG_CERRFLGS, "CERRFLGS"),
+            (TAG_DIDQUIT[0], "DIDQUIT0"),
+            (TAG_DIDQUIT[1], "DIDQUIT1"),
+            (TAG_RSLTSLCK, "RSLTSLCK"),
+            (TAG_RACETRA0, "RACETRA0"),
+            (TAG_RACEEVE0, "RACEEVE0"),
+            (TAG_DESYNC, "DESYNC"),
+            (TAG_FINISH[0], "FIN0"),
+            (TAG_FINISH[1], "FIN1"),
+            (TAG_DNF[0], "DNF0"),
+            (TAG_DNF[1], "DNF1"),
+            (TAG_NAME[0], "NAME0"),
+            (TAG_NAME[1], "NAME1"),
+            (TAG_QUIT[0], "QUIT0"),
+            (TAG_QUIT[1], "QUIT1"),
+            (TAG_CHEAT[0], "CHEAT0"),
+            (TAG_CHEAT[1], "CHEAT1"),
+            (TAG_DISC[0], "DISC0"),
+            (TAG_DISC[1], "DISC1"),
+            (TAG_CHARACTER[0], "CHAR0"),
+            (TAG_CHARACTER[1], "CHAR1"),
+            (TAG_RACETIM[0], "RACETIM0"),
+            (TAG_RACETIM[1], "RACETIM1"),
+            (TAG_SCORE[0], "SCORE0"),
+            (TAG_SCORE[1], "SCORE1"),
+            (TAG_POINTS[0], "PTS0"),
+            (TAG_POINTS[1], "PTS1"),
+        ];
+        for &(at, name) in names {
+            put_c_str(c, at as u32, name);
+        }
+        let count = STAT_WORDS.len() + STAT_FLOATS.len() + STAT_MORE_WORDS.len() + 2;
+        for (rider, first) in TAG_STATS.into_iter().enumerate() {
+            for k in 0..count as u64 {
+                let at = (first + k * TAG_STATS_STEP) as u32;
+                put_c_str(c, at, &format!("S{rider}{k:02}"));
+            }
+        }
+        put_c_str(c, 0x0049_6a40, "%d.%d.%d %d:%02d:%02d");
+        let common: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        let mut leap = common;
+        leap[1] = 29;
+        put_words(c, 0x0049_69e0, &leap);
+        put_words(c, 0x0049_69e0 + 0x30, &common);
+    }
+
     /// The 0x200 flag cases of a report. `wide` puts the flags in the upper half of their words.
     fn race(c: &mut Cpu, seed: u32) {
         use crate::difftest::{GAME_GP, fill};
         let mut rng = setup(c, seed, 0x0025_fd50, RECORD_SIZE);
+        report_data(c);
         let bit = |n: u32| (seed >> n & 1) << (seed % 31);
         fill(c, &mut rng, ROOM, 0xc00 / 4);
         put32(c, GAME_GP - GP_GAME_COMM, COMM);
@@ -455,7 +516,7 @@ mod request_tests {
             Clock::Unwinds,
         ];
         boundary(
-            s06::f_0025fd50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_send_race_report,
             UNDATED + 2 * CLOCKS.len() as u32,
             &|c, seed| {

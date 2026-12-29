@@ -617,7 +617,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -628,7 +628,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -684,14 +684,8 @@ mod tests {
 
     /// A scrambled machine with the fakes armed and the stack window zeroed (the old bodies
     /// read stack words they never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -711,45 +705,35 @@ mod tests {
     // the new state 0, 5 and anything.
     #[test]
     fn rider_base_set_sub_state_boundary() {
-        run(
-            ssx3_ee::s00::f_00111538__generated,
-            a_rider_base_set_sub_state,
-            0x0011_1538,
-            &|c, r, _| {
-                let rnd = r.next_u32();
-                let old = pick(r, &[0, 5, rnd]);
-                put32(c, OWNER + OWNER_SUB_STATE, old);
-                let rnd = r.next_u32();
-                let new = pick(r, &[0, 5, 9, rnd]);
-                args(c, &[OWNER, new]);
-            },
-        );
+        run(a_rider_base_set_sub_state, 0x0011_1538, &|c, r, _| {
+            let rnd = r.next_u32();
+            let old = pick(r, &[0, 5, rnd]);
+            put32(c, OWNER + OWNER_SUB_STATE, old);
+            let rnd = r.next_u32();
+            let new = pick(r, &[0, 5, 9, rnd]);
+            args(c, &[OWNER, new]);
+        });
     }
 
     // Branches: the same state (nothing happens, the previous words stay), another one (the
     // previous state and object are kept, the selection runs with the old state in `a2`).
     #[test]
     fn ai_set_race_state_boundary() {
-        run(
-            ssx3_ee::s00::f_00113b10__generated,
-            a_ai_set_race_state,
-            0x0011_3b10,
-            &|c, r, seed| {
-                fill(c, r, AI, 0x28);
-                let rnd = r.next_u32();
-                let cur = pick(r, &[0, 1, 4, rnd]);
-                put32(c, AI + AI_STATE, cur);
-                let obj = r.next_u32();
-                put32(c, AI + AI_STATE_OBJ, obj);
-                let rnd = r.next_u32();
-                let new = if seed % 3 == 0 {
-                    cur
-                } else {
-                    pick(r, &[0, 2, 7, rnd])
-                };
-                args(c, &[AI, new]);
-            },
-        );
+        run(a_ai_set_race_state, 0x0011_3b10, &|c, r, seed| {
+            fill(c, r, AI, 0x28);
+            let rnd = r.next_u32();
+            let cur = pick(r, &[0, 1, 4, rnd]);
+            put32(c, AI + AI_STATE, cur);
+            let obj = r.next_u32();
+            put32(c, AI + AI_STATE_OBJ, obj);
+            let rnd = r.next_u32();
+            let new = if seed % 3 == 0 {
+                cur
+            } else {
+                pick(r, &[0, 2, 7, rnd])
+            };
+            args(c, &[AI, new]);
+        });
     }
 
     // Branches: the previous state equal to the current (only the update virtual) or not, with a
@@ -758,7 +742,6 @@ mod tests {
     #[test]
     fn ai_update_race_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_00113c20__generated,
             a_ai_update_race_state,
             SEEDS,
             &|c, seed| {
@@ -793,9 +776,8 @@ mod tests {
     // both signs, +-1, the largest magnitudes) and random bits; the result is compared too.
     #[test]
     fn rider_try_enter_finish_line_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00116378__generated);
         store_v0!(t, a_rider_try_enter_finish_line);
-        run(o, t, 0x0011_6378, &|c, r, seed| {
+        run(t, 0x0011_6378, &|c, r, seed| {
             let time = match seed % 10 {
                 0 => 0,
                 1 => 0x8000_0000,
@@ -818,9 +800,8 @@ mod tests {
     // the owner is read after the message call.
     #[test]
     fn rider_check_reset_path_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00116120__generated);
         store_v0!(t, a_rider_check_reset_path);
-        run(o, t, 0x0011_6120, &|c, r, _| {
+        run(t, 0x0011_6120, &|c, r, _| {
             fill(c, r, RIDER, 0x230);
             put32(c, RIDER + RIDER_OWNER, OWNER);
             put32(c, OWNER + OWNER_AUTO_RESET, r.next_u32());
@@ -842,7 +823,6 @@ mod tests {
     #[test]
     fn rider_metrix_remove_hud_message_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_001179e0__generated,
             a_rider_metrix_remove_hud_message,
             SEEDS,
             &|c, seed| {
@@ -892,7 +872,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_set_cruise_crouch_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_0010c0a8__generated,
             a_computer_actor_rider_set_cruise_crouch,
             SEEDS,
             &|c, seed| {
@@ -939,7 +918,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_think_prewind_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_0010aa70__generated,
             a_computer_actor_rider_think_prewind,
             SEEDS,
             &prewind_machine,

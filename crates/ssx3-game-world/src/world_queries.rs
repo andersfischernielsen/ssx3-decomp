@@ -84,10 +84,6 @@ mod tests {
     fn world_get_nash_boundary() {
         fakes::boundary_mapped(
             |c| {
-                ssx3_ee::s09::f_002d1be0__generated(c);
-                journal(c)
-            },
-            |c| {
                 get_nash(c);
                 journal(c)
             },
@@ -121,10 +117,6 @@ mod tests {
     #[test]
     fn quad_tree_find_leaf_boundary() {
         fakes::boundary_mapped(
-            |c| {
-                ssx3_ee::s08::f_002c1cd8__generated(c);
-                journal(c)
-            },
             |c| {
                 find_leaf(c);
                 journal(c)

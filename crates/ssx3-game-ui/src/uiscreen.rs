@@ -1353,7 +1353,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1433,7 +1432,7 @@ mod tests {
         ($name:ident, $gen:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -1445,7 +1444,7 @@ mod tests {
         ($name:ident, $word:expr, $gen:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read32($word);
                 c.g[V0][0] = sx(v);
@@ -1454,263 +1453,302 @@ mod tests {
         };
     }
 
-    fake_zero!(fake_ea_mem_free, ssx3_ee::s10::f_00317e98__generated);
-    fake_zero!(fake_builtin_delete, ssx3_ee::s10::f_00317e50__generated);
+    fake_zero!(
+        fake_ea_mem_free,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_builtin_delete,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_word!(
         fake_operator_new_named,
         RET_NEWOBJ,
-        ssx3_ee::s10::f_00317e30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_ui_list_delete_all, ssx3_ee::s13::f_00397948__generated);
+    fake_zero!(
+        fake_ui_list_delete_all,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_zero!(
         fake_ui_list_node_dtor_body,
-        ssx3_ee::s13::f_003a4868__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_ui_list_push_back, ssx3_ee::s13::f_00397910__generated);
-    fake_zero!(fake_ui_object_dtor, ssx3_ee::s13::f_0039fc48__generated);
+    fake_zero!(
+        fake_ui_list_push_back,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_ui_object_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_word!(
         fake_eac_get_unpacked_size,
         RET_SIZE,
-        ssx3_ee::s13::f_003b4818__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_eac_unpack, ssx3_ee::s13::f_003b47f8__generated);
+    fake_zero!(
+        fake_eac_unpack,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_zero!(
         fake_ui_screen_start_thread,
-        ssx3_ee::s13::f_0039c870__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_word!(
         fake_ui_screen_find_object,
         RET_FIND_OBJECT,
-        ssx3_ee::s13::f_0039d860__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_word!(
         fake_ui_anim_set_create_anim,
         RET_CREATE_ANIM,
-        ssx3_ee::s13::f_00397140__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_ui_anim_set_play_mode,
-        ssx3_ee::s13::f_00397468__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_ui_object_set_anim, ssx3_ee::s13::f_0039fcc8__generated);
+    fake_zero!(
+        fake_ui_object_set_anim,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_zero!(
         fake_ui_object_clear_anim,
-        ssx3_ee::s13::f_0039fd38__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_c_ui_group_set_focus,
-        ssx3_ee::s13::f_00398638__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_c_ui_group_update_anim,
-        ssx3_ee::s13::f_00398910__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_ui_object_load, ssx3_ee::s13::f_0039fe00__generated);
+    fake_zero!(
+        fake_ui_object_load,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_word!(
         fake_ui_screen_find_keyframe,
         RET_FIND_KEYFRAME,
-        ssx3_ee::s13::f_0039c728__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_word!(
         fake_ui_screen_get_primary_thread,
         RET_GET_PRIMARY,
-        ssx3_ee::s13::f_0039c7c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_ui_screen_run_thread_frame,
-        ssx3_ee::s13::f_0039c978__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_cmd_stop_thread, ssx3_ee::s13::f_0039cbc8__generated);
-    fake_zero!(fake_cmd_goto_label, ssx3_ee::s13::f_0039cbe0__generated);
-    fake_zero!(fake_cmd_start_thread, ssx3_ee::s13::f_0039cc38__generated);
-    fake_zero!(fake_cmd_play_anim, ssx3_ee::s13::f_0039cca8__generated);
+    fake_zero!(
+        fake_cmd_stop_thread,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_goto_label,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_start_thread,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_play_anim,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_zero!(
         fake_cmd_set_object_param,
-        ssx3_ee::s13::f_0039cd30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_cmd_thread_nop_a, ssx3_ee::s13::f_0039cd90__generated);
-    fake_zero!(fake_cmd_send_event, ssx3_ee::s13::f_0039cda0__generated);
-    fake_zero!(fake_cmd_thread_nop_b, ssx3_ee::s13::f_0039cd98__generated);
-    fake_zero!(fake_cmd_thread_nop_c, ssx3_ee::s13::f_0039ce90__generated);
+    fake_zero!(
+        fake_cmd_thread_nop_a,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_send_event,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_thread_nop_b,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_thread_nop_c,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_zero!(
         fake_cmd_end_transition_out,
-        ssx3_ee::s13::f_0039ce98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_cmd_end_transition_in,
-        ssx3_ee::s13::f_0039ce20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_cmd_begin_transition_out,
-        ssx3_ee::s13::f_0039ce48__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ea_mem_free,
-                prev_cell(fake_ea_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_named,
                 prev_cell(fake_operator_new_named),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397948),
+                0x0039_7948,
                 fake_ui_list_delete_all,
                 prev_cell(fake_ui_list_delete_all),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A4868),
+                0x003a_4868,
                 fake_ui_list_node_dtor_body,
                 prev_cell(fake_ui_list_node_dtor_body),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397910),
+                0x0039_7910,
                 fake_ui_list_push_back,
                 prev_cell(fake_ui_list_push_back),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FC48),
+                0x0039_fc48,
                 fake_ui_object_dtor,
                 prev_cell(fake_ui_object_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4818),
+                0x003b_4818,
                 fake_eac_get_unpacked_size,
                 prev_cell(fake_eac_get_unpacked_size),
             );
+            hook(0x003b_47f8, fake_eac_unpack, prev_cell(fake_eac_unpack));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B47F8),
-                fake_eac_unpack,
-                prev_cell(fake_eac_unpack),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C870),
+                0x0039_c870,
                 fake_ui_screen_start_thread,
                 prev_cell(fake_ui_screen_start_thread),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039D860),
+                0x0039_d860,
                 fake_ui_screen_find_object,
                 prev_cell(fake_ui_screen_find_object),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397140),
+                0x0039_7140,
                 fake_ui_anim_set_create_anim,
                 prev_cell(fake_ui_anim_set_create_anim),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397468),
+                0x0039_7468,
                 fake_ui_anim_set_play_mode,
                 prev_cell(fake_ui_anim_set_play_mode),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FCC8),
+                0x0039_fcc8,
                 fake_ui_object_set_anim,
                 prev_cell(fake_ui_object_set_anim),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FD38),
+                0x0039_fd38,
                 fake_ui_object_clear_anim,
                 prev_cell(fake_ui_object_clear_anim),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00398638),
+                0x0039_8638,
                 fake_c_ui_group_set_focus,
                 prev_cell(fake_c_ui_group_set_focus),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00398910),
+                0x0039_8910,
                 fake_c_ui_group_update_anim,
                 prev_cell(fake_c_ui_group_update_anim),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FE00),
+                0x0039_fe00,
                 fake_ui_object_load,
                 prev_cell(fake_ui_object_load),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C728),
+                0x0039_c728,
                 fake_ui_screen_find_keyframe,
                 prev_cell(fake_ui_screen_find_keyframe),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C7C0),
+                0x0039_c7c0,
                 fake_ui_screen_get_primary_thread,
                 prev_cell(fake_ui_screen_get_primary_thread),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C978),
+                0x0039_c978,
                 fake_ui_screen_run_thread_frame,
                 prev_cell(fake_ui_screen_run_thread_frame),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CBC8),
+                0x0039_cbc8,
                 fake_cmd_stop_thread,
                 prev_cell(fake_cmd_stop_thread),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CBE0),
+                0x0039_cbe0,
                 fake_cmd_goto_label,
                 prev_cell(fake_cmd_goto_label),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CC38),
+                0x0039_cc38,
                 fake_cmd_start_thread,
                 prev_cell(fake_cmd_start_thread),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CCA8),
+                0x0039_cca8,
                 fake_cmd_play_anim,
                 prev_cell(fake_cmd_play_anim),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CD30),
+                0x0039_cd30,
                 fake_cmd_set_object_param,
                 prev_cell(fake_cmd_set_object_param),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CD90),
+                0x0039_cd90,
                 fake_cmd_thread_nop_a,
                 prev_cell(fake_cmd_thread_nop_a),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CDA0),
+                0x0039_cda0,
                 fake_cmd_send_event,
                 prev_cell(fake_cmd_send_event),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CD98),
+                0x0039_cd98,
                 fake_cmd_thread_nop_b,
                 prev_cell(fake_cmd_thread_nop_b),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CE90),
+                0x0039_ce90,
                 fake_cmd_thread_nop_c,
                 prev_cell(fake_cmd_thread_nop_c),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CE98),
+                0x0039_ce98,
                 fake_cmd_end_transition_out,
                 prev_cell(fake_cmd_end_transition_out),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CE20),
+                0x0039_ce20,
                 fake_cmd_end_transition_in,
                 prev_cell(fake_cmd_end_transition_in),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039CE48),
+                0x0039_ce48,
                 fake_cmd_begin_transition_out,
                 prev_cell(fake_cmd_begin_transition_out),
             );
@@ -1728,12 +1766,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1743,10 +1776,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1757,16 +1787,11 @@ mod tests {
     // Branches: child block (+0x3c) null/non-null; buffer (+0xc) null, non-null with attribute
     // bit 1 clear and set; delete flag (bit 0 of whole incoming a1) clear and set.
 
-    pair_void!(
-        old_ui_screen_dtor,
-        new_ui_screen_dtor,
-        ssx3_ee::s13::f_0039c558__generated,
-        a_ui_screen_dtor
-    );
+    pair_void!(new_ui_screen_dtor, a_ui_screen_dtor);
 
     #[test]
     fn ui_screen_dtor_boundary() {
-        fakes::boundary(old_ui_screen_dtor, new_ui_screen_dtor, 64, &|c, seed| {
+        fakes::boundary(new_ui_screen_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0039_c558);
             let this = DATA_A;
             fill(c, &mut r, this, 0x100 / 4);
@@ -1793,42 +1818,32 @@ mod tests {
     // attribute bit 1); attribute bit initially clear/set; whole incoming data lane forwarded to
     // EAC_GetUnpackedSize/EAC_Unpack.
 
-    pair_void!(
-        old_ui_screen_set_data,
-        new_ui_screen_set_data,
-        ssx3_ee::s13::f_0039c688__generated,
-        a_ui_screen_set_data
-    );
+    pair_void!(new_ui_screen_set_data, a_ui_screen_set_data);
 
     #[test]
     fn ui_screen_set_data_boundary() {
-        fakes::boundary(
-            old_ui_screen_set_data,
-            new_ui_screen_set_data,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_c688);
-                let this = DATA_A;
-                let data = DATA_A + 0x400;
-                let newobj = DATA_A + 0x800;
-                fill(c, &mut r, this, 0x60 / 4);
-                fill(c, &mut r, data, 0x40 / 4);
-                fill(c, &mut r, newobj, 0x40 / 4);
-                let size = if seed % 2 == 0 {
-                    0
-                } else {
-                    (r.next_u32() & 0x7fff) | 1
-                };
-                c.bus.write32(RET_SIZE, size);
-                c.bus.write32(RET_NEWOBJ, newobj);
-                let flags = (r.next_u32() & !2) | if seed % 3 == 0 { 2 } else { 0 };
-                c.bus.write32(this + 0x14, flags);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | data as u64;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_ui_screen_set_data, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_c688);
+            let this = DATA_A;
+            let data = DATA_A + 0x400;
+            let newobj = DATA_A + 0x800;
+            fill(c, &mut r, this, 0x60 / 4);
+            fill(c, &mut r, data, 0x40 / 4);
+            fill(c, &mut r, newobj, 0x40 / 4);
+            let size = if seed % 2 == 0 {
+                0
+            } else {
+                (r.next_u32() & 0x7fff) | 1
+            };
+            c.bus.write32(RET_SIZE, size);
+            c.bus.write32(RET_NEWOBJ, newobj);
+            let flags = (r.next_u32() & !2) | if seed % 3 == 0 { 2 } else { 0 };
+            c.bus.write32(this + 0x14, flags);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | data as u64;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UIScreen_FindKeyframe. ----------------------------------------------------------------
@@ -1836,17 +1851,11 @@ mod tests {
     // last entry; no match; frame argument masked to 16 bits (high bits varied). Not reached:
     // loop-back event delivery (events off at 60 Hz).
 
-    pair!(
-        old_uiscreen_find_keyframe,
-        new_uiscreen_find_keyframe,
-        ssx3_ee::s13::f_0039c728__generated,
-        a_uiscreen_find_keyframe
-    );
+    pair!(new_uiscreen_find_keyframe, a_uiscreen_find_keyframe);
 
     #[test]
     fn uiscreen_find_keyframe_boundary() {
         fakes::boundary_mapped(
-            old_uiscreen_find_keyframe,
             new_uiscreen_find_keyframe,
             64,
             &|c, seed| {
@@ -1883,60 +1892,53 @@ mod tests {
     // event delivery (events off at 60 Hz).
 
     pair!(
-        old_ui_screen_get_primary_thread,
         new_ui_screen_get_primary_thread,
-        ssx3_ee::s13::f_0039c7c0__generated,
         a_ui_screen_get_primary_thread
     );
 
     #[test]
     fn ui_screen_get_primary_thread_boundary() {
-        fakes::boundary(
-            old_ui_screen_get_primary_thread,
-            new_ui_screen_get_primary_thread,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_c7c0);
-                let screen = DATA_A;
-                let list = screen + 0x18;
-                let n0 = DATA_A + 0x400;
-                let n1 = DATA_A + 0x500;
-                let sentinel = DATA_A + 0x600;
-                c.bus.write32(sentinel, sentinel);
-                c.bus.write32(sentinel + 4, sentinel);
-                c.bus.write32(sentinel + 0x10, r.next_u32());
-                for n in [n0, n1] {
-                    c.bus.write32(n, 0);
-                    c.bus.write32(n + 0x10, r.next_u32() & !(1 << 25));
+        fakes::boundary(new_ui_screen_get_primary_thread, 72, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_c7c0);
+            let screen = DATA_A;
+            let list = screen + 0x18;
+            let n0 = DATA_A + 0x400;
+            let n1 = DATA_A + 0x500;
+            let sentinel = DATA_A + 0x600;
+            c.bus.write32(sentinel, sentinel);
+            c.bus.write32(sentinel + 4, sentinel);
+            c.bus.write32(sentinel + 0x10, r.next_u32());
+            for n in [n0, n1] {
+                c.bus.write32(n, 0);
+                c.bus.write32(n + 0x10, r.next_u32() & !(1 << 25));
+            }
+            match seed % 6 {
+                0 => {
+                    // Sentinel first: UIList_First returns null.
+                    c.bus.write32(list + 4, sentinel);
                 }
-                match seed % 6 {
-                    0 => {
-                        // Sentinel first: UIList_First returns null.
-                        c.bus.write32(list + 4, sentinel);
-                    }
-                    1 => {
-                        // First node is the primary.
-                        c.bus.write32(list + 4, n0);
-                        c.bus.write32(n0 + 4, sentinel);
-                        c.bus.write32(n0 + 0x10, 1 << 25);
-                    }
-                    2 => {
-                        // Skip n0, return n1.
-                        c.bus.write32(list + 4, n0);
-                        c.bus.write32(n0 + 4, n1);
-                        c.bus.write32(n1 + 4, sentinel);
-                        c.bus.write32(n1 + 0x10, 1 << 25);
-                    }
-                    _ => {
-                        // No primary before the sentinel.
-                        c.bus.write32(list + 4, n0);
-                        c.bus.write32(n0 + 4, n1);
-                        c.bus.write32(n1 + 4, sentinel);
-                    }
+                1 => {
+                    // First node is the primary.
+                    c.bus.write32(list + 4, n0);
+                    c.bus.write32(n0 + 4, sentinel);
+                    c.bus.write32(n0 + 0x10, 1 << 25);
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
-            },
-        );
+                2 => {
+                    // Skip n0, return n1.
+                    c.bus.write32(list + 4, n0);
+                    c.bus.write32(n0 + 4, n1);
+                    c.bus.write32(n1 + 4, sentinel);
+                    c.bus.write32(n1 + 0x10, 1 << 25);
+                }
+                _ => {
+                    // No primary before the sentinel.
+                    c.bus.write32(list + 4, n0);
+                    c.bus.write32(n0 + 4, n1);
+                    c.bus.write32(n1 + 4, sentinel);
+                }
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
+        });
     }
 
     // --- UIScreen_RunThreadFrame. --------------------------------------------------------------
@@ -1945,102 +1947,86 @@ mod tests {
     // count zero, every command id in the table (0x10..0x43 mapped and unmapped/out of range).
     // Not reached: loop-back event delivery (needs a due event; 60 Hz fixtures leave events off).
 
-    pair_void!(
-        old_ui_screen_run_thread_frame,
-        new_ui_screen_run_thread_frame,
-        ssx3_ee::s13::f_0039c978__generated,
-        a_ui_screen_run_thread_frame
-    );
+    pair_void!(new_ui_screen_run_thread_frame, a_ui_screen_run_thread_frame);
 
     #[test]
     fn ui_screen_run_thread_frame_boundary() {
-        fakes::boundary(
-            old_ui_screen_run_thread_frame,
-            new_ui_screen_run_thread_frame,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_c978);
-                let screen = DATA_A;
-                let thread = DATA_A + 0x800;
-                let kf = DATA_A + 0x2000;
-                for (i, w) in KEYFRAME_TABLE.iter().enumerate() {
-                    c.bus.write32(UI_COMMAND_TABLE + 4 * i as u32, *w);
+        fakes::boundary(new_ui_screen_run_thread_frame, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_c978);
+            let screen = DATA_A;
+            let thread = DATA_A + 0x800;
+            let kf = DATA_A + 0x2000;
+            for (i, w) in KEYFRAME_TABLE.iter().enumerate() {
+                c.bus.write32(UI_COMMAND_TABLE + 4 * i as u32, *w);
+            }
+            let step = seed % 12;
+            let mode = (seed / 12) % 4;
+            let (frame, speed, end): (u16, i8, u16) = match step {
+                0 => (0, 1, 0xffff),
+                1 => (0xffff, -1, 0xffff),
+                2 => (0, 1, 5),
+                3 => (5, 1, 5),
+                4 => (6, 1, 5),
+                5 => (5, -1, 0),
+                6 => (0, -1, 0),
+                7 => (0, -1, 3),
+                8 => (2, 0, 5),
+                9 => (2, 0, 0xffff),
+                10 => (0, 127, 3),
+                _ => (0, -128, 3),
+            };
+            fill(c, &mut r, thread, 0x40 / 4);
+            c.bus.write16(thread + 0xc, frame);
+            c.bus.write16(thread + 0xe, frame.wrapping_sub(1));
+            c.bus.write16(thread + 0x10, end);
+            c.bus.write8(thread + 0x12, speed as u8);
+            fill(c, &mut r, kf, 0x40);
+            let ret = match mode {
+                0 => 0,
+                1 => {
+                    c.bus.write16(kf + 0xa, 0);
+                    kf
                 }
-                let step = seed % 12;
-                let mode = (seed / 12) % 4;
-                let (frame, speed, end): (u16, i8, u16) = match step {
-                    0 => (0, 1, 0xffff),
-                    1 => (0xffff, -1, 0xffff),
-                    2 => (0, 1, 5),
-                    3 => (5, 1, 5),
-                    4 => (6, 1, 5),
-                    5 => (5, -1, 0),
-                    6 => (0, -1, 0),
-                    7 => (0, -1, 3),
-                    8 => (2, 0, 5),
-                    9 => (2, 0, 0xffff),
-                    10 => (0, 127, 3),
-                    _ => (0, -128, 3),
-                };
-                fill(c, &mut r, thread, 0x40 / 4);
-                c.bus.write16(thread + 0xc, frame);
-                c.bus.write16(thread + 0xe, frame.wrapping_sub(1));
-                c.bus.write16(thread + 0x10, end);
-                c.bus.write8(thread + 0x12, speed as u8);
-                fill(c, &mut r, kf, 0x40);
-                let ret = match mode {
-                    0 => 0,
-                    1 => {
-                        c.bus.write16(kf + 0xa, 0);
-                        kf
+                2 => {
+                    let ids = [0x10u8, 0x20, 0x30, 0x40, 0x43];
+                    c.bus.write16(kf + 0xa, ids.len() as u16);
+                    for (i, id) in ids.iter().enumerate() {
+                        let at = kf + 0xc + 4 * i as u32;
+                        c.bus.write8(at, *id);
+                        c.bus.write16(at + 2, 4);
                     }
-                    2 => {
-                        let ids = [0x10u8, 0x20, 0x30, 0x40, 0x43];
-                        c.bus.write16(kf + 0xa, ids.len() as u16);
-                        for (i, id) in ids.iter().enumerate() {
-                            let at = kf + 0xc + 4 * i as u32;
-                            c.bus.write8(at, *id);
-                            c.bus.write16(at + 2, 4);
-                        }
-                        kf
+                    kf
+                }
+                _ => {
+                    let ids = [
+                        0x10u8, 0x11, 0x12, 0x20, 0x21, 0x22, 0x30, 0x31, 0x40, 0x41, 0x42, 0x43,
+                        0x13, 0x05, 0x44,
+                    ];
+                    c.bus.write16(kf + 0xa, ids.len() as u16);
+                    for (i, id) in ids.iter().enumerate() {
+                        let at = kf + 0xc + 4 * i as u32;
+                        c.bus.write8(at, *id);
+                        c.bus.write16(at + 2, 4);
                     }
-                    _ => {
-                        let ids = [
-                            0x10u8, 0x11, 0x12, 0x20, 0x21, 0x22, 0x30, 0x31, 0x40, 0x41, 0x42,
-                            0x43, 0x13, 0x05, 0x44,
-                        ];
-                        c.bus.write16(kf + 0xa, ids.len() as u16);
-                        for (i, id) in ids.iter().enumerate() {
-                            let at = kf + 0xc + 4 * i as u32;
-                            c.bus.write8(at, *id);
-                            c.bus.write16(at + 2, 4);
-                        }
-                        kf
-                    }
-                };
-                c.bus.write32(RET_FIND_KEYFRAME, ret);
-                c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | thread as u64;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                    kf
+                }
+            };
+            c.bus.write32(RET_FIND_KEYFRAME, ret);
+            c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | thread as u64;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UIScreen_CmdStopThread. ---------------------------------------------------------------
     // Leaf (boundary_mapped with kernel_map). Branches: none; bit 24 set and clear in the word.
 
-    pair_void!(
-        old_uiscreen_cmd_stop_thread,
-        new_uiscreen_cmd_stop_thread,
-        ssx3_ee::s13::f_0039cbc8__generated,
-        a_uiscreen_cmd_stop_thread
-    );
+    pair_void!(new_uiscreen_cmd_stop_thread, a_uiscreen_cmd_stop_thread);
 
     #[test]
     fn uiscreen_cmd_stop_thread_boundary() {
         fakes::boundary_mapped(
-            old_uiscreen_cmd_stop_thread,
             new_uiscreen_cmd_stop_thread,
             32,
             &|c, seed| {
@@ -2061,17 +2047,11 @@ mod tests {
     // out pointer receives the matched entry's u16 at +0xc. Not reached: loop-back event
     // delivery (events off at 60 Hz).
 
-    pair_void!(
-        old_ui_screen_cmd_goto_label,
-        new_ui_screen_cmd_goto_label,
-        ssx3_ee::s13::f_0039cbe0__generated,
-        a_ui_screen_cmd_goto_label
-    );
+    pair_void!(new_ui_screen_cmd_goto_label, a_ui_screen_cmd_goto_label);
 
     #[test]
     fn ui_screen_cmd_goto_label_boundary() {
         fakes::boundary_mapped(
-            old_ui_screen_cmd_goto_label,
             new_ui_screen_cmd_goto_label,
             48,
             &|c, seed| {
@@ -2113,96 +2093,76 @@ mod tests {
     // counter advances); no match. Calls UIScreen_StartThread with (screen, frame, 1, count).
     // Not reached: loop-back event delivery (events off at 60 Hz).
 
-    pair_void!(
-        old_ui_screen_cmd_start_thread,
-        new_ui_screen_cmd_start_thread,
-        ssx3_ee::s13::f_0039cc38__generated,
-        a_ui_screen_cmd_start_thread
-    );
+    pair_void!(new_ui_screen_cmd_start_thread, a_ui_screen_cmd_start_thread);
 
     #[test]
     fn ui_screen_cmd_start_thread_boundary() {
-        fakes::boundary(
-            old_ui_screen_cmd_start_thread,
-            new_ui_screen_cmd_start_thread,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_cc38);
-                let screen = DATA_A;
-                let list = DATA_A + 0x400;
-                let key = DATA_A + 0x800;
-                let n = seed % 4;
-                c.bus.write32(screen + 0x34, list);
-                c.bus.write32(list, n);
-                let mut labels = [0u32; 4];
-                for i in 0..n {
-                    labels[i as usize] = 1 + i * 2;
-                    let e = list + 4 + 0x20 * i;
-                    c.bus.write32(e, labels[i as usize]);
-                    c.bus.write32(e + 4, 0x20);
-                    c.bus.write16(e + 8, 1 + i as u16);
-                }
-                let k = if n > 0 && seed % 2 == 0 {
-                    labels[((seed / 2) % n) as usize]
-                } else {
-                    0xdead
-                };
-                c.bus.write32(key + 4, k);
-                c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = high_bits(&mut r, seed / 2) | key as u64;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_ui_screen_cmd_start_thread, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_cc38);
+            let screen = DATA_A;
+            let list = DATA_A + 0x400;
+            let key = DATA_A + 0x800;
+            let n = seed % 4;
+            c.bus.write32(screen + 0x34, list);
+            c.bus.write32(list, n);
+            let mut labels = [0u32; 4];
+            for i in 0..n {
+                labels[i as usize] = 1 + i * 2;
+                let e = list + 4 + 0x20 * i;
+                c.bus.write32(e, labels[i as usize]);
+                c.bus.write32(e + 4, 0x20);
+                c.bus.write16(e + 8, 1 + i as u16);
+            }
+            let k = if n > 0 && seed % 2 == 0 {
+                labels[((seed / 2) % n) as usize]
+            } else {
+                0xdead
+            };
+            c.bus.write32(key + 4, k);
+            c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | key as u64;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UIScreen_CmdPlayAnim. -----------------------------------------------------------------
     // Branches: object not found; object found but animation missing; animation found (SetAnim
     // called with mode from msg+0xc and frame from p1+8); whole screen pointer forwarded.
 
-    pair_void!(
-        old_ui_screen_cmd_play_anim,
-        new_ui_screen_cmd_play_anim,
-        ssx3_ee::s13::f_0039cca8__generated,
-        a_ui_screen_cmd_play_anim
-    );
+    pair_void!(new_ui_screen_cmd_play_anim, a_ui_screen_cmd_play_anim);
 
     #[test]
     fn ui_screen_cmd_play_anim_boundary() {
-        fakes::boundary(
-            old_ui_screen_cmd_play_anim,
-            new_ui_screen_cmd_play_anim,
-            36,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_cca8);
-                let screen = DATA_A;
-                let p1 = DATA_A + 0x400;
-                let msg = DATA_A + 0x800;
-                let obj = DATA_A + 0x1000;
-                let anim_set = DATA_A + 0xc00;
-                let bank = DATA_A + 0xd00;
-                let anim = DATA_A + 0x1200;
-                fill(c, &mut r, screen, 0x100 / 4);
-                fill(c, &mut r, p1, 0x40 / 4);
-                fill(c, &mut r, msg, 0x40 / 4);
-                fill(c, &mut r, anim_set, 0x40 / 4);
-                fill(c, &mut r, bank, 0x40 / 4);
-                c.bus.write32(msg + 4, r.next_u32() | 0x8000_0000);
-                c.bus.write32(msg + 8, r.next_u32() | 0x8000_0000);
-                c.bus.write8(msg + 0xc, (r.next_u32() % 4) as u8);
-                c.bus.write16(p1 + 8, (r.next_u32() & 0xffff) as u16);
-                c.bus.write32(screen + 0xd0, anim_set);
-                c.bus.write32(anim_set + 0x10, bank);
-                c.bus
-                    .write32(RET_FIND_OBJECT, if seed % 3 == 0 { 0 } else { obj });
-                c.bus
-                    .write32(RET_CREATE_ANIM, if seed % 4 == 0 { 0 } else { anim });
-                c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | p1 as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | msg as u64;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_ui_screen_cmd_play_anim, 36, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_cca8);
+            let screen = DATA_A;
+            let p1 = DATA_A + 0x400;
+            let msg = DATA_A + 0x800;
+            let obj = DATA_A + 0x1000;
+            let anim_set = DATA_A + 0xc00;
+            let bank = DATA_A + 0xd00;
+            let anim = DATA_A + 0x1200;
+            fill(c, &mut r, screen, 0x100 / 4);
+            fill(c, &mut r, p1, 0x40 / 4);
+            fill(c, &mut r, msg, 0x40 / 4);
+            fill(c, &mut r, anim_set, 0x40 / 4);
+            fill(c, &mut r, bank, 0x40 / 4);
+            c.bus.write32(msg + 4, r.next_u32() | 0x8000_0000);
+            c.bus.write32(msg + 8, r.next_u32() | 0x8000_0000);
+            c.bus.write8(msg + 0xc, (r.next_u32() % 4) as u8);
+            c.bus.write16(p1 + 8, (r.next_u32() & 0xffff) as u16);
+            c.bus.write32(screen + 0xd0, anim_set);
+            c.bus.write32(anim_set + 0x10, bank);
+            c.bus
+                .write32(RET_FIND_OBJECT, if seed % 3 == 0 { 0 } else { obj });
+            c.bus
+                .write32(RET_CREATE_ANIM, if seed % 4 == 0 { 0 } else { anim });
+            c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | p1 as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | msg as u64;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UIScreen_CmdSetObjectParam. -----------------------------------------------------------
@@ -2210,16 +2170,13 @@ mod tests {
     // signed deltas 0, +, -, 0x7ffc, -0x8000, random aligned).
 
     pair_void!(
-        old_ui_screen_cmd_set_object_param,
         new_ui_screen_cmd_set_object_param,
-        ssx3_ee::s13::f_0039cd30__generated,
         a_ui_screen_cmd_set_object_param
     );
 
     #[test]
     fn ui_screen_cmd_set_object_param_boundary() {
         fakes::boundary_mapped(
-            old_ui_screen_cmd_set_object_param,
             new_ui_screen_cmd_set_object_param,
             36,
             &|c, seed| {
@@ -2253,17 +2210,11 @@ mod tests {
     // Branches: first handler non-zero (returns); first handler zero and child null; first handler
     // zero and child present (second slot +0x18 call); signed deltas on both slots.
 
-    pair_void!(
-        old_uiscreen_cmd_send_event,
-        new_uiscreen_cmd_send_event,
-        ssx3_ee::s13::f_0039cda0__generated,
-        a_uiscreen_cmd_send_event
-    );
+    pair_void!(new_uiscreen_cmd_send_event, a_uiscreen_cmd_send_event);
 
     #[test]
     fn uiscreen_cmd_send_event_boundary() {
         fakes::boundary_mapped(
-            old_uiscreen_cmd_send_event,
             new_uiscreen_cmd_send_event,
             36,
             &|c, seed| {
@@ -2307,16 +2258,13 @@ mod tests {
     // cleared).
 
     pair_void!(
-        old_uiscreen_cmd_end_transition_in,
         new_uiscreen_cmd_end_transition_in,
-        ssx3_ee::s13::f_0039ce20__generated,
         a_uiscreen_cmd_end_transition_in
     );
 
     #[test]
     fn uiscreen_cmd_end_transition_in_boundary() {
         fakes::boundary_mapped(
-            old_uiscreen_cmd_end_transition_in,
             new_uiscreen_cmd_end_transition_in,
             32,
             &|c, seed| {
@@ -2339,32 +2287,25 @@ mod tests {
     // Branches: controller null/present; root group focus call gets (screen+0x40, 0).
 
     pair_void!(
-        old_ui_screen_cmd_begin_transition_out,
         new_ui_screen_cmd_begin_transition_out,
-        ssx3_ee::s13::f_0039ce48__generated,
         a_ui_screen_cmd_begin_transition_out
     );
 
     #[test]
     fn ui_screen_cmd_begin_transition_out_boundary() {
-        fakes::boundary(
-            old_ui_screen_cmd_begin_transition_out,
-            new_ui_screen_cmd_begin_transition_out,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_ce48);
-                let screen = DATA_A;
-                let owner = DATA_A + 0x400;
-                fill(c, &mut r, screen, 0x100 / 4);
-                fill(c, &mut r, owner, 0x40 / 4);
-                c.bus
-                    .write32(screen + 0xd0, if seed % 3 == 0 { 0 } else { owner });
-                c.bus.write32(owner + 0x1c, r.next_u32());
-                c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_ui_screen_cmd_begin_transition_out, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_ce48);
+            let screen = DATA_A;
+            let owner = DATA_A + 0x400;
+            fill(c, &mut r, screen, 0x100 / 4);
+            fill(c, &mut r, owner, 0x40 / 4);
+            c.bus
+                .write32(screen + 0xd0, if seed % 3 == 0 { 0 } else { owner });
+            c.bus.write32(owner + 0x1c, r.next_u32());
+            c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UIScreen_CmdEndTransitionOut. ---------------------------------------------------------
@@ -2372,16 +2313,13 @@ mod tests {
     // cleared).
 
     pair_void!(
-        old_uiscreen_cmd_end_transition_out,
         new_uiscreen_cmd_end_transition_out,
-        ssx3_ee::s13::f_0039ce98__generated,
         a_uiscreen_cmd_end_transition_out
     );
 
     #[test]
     fn uiscreen_cmd_end_transition_out_boundary() {
         fakes::boundary_mapped(
-            old_uiscreen_cmd_end_transition_out,
             new_uiscreen_cmd_end_transition_out,
             32,
             &|c, seed| {
@@ -2411,94 +2349,78 @@ mod tests {
     // thread present/absent; second UIList_First non-empty/empty; frame values 0xffff/moved.
     // Not reached: event back-edge unwind (needs a due event).
 
-    pair_void!(
-        old_ui_screen_update,
-        new_ui_screen_update,
-        ssx3_ee::s13::f_0039d778__generated,
-        a_ui_screen_update
-    );
+    pair_void!(new_ui_screen_update, a_ui_screen_update);
 
     #[test]
     fn ui_screen_update_boundary() {
-        fakes::boundary(
-            old_ui_screen_update,
-            new_ui_screen_update,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_d778);
-                let screen = DATA_A;
-                let list = screen + 0x18;
-                let thread = DATA_A + 0x400;
-                let sentinel = DATA_A + 0x700;
-                let cleanup = DATA_A + 0x800;
-                let primary = DATA_A + 0x900;
-                fill(c, &mut r, screen, 0x100 / 4);
-                fill(c, &mut r, thread, 0x40 / 4);
-                fill(c, &mut r, sentinel, 0x20 / 4);
-                fill(c, &mut r, cleanup, 0x20 / 4);
-                fill(c, &mut r, primary, 0x20 / 4);
-                c.bus.write32(sentinel, sentinel);
-                c.bus.write32(sentinel + 4, sentinel);
-                c.bus.write32(thread, 0);
-                c.bus.write32(thread + 4, sentinel);
-                c.bus.write32(thread + 8, cleanup);
-                c.bus.write16(cleanup + 8, delta_for(seed, &mut r) as u16);
-                c.bus.write32(cleanup + 0xc, fakes::FAKE);
-                c.bus.write32(thread + 0xc, 0);
-                c.bus
-                    .write32(thread + 0x10, if seed % 3 == 0 { 1 << 25 } else { 0 });
-                c.bus.write16(thread + 0xe, 1);
-                c.bus.write8(thread + 0x12, 1);
-                c.bus.write8(thread + 0x13, 0);
-                c.bus.write32(primary + 0xc, 0x40 + (seed as u32 % 7));
-                let variant = seed % 8;
-                if variant == 0 {
-                    c.bus.write32(list + 4, sentinel);
-                } else {
-                    c.bus.write32(list + 4, thread);
-                }
-                if variant == 1 {
-                    c.bus.write16(thread + 0xe, 0);
-                }
-                if variant == 2 {
-                    c.bus.write8(thread + 0x13, 1);
-                }
-                if variant == 7 {
-                    c.bus.write32(thread + 4, 0);
-                    c.bus.write32(0, thread);
-                    c.bus.write32(4, sentinel);
-                    c.bus.write16(0xc, 0);
-                    c.bus.write16(0xe, 1);
-                    c.bus.write16(0x10, 0xffff);
-                    c.bus.write8(0x12, 1);
-                    c.bus.write8(0x13, 0);
-                }
-                c.bus
-                    .write32(RET_GET_PRIMARY, if seed % 3 == 0 { primary } else { 0 });
-                c.bus.write32(RET_FIND_OBJECT, 0);
-                c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_ui_screen_update, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_d778);
+            let screen = DATA_A;
+            let list = screen + 0x18;
+            let thread = DATA_A + 0x400;
+            let sentinel = DATA_A + 0x700;
+            let cleanup = DATA_A + 0x800;
+            let primary = DATA_A + 0x900;
+            fill(c, &mut r, screen, 0x100 / 4);
+            fill(c, &mut r, thread, 0x40 / 4);
+            fill(c, &mut r, sentinel, 0x20 / 4);
+            fill(c, &mut r, cleanup, 0x20 / 4);
+            fill(c, &mut r, primary, 0x20 / 4);
+            c.bus.write32(sentinel, sentinel);
+            c.bus.write32(sentinel + 4, sentinel);
+            c.bus.write32(thread, 0);
+            c.bus.write32(thread + 4, sentinel);
+            c.bus.write32(thread + 8, cleanup);
+            c.bus.write16(cleanup + 8, delta_for(seed, &mut r) as u16);
+            c.bus.write32(cleanup + 0xc, fakes::FAKE);
+            c.bus.write32(thread + 0xc, 0);
+            c.bus
+                .write32(thread + 0x10, if seed % 3 == 0 { 1 << 25 } else { 0 });
+            c.bus.write16(thread + 0xe, 1);
+            c.bus.write8(thread + 0x12, 1);
+            c.bus.write8(thread + 0x13, 0);
+            c.bus.write32(primary + 0xc, 0x40 + (seed as u32 % 7));
+            let variant = seed % 8;
+            if variant == 0 {
+                c.bus.write32(list + 4, sentinel);
+            } else {
+                c.bus.write32(list + 4, thread);
+            }
+            if variant == 1 {
+                c.bus.write16(thread + 0xe, 0);
+            }
+            if variant == 2 {
+                c.bus.write8(thread + 0x13, 1);
+            }
+            if variant == 7 {
+                c.bus.write32(thread + 4, 0);
+                c.bus.write32(0, thread);
+                c.bus.write32(4, sentinel);
+                c.bus.write16(0xc, 0);
+                c.bus.write16(0xe, 1);
+                c.bus.write16(0x10, 0xffff);
+                c.bus.write8(0x12, 1);
+                c.bus.write8(0x13, 0);
+            }
+            c.bus
+                .write32(RET_GET_PRIMARY, if seed % 3 == 0 { primary } else { 0 });
+            c.bus.write32(RET_FIND_OBJECT, 0);
+            c.g[A0][0] = high_bits(&mut r, seed) | screen as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cUIScroll_dtor. -----------------------------------------------------------------------
     // Branches: first child (+0x74) null/present; second child (+0x78) null/present; signed
     // vtable deltas; flags forwarded whole to UIObject_dtor.
 
-    pair_void!(
-        old_c_ui_scroll_dtor,
-        new_c_ui_scroll_dtor,
-        ssx3_ee::s13::f_0039d8c0__generated,
-        a_c_ui_scroll_dtor
-    );
+    pair_void!(new_c_ui_scroll_dtor, a_c_ui_scroll_dtor);
 
     #[test]
     fn c_ui_scroll_dtor_boundary() {
         fakes::boundary_mapped(
-            old_c_ui_scroll_dtor,
             new_c_ui_scroll_dtor,
             40,
             &|c, seed| {
@@ -2535,17 +2457,11 @@ mod tests {
     // Branches: thumb null; thumb present/track null; both present with each flag bit 6 clear/set;
     // signed deltas; f12/f13 offset addition checked in the virtual calls' float arguments.
 
-    pair_void!(
-        old_cui_scroll_render,
-        new_cui_scroll_render,
-        ssx3_ee::s13::f_0039d968__generated,
-        a_cui_scroll_render
-    );
+    pair_void!(new_cui_scroll_render, a_cui_scroll_render);
 
     #[test]
     fn cui_scroll_render_boundary() {
         fakes::boundary_mapped(
-            old_cui_scroll_render,
             new_cui_scroll_render,
             48,
             &|c, seed| {
@@ -2590,16 +2506,13 @@ mod tests {
     // track (+0x78) and thumb (+0x74) always called; signed deltas; visible flag forwarded whole.
 
     pair_void!(
-        old_ui_scroll_set_parts_visible,
         new_ui_scroll_set_parts_visible,
-        ssx3_ee::s13::f_0039de68__generated,
         a_ui_scroll_set_parts_visible
     );
 
     #[test]
     fn ui_scroll_set_parts_visible_boundary() {
         fakes::boundary_mapped(
-            old_ui_scroll_set_parts_visible,
             new_ui_scroll_set_parts_visible,
             32,
             &|c, seed| {
@@ -2631,16 +2544,11 @@ mod tests {
     // No branches: UIObject_Load gets the whole incoming (self, data), then stores 100 at +0x80
     // and 10 at +0x78.
 
-    pair_void!(
-        old_cui_slider_load,
-        new_cui_slider_load,
-        ssx3_ee::s13::f_0039dfb0__generated,
-        a_cui_slider_load
-    );
+    pair_void!(new_cui_slider_load, a_cui_slider_load);
 
     #[test]
     fn cui_slider_load_boundary() {
-        fakes::boundary(old_cui_slider_load, new_cui_slider_load, 16, &|c, seed| {
+        fakes::boundary(new_cui_slider_load, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0039_dfb0);
             let this = DATA_A;
             let data = DATA_A + 0x400;
@@ -2657,17 +2565,11 @@ mod tests {
     // No branches besides signed vtable deltas (0, +, -, 0x7ffc, -0x8000, random aligned); slot
     // +0x38 called with this+delta and argument 1; target vtable at +8.
 
-    pair_void!(
-        old_ui_state_v13,
-        new_ui_state_v13,
-        ssx3_ee::s13::f_0039e688__generated,
-        a_ui_state_v13
-    );
+    pair_void!(new_ui_state_v13, a_ui_state_v13);
 
     #[test]
     fn ui_state_v13_boundary() {
         fakes::boundary_mapped(
-            old_ui_state_v13,
             new_ui_state_v13,
             32,
             &|c, seed| {
@@ -2691,31 +2593,21 @@ mod tests {
     // --- UIState_AddScreen. --------------------------------------------------------------------
     // No branches: list pointer (self+0x24) and whole node lane forwarded to UIList_PushBack.
 
-    pair_void!(
-        old_ui_state_add_screen,
-        new_ui_state_add_screen,
-        ssx3_ee::s13::f_0039e758__generated,
-        a_ui_state_add_screen
-    );
+    pair_void!(new_ui_state_add_screen, a_ui_state_add_screen);
 
     #[test]
     fn ui_state_add_screen_boundary() {
-        fakes::boundary(
-            old_ui_state_add_screen,
-            new_ui_state_add_screen,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_e758);
-                let this = DATA_A;
-                let node = DATA_A + 0x400;
-                fill(c, &mut r, this, 0x100 / 4);
-                fill(c, &mut r, node, 0x40 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | node as u64;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_ui_state_add_screen, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_e758);
+            let this = DATA_A;
+            let node = DATA_A + 0x400;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, node, 0x40 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | node as u64;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UIObject_SetAnim. ---------------------------------------------------------------------
@@ -2723,54 +2615,38 @@ mod tests {
     // compare with high bits) vs different (ClearAnim called); mode masked to low byte, flags
     // masked to low 16 bits for UIAnim_SetPlayMode.
 
-    pair_void!(
-        old_ui_object_set_anim,
-        new_ui_object_set_anim,
-        ssx3_ee::s13::f_0039fcc8__generated,
-        a_ui_object_set_anim
-    );
+    pair_void!(new_ui_object_set_anim, a_ui_object_set_anim);
 
     #[test]
     fn ui_object_set_anim_boundary() {
-        fakes::boundary(
-            old_ui_object_set_anim,
-            new_ui_object_set_anim,
-            36,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_fcc8);
-                let this = DATA_A;
-                let anim = DATA_A + 0x400;
-                let old = DATA_A + 0x800;
-                fill(c, &mut r, this, 0x100 / 4);
-                fill(c, &mut r, anim, 0x40 / 4);
-                fill(c, &mut r, old, 0x40 / 4);
-                let stored = if seed % 3 == 0 { old } else { anim };
-                c.bus.write32(this + 0xc, stored);
-                let mode = ((r.next_u32() & 0xffff_ff00) | (seed as u32 % 4)) as u64;
-                let flags = ((r.next_u32() as u64) << 16) | (0x1234u64 + (seed as u64 & 0xff));
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | anim as u64;
-                c.g[A2][0] = mode;
-                c.g[A3][0] = flags;
-            },
-        );
+        fakes::boundary(new_ui_object_set_anim, 36, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_fcc8);
+            let this = DATA_A;
+            let anim = DATA_A + 0x400;
+            let old = DATA_A + 0x800;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, anim, 0x40 / 4);
+            fill(c, &mut r, old, 0x40 / 4);
+            let stored = if seed % 3 == 0 { old } else { anim };
+            c.bus.write32(this + 0xc, stored);
+            let mode = ((r.next_u32() & 0xffff_ff00) | (seed as u32 % 4)) as u64;
+            let flags = ((r.next_u32() as u64) << 16) | (0x1234u64 + (seed as u64 & 0xff));
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | anim as u64;
+            c.g[A2][0] = mode;
+            c.g[A3][0] = flags;
+        });
     }
 
     // --- UIObject_ClearAnim. -------------------------------------------------------------------
     // Branches: animation pointer (+0xc) null (no call); non-null (vtable at anim+0x10 slot +8
     // called with this+delta and flag 3, then pointer cleared).
 
-    pair_void!(
-        old_ui_object_clear_anim,
-        new_ui_object_clear_anim,
-        ssx3_ee::s13::f_0039fd38__generated,
-        a_ui_object_clear_anim
-    );
+    pair_void!(new_ui_object_clear_anim, a_ui_object_clear_anim);
 
     #[test]
     fn ui_object_clear_anim_boundary() {
         fakes::boundary_mapped(
-            old_ui_object_clear_anim,
             new_ui_object_clear_anim,
             32,
             &|c, seed| {

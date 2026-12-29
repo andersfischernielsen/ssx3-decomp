@@ -172,10 +172,6 @@ mod tests {
         }
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011e150__generated(c);
-    }
-
     fn new(c: &mut Cpu) {
         a_rider_update_bounds(c);
     }
@@ -201,7 +197,6 @@ mod tests {
     #[test]
     fn rider_update_bounds_boundary() {
         fakes::boundary_mapped(
-            old,
             new,
             600,
             &|c, seed| {

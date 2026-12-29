@@ -1232,7 +1232,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1323,7 +1322,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $off:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read64(CFG.wrapping_add($off));
                 clobber(c, v);
@@ -1346,11 +1345,7 @@ mod tests {
 
     fn fake_lookup(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lookup),
-                ssx3_ee::s06::f_0025a730__generated,
-            );
+            return fall_back(c, prev_cell(fake_lookup));
         }
         let v = c.bus.read64(CFG + CFG_LOOKUP);
         if c.bus.read32(CFG + CFG_LOOKUP_MUTATE) != 0 {
@@ -1363,7 +1358,7 @@ mod tests {
 
     fn fake_ping(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ping), ssx3_ee::s14::f_003e8dc0__generated);
+            return fall_back(c, prev_cell(fake_ping));
         }
         let t0 = c.g[T0][0];
         let t1 = c.g[T1][0];
@@ -1375,7 +1370,7 @@ mod tests {
 
     fn fake_send(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_send), ssx3_ee::s14::f_003e8b10__generated);
+            return fall_back(c, prev_cell(fake_send));
         }
         let t0 = c.g[T0][0];
         c.sd(JOURNAL + J_SEND_T0, t0);
@@ -1385,7 +1380,7 @@ mod tests {
 
     fn fake_priv(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_priv), ssx3_ee::s06::f_0025fb80__generated);
+            return fall_back(c, prev_cell(fake_priv));
         }
         let v = c.bus.read64(CFG + CFG_PRIV_RET);
         if c.bus.read32(CFG + CFG_PRIV_MUTATE) != 0 {
@@ -1398,11 +1393,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -1430,11 +1421,7 @@ mod tests {
 
     fn fake_clear_login(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_clear_login),
-                ssx3_ee::s06::f_00261058__generated,
-            );
+            return fall_back(c, prev_cell(fake_clear_login));
         }
         let v = destroy_step(c);
         clobber(c, v);
@@ -1442,11 +1429,7 @@ mod tests {
 
     fn fake_clear_messages(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_clear_messages),
-                ssx3_ee::s06::f_00261070__generated,
-            );
+            return fall_back(c, prev_cell(fake_clear_messages));
         }
         let v = destroy_step(c);
         clobber(c, v);
@@ -1454,11 +1437,7 @@ mod tests {
 
     fn fake_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_disconnect),
-                ssx3_ee::s06::f_00261408__generated,
-            );
+            return fall_back(c, prev_cell(fake_disconnect));
         }
         let v = destroy_step(c);
         clobber(c, v);
@@ -1466,11 +1445,7 @@ mod tests {
 
     fn fake_buddy_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_buddy_dtor),
-                ssx3_ee::s07::f_002689b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_buddy_dtor));
         }
         let v = destroy_step(c);
         clobber(c, v);
@@ -1479,98 +1454,36 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_e560, fake_get_at, prev_cell(fake_get_at));
+            hook(0x003e_e558, fake_visible, prev_cell(fake_visible));
+            hook(0x003e_8a70, fake_get_text, prev_cell(fake_get_text));
+            hook(0x003e_8b10, fake_send, prev_cell(fake_send));
+            hook(0x003e_8dc0, fake_ping, prev_cell(fake_ping));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0031_80b8, fake_reset_string, prev_cell(fake_reset_string));
+            hook(0x0025_a730, fake_lookup, prev_cell(fake_lookup));
+            hook(0x0025_d860, fake_move_to_room, prev_cell(fake_move_to_room));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE560),
-                fake_get_at,
-                prev_cell(fake_get_at),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE558),
-                fake_visible,
-                prev_cell(fake_visible),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8A70),
-                fake_get_text,
-                prev_cell(fake_get_text),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8B10),
-                fake_send,
-                prev_cell(fake_send),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8DC0),
-                fake_ping,
-                prev_cell(fake_ping),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003180B8),
-                fake_reset_string,
-                prev_cell(fake_reset_string),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025A730),
-                fake_lookup,
-                prev_cell(fake_lookup),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025D860),
-                fake_move_to_room,
-                prev_cell(fake_move_to_room),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025F150),
+                0x0025_f150,
                 fake_get_room_name,
                 prev_cell(fake_get_room_name),
             );
+            hook(0x0025_fb80, fake_priv, prev_cell(fake_priv));
+            hook(0x0025_fc70, fake_lock_chal, prev_cell(fake_lock_chal));
+            hook(0x0026_1058, fake_clear_login, prev_cell(fake_clear_login));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025FB80),
-                fake_priv,
-                prev_cell(fake_priv),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025FC70),
-                fake_lock_chal,
-                prev_cell(fake_lock_chal),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00261058),
-                fake_clear_login,
-                prev_cell(fake_clear_login),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00261070),
+                0x0026_1070,
                 fake_clear_messages,
                 prev_cell(fake_clear_messages),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00261408),
-                fake_disconnect,
-                prev_cell(fake_disconnect),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002689B8),
-                fake_buddy_dtor,
-                prev_cell(fake_buddy_dtor),
-            );
+            hook(0x0026_1408, fake_disconnect, prev_cell(fake_disconnect));
+            hook(0x0026_89b8, fake_buddy_dtor, prev_cell(fake_buddy_dtor));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:expr, $newf:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:expr) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1579,114 +1492,24 @@ mod tests {
         };
     }
 
-    v0_pair!(
-        old_move_to_room_index,
-        new_move_to_room_index,
-        ssx3_ee::s06::f_0025d800__generated,
-        a_lobby_man_move_to_room_index
-    );
-    v0_pair!(
-        old_get_kick_reason,
-        new_get_kick_reason,
-        ssx3_ee::s06::f_0025da90__generated,
-        a_lobby_man_get_kick_reason
-    );
-    v0_pair!(
-        old_ping_user,
-        new_ping_user,
-        ssx3_ee::s06::f_0025dd08__generated,
-        a_lobby_man_ping_user
-    );
-    v0_pair!(
-        old_on_quick_play_reply,
-        new_on_quick_play_reply,
-        ssx3_ee::s06::f_0025f030__generated,
-        a_lobby_man_on_quick_play_reply
-    );
-    v0_pair!(
-        old_get_room_count,
-        new_get_room_count,
-        ssx3_ee::s06::f_0025f120__generated,
-        a_lobby_man_get_room_count
-    );
-    v0_pair!(
-        old_get_room_name,
-        new_get_room_name,
-        ssx3_ee::s06::f_0025f150__generated,
-        a_lobby_man_get_room_name
-    );
-    v0_pair!(
-        old_is_room_flagged,
-        new_is_room_flagged,
-        ssx3_ee::s06::f_0025f180__generated,
-        a_lobby_man_is_room_flagged
-    );
-    v0_pair!(
-        old_get_room_user_count,
-        new_get_room_user_count,
-        ssx3_ee::s06::f_0025f1b0__generated,
-        a_lobby_man_get_room_user_count
-    );
-    v0_pair!(
-        old_get_room_user_name,
-        new_get_room_user_name,
-        ssx3_ee::s06::f_0025f1e0__generated,
-        a_lobby_man_get_room_user_name
-    );
-    v0_pair!(
-        old_is_room_user_flagged,
-        new_is_room_user_flagged,
-        ssx3_ee::s06::f_0025f248__generated,
-        a_lobby_man_is_room_user_flagged
-    );
-    v0_pair!(
-        old_is_in_room,
-        new_is_in_room,
-        ssx3_ee::s06::f_0025f430__generated,
-        a_lobby_man_is_in_room
-    );
-    v0_pair!(
-        old_reset_chal_state,
-        new_reset_chal_state,
-        ssx3_ee::s06::f_0025f858__generated,
-        a_lobby_man_reset_chal_state
-    );
-    v0_pair!(
-        old_accept_challenge,
-        new_accept_challenge,
-        ssx3_ee::s06::f_0025fb58__generated,
-        a_lobby_man_accept_challenge
-    );
-    v0_pair!(
-        old_send_lock_chal,
-        new_send_lock_chal,
-        ssx3_ee::s06::f_0025fc70__generated,
-        a_lobby_man_send_lock_chal
-    );
-    v0_pair!(
-        old_reset_account_info,
-        new_reset_account_info,
-        ssx3_ee::s06::f_00260f10__generated,
-        a_lobby_man_reset_account_info
-    );
-    v0_pair!(
-        old_buddy_man_create,
-        new_buddy_man_create,
-        ssx3_ee::s06::f_00260f80__generated,
-        a_buddy_man_create
-    );
-    v0_pair!(
-        old_buddy_man_destroy,
-        new_buddy_man_destroy,
-        ssx3_ee::s06::f_00261008__generated,
-        a_buddy_man_destroy
-    );
-    v0_pair!(
-        old_buddy_man_clear_messages,
-        new_buddy_man_clear_messages,
-        ssx3_ee::s06::f_00261070__generated,
-        a_buddy_man_clear_messages
-    );
+    v0_pair!(new_move_to_room_index, a_lobby_man_move_to_room_index);
+    v0_pair!(new_get_kick_reason, a_lobby_man_get_kick_reason);
+    v0_pair!(new_ping_user, a_lobby_man_ping_user);
+    v0_pair!(new_on_quick_play_reply, a_lobby_man_on_quick_play_reply);
+    v0_pair!(new_get_room_count, a_lobby_man_get_room_count);
+    v0_pair!(new_get_room_name, a_lobby_man_get_room_name);
+    v0_pair!(new_is_room_flagged, a_lobby_man_is_room_flagged);
+    v0_pair!(new_get_room_user_count, a_lobby_man_get_room_user_count);
+    v0_pair!(new_get_room_user_name, a_lobby_man_get_room_user_name);
+    v0_pair!(new_is_room_user_flagged, a_lobby_man_is_room_user_flagged);
+    v0_pair!(new_is_in_room, a_lobby_man_is_in_room);
+    v0_pair!(new_reset_chal_state, a_lobby_man_reset_chal_state);
+    v0_pair!(new_accept_challenge, a_lobby_man_accept_challenge);
+    v0_pair!(new_send_lock_chal, a_lobby_man_send_lock_chal);
+    v0_pair!(new_reset_account_info, a_lobby_man_reset_account_info);
+    v0_pair!(new_buddy_man_create, a_buddy_man_create);
+    v0_pair!(new_buddy_man_destroy, a_buddy_man_destroy);
+    v0_pair!(new_buddy_man_clear_messages, a_buddy_man_clear_messages);
 
     // --- LobbyMan_MoveToRoomIndex (0x25d800). --------------------------------------------------
     // Branches: index == -1 (full 64-bit compare: -1, 0, 1, -2, noncanonical high -1, all-high)
@@ -1695,57 +1518,52 @@ mod tests {
 
     #[test]
     fn lobby_man_move_to_room_index_boundary() {
-        fakes::boundary(
-            old_move_to_room_index,
-            new_move_to_room_index,
-            48,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0025_d800);
-                let self64 = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64 | SELF as u64
-                } else {
-                    sx(SELF)
-                };
-                c.g[A0][0] = self64;
-                let idx = match seed % 8 {
-                    0 => u64::MAX,
-                    1 => 0,
-                    2 => 1,
-                    3 => 0xffff_ffff_ffff_fffe,
-                    4 => 0x0000_0001_ffff_ffff,
-                    5 => 0xffff_ffff_0000_0000,
-                    6 => 0x1234_5678_9abc_def0,
-                    _ => rand64(&mut r),
-                };
-                c.g[A1][0] = idx;
-                let pwd = match (seed / 2) % 5 {
-                    0 => 0,
-                    1 => sx(STRBUF),
-                    2 => 0x0000_0001_0000_0000,
-                    3 => 0xdead_beef_0000_0000 | (STRBUF as u64 + 0x10),
-                    _ => rand64(&mut r),
-                };
-                c.g[A2][0] = pwd;
-                let getname = match seed % 6 {
-                    0 => 0,
-                    1 => sx(STRBUF),
-                    2 => 0xffff_ffff_0000_0400,
-                    3 => u64::MAX,
-                    4 => 0x1000_0000_0000_0000,
-                    _ => rand64(&mut r),
-                };
-                c.bus.write64(CFG + CFG_GETNAME_RET, getname);
-                let join = match (seed / 3) % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => 0xdead_beef_1234_5678,
-                    _ => rand64(&mut r),
-                };
-                c.bus.write64(CFG + CFG_JOIN_RET, join);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_move_to_room_index, 48, &|c, seed| {
+            let mut r = base(c, seed, 0x0025_d800);
+            let self64 = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64 | SELF as u64
+            } else {
+                sx(SELF)
+            };
+            c.g[A0][0] = self64;
+            let idx = match seed % 8 {
+                0 => u64::MAX,
+                1 => 0,
+                2 => 1,
+                3 => 0xffff_ffff_ffff_fffe,
+                4 => 0x0000_0001_ffff_ffff,
+                5 => 0xffff_ffff_0000_0000,
+                6 => 0x1234_5678_9abc_def0,
+                _ => rand64(&mut r),
+            };
+            c.g[A1][0] = idx;
+            let pwd = match (seed / 2) % 5 {
+                0 => 0,
+                1 => sx(STRBUF),
+                2 => 0x0000_0001_0000_0000,
+                3 => 0xdead_beef_0000_0000 | (STRBUF as u64 + 0x10),
+                _ => rand64(&mut r),
+            };
+            c.g[A2][0] = pwd;
+            let getname = match seed % 6 {
+                0 => 0,
+                1 => sx(STRBUF),
+                2 => 0xffff_ffff_0000_0400,
+                3 => u64::MAX,
+                4 => 0x1000_0000_0000_0000,
+                _ => rand64(&mut r),
+            };
+            c.bus.write64(CFG + CFG_GETNAME_RET, getname);
+            let join = match (seed / 3) % 5 {
+                0 => 0,
+                1 => 1,
+                2 => u64::MAX,
+                3 => 0xdead_beef_1234_5678,
+                _ => rand64(&mut r),
+            };
+            c.bus.write64(CFG + CFG_JOIN_RET, join);
+            arm(c);
+        });
     }
 
     // --- LobbyMan_GetKickReason (0x25da90). ----------------------------------------------------
@@ -1755,7 +1573,6 @@ mod tests {
     #[test]
     fn lobby_man_get_kick_reason_boundary() {
         fakes::boundary_mapped(
-            old_get_kick_reason,
             new_get_kick_reason,
             32,
             &|c, seed| {
@@ -1802,7 +1619,7 @@ mod tests {
 
     #[test]
     fn lobby_man_ping_user_boundary() {
-        fakes::boundary(old_ping_user, new_ping_user, 48, &|c, seed| {
+        fakes::boundary(new_ping_user, 48, &|c, seed| {
             let mut r = base(c, seed, 0x0025_dd08);
             let self64 = if seed % 4 == 0 {
                 0x1234_5678_0000_0000u64 | SELF as u64
@@ -1883,74 +1700,69 @@ mod tests {
 
     #[test]
     fn lobby_man_on_quick_play_reply_boundary() {
-        fakes::boundary(
-            old_on_quick_play_reply,
-            new_on_quick_play_reply,
-            60,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0025_f030);
-                fill(c, &mut r, SELF, 0x100);
-                fill(c, &mut r, MSG, 4);
-                fill(c, &mut r, HEAP, 0x300);
-                fill(c, &mut r, LIST, 0x100);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(MSG);
-                let state = match seed % 5 {
-                    0 => 0,
-                    1 => 0x12,
-                    2 => 0x14,
-                    3 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(SELF, state);
-                let head = LIST + 0x100;
-                let prev_node = LIST + 0x120;
-                c.bus.write32(SELF + LOBBY_EVENT_HEAD, head);
+        fakes::boundary(new_on_quick_play_reply, 60, &|c, seed| {
+            let mut r = base(c, seed, 0x0025_f030);
+            fill(c, &mut r, SELF, 0x100);
+            fill(c, &mut r, MSG, 4);
+            fill(c, &mut r, HEAP, 0x300);
+            fill(c, &mut r, LIST, 0x100);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(MSG);
+            let state = match seed % 5 {
+                0 => 0,
+                1 => 0x12,
+                2 => 0x14,
+                3 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(SELF, state);
+            let head = LIST + 0x100;
+            let prev_node = LIST + 0x120;
+            c.bus.write32(SELF + LOBBY_EVENT_HEAD, head);
+            c.bus
+                .write32(head, if seed % 2 == 0 { head } else { LIST + 0x140 });
+            c.bus
+                .write32(head + 4, if seed % 4 == 0 { head } else { prev_node });
+            c.bus
+                .write32(prev_node, if seed % 2 == 0 { head } else { LIST + 0x140 });
+            c.bus.write32(prev_node + 4, head);
+            c.bus.write32(LIST + 0x140, head);
+            c.bus.write32(LIST + 0x144, prev_node);
+            let status = match seed % 3 {
+                0 => 0u32,
+                1 => [1u32, 0xffff_ffff, 0x8000_0000][((seed / 3) % 3) as usize],
+                _ => r.next_u32() | 1,
+            };
+            c.bus.write32(MSG + 8, status);
+            let e_slot = HEAP + if seed % 2 == 0 { 0x100 } else { 0x140 };
+            let n_slot = HEAP + if seed % 3 == 0 { 0x180 } else { 0x1c0 };
+            let e64 = if seed % 4 == 0 {
+                0xdead_beef_0000_0000u64 | e_slot as u64
+            } else {
+                sx(e_slot)
+            };
+            let n64 = if seed % 5 == 0 {
+                0x1234_5678_0000_0000u64 | n_slot as u64
+            } else {
+                sx(n_slot)
+            };
+            c.bus.write64(CFG + CFG_ALLOC_ANS, e64);
+            c.bus.write64(CFG + CFG_ALLOC_ANS + 8, n64);
+            if seed % 7 == 0 {
+                let head2 = LIST + 0x180;
+                let prev2 = LIST + 0x1c0;
+                c.bus.write32(head2, LIST + 0x1e0);
+                c.bus.write32(head2 + 4, prev2);
+                c.bus.write32(prev2, head2);
+                c.bus.write32(prev2 + 4, head2);
+                c.bus.write32(LIST + 0x1e0, head2);
+                c.bus.write32(LIST + 0x1e4, prev2);
                 c.bus
-                    .write32(head, if seed % 2 == 0 { head } else { LIST + 0x140 });
-                c.bus
-                    .write32(head + 4, if seed % 4 == 0 { head } else { prev_node });
-                c.bus
-                    .write32(prev_node, if seed % 2 == 0 { head } else { LIST + 0x140 });
-                c.bus.write32(prev_node + 4, head);
-                c.bus.write32(LIST + 0x140, head);
-                c.bus.write32(LIST + 0x144, prev_node);
-                let status = match seed % 3 {
-                    0 => 0u32,
-                    1 => [1u32, 0xffff_ffff, 0x8000_0000][((seed / 3) % 3) as usize],
-                    _ => r.next_u32() | 1,
-                };
-                c.bus.write32(MSG + 8, status);
-                let e_slot = HEAP + if seed % 2 == 0 { 0x100 } else { 0x140 };
-                let n_slot = HEAP + if seed % 3 == 0 { 0x180 } else { 0x1c0 };
-                let e64 = if seed % 4 == 0 {
-                    0xdead_beef_0000_0000u64 | e_slot as u64
-                } else {
-                    sx(e_slot)
-                };
-                let n64 = if seed % 5 == 0 {
-                    0x1234_5678_0000_0000u64 | n_slot as u64
-                } else {
-                    sx(n_slot)
-                };
-                c.bus.write64(CFG + CFG_ALLOC_ANS, e64);
-                c.bus.write64(CFG + CFG_ALLOC_ANS + 8, n64);
-                if seed % 7 == 0 {
-                    let head2 = LIST + 0x180;
-                    let prev2 = LIST + 0x1c0;
-                    c.bus.write32(head2, LIST + 0x1e0);
-                    c.bus.write32(head2 + 4, prev2);
-                    c.bus.write32(prev2, head2);
-                    c.bus.write32(prev2 + 4, head2);
-                    c.bus.write32(LIST + 0x1e0, head2);
-                    c.bus.write32(LIST + 0x1e4, prev2);
-                    c.bus
-                        .write32(CFG + CFG_ALLOC_MUTATE_ADDR, SELF + LOBBY_EVENT_HEAD);
-                    c.bus.write32(CFG + CFG_ALLOC_MUTATE_VAL, head2);
-                }
-                arm(c);
-            },
-        );
+                    .write32(CFG + CFG_ALLOC_MUTATE_ADDR, SELF + LOBBY_EVENT_HEAD);
+                c.bus.write32(CFG + CFG_ALLOC_MUTATE_VAL, head2);
+            }
+            arm(c);
+        });
     }
 
     // --- LobbyMan_GetRoomCount (0x25f120). -----------------------------------------------------
@@ -1959,7 +1771,7 @@ mod tests {
 
     #[test]
     fn lobby_man_get_room_count_boundary() {
-        fakes::boundary(old_get_room_count, new_get_room_count, 32, &|c, seed| {
+        fakes::boundary(new_get_room_count, 32, &|c, seed| {
             let mut r = base(c, seed, 0x0025_f120);
             c.g[A0][0] = sx(SELF);
             c.bus
@@ -1990,7 +1802,7 @@ mod tests {
 
     #[test]
     fn lobby_man_get_room_name_boundary() {
-        fakes::boundary(old_get_room_name, new_get_room_name, 40, &|c, seed| {
+        fakes::boundary(new_get_room_name, 40, &|c, seed| {
             let mut r = base(c, seed, 0x0025_f150);
             c.g[A0][0] = sx(SELF);
             c.bus
@@ -2032,7 +1844,7 @@ mod tests {
 
     #[test]
     fn lobby_man_is_room_flagged_boundary() {
-        fakes::boundary(old_is_room_flagged, new_is_room_flagged, 40, &|c, seed| {
+        fakes::boundary(new_is_room_flagged, 40, &|c, seed| {
             let mut r = base(c, seed, 0x0025_f180);
             c.g[A0][0] = sx(SELF);
             c.bus
@@ -2078,34 +1890,29 @@ mod tests {
 
     #[test]
     fn lobby_man_get_room_user_count_boundary() {
-        fakes::boundary(
-            old_get_room_user_count,
-            new_get_room_user_count,
-            32,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0025_f1b0);
-                c.g[A0][0] = sx(SELF);
-                c.bus
-                    .write32(SELF, if seed % 4 == 0 { 0 } else { 1 + seed % 3 });
-                let list = match seed % 4 {
-                    0 => DATA + 0x21000,
-                    1 => 0,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(SELF + LOBBY_USER_LIST, list);
-                let ans = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => 0x1234_5678_9abc_def0,
-                    4 => 0x0000_0001_0000_0000,
-                    _ => rand64(&mut r),
-                };
-                c.bus.write64(CFG + CFG_VISIBLE, ans);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_get_room_user_count, 32, &|c, seed| {
+            let mut r = base(c, seed, 0x0025_f1b0);
+            c.g[A0][0] = sx(SELF);
+            c.bus
+                .write32(SELF, if seed % 4 == 0 { 0 } else { 1 + seed % 3 });
+            let list = match seed % 4 {
+                0 => DATA + 0x21000,
+                1 => 0,
+                2 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(SELF + LOBBY_USER_LIST, list);
+            let ans = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => u64::MAX,
+                3 => 0x1234_5678_9abc_def0,
+                4 => 0x0000_0001_0000_0000,
+                _ => rand64(&mut r),
+            };
+            c.bus.write64(CFG + CFG_VISIBLE, ans);
+            arm(c);
+        });
     }
 
     // --- LobbyMan_GetRoomUserName (0x25f1e0). --------------------------------------------------
@@ -2116,65 +1923,60 @@ mod tests {
 
     #[test]
     fn lobby_man_get_room_user_name_boundary() {
-        fakes::boundary(
-            old_get_room_user_name,
-            new_get_room_user_name,
-            48,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0025_f1e0);
-                c.g[A0][0] = sx(SELF);
-                c.bus
-                    .write32(SELF, if seed % 6 == 0 { 0 } else { 1 + seed % 4 });
-                let list = match seed % 3 {
-                    0 => DATA + 0x21000,
-                    1 => 0,
-                    _ => 0x8000_0000,
-                };
-                c.bus.write32(SELF + LOBBY_USER_LIST, list);
-                let idx = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => 0x0000_0001_ffff_ffff,
-                    4 => 0x8000_0000,
-                    _ => rand64(&mut r),
-                };
-                c.g[A1][0] = idx;
-                let out_flag = match seed % 5 {
-                    0 => 0u64,
-                    1 => sx(OUTFLAG) as u64,
-                    2 => 0xdead_beef_0000_0000u64 | OUTFLAG as u64,
-                    3 => 0x0000_0001_0000_0000u64,
-                    _ => 0xffff_ffff_0000_0000u64,
-                };
-                c.g[A2][0] = out_flag;
-                let word: u32 = match (seed / 2) % 7 {
-                    0 => 0,
-                    1 => 1 << 21,
-                    2 => 0xffff_ffff,
-                    3 => 0x001f_ffff,
-                    4 => 0x8000_0000,
-                    5 => 0xffe0_0000,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(ENTRY + USER_FLAG_WORD, word);
-                c.bus.write32(ENTRY + ENTRY_NAME, 0x4142_4344);
-                let ans = match seed % 7 {
-                    0 => 0u64,
-                    1 => 0x0000_0001_0000_0000u64,
-                    2 => sx(ENTRY) as u64,
-                    3 => 0xdead_beef_0000_0000u64 | ENTRY as u64,
-                    4 => sx(ENTRY + 0x20) as u64,
-                    5 => 0x1234_5678_0000_0000u64 | ENTRY as u64,
-                    _ => {
-                        let off = (r.next_u32() & 0x7) * 4;
-                        (rand64(&mut r) & 0xffff_ffff_0000_0000) | (ENTRY.wrapping_add(off) as u64)
-                    }
-                };
-                c.bus.write64(CFG + CFG_GETAT, ans);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_get_room_user_name, 48, &|c, seed| {
+            let mut r = base(c, seed, 0x0025_f1e0);
+            c.g[A0][0] = sx(SELF);
+            c.bus
+                .write32(SELF, if seed % 6 == 0 { 0 } else { 1 + seed % 4 });
+            let list = match seed % 3 {
+                0 => DATA + 0x21000,
+                1 => 0,
+                _ => 0x8000_0000,
+            };
+            c.bus.write32(SELF + LOBBY_USER_LIST, list);
+            let idx = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => u64::MAX,
+                3 => 0x0000_0001_ffff_ffff,
+                4 => 0x8000_0000,
+                _ => rand64(&mut r),
+            };
+            c.g[A1][0] = idx;
+            let out_flag = match seed % 5 {
+                0 => 0u64,
+                1 => sx(OUTFLAG) as u64,
+                2 => 0xdead_beef_0000_0000u64 | OUTFLAG as u64,
+                3 => 0x0000_0001_0000_0000u64,
+                _ => 0xffff_ffff_0000_0000u64,
+            };
+            c.g[A2][0] = out_flag;
+            let word: u32 = match (seed / 2) % 7 {
+                0 => 0,
+                1 => 1 << 21,
+                2 => 0xffff_ffff,
+                3 => 0x001f_ffff,
+                4 => 0x8000_0000,
+                5 => 0xffe0_0000,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(ENTRY + USER_FLAG_WORD, word);
+            c.bus.write32(ENTRY + ENTRY_NAME, 0x4142_4344);
+            let ans = match seed % 7 {
+                0 => 0u64,
+                1 => 0x0000_0001_0000_0000u64,
+                2 => sx(ENTRY) as u64,
+                3 => 0xdead_beef_0000_0000u64 | ENTRY as u64,
+                4 => sx(ENTRY + 0x20) as u64,
+                5 => 0x1234_5678_0000_0000u64 | ENTRY as u64,
+                _ => {
+                    let off = (r.next_u32() & 0x7) * 4;
+                    (rand64(&mut r) & 0xffff_ffff_0000_0000) | (ENTRY.wrapping_add(off) as u64)
+                }
+            };
+            c.bus.write64(CFG + CFG_GETAT, ans);
+            arm(c);
+        });
     }
 
     // --- LobbyMan_IsRoomUserFlagged (0x25f248). -----------------------------------------------
@@ -2183,49 +1985,44 @@ mod tests {
 
     #[test]
     fn lobby_man_is_room_user_flagged_boundary() {
-        fakes::boundary(
-            old_is_room_user_flagged,
-            new_is_room_user_flagged,
-            44,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0025_f248);
-                c.g[A0][0] = sx(SELF);
-                c.bus
-                    .write32(SELF, if seed % 5 == 0 { 0 } else { 1 + seed % 4 });
-                let list = match seed % 3 {
-                    0 => DATA + 0x21000,
-                    1 => 0,
-                    _ => 0x8000_0000,
-                };
-                c.bus.write32(SELF + LOBBY_USER_LIST, list);
-                let idx = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff,
-                    3 => 0x0000_0001_0000_0002,
-                    _ => rand64(&mut r),
-                };
-                c.g[A1][0] = idx;
-                let word: u32 = match (seed / 2) % 7 {
-                    0 => 0,
-                    1 => 1 << 21,
-                    2 => 0xffff_ffff,
-                    3 => 0x001f_ffff,
-                    4 => 0x8000_0000,
-                    5 => 0xffe0_0000,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(ENTRY + USER_FLAG_WORD, word);
-                let ans = match seed % 4 {
-                    0 => 0u64,
-                    1 => sx(ENTRY) as u64,
-                    2 => 0xdead_beef_0000_0000u64 | ENTRY as u64,
-                    _ => 0x1234_5678_0000_0000u64 | (ENTRY + 0x20) as u64,
-                };
-                c.bus.write64(CFG + CFG_GETAT, ans);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_is_room_user_flagged, 44, &|c, seed| {
+            let mut r = base(c, seed, 0x0025_f248);
+            c.g[A0][0] = sx(SELF);
+            c.bus
+                .write32(SELF, if seed % 5 == 0 { 0 } else { 1 + seed % 4 });
+            let list = match seed % 3 {
+                0 => DATA + 0x21000,
+                1 => 0,
+                _ => 0x8000_0000,
+            };
+            c.bus.write32(SELF + LOBBY_USER_LIST, list);
+            let idx = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff,
+                3 => 0x0000_0001_0000_0002,
+                _ => rand64(&mut r),
+            };
+            c.g[A1][0] = idx;
+            let word: u32 = match (seed / 2) % 7 {
+                0 => 0,
+                1 => 1 << 21,
+                2 => 0xffff_ffff,
+                3 => 0x001f_ffff,
+                4 => 0x8000_0000,
+                5 => 0xffe0_0000,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(ENTRY + USER_FLAG_WORD, word);
+            let ans = match seed % 4 {
+                0 => 0u64,
+                1 => sx(ENTRY) as u64,
+                2 => 0xdead_beef_0000_0000u64 | ENTRY as u64,
+                _ => 0x1234_5678_0000_0000u64 | (ENTRY + 0x20) as u64,
+            };
+            c.bus.write64(CFG + CFG_GETAT, ans);
+            arm(c);
+        });
     }
 
     // --- LobbyMan_IsInRoom (0x25f430). --------------------------------------------------------
@@ -2234,7 +2031,7 @@ mod tests {
 
     #[test]
     fn lobby_man_is_in_room_boundary() {
-        fakes::boundary(old_is_in_room, new_is_in_room, 44, &|c, seed| {
+        fakes::boundary(new_is_in_room, 44, &|c, seed| {
             let mut r = base(c, seed, 0x0025_f430);
             c.g[A0][0] = sx(SELF);
             c.bus
@@ -2273,33 +2070,28 @@ mod tests {
 
     #[test]
     fn lobby_man_reset_chal_state_boundary() {
-        fakes::boundary(
-            old_reset_chal_state,
-            new_reset_chal_state,
-            24,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0025_f858);
-                c.g[A0][0] = sx(SELF);
-                let api = match seed % 4 {
-                    0 => DATA + 0x21000,
-                    1 => 0,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(SELF + LOBBY_LOBBY_API, api);
-                c.bus.write32(SELF, 0xdead_beef);
-                let ans = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => 0x1234_5678_9abc_def0,
-                    4 => 0x0000_0001_0000_0000,
-                    _ => rand64(&mut r),
-                };
-                c.bus.write64(CFG + CFG_SEND, ans);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_reset_chal_state, 24, &|c, seed| {
+            let mut r = base(c, seed, 0x0025_f858);
+            c.g[A0][0] = sx(SELF);
+            let api = match seed % 4 {
+                0 => DATA + 0x21000,
+                1 => 0,
+                2 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(SELF + LOBBY_LOBBY_API, api);
+            c.bus.write32(SELF, 0xdead_beef);
+            let ans = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => u64::MAX,
+                3 => 0x1234_5678_9abc_def0,
+                4 => 0x0000_0001_0000_0000,
+                _ => rand64(&mut r),
+            };
+            c.bus.write64(CFG + CFG_SEND, ans);
+            arm(c);
+        });
     }
 
     // --- LobbyMan_AcceptChallenge (0x25fb58). ------------------------------------------------
@@ -2309,52 +2101,47 @@ mod tests {
 
     #[test]
     fn lobby_man_accept_challenge_boundary() {
-        fakes::boundary(
-            old_accept_challenge,
-            new_accept_challenge,
-            40,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0025_fb58);
-                let self64 = if seed % 4 == 0 {
-                    0xdead_beef_0000_0000u64 | SELF as u64
-                } else {
-                    sx(SELF)
-                };
-                c.g[A0][0] = self64;
-                let recipient = match seed % 5 {
-                    0 => 0u64,
-                    1 => sx(STRBUF) as u64,
-                    2 => 0x0000_0001_0000_0000u64,
-                    3 => u64::MAX,
-                    _ => rand64(&mut r),
-                };
-                c.g[A1][0] = recipient;
-                let match_type = match seed % 4 {
-                    0 => 0u32,
-                    1 => 0x17,
-                    2 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                let high = if seed % 2 == 0 {
-                    0x1234_5678_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A2][0] = high | match_type as u64;
-                c.bus
-                    .write32(SELF, if seed % 5 == 0 { 0 } else { 1 + seed % 3 });
-                c.bus.write32(SELF + LOBBY_MATCH_TYPE, 0xdead_beef);
-                let ans = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => 0xffff_ffff_8000_0000,
-                    _ => rand64(&mut r),
-                };
-                c.bus.write64(CFG + CFG_LOCK_RET, ans);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_accept_challenge, 40, &|c, seed| {
+            let mut r = base(c, seed, 0x0025_fb58);
+            let self64 = if seed % 4 == 0 {
+                0xdead_beef_0000_0000u64 | SELF as u64
+            } else {
+                sx(SELF)
+            };
+            c.g[A0][0] = self64;
+            let recipient = match seed % 5 {
+                0 => 0u64,
+                1 => sx(STRBUF) as u64,
+                2 => 0x0000_0001_0000_0000u64,
+                3 => u64::MAX,
+                _ => rand64(&mut r),
+            };
+            c.g[A1][0] = recipient;
+            let match_type = match seed % 4 {
+                0 => 0u32,
+                1 => 0x17,
+                2 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            let high = if seed % 2 == 0 {
+                0x1234_5678_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A2][0] = high | match_type as u64;
+            c.bus
+                .write32(SELF, if seed % 5 == 0 { 0 } else { 1 + seed % 3 });
+            c.bus.write32(SELF + LOBBY_MATCH_TYPE, 0xdead_beef);
+            let ans = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => u64::MAX,
+                3 => 0xffff_ffff_8000_0000,
+                _ => rand64(&mut r),
+            };
+            c.bus.write64(CFG + CFG_LOCK_RET, ans);
+            arm(c);
+        });
     }
 
     // --- LobbyMan_SendLockChal (0x25fc70). ----------------------------------------------------
@@ -2365,7 +2152,7 @@ mod tests {
 
     #[test]
     fn lobby_man_send_lock_chal_boundary() {
-        fakes::boundary(old_send_lock_chal, new_send_lock_chal, 60, &|c, seed| {
+        fakes::boundary(new_send_lock_chal, 60, &|c, seed| {
             let mut r = base(c, seed, 0x0025_fc70);
             fill(c, &mut r, HEAP, 0x120);
             let self64 = if seed % 4 == 0 {
@@ -2456,24 +2243,19 @@ mod tests {
 
     #[test]
     fn lobby_man_reset_account_info_boundary() {
-        fakes::boundary(
-            old_reset_account_info,
-            new_reset_account_info,
-            16,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0026_0f10);
-                fill(c, &mut r, SELF, 0xc0);
-                c.g[A0][0] = sx(SELF);
-                let ans = match seed % 4 {
-                    0 => 0,
-                    1 => u64::MAX,
-                    2 => 0x1234_5678_9abc_def0,
-                    _ => rand64(&mut r),
-                };
-                c.bus.write64(CFG + CFG_RESET_RET, ans);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_reset_account_info, 16, &|c, seed| {
+            let mut r = base(c, seed, 0x0026_0f10);
+            fill(c, &mut r, SELF, 0xc0);
+            c.g[A0][0] = sx(SELF);
+            let ans = match seed % 4 {
+                0 => 0,
+                1 => u64::MAX,
+                2 => 0x1234_5678_9abc_def0,
+                _ => rand64(&mut r),
+            };
+            c.bus.write64(CFG + CFG_RESET_RET, ans);
+            arm(c);
+        });
     }
 
     // --- BuddyMan_Create (0x260f80). ----------------------------------------------------------
@@ -2484,36 +2266,31 @@ mod tests {
 
     #[test]
     fn buddy_man_create_boundary() {
-        fakes::boundary(
-            old_buddy_man_create,
-            new_buddy_man_create,
-            28,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0026_0f80);
-                fill(c, &mut r, HEAP, 0x120);
-                let slot = HEAP + if seed % 2 == 0 { 0x100 } else { 0x180 };
-                let alloc = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64 | slot as u64
-                } else {
-                    sx(slot)
-                };
-                c.bus.write64(CFG + CFG_ALLOC_ANS, alloc);
-                let empty = match seed % 4 {
-                    0 => 0u32,
-                    1 => 0x1234_5678,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                };
-                c.bus.write32(GAME_GP + GP_EMPTY_STRING, empty);
-                c.bus.write32(GAME_GP + GP_BUDDY_MAN, 0xdecafbad);
-                if seed % 5 == 0 {
-                    c.bus
-                        .write32(CFG + CFG_ALLOC_MUTATE_ADDR, GAME_GP + GP_EMPTY_STRING);
-                    c.bus.write32(CFG + CFG_ALLOC_MUTATE_VAL, 0x5566_7788);
-                }
-                arm(c);
-            },
-        );
+        fakes::boundary(new_buddy_man_create, 28, &|c, seed| {
+            let mut r = base(c, seed, 0x0026_0f80);
+            fill(c, &mut r, HEAP, 0x120);
+            let slot = HEAP + if seed % 2 == 0 { 0x100 } else { 0x180 };
+            let alloc = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64 | slot as u64
+            } else {
+                sx(slot)
+            };
+            c.bus.write64(CFG + CFG_ALLOC_ANS, alloc);
+            let empty = match seed % 4 {
+                0 => 0u32,
+                1 => 0x1234_5678,
+                2 => 0x8000_0000,
+                _ => r.next_u32() | 1,
+            };
+            c.bus.write32(GAME_GP + GP_EMPTY_STRING, empty);
+            c.bus.write32(GAME_GP + GP_BUDDY_MAN, 0xdecafbad);
+            if seed % 5 == 0 {
+                c.bus
+                    .write32(CFG + CFG_ALLOC_MUTATE_ADDR, GAME_GP + GP_EMPTY_STRING);
+                c.bus.write32(CFG + CFG_ALLOC_MUTATE_VAL, 0x5566_7788);
+            }
+            arm(c);
+        });
     }
 
     // --- BuddyMan_Destroy (0x261008). --------------------------------------------------------
@@ -2525,74 +2302,69 @@ mod tests {
 
     #[test]
     fn buddy_man_destroy_boundary() {
-        fakes::boundary(
-            old_buddy_man_destroy,
-            new_buddy_man_destroy,
-            64,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0026_1008);
-                let mgr1 = match seed % 5 {
-                    0 => SELF as u64,
-                    1 => 0x8000_0000u64,
-                    2 => 0x004a_1234u64,
-                    3 => DATA as u64 + 0x21000,
-                    _ => rand64(&mut r) & 0xffff_ffff_ffff_ffff,
+        fakes::boundary(new_buddy_man_destroy, 64, &|c, seed| {
+            let mut r = base(c, seed, 0x0026_1008);
+            let mgr1 = match seed % 5 {
+                0 => SELF as u64,
+                1 => 0x8000_0000u64,
+                2 => 0x004a_1234u64,
+                3 => DATA as u64 + 0x21000,
+                _ => rand64(&mut r) & 0xffff_ffff_ffff_ffff,
+            };
+            let initial = if seed % 6 == 0 { 0u32 } else { mgr1 as u32 };
+            c.bus.write32(GAME_GP + GP_BUDDY_MAN, initial);
+            c.g[V0][0] = 0x1122_3344_5566_7788;
+            for i in 0..8u32 {
+                let ret = match ((seed as usize) + i as usize) % 6 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => u64::MAX,
+                    3 => 0x1234_5678_9abc_def0,
+                    4 => 0x0000_0001_0000_0000,
+                    _ => rand64(&mut r),
                 };
-                let initial = if seed % 6 == 0 { 0u32 } else { mgr1 as u32 };
-                c.bus.write32(GAME_GP + GP_BUDDY_MAN, initial);
-                c.g[V0][0] = 0x1122_3344_5566_7788;
-                for i in 0..8u32 {
-                    let ret = match ((seed as usize) + i as usize) % 6 {
-                        0 => 0u64,
-                        1 => 1,
-                        2 => u64::MAX,
-                        3 => 0x1234_5678_9abc_def0,
-                        4 => 0x0000_0001_0000_0000,
-                        _ => rand64(&mut r),
-                    };
-                    c.bus.write64(CFG + CFG_DESTROY_RET + 8 * i, ret);
-                    c.bus.write32(CFG + CFG_DESTROY_NEWMGR + 4 * i, 0xffff_ffff);
-                }
-                let m2 = match seed % 4 {
-                    0 => SELF + 0x40,
-                    1 => 0x8000_0000,
-                    2 => 0x004a_2222,
-                    _ => r.next_u32() | 1,
-                };
-                let m3 = match (seed / 3) % 4 {
-                    0 => SELF + 0x80,
-                    1 => 0x8000_0001,
-                    2 => 0x004a_3333,
-                    _ => r.next_u32() | 1,
-                };
-                c.bus.write32(
-                    CFG + CFG_DESTROY_NEWMGR,
-                    match seed % 7 {
-                        0 => 0,
-                        1 => m2,
-                        _ => 0xffff_ffff,
-                    },
-                );
-                c.bus.write32(
-                    CFG + CFG_DESTROY_NEWMGR + 4,
-                    match (seed / 2) % 6 {
-                        0 => 0,
-                        1 => m3,
-                        2 => m2,
-                        _ => 0xffff_ffff,
-                    },
-                );
-                c.bus.write32(
-                    CFG + CFG_DESTROY_NEWMGR + 8,
-                    match (seed / 3) % 5 {
-                        0 => 0,
-                        1 => m2,
-                        _ => 0xffff_ffff,
-                    },
-                );
-                arm(c);
-            },
-        );
+                c.bus.write64(CFG + CFG_DESTROY_RET + 8 * i, ret);
+                c.bus.write32(CFG + CFG_DESTROY_NEWMGR + 4 * i, 0xffff_ffff);
+            }
+            let m2 = match seed % 4 {
+                0 => SELF + 0x40,
+                1 => 0x8000_0000,
+                2 => 0x004a_2222,
+                _ => r.next_u32() | 1,
+            };
+            let m3 = match (seed / 3) % 4 {
+                0 => SELF + 0x80,
+                1 => 0x8000_0001,
+                2 => 0x004a_3333,
+                _ => r.next_u32() | 1,
+            };
+            c.bus.write32(
+                CFG + CFG_DESTROY_NEWMGR,
+                match seed % 7 {
+                    0 => 0,
+                    1 => m2,
+                    _ => 0xffff_ffff,
+                },
+            );
+            c.bus.write32(
+                CFG + CFG_DESTROY_NEWMGR + 4,
+                match (seed / 2) % 6 {
+                    0 => 0,
+                    1 => m3,
+                    2 => m2,
+                    _ => 0xffff_ffff,
+                },
+            );
+            c.bus.write32(
+                CFG + CFG_DESTROY_NEWMGR + 8,
+                match (seed / 3) % 5 {
+                    0 => 0,
+                    1 => m2,
+                    _ => 0xffff_ffff,
+                },
+            );
+            arm(c);
+        });
     }
 
     // --- BuddyMan_ClearMessages (0x261070). --------------------------------------------------
@@ -2603,43 +2375,38 @@ mod tests {
 
     #[test]
     fn buddy_man_clear_messages_boundary() {
-        fakes::boundary(
-            old_buddy_man_clear_messages,
-            new_buddy_man_clear_messages,
-            48,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0026_1070);
-                fill(c, &mut r, LIST, 0x100);
-                c.g[A0][0] = sx(SELF);
-                let n = match seed % 6 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    _ => 2,
+        fakes::boundary(new_buddy_man_clear_messages, 48, &|c, seed| {
+            let mut r = base(c, seed, 0x0026_1070);
+            fill(c, &mut r, LIST, 0x100);
+            c.g[A0][0] = sx(SELF);
+            let n = match seed % 6 {
+                0 => 0u32,
+                1 => 1,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                _ => 2,
+            };
+            let items = LIST + 0x100;
+            for i in 0..n {
+                let null = (seed % 6 == 1 && i == 0) || (seed % 11 == 0 && i == 1 && n > 1);
+                let ptr = if null {
+                    0u32
+                } else {
+                    let msg = LIST + 0x200 + i * 0x20;
+                    let vt = LIST + 0x300 + i * 0x10;
+                    let delta: u16 = [0u16, 4, 0xfffc, 0x7ffc][((seed / 3 + i) % 4) as usize];
+                    c.bus.write32(vt + 8, delta as u32);
+                    c.bus.write32(vt + 0xc, FAKE);
+                    c.bus.write32(msg + 0xc, vt);
+                    msg
                 };
-                let items = LIST + 0x100;
-                for i in 0..n {
-                    let null = (seed % 6 == 1 && i == 0) || (seed % 11 == 0 && i == 1 && n > 1);
-                    let ptr = if null {
-                        0u32
-                    } else {
-                        let msg = LIST + 0x200 + i * 0x20;
-                        let vt = LIST + 0x300 + i * 0x10;
-                        let delta: u16 = [0u16, 4, 0xfffc, 0x7ffc][((seed / 3 + i) % 4) as usize];
-                        c.bus.write32(vt + 8, delta as u32);
-                        c.bus.write32(vt + 0xc, FAKE);
-                        c.bus.write32(msg + 0xc, vt);
-                        msg
-                    };
-                    c.bus.write32(items + 4 * i, ptr);
-                }
-                c.bus.write32(SELF + BUDDY_MESSAGES_START, items);
-                c.bus.write32(SELF + BUDDY_MESSAGES_FINISH, items + 4 * n);
-                arm(c);
-            },
-        );
+                c.bus.write32(items + 4 * i, ptr);
+            }
+            c.bus.write32(SELF + BUDDY_MESSAGES_START, items);
+            c.bus.write32(SELF + BUDDY_MESSAGES_FINISH, items + 4 * n);
+            arm(c);
+        });
     }
 
     // Requests use their own gate. Lookups and sends are external boundaries. The private
@@ -2744,17 +2511,19 @@ mod tests {
         }
 
         fn hooks(c: &mut Cpu) {
-            use ssx3_ee::{s06, s14, s15};
-            use std::ptr::addr_of_mut;
             macro_rules! intercept {
                 ($name:ident, $shard:ident, $slot:ident, $original:ident, $target:expr) => {
                     fn $name(c: &mut Cpu) {
                         if c.bus.read32(REQUEST_GATE) != REQUEST_MAGIC {
-                            return fall_back(c, prev_cell($name), $shard::$original);
+                            return fall_back(c, prev_cell($name));
                         }
                         reply(c, $target);
                     }
-                    hook(addr_of_mut!($shard::$slot), $name, prev_cell($name));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!($shard::$slot)),
+                        $name,
+                        prev_cell($name),
+                    );
                 };
             }
             intercept!(
@@ -2911,7 +2680,6 @@ mod tests {
         fn lobby_man_query_own_stats_boundary() {
             const PC: u32 = 0x0025_cfe0;
             fakes::boundary_mapped(
-                |c| capture(c, PC, ssx3_ee::s06::f_0025cfe0__generated),
                 |c| capture(c, PC, a_lobby_man_query_own_stats),
                 24,
                 &|c, seed| {
@@ -2932,7 +2700,6 @@ mod tests {
         fn lobby_man_peek_room_boundary() {
             const PC: u32 = 0x0025_d770;
             fakes::boundary_mapped(
-                |c| capture(c, PC, ssx3_ee::s06::f_0025d770__generated),
                 |c| capture(c, PC, a_lobby_man_peek_room),
                 40,
                 &|c, seed| {
@@ -2965,7 +2732,6 @@ mod tests {
         fn lobby_man_create_room_boundary() {
             const PC: u32 = 0x0025_dac0;
             fakes::boundary_mapped(
-                |c| capture(c, PC, ssx3_ee::s06::f_0025dac0__generated),
                 |c| capture(c, PC, a_lobby_man_create_room),
                 40,
                 &|c, seed| {
@@ -3002,7 +2768,6 @@ mod tests {
         fn lobby_man_request_news_boundary() {
             const PC: u32 = 0x0025_e0c8;
             fakes::boundary_mapped(
-                |c| capture(c, PC, ssx3_ee::s06::f_0025e0c8__generated),
                 |c| capture(c, PC, a_lobby_man_request_news),
                 32,
                 &|c, seed| {
@@ -3039,11 +2804,11 @@ mod tests {
         fn lobby_man_start_quick_play_boundary() {
             const PC: u32 = 0x0025_ee20;
             fakes::boundary_mapped(
-                |c| capture(c, PC, ssx3_ee::s06::f_0025ee20__generated),
                 |c| capture(c, PC, a_lobby_man_start_quick_play),
                 36,
                 &|c, seed| {
                     let case = setup(c, seed, PC);
+                    crate::tags::data::lobby_data(c);
                     let criteria = OWNER + LOBBY_MATCH_TYPE;
                     c.g[A1][0] = sx(criteria);
                     c.g[A2][0] = 0x1234_0000_8642_4321;
@@ -3076,11 +2841,11 @@ mod tests {
         fn lobby_man_get_rank_list_entry_boundary() {
             const PC: u32 = 0x0025_f388;
             fakes::boundary_mapped(
-                |c| capture(c, PC, ssx3_ee::s06::f_0025f388__generated),
                 |c| capture(c, PC, a_lobby_man_get_rank_list_entry),
                 40,
                 &|c, seed| {
                     let case = setup(c, seed, PC);
+                    crate::tags::data::lobby_data(c);
                     let mode = match case {
                         2 | 5 | 6 => 0,
                         3 => 0x10000,
@@ -3126,7 +2891,6 @@ mod tests {
         fn lobby_man_chal_request_host_boundary() {
             const PC: u32 = 0x0025_fa48;
             fakes::boundary_mapped(
-                |c| capture(c, PC, ssx3_ee::s06::f_0025fa48__generated),
                 |c| capture(c, PC, a_lobby_man_chal_request_host),
                 28,
                 &|c, seed| {
@@ -3142,7 +2906,6 @@ mod tests {
         fn lobby_man_chal_request_join_boundary() {
             const PC: u32 = 0x0025_fad0;
             fakes::boundary_mapped(
-                |c| capture(c, PC, ssx3_ee::s06::f_0025fad0__generated),
                 |c| capture(c, PC, a_lobby_man_chal_request_join),
                 28,
                 &|c, seed| {
@@ -3158,7 +2921,6 @@ mod tests {
         fn lobby_man_send_private_message_boundary() {
             const PC: u32 = 0x0025_fb80;
             fakes::boundary_mapped(
-                |c| capture(c, PC, ssx3_ee::s06::f_0025fb80__generated),
                 |c| capture(c, PC, a_lobby_man_send_private_message),
                 36,
                 &|c, seed| {

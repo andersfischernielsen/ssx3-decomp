@@ -21,8 +21,7 @@
 //! One `Prev` per hook and address (a `static`): hooks of several plugins on
 //! one function run in load order, each through its own `Prev`.
 //!
-//! Only functions with an override slot can be hooked: every ported function,
-//! and the addresses of `crates/ssx3-game/hookable.txt`.
+//! Only functions with a slot can be hooked.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -93,10 +92,7 @@ pub enum HookError {
 impl fmt::Display for HookError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            HookError::NoSlot(a) => write!(
-                f,
-                "{a:#010x} has no override slot (list it in crates/ssx3-game/hookable.txt)"
-            ),
+            HookError::NoSlot(a) => write!(f, "{a:#010x} has no slot"),
             HookError::Conflict { addr, other } => write!(
                 f,
                 "{addr:#010x} was already replaced by plugin {other:?}: only wrapping (chain) can share a function"

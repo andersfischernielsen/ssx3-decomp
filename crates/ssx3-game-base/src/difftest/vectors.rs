@@ -1,20 +1,17 @@
-//! Recorded outcomes of the differential tests, so they run without the oracle.
+//! Recorded outcomes of the differential tests: the only oracle left.
 //!
-//! The oracle (the generated code, `ee-reference`) is not in the repository. With it, a
-//! harness call compares the old body with the typed one seed by seed, as always; in record
-//! mode (`SSX3_VECTORS=record`) it also writes a 32-bit digest of the typed side's outcome for
-//! every seed that passed. Without it (the skeleton build, CI) the harness runs only the typed
-//! side and checks each seed's digest against the recorded one: the oracle certified that
-//! outcome once, the replay checks that it has not changed.
+//! The generated code once certified each test's outcomes; they were recorded as 32-bit digests
+//! of the typed side's outcome per seed (tag `oracle-final`). Now the harness runs the typed side
+//! and checks each seed's digest against the recorded one: a difference is a change in
+//! behaviour.
 //!
-//! A digest covers what the harness compares, taken from the typed machine alone: the guest
+//! A digest covers what the harness compared, taken from the typed machine alone: the guest
 //! calls made and their arguments (stack pointers as one token), the RAM it leaves (nonzero
 //! words of written pages, outside the windows the harness skips), and for `compare` the
-//! registers it compares. Digests are kept per test (the test thread's name), in harness-call
-//! order, in `crates/<crate>/vectors.bin` (see [`load`] for the format); a record run writes
-//! one file per test under `target/vectors/<crate>/`, and `tools/vectors.py pack` merges them in.
+//! registers it compared. Digests are kept per test (the test thread's name), in harness-call
+//! order, in `crates/<crate>/vectors.bin` (see [`load`] for the format).
 //!
-//! The workflow (fixture changes, re-recording, failures) is in `docs/porting/oracle-vectors.md`.
+//! The workflow is in `docs/porting/oracle-vectors.md`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,42 +21,6 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::prof::trace::BoundaryCall;
 
 use super::fakes::mix;
-
-/// How the differential tests run.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mode {
-    /// Oracle present: compare both sides (the default with `ee-reference`).
-    Live,
-    /// `SSX3_VECTORS=record`: run like a replay (the typed side alone, on the same image) and
-    /// write its digests. The outcomes are recorded exactly as a replay will see them: with the
-    /// old side beside it, state outside guest RAM (callees that are ports keep some across
-    /// seeds) would differ. `vectors.py record` runs each test live first, against the oracle,
-    /// and records it only if that passes.
-    Record,
-    /// No oracle (the skeleton build), or `SSX3_VECTORS=replay`: run the typed side only and
-    /// check its digests against the recorded ones.
-    Replay,
-}
-
-/// The mode of this test process.
-pub fn mode() -> Mode {
-    static MODE: OnceLock<Mode> = OnceLock::new();
-    *MODE.get_or_init(|| {
-        let var = std::env::var("SSX3_VECTORS").ok();
-        match var.as_deref() {
-            _ if !cfg!(feature = "ee-reference") => Mode::Replay,
-            Some("record") => Mode::Record,
-            Some("replay") => Mode::Replay,
-            _ => Mode::Live,
-        }
-    })
-}
-
-/// The typed side runs alone, without the oracle: the harness checks recorded digests (replay)
-/// or writes them (record), and skips what only the oracle can check.
-pub fn replay() -> bool {
-    matches!(mode(), Mode::Replay | Mode::Record)
-}
 
 /// A running 64-bit digest. With `SSX3_VECTORS_TRACE=<file>` it also keeps every item, and
 /// [`outcome`] appends them to the file (one line per item, after a line naming the test and
@@ -223,29 +184,21 @@ fn write_trace(test: &str, i: usize, v: u32, items: &[u64]) {
 
 impl Drop for TestVectors {
     fn drop(&mut self) {
-        // A test thread ends: a passing record run writes its digests; a replay that checked
-        // fewer than were recorded stopped short of what the oracle certified.
+        // A test thread ends: one that checked fewer outcomes than were recorded stopped short.
         if self.digests.is_empty() || self.failed {
             return;
         }
         let Some(name) = self.name.as_deref() else {
             return;
         };
-        match mode() {
-            Mode::Record => write_test(name, &self.digests),
-            Mode::Replay => {
-                let want = recorded(name).map_or(0, |v| v.len());
-                if self.digests.len() < want {
-                    eprintln!(
-                        "error: {name} checked {} of its {want} recorded outcomes (a harness call \
-                         or seeds were dropped): record it again with the oracle \
-                         (docs/porting/oracle-vectors.md)",
-                        self.digests.len()
-                    );
-                    std::process::abort();
-                }
-            }
-            Mode::Live => {}
+        let want = recorded(name).map_or(0, |v| v.len());
+        if self.digests.len() < want {
+            eprintln!(
+                "error: {name} checked {} of its {want} recorded outcomes (a harness call or \
+                 seeds were dropped; docs/porting/oracle-vectors.md)",
+                self.digests.len()
+            );
+            std::process::abort();
         }
     }
 }
@@ -257,11 +210,9 @@ fn test_name() -> Option<String> {
     (name != "main").then(|| name.to_string())
 }
 
-/// One seed's outcome from the typed side. Record: kept for the test's vectors. Replay:
-/// checked against the recorded digest at this position; `Err` says how it differs. Live: no-op.
 /// Fold `v` into the outcome of the current seed: for a test whose typed side compares more
 /// than its harness does (a script of fake calls, the result registers). Call it from the typed
-/// side only, in every mode, before the harness takes the seed's outcome.
+/// side only, before the harness takes the seed's outcome.
 pub fn note(v: u64) {
     NOTES.with(|n| n.borrow_mut().push(v));
 }
@@ -276,12 +227,10 @@ pub fn note_debug(x: &impl std::fmt::Debug) {
     note(h);
 }
 
+/// One seed's outcome from the typed side, checked against the recorded digest at this
+/// position; `Err` says how it differs.
 pub fn outcome(seed: u32, d: &Digest) -> Result<(), String> {
     let notes = NOTES.with(|n| std::mem::take(&mut *n.borrow_mut()));
-    let m = mode();
-    if m == Mode::Live {
-        return Ok(());
-    }
     let v = if notes.is_empty() {
         d.value()
     } else {
@@ -303,24 +252,19 @@ pub fn outcome(seed: u32, d: &Digest) -> Result<(), String> {
         if let Some(items) = &d.trace {
             write_trace(t.name.as_deref().unwrap_or("?"), i, v, items);
         }
-        if m == Mode::Record {
-            return Ok(());
-        }
         let name = t.name.clone().unwrap_or_default();
         match recorded(&name) {
             None => Err(format!(
-                "no recorded outcomes for {name}: record them with the oracle \
-                 (SSX3_VECTORS=record, docs/porting/oracle-vectors.md)"
+                "no recorded outcomes for {name} (docs/porting/oracle-vectors.md)"
             )),
             Some(want) => match want.get(i) {
                 Some(&w) if w == v => Ok(()),
                 Some(&w) => Err(format!(
                     "seed {seed}: the typed outcome changed (recorded outcome {i}: {w:08x}, now \
-                     {v:08x}); run the test with the oracle for the difference, or record it \
-                     again if the change is intended (docs/porting/oracle-vectors.md)"
+                     {v:08x}; docs/porting/oracle-vectors.md)"
                 )),
                 None => Err(format!(
-                    "seed {seed}: more outcomes than the {} recorded for {name}: record it again",
+                    "seed {seed}: more outcomes than the {} recorded for {name}",
                     want.len()
                 )),
             },
@@ -394,22 +338,6 @@ pub fn load(b: &[u8]) -> HashMap<String, Vec<u32>> {
         out.insert(name, digests);
     }
     out
-}
-
-/// One test's digests as written by a record run: `target/vectors/<crate>/<test>.bin`, the
-/// same entry layout as `vectors.bin` without the magic.
-fn write_test(test: &str, digests: &[u32]) {
-    let Some(krate) = crate_dir() else { return };
-    let dir = repo().join("target/vectors").join(krate);
-    let _ = std::fs::create_dir_all(&dir);
-    let mut b = Vec::with_capacity(6 + test.len() + 4 * digests.len());
-    b.extend_from_slice(&(test.len() as u16).to_le_bytes());
-    b.extend_from_slice(test.as_bytes());
-    b.extend_from_slice(&(digests.len() as u32).to_le_bytes());
-    for d in digests {
-        b.extend_from_slice(&d.to_le_bytes());
-    }
-    let _ = std::fs::write(dir.join(format!("{}.bin", test.replace("::", "."))), b);
 }
 
 #[cfg(test)]

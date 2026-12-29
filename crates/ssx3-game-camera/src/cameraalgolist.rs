@@ -248,10 +248,6 @@ mod tests {
         c.bus.write32(RES, v);
     }
 
-    fn remove_old(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s01::f_0015ca50__generated);
-    }
-
     fn remove_typed(c: &mut Cpu) {
         store_v0(c, a_algorithm_list_remove);
     }
@@ -271,15 +267,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -303,11 +292,7 @@ mod tests {
     /// `EA_MemAllocNamed`: answers `NEWMEM`.
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         answer(c, NEWMEM);
     }
@@ -315,11 +300,7 @@ mod tests {
     /// `__builtin_delete`: does nothing.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         answer(c, 0);
     }
@@ -327,16 +308,8 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
+        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -366,80 +339,62 @@ mod tests {
     /// blends, zero and non-zero `arg`.
     #[test]
     fn algorithm_list_push_boundary() {
-        run(
-            ssx3_ee::s01::f_0015c988__generated,
-            a_algorithm_list_push,
-            0x0015_c988,
-            SEEDS,
-            &|c, r, seed| {
-                let obj = payload(c, r, 0, VT_PREPARE);
-                put32(c, LIST, if seed % 3 == 0 { 0 } else { NODES });
-                put32(c, LIST + 4, pick(r, &[0, 1, 2, 7, 0xffff_ffff]));
-                c.f[12] = blend_bits(r);
-                let extra = r.next_u32();
-                let a = pick(r, &[0, 1, 0x1234_5678, extra]);
-                args(c, &[LIST, obj, a]);
-            },
-        );
+        run(a_algorithm_list_push, 0x0015_c988, SEEDS, &|c, r, seed| {
+            let obj = payload(c, r, 0, VT_PREPARE);
+            put32(c, LIST, if seed % 3 == 0 { 0 } else { NODES });
+            put32(c, LIST + 4, pick(r, &[0, 1, 2, 7, 0xffff_ffff]));
+            c.f[12] = blend_bits(r);
+            let extra = r.next_u32();
+            let a = pick(r, &[0, 1, 0x1234_5678, extra]);
+            args(c, &[LIST, obj, a]);
+        });
     }
 
     /// A node with every combination of previous, next, payload and ownership; the payload's
     /// destructor method (a fake) runs only when the node owns it.
     #[test]
     fn algorithm_list_remove_boundary() {
-        run(
-            remove_old,
-            remove_typed,
-            0x0015_ca50,
-            SEEDS,
-            &|c, r, seed| {
-                let node = NODES + 0x40;
-                let prev = if seed & 1 == 0 { 0 } else { NODES };
-                let next = if seed & 2 == 0 { 0 } else { NODES + 0x80 };
-                put32(c, LIST, if prev == 0 { node } else { NODES });
-                put32(c, LIST + 4, pick(r, &[0, 1, 2, 5, 0xffff_ffff]));
-                put32(c, node + NODE_PREV, prev);
-                put32(c, node + NODE_NEXT, next);
-                let obj = if seed & 4 == 0 {
-                    0
-                } else {
-                    payload(c, r, 0, VT_DTOR)
-                };
-                put32(c, node + NODE_PAYLOAD, obj);
-                put32(c, node + NODE_ARG, if seed & 8 == 0 { 0 } else { 1 });
-                args(c, &[LIST, node]);
-            },
-        );
+        run(remove_typed, 0x0015_ca50, SEEDS, &|c, r, seed| {
+            let node = NODES + 0x40;
+            let prev = if seed & 1 == 0 { 0 } else { NODES };
+            let next = if seed & 2 == 0 { 0 } else { NODES + 0x80 };
+            put32(c, LIST, if prev == 0 { node } else { NODES });
+            put32(c, LIST + 4, pick(r, &[0, 1, 2, 5, 0xffff_ffff]));
+            put32(c, node + NODE_PREV, prev);
+            put32(c, node + NODE_NEXT, next);
+            let obj = if seed & 4 == 0 {
+                0
+            } else {
+                payload(c, r, 0, VT_DTOR)
+            };
+            put32(c, node + NODE_PAYLOAD, obj);
+            put32(c, node + NODE_ARG, if seed & 8 == 0 { 0 } else { 1 });
+            args(c, &[LIST, node]);
+        });
     }
 
     /// Empty list; one to three nodes, each with or without a payload and with or without
     /// ownership.
     #[test]
     fn algorithm_list_clear_boundary() {
-        run(
-            ssx3_ee::s01::f_0015cb08__generated,
-            a_algorithm_list_clear,
-            0x0015_cb08,
-            SEEDS,
-            &|c, r, seed| {
-                let n = seed % 4;
-                put32(c, LIST + 4, pick(r, &[0, 1, 2, 3, 9]));
-                let mut next = 0;
-                for i in (0..n).rev() {
-                    let node = NODES + 0x40 * i;
-                    let obj = if r.next_u32() % 3 == 0 {
-                        0
-                    } else {
-                        payload(c, r, i, VT_DTOR)
-                    };
-                    put32(c, node + NODE_PAYLOAD, obj);
-                    put32(c, node + NODE_NEXT, next);
-                    put32(c, node + NODE_ARG, pick(r, &[0, 1, 1]));
-                    next = node;
-                }
-                put32(c, LIST, next);
-                args(c, &[LIST]);
-            },
-        );
+        run(a_algorithm_list_clear, 0x0015_cb08, SEEDS, &|c, r, seed| {
+            let n = seed % 4;
+            put32(c, LIST + 4, pick(r, &[0, 1, 2, 3, 9]));
+            let mut next = 0;
+            for i in (0..n).rev() {
+                let node = NODES + 0x40 * i;
+                let obj = if r.next_u32() % 3 == 0 {
+                    0
+                } else {
+                    payload(c, r, i, VT_DTOR)
+                };
+                put32(c, node + NODE_PAYLOAD, obj);
+                put32(c, node + NODE_NEXT, next);
+                put32(c, node + NODE_ARG, pick(r, &[0, 1, 1]));
+                next = node;
+            }
+            put32(c, LIST, next);
+            args(c, &[LIST]);
+        });
     }
 }

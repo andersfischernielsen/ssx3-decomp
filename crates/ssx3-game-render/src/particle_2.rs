@@ -584,7 +584,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -648,7 +647,6 @@ mod tests {
     #[test]
     fn boader_shadow_compute_projection_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00374d00__generated,
             a_boader_shadow_compute_projection,
             192,
             &|c, seed| {

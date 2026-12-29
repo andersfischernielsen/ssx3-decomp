@@ -779,7 +779,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -790,7 +790,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -911,7 +911,6 @@ mod tests {
     #[test]
     fn ai_fwd_diff_cache_get_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_003279d0__generated,
             a_ai_fwd_diff_cache_get,
             SEEDS,
             &get_fixture,
@@ -1005,13 +1004,6 @@ mod tests {
         c.f[12] = margin;
     }
 
-    /// The answer in `v0` goes to a RAM word, where the boundary compares it.
-    fn old_collide(c: &mut Cpu) {
-        ssx3_ee::s10::f_00329590__generated(c);
-        let v = c.g[V0][0] as u32;
-        c.bus.write32(RESULT, v);
-    }
-
     fn typed_collide(c: &mut Cpu) {
         a_collide_sphere_vs_box_edges(c);
         let v = c.g[V0][0] as u32;
@@ -1021,7 +1013,6 @@ mod tests {
     #[test]
     fn collide_sphere_vs_box_edges_boundary() {
         fakes::boundary_mapped(
-            old_collide,
             typed_collide,
             SEEDS,
             &collide_fixture,
@@ -1111,7 +1102,6 @@ mod tests {
     #[test]
     fn spatial_hash_insert_at_key_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_00328660__generated,
             a_spatial_hash_insert_at_key,
             SEEDS,
             &insert_fixture,
@@ -1268,14 +1258,7 @@ mod tests {
 
     #[test]
     fn spatial_hash_move_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s10::f_00328808__generated,
-            a_spatial_hash_move,
-            SEEDS,
-            &move_fixture,
-            move_map,
-            &[],
-        );
+        fakes::boundary_mapped(a_spatial_hash_move, SEEDS, &move_fixture, move_map, &[]);
     }
 
     // --- AIFwdDiffCache_BuildEntry, ResetEntries. -------------------------------------------
@@ -1321,7 +1304,6 @@ mod tests {
     #[test]
     fn ai_fwd_diff_cache_build_entry_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_00327c00__generated,
             a_ai_fwd_diff_cache_build_entry,
             SEEDS,
             &build_fixture,
@@ -1349,7 +1331,6 @@ mod tests {
     #[test]
     fn ai_fwd_diff_cache_reset_entries_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_00327c68__generated,
             a_ai_fwd_diff_cache_reset_entries,
             SEEDS,
             &reset_fixture,

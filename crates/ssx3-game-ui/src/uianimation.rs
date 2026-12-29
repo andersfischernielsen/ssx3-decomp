@@ -861,7 +861,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uianimation`).
@@ -928,11 +927,7 @@ mod tests {
 
     fn fake_ui_anim_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_anim_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_anim_alloc));
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -940,11 +935,7 @@ mod tests {
 
     fn fake_ui_anim_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_anim_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_anim_free));
         }
         c.g[V0][0] = c.bus.read64(CFG_FREE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -952,11 +943,7 @@ mod tests {
 
     fn fake_ui_anim_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_anim_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_anim_delete));
         }
         c.g[V0][0] = c.bus.read64(CFG_DELETE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -964,11 +951,7 @@ mod tests {
 
     fn fake_operator_new_ui(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new_ui),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new_ui));
         }
         c.g[V0][0] = c.bus.read64(CFG_NEW_RET);
         c.pc = c.g[RA][0] as u32;
@@ -976,11 +959,7 @@ mod tests {
 
     fn fake_ui_anim_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_anim_ctor),
-                ssx3_ee::s13::f_003972a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_anim_ctor));
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
@@ -988,11 +967,7 @@ mod tests {
 
     fn fake_ui_anim_eval(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_anim_eval),
-                ssx3_ee::s13::f_003971c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_anim_eval));
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -1002,11 +977,7 @@ mod tests {
 
     fn fake_ui_anim_count_safe(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_anim_count_safe),
-                ssx3_ee::s13::f_00397278__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_anim_count_safe));
         }
         let a0 = c.g[A0][0] as u32;
         c.g[V0][0] = c.bus.read64(CFG_COUNT_RET) ^ (a0 as u64 & 0xffff);
@@ -1015,57 +986,40 @@ mod tests {
 
     fn fake_ui_object_set_anim_param(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_set_anim_param),
-                ssx3_ee::s13::f_003a0048__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_set_anim_param));
         }
         c.g[V0][0] = c.f[12] as u64;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                0x0031_7d70,
                 fake_ui_anim_alloc,
                 prev_cell(fake_ui_anim_alloc),
             );
+            hook(0x0031_7e98, fake_ui_anim_free, prev_cell(fake_ui_anim_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ui_anim_free,
-                prev_cell(fake_ui_anim_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_ui_anim_delete,
                 prev_cell(fake_ui_anim_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_ui,
                 prev_cell(fake_operator_new_ui),
             );
+            hook(0x0039_72a0, fake_ui_anim_ctor, prev_cell(fake_ui_anim_ctor));
+            hook(0x0039_71c8, fake_ui_anim_eval, prev_cell(fake_ui_anim_eval));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003972A0),
-                fake_ui_anim_ctor,
-                prev_cell(fake_ui_anim_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003971C8),
-                fake_ui_anim_eval,
-                prev_cell(fake_ui_anim_eval),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397278),
+                0x0039_7278,
                 fake_ui_anim_count_safe,
                 prev_cell(fake_ui_anim_count_safe),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0048),
+                0x003a_0048,
                 fake_ui_object_set_anim_param,
                 prev_cell(fake_ui_object_set_anim_param),
             );
@@ -1074,12 +1028,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1089,10 +1038,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1104,17 +1050,12 @@ mod tests {
     // entry strides 0x14/0x20/0x28; whole id with high bits matching a sign-extended entry id;
     // whole alloc answer forwarded through the ctor answer. Event back edge not reached at 60 Hz.
 
-    pair_u64!(
-        old_create_anim,
-        new_create_anim,
-        ssx3_ee::s13::f_00397140__generated,
-        a_ui_anim_set_create_anim
-    );
+    pair_u64!(new_create_anim, a_ui_anim_set_create_anim);
 
     #[test]
     fn ui_anim_set_create_anim_boundary() {
         const ENTRY: u32 = 0x0039_7140;
-        fakes::boundary(old_create_anim, new_create_anim, 96, &|c, seed| {
+        fakes::boundary(new_create_anim, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let desc = DATA_OBJ;
             put32(c, THIS, desc);
@@ -1151,12 +1092,6 @@ mod tests {
     // before/between/after the keys and past the last (loop end returns v); zero dt division;
     // signed key/initial values; negative/high-bit/whole t. Event back edge not reached at 60 Hz.
 
-    fn old_eval_channel(c: &mut Cpu) {
-        ssx3_ee::s13::f_003971c8__generated(c);
-        let v = c.f[0];
-        c.bus.write32(RESULT, v);
-    }
-
     fn new_eval_channel(c: &mut Cpu) {
         a_uianim_eval_channel(c);
         let v = c.f[0];
@@ -1167,7 +1102,6 @@ mod tests {
     fn uianim_eval_channel_boundary() {
         const ENTRY: u32 = 0x0039_71c8;
         fakes::boundary_mapped(
-            old_eval_channel,
             new_eval_channel,
             160,
             &|c, seed| {
@@ -1229,18 +1163,12 @@ mod tests {
     // Branches: null pointer (0); present pointer with frame count 0, 1, 0x7fff, 0x8000 and
     // 0xffff.
 
-    pair_u64!(
-        old_count_safe,
-        new_count_safe,
-        ssx3_ee::s13::f_00397278__generated,
-        a_uianim_get_frame_count_safe
-    );
+    pair_u64!(new_count_safe, a_uianim_get_frame_count_safe);
 
     #[test]
     fn uianim_get_frame_count_safe_boundary() {
         const ENTRY: u32 = 0x0039_7278;
         fakes::boundary_mapped(
-            old_count_safe,
             new_count_safe,
             48,
             &|c, seed| {
@@ -1270,17 +1198,12 @@ mod tests {
     // whole this forwarded to operator delete; high bits in `this` and `flags`. Event back edge
     // not reached at 60 Hz.
 
-    pair_void!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s13::f_003973a8__generated,
-        a_ui_anim_dtor
-    );
+    pair_void!(new_dtor, a_ui_anim_dtor);
 
     #[test]
     fn ui_anim_dtor_boundary() {
         const ENTRY: u32 = 0x0039_73a8;
-        fakes::boundary(old_dtor, new_dtor, 64, &|c, seed| {
+        fakes::boundary(new_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, THIS, 0x20 / 4);
             put32(c, THIS + ANIM_VTABLE, r.next_u32());
@@ -1302,18 +1225,12 @@ mod tests {
     // Branches: signed frame below/equal/above the unsigned count, including negative signed
     // frames (0x8000/0xffff) and high-bit counts.
 
-    pair_u64!(
-        old_is_done,
-        new_is_done,
-        ssx3_ee::s13::f_00397440__generated,
-        a_uianim_is_done
-    );
+    pair_u64!(new_is_done, a_uianim_is_done);
 
     #[test]
     fn uianim_is_done_boundary() {
         const ENTRY: u32 = 0x0039_7440;
         fakes::boundary_mapped(
-            old_is_done,
             new_is_done,
             64,
             &|c, seed| {
@@ -1349,18 +1266,12 @@ mod tests {
     // --- 6. UIAnim_GetFrameCount (0x397458). ---------------------------------------------------
     // Branches: signed frame count 0, positive, 0x8000 and 0xffff (negative sign-extended).
 
-    pair_u64!(
-        old_get_frame_count,
-        new_get_frame_count,
-        ssx3_ee::s13::f_00397458__generated,
-        a_uianim_get_frame_count
-    );
+    pair_u64!(new_get_frame_count, a_uianim_get_frame_count);
 
     #[test]
     fn uianim_get_frame_count_boundary() {
         const ENTRY: u32 = 0x0039_7458;
         fakes::boundary_mapped(
-            old_get_frame_count,
             new_get_frame_count,
             48,
             &|c, seed| {
@@ -1386,18 +1297,12 @@ mod tests {
     // Branches: modes 0..7 (mode 0 writes start; mode 2 writes dir=1 and count-1; other modes
     // clear dir/frame); counts 0/1/5/0x8000/0xffff; high bits in mode/loops; v0 1 vs 2.
 
-    pair_u64!(
-        old_set_play_mode,
-        new_set_play_mode,
-        ssx3_ee::s13::f_00397468__generated,
-        a_uianim_set_play_mode
-    );
+    pair_u64!(new_set_play_mode, a_uianim_set_play_mode);
 
     #[test]
     fn uianim_set_play_mode_boundary() {
         const ENTRY: u32 = 0x0039_7468;
         fakes::boundary_mapped(
-            old_set_play_mode,
             new_set_play_mode,
             96,
             &|c, seed| {
@@ -1449,18 +1354,12 @@ mod tests {
     // and overflow (dir=1, count-1), backward with dir=1 reset at negative frame, dir=2 and
     // dir=0xff no reset; high flags bits masked. Event back edge not reached at 60 Hz.
 
-    pair_void!(
-        old_advance,
-        new_advance,
-        ssx3_ee::s13::f_003974b0__generated,
-        a_ui_anim_advance
-    );
+    pair_void!(new_advance, a_ui_anim_advance);
 
     #[test]
     fn ui_anim_advance_boundary() {
         const ENTRY: u32 = 0x0039_74b0;
         fakes::boundary_mapped(
-            old_advance,
             new_advance,
             256,
             &|c, seed| {
@@ -1544,17 +1443,12 @@ mod tests {
     // with calls and frame writes; own clock cur==frame, cur!=frame, loop, frame>=count, 0x8000
     // frame/cur signed comparisons. Event back edge not reached at 60 Hz.
 
-    pair_void!(
-        old_apply,
-        new_apply,
-        ssx3_ee::s13::f_003975e0__generated,
-        a_ui_anim_apply
-    );
+    pair_void!(new_apply, a_ui_anim_apply);
 
     #[test]
     fn ui_anim_apply_boundary() {
         const ENTRY: u32 = 0x0039_75e0;
-        fakes::boundary(old_apply, new_apply, 192, &|c, seed| {
+        fakes::boundary(new_apply, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, THIS, 0x20 / 4);
             fill(c, &mut r, DATA_OBJ, 0x20 / 4);
@@ -1655,18 +1549,12 @@ mod tests {
     // Branches: leaf store of the low word of the whole value at the aligned pointer; high bits
     // of pointer/value dropped, surrounding words unchanged.
 
-    pair_void!(
-        old_set_data,
-        new_set_data,
-        ssx3_ee::s13::f_00397298__generated,
-        a_ui_anim_set_data
-    );
+    pair_void!(new_set_data, a_ui_anim_set_data);
 
     #[test]
     fn ui_anim_set_data_boundary() {
         const ENTRY: u32 = 0x0039_7298;
         fakes::boundary_mapped(
-            old_set_data,
             new_set_data,
             96,
             &|c, seed| {
@@ -1688,17 +1576,12 @@ mod tests {
     // duplicate `count == 0` guard inside the allocation path is unreachable. Event back edges
     // not reached at 60 Hz.
 
-    pair_u64!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s13::f_003972a0__generated,
-        a_ui_anim_ctor
-    );
+    pair_u64!(new_ctor, a_ui_anim_ctor);
 
     #[test]
     fn ui_anim_ctor_boundary() {
         const ENTRY: u32 = 0x0039_72a0;
-        fakes::boundary(old_ctor, new_ctor, 96, &|c, seed| {
+        fakes::boundary(new_ctor, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, THIS, 0x20 / 4);
             fill(c, &mut r, DATA_OBJ, 0x100 / 4);

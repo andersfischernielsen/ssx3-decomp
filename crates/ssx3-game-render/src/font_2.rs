@@ -1124,7 +1124,6 @@ mod tests {
     const FONT_OFFSET: u32 = 0x18;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 
@@ -1165,11 +1164,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         c.g[V0][0] = c.bus.read64(CFG_DELETE_RET);
         c.pc = if c.bus.read32(CFG_UNWIND) != 0 {
@@ -1181,11 +1176,7 @@ mod tests {
 
     fn fake_draw_glyphs_w(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_glyphs_w),
-                ssx3_ee::s12::f_00379028__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_glyphs_w));
         }
         let n = c.bus.read32(JOURNAL);
         let at = JOURNAL + 0x10 + n * 0x40;
@@ -1204,33 +1195,21 @@ mod tests {
 
     fn fake_font_draw_text_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_font_draw_text_f),
-                ssx3_ee::s12::f_00391c48__generated,
-            );
+            return fall_back(c, prev_cell(fake_font_draw_text_f));
         }
         journal_draw_args(c);
     }
 
     fn fake_centered(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_centered),
-                ssx3_ee::s13::f_003929f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_centered));
         }
         journal_aligned(c, 0x0039_29f8);
     }
 
     fn fake_right(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_right),
-                ssx3_ee::s13::f_00392b40__generated,
-            );
+            return fall_back(c, prev_cell(fake_right));
         }
         journal_aligned(c, 0x0039_2b40);
     }
@@ -1270,17 +1249,17 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            0x0031_7e50,
             fake_operator_delete,
             prev_cell(fake_operator_delete),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00379028),
+            0x0037_9028,
             fake_draw_glyphs_w,
             prev_cell(fake_draw_glyphs_w),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391C48),
+            0x0039_1c48,
             fake_font_draw_text_f,
             prev_cell(fake_font_draw_text_f),
         );
@@ -1288,12 +1267,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $newf:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:expr) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1303,10 +1277,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $newf:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $newf:expr) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
             }
@@ -1319,16 +1290,11 @@ mod tests {
     // and matrix edge floats exercise the FPU order and the VU0 MAC lane order. The old event
     // back edge is not reached at 60 Hz.
 
-    pair_u64!(
-        old_rotate_axis,
-        new_rotate_axis,
-        ssx3_ee::s13::f_00395d60__generated,
-        a_ps2_graphics_man_rotate_axis
-    );
+    pair_u64!(new_rotate_axis, a_ps2_graphics_man_rotate_axis);
 
     #[test]
     fn ps2_graphics_man_rotate_axis_boundary() {
-        fakes::boundary(old_rotate_axis, new_rotate_axis, 120, &|c, seed| {
+        fakes::boundary(new_rotate_axis, 120, &|c, seed| {
             c.pc = 0x0039_5d60;
             let mut r = fakes::machine(c, seed, 0x395d_60, 0);
             let man = F + 0x2_0000;
@@ -1369,17 +1335,11 @@ mod tests {
     // Leaf, straight line: range stored at +0x194 and 32767/range at +0x198; range covers zero,
     // edge floats and normal values; high bits of `this` are ignored by the old body.
 
-    pair_void!(
-        old_grid_mesh_set_scale,
-        new_grid_mesh_set_scale,
-        ssx3_ee::s13::f_00396110__generated,
-        a_c_ps2_grid_mesh_set_scale
-    );
+    pair_void!(new_grid_mesh_set_scale, a_c_ps2_grid_mesh_set_scale);
 
     #[test]
     fn c_ps2_grid_mesh_set_scale_boundary() {
         fakes::boundary_mapped(
-            old_grid_mesh_set_scale,
             new_grid_mesh_set_scale,
             120,
             &|c, seed| {
@@ -1410,104 +1370,60 @@ mod tests {
     // or unwinding); high flags bits are masked before the branch and the call. The fake returns
     // a whole 64-bit value through v0.
 
-    pair_u64!(
-        old_vfx_render_toggles_dtor,
-        new_vfx_render_toggles_dtor,
-        ssx3_ee::s13::f_003961a8__generated,
-        a_vfx_render_toggles_dtor
-    );
+    pair_u64!(new_vfx_render_toggles_dtor, a_vfx_render_toggles_dtor);
 
     #[test]
     fn vfx_render_toggles_dtor_boundary() {
-        destructor_boundary(
-            old_vfx_render_toggles_dtor,
-            new_vfx_render_toggles_dtor,
-            0x0039_61a8,
-        );
+        destructor_boundary(new_vfx_render_toggles_dtor, 0x0039_61a8);
     }
 
-    pair_u64!(
-        old_vfx_plants_dtor,
-        new_vfx_plants_dtor,
-        ssx3_ee::s13::f_003964c8__generated,
-        a_vfx_plants_dtor
-    );
+    pair_u64!(new_vfx_plants_dtor, a_vfx_plants_dtor);
 
     #[test]
     fn vfx_plants_dtor_boundary() {
-        destructor_boundary(old_vfx_plants_dtor, new_vfx_plants_dtor, 0x0039_64c8);
+        destructor_boundary(new_vfx_plants_dtor, 0x0039_64c8);
     }
 
-    pair_u64!(
-        old_vfx_tube_dtor,
-        new_vfx_tube_dtor,
-        ssx3_ee::s13::f_00396838__generated,
-        a_vfx_tube_dtor
-    );
+    pair_u64!(new_vfx_tube_dtor, a_vfx_tube_dtor);
 
     #[test]
     fn vfx_tube_dtor_boundary() {
-        destructor_boundary(old_vfx_tube_dtor, new_vfx_tube_dtor, 0x0039_6838);
+        destructor_boundary(new_vfx_tube_dtor, 0x0039_6838);
     }
 
-    pair_u64!(
-        old_path_arrow_v01,
-        new_path_arrow_v01,
-        ssx3_ee::s13::f_003968e8__generated,
-        a_path_arrow_v01
-    );
+    pair_u64!(new_path_arrow_v01, a_path_arrow_v01);
 
     #[test]
     fn path_arrow_v01_boundary() {
-        destructor_boundary(old_path_arrow_v01, new_path_arrow_v01, 0x0039_68e8);
+        destructor_boundary(new_path_arrow_v01, 0x0039_68e8);
     }
 
-    pair_u64!(
-        old_detail_system_v01,
-        new_detail_system_v01,
-        ssx3_ee::s13::f_00396928__generated,
-        a_detail_system_v01
-    );
+    pair_u64!(new_detail_system_v01, a_detail_system_v01);
 
     #[test]
     fn detail_system_v01_boundary() {
-        destructor_boundary(old_detail_system_v01, new_detail_system_v01, 0x0039_6928);
+        destructor_boundary(new_detail_system_v01, 0x0039_6928);
     }
 
     pair_u64!(
-        old_vfx_visual_effects_test_dtor,
         new_vfx_visual_effects_test_dtor,
-        ssx3_ee::s13::f_00396a00__generated,
         a_vfx_visual_effects_test_dtor
     );
 
     #[test]
     fn vfx_visual_effects_test_dtor_boundary() {
-        destructor_boundary(
-            old_vfx_visual_effects_test_dtor,
-            new_vfx_visual_effects_test_dtor,
-            0x0039_6a00,
-        );
+        destructor_boundary(new_vfx_visual_effects_test_dtor, 0x0039_6a00);
     }
 
-    pair_u64!(
-        old_vfx_screen_tint_dtor,
-        new_vfx_screen_tint_dtor,
-        ssx3_ee::s13::f_00396d30__generated,
-        a_vfx_screen_tint_dtor
-    );
+    pair_u64!(new_vfx_screen_tint_dtor, a_vfx_screen_tint_dtor);
 
     #[test]
     fn vfx_screen_tint_dtor_boundary() {
-        destructor_boundary(
-            old_vfx_screen_tint_dtor,
-            new_vfx_screen_tint_dtor,
-            0x0039_6d30,
-        );
+        destructor_boundary(new_vfx_screen_tint_dtor, 0x0039_6d30);
     }
 
-    fn destructor_boundary(old: fn(&mut Cpu), new: fn(&mut Cpu), entry: u32) {
-        fakes::boundary(old, new, 48, &|c, seed| {
+    fn destructor_boundary(new: fn(&mut Cpu), entry: u32) {
+        fakes::boundary(new, 48, &|c, seed| {
             c.pc = entry;
             let mut r = fakes::machine(c, seed, entry.into(), 0);
             arm(c);
@@ -1533,17 +1449,11 @@ mod tests {
     // Leaf: base pointer loaded from `this+8` (left in v0), `index<<4` added (wrapping 32-bit),
     // quadword copied from `point` to `dst` with lq/sq alignment; high argument bits ignored.
 
-    pair_u64!(
-        old_rail_tube_set_point,
-        new_rail_tube_set_point,
-        ssx3_ee::s13::f_003968d0__generated,
-        a_rail_tube_set_point
-    );
+    pair_u64!(new_rail_tube_set_point, a_rail_tube_set_point);
 
     #[test]
     fn rail_tube_set_point_boundary() {
         fakes::boundary_mapped(
-            old_rail_tube_set_point,
             new_rail_tube_set_point,
             64,
             &|c, seed| {
@@ -1569,17 +1479,11 @@ mod tests {
     // Leaf: the two bound slots are cleared from +0x1f50 down to +0x1f4c and palette +0x1f54
     // becomes -1 (returning whole -1 in v0). The loop's event back edge is not reached at 60 Hz.
 
-    pair_u64!(
-        old_tex_man_invalidate_bound,
-        new_tex_man_invalidate_bound,
-        ssx3_ee::s13::f_00396128__generated,
-        a_tex_man_invalidate_bound
-    );
+    pair_u64!(new_tex_man_invalidate_bound, a_tex_man_invalidate_bound);
 
     #[test]
     fn tex_man_invalidate_bound_boundary() {
         fakes::boundary_mapped(
-            old_tex_man_invalidate_bound,
             new_tex_man_invalidate_bound,
             48,
             &|c, seed| {
@@ -1598,50 +1502,35 @@ mod tests {
     // The wrapper forwards whole `self` to the real AcquireFrameBuffer; its fixture exercises
     // buildIndex 0/1 and buffer states 0 (free -> claimed), 1 (building -> busy), 2/3 (queued).
 
-    pair_u64!(
-        old_try_acquire_frame,
-        new_try_acquire_frame,
-        ssx3_ee::s13::f_00395f60__generated,
-        a_ps2_graphics_man_try_acquire_frame
-    );
+    pair_u64!(new_try_acquire_frame, a_ps2_graphics_man_try_acquire_frame);
 
     #[test]
     fn ps2_graphics_man_try_acquire_frame_boundary() {
-        fakes::boundary(
-            old_try_acquire_frame,
-            new_try_acquire_frame,
-            36,
-            &|c, seed| {
-                c.pc = 0x0039_5f60;
-                let mut r = fakes::machine(c, seed, 0x395f_60, 0);
-                let this = F + 0x2_0000;
-                fill(c, &mut r, this + 0x5a00, 0x100 / 4);
-                let cur = (seed % 2) as u32;
-                c.bus.write32(this + 0x5a10, cur);
-                let state = ((seed / 2) % 4) as u32;
-                c.bus.write32(this + 0x5a90 + 4 * cur, state);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_try_acquire_frame, 36, &|c, seed| {
+            c.pc = 0x0039_5f60;
+            let mut r = fakes::machine(c, seed, 0x395f_60, 0);
+            let this = F + 0x2_0000;
+            fill(c, &mut r, this + 0x5a00, 0x100 / 4);
+            let cur = (seed % 2) as u32;
+            c.bus.write32(this + 0x5a10, cur);
+            let state = ((seed / 2) % 4) as u32;
+            c.bus.write32(this + 0x5a90 + 4 * cur, state);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- PS2GraphicsMan_IsIdle. ----------------------------------------------------------------
     // The wrapper forwards whole `self` to the real IsRenderIdle; busy word 0 (idle -> 1), 1,
     // sign-bit set and random nonzero (busy -> 0).
 
-    pair_u64!(
-        old_is_idle,
-        new_is_idle,
-        ssx3_ee::s13::f_00395f80__generated,
-        a_ps2_graphics_man_is_idle
-    );
+    pair_u64!(new_is_idle, a_ps2_graphics_man_is_idle);
 
     #[test]
     fn ps2_graphics_man_is_idle_boundary() {
-        fakes::boundary(old_is_idle, new_is_idle, 32, &|c, seed| {
+        fakes::boundary(new_is_idle, 32, &|c, seed| {
             c.pc = 0x0039_5f80;
             let mut r = fakes::machine(c, seed, 0x395f_80, 0);
             let this = F + 0x2_0000;
@@ -1667,85 +1556,75 @@ mod tests {
     // real slot target 0x379028 faked to journal f14..f18 and return whole 64-bit v0 values. The
     // old event back edge is not reached.
 
-    pair_u64!(
-        old_font_draw_text_w,
-        new_font_draw_text_w,
-        ssx3_ee::s12::f_00391e30__generated,
-        a_font_draw_text_w
-    );
+    pair_u64!(new_font_draw_text_w, a_font_draw_text_w);
 
     #[test]
     fn font_draw_text_w_boundary() {
-        fakes::boundary(
-            old_font_draw_text_w,
-            new_font_draw_text_w,
-            120,
-            &|c, seed| {
-                c.pc = 0x0039_1e30;
-                let mut r = fakes::machine(c, seed, 0x391e_30, 0);
-                arm(c);
-                let font = F + 0x2000;
-                let grman = F + 0x3000;
-                let vt = F + 0x4000;
-                let state = F + 0x5000;
-                let strp = F + 0x6000;
-                fill(c, &mut r, font, 0x80 / 4);
-                for off in [
-                    FONT_OFFSET,
-                    FONT_OFFSET + 4,
-                    FONT_SCALE,
-                    FONT_SCALE + 4,
-                    FONT_UV_SCALE,
-                    FONT_UV_SCALE + 4,
-                ] {
-                    c.bus.write32(font + off, r.edge_f32());
-                }
-                let (shadow_x, shadow_y) = match seed % 6 {
-                    0 => (0, 0),
-                    1 => (r.edge_f32() | 1, r.next_u32()),
-                    2 => (0, r.edge_f32() | 1),
-                    3 => (0x0000_0001, 0),
-                    4 => (0x8000_0000, 0),
-                    _ => (0, 0x0000_0001),
-                };
-                c.bus.write32(font + FONT_SHADOW, shadow_x);
-                c.bus.write32(font + FONT_SHADOW + 4, shadow_y);
-                c.bus.write32(font + FONT_TEXTURE, r.next_u32());
-                c.bus.write32(grman + GM_STATE_TOP, state);
-                c.bus.write32(grman + GM_VTABLE, vt);
-                fill(c, &mut r, state, 0x20 / 4);
-                let flags = match seed % 5 {
-                    0 => 0,
-                    1 => 0x20,
-                    2 => 0x3e0,
-                    3 => 0x1a0,
-                    _ => (r.next_u32() & !0x3e0) | (r.next_u32() & 0x3e0),
-                };
-                c.bus.write32(state + STATE_FLAGS, flags);
-                fill(c, &mut r, vt, 0x300 / 4);
-                let delta: i16 = match seed % 5 {
-                    0 => 0,
-                    1 => 4,
-                    2 => -4,
-                    3 => 0x7ffc,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(vt + GM_VT_DRAW_GLYPHS_W, delta as u16);
-                c.bus.write32(vt + GM_VT_DRAW_GLYPHS_W + 4, 0x0037_9028);
-                fill(c, &mut r, strp, 0x40 / 4);
-                c.bus.write32(GAME_GP + AVALANCHE_GRMAN_GP, grman);
-                c.bus.write64(CFG_FAKE_RET0, full64(&mut r));
-                c.bus.write64(CFG_FAKE_RET1, full64(&mut r));
-                c.bus.write32(CFG_UNWIND, if seed % 7 == 0 { 1 } else { 0 });
-                clear(c, JOURNAL, 0x100 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | font as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | strp as u64;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+        fakes::boundary(new_font_draw_text_w, 120, &|c, seed| {
+            c.pc = 0x0039_1e30;
+            let mut r = fakes::machine(c, seed, 0x391e_30, 0);
+            arm(c);
+            let font = F + 0x2000;
+            let grman = F + 0x3000;
+            let vt = F + 0x4000;
+            let state = F + 0x5000;
+            let strp = F + 0x6000;
+            fill(c, &mut r, font, 0x80 / 4);
+            for off in [
+                FONT_OFFSET,
+                FONT_OFFSET + 4,
+                FONT_SCALE,
+                FONT_SCALE + 4,
+                FONT_UV_SCALE,
+                FONT_UV_SCALE + 4,
+            ] {
+                c.bus.write32(font + off, r.edge_f32());
+            }
+            let (shadow_x, shadow_y) = match seed % 6 {
+                0 => (0, 0),
+                1 => (r.edge_f32() | 1, r.next_u32()),
+                2 => (0, r.edge_f32() | 1),
+                3 => (0x0000_0001, 0),
+                4 => (0x8000_0000, 0),
+                _ => (0, 0x0000_0001),
+            };
+            c.bus.write32(font + FONT_SHADOW, shadow_x);
+            c.bus.write32(font + FONT_SHADOW + 4, shadow_y);
+            c.bus.write32(font + FONT_TEXTURE, r.next_u32());
+            c.bus.write32(grman + GM_STATE_TOP, state);
+            c.bus.write32(grman + GM_VTABLE, vt);
+            fill(c, &mut r, state, 0x20 / 4);
+            let flags = match seed % 5 {
+                0 => 0,
+                1 => 0x20,
+                2 => 0x3e0,
+                3 => 0x1a0,
+                _ => (r.next_u32() & !0x3e0) | (r.next_u32() & 0x3e0),
+            };
+            c.bus.write32(state + STATE_FLAGS, flags);
+            fill(c, &mut r, vt, 0x300 / 4);
+            let delta: i16 = match seed % 5 {
+                0 => 0,
+                1 => 4,
+                2 => -4,
+                3 => 0x7ffc,
+                _ => i16::MIN,
+            };
+            c.bus.write16(vt + GM_VT_DRAW_GLYPHS_W, delta as u16);
+            c.bus.write32(vt + GM_VT_DRAW_GLYPHS_W + 4, 0x0037_9028);
+            fill(c, &mut r, strp, 0x40 / 4);
+            c.bus.write32(GAME_GP + AVALANCHE_GRMAN_GP, grman);
+            c.bus.write64(CFG_FAKE_RET0, full64(&mut r));
+            c.bus.write64(CFG_FAKE_RET1, full64(&mut r));
+            c.bus.write32(CFG_UNWIND, if seed % 7 == 0 { 1 } else { 0 });
+            clear(c, JOURNAL, 0x100 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | font as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | strp as u64;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 
     // --- Font_FindLineBreak. -------------------------------------------------------------------
@@ -1755,17 +1634,11 @@ mod tests {
     // and miss (default glyph zero or table+0x900), width zero/negative/denormal/shadow-clamped,
     // scale edge floats. Event back edges are not reached at 60 Hz.
 
-    pair_u64!(
-        old_font_find_line_break,
-        new_font_find_line_break,
-        ssx3_ee::s12::f_00392430__generated,
-        a_font_find_line_break
-    );
+    pair_u64!(new_font_find_line_break, a_font_find_line_break);
 
     #[test]
     fn font_find_line_break_boundary() {
         fakes::boundary_mapped(
-            old_font_find_line_break,
             new_font_find_line_break,
             300,
             &|c, seed| {
@@ -1851,32 +1724,24 @@ mod tests {
         };
     }
 
-    /// Owned core vs the old body: the bytes the old body left at `dst` (the written region, up to
-    /// the 0xcc fill) and its return value equal the core's `line` and `next`, over the
-    /// boundary test's seeds and fixtures (same branches).
+    /// The owned core's `line` and `next` over the boundary test's seeds and fixtures (same
+    /// branches), checked against the recorded outcomes.
     #[test]
     fn font_find_line_break_value_matches_old_body() {
+        use crate::difftest::vectors;
         for seed in 0..crate::difftest::seed_count(300) {
-            let mut old = crate::difftest::fresh();
-            line_break_setup(&mut old, seed);
-            let out = old.g[A2][0] as u32;
-            old_font_find_line_break(&mut old);
-            let next_old = old.g[V0][0];
-            let mut written = Vec::new();
-            let mut i = 0;
-            // The fixture pre-fills 64 bytes of `dst` with 0xcc; a written 0xcc cannot occur
-            // (the text alphabet has none), so the written region ends at the first 0xcc.
-            while i < 64 && old.bus.read8(out + i) != 0xcc {
-                written.push(old.bus.read8(out + i));
-                i += 1;
-            }
             let mut new = crate::difftest::fresh();
             line_break_setup(&mut new, seed);
             let (a0, a1, a3) = (new.g[A0][0], new.g[A1][0], new.g[A3][0]);
             let (scale, width) = (FpuF32(new.f[12]), FpuF32(new.f[13]));
             let r = font_find_line_break_value(&mut new, a0, a1, a3, scale, width);
-            assert_eq!(r.next, next_old, "seed {seed}: next");
-            assert_eq!(r.line, written, "seed {seed}: line");
+            let mut d = vectors::Digest::default();
+            d.u64(r.next);
+            d.u64(r.line.len() as u64);
+            for &b in &r.line {
+                d.u64(b as u64);
+            }
+            vectors::check_outcome(seed, &d);
         }
     }
 
@@ -1910,80 +1775,48 @@ mod tests {
         r
     }
 
-    pair_u64!(
-        old_font_draw_text_varargs,
-        new_font_draw_text_varargs,
-        ssx3_ee::s04::f_001dc990__generated,
-        a_font_draw_text_varargs
-    );
+    pair_u64!(new_font_draw_text_varargs, a_font_draw_text_varargs);
 
     #[test]
     fn font_draw_text_varargs_boundary() {
-        fakes::boundary(
-            old_font_draw_text_varargs,
-            new_font_draw_text_varargs,
-            48,
-            &|c, seed| {
-                c.pc = 0x001d_c990;
-                let _ = varargs_fixture(c, seed, 0x1dc9_90);
-            },
-        );
+        fakes::boundary(new_font_draw_text_varargs, 48, &|c, seed| {
+            c.pc = 0x001d_c990;
+            let _ = varargs_fixture(c, seed, 0x1dc9_90);
+        });
     }
 
     // The aligned wrappers call different targets. Intercept both so a misplaced argument
     // is visible in the saved slots even when the drawing code would ignore it.
     fn aligned_fixture(c: &mut Cpu, seed: u32, salt: u64) {
         varargs_fixture(c, seed, salt);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003929F8),
-            fake_centered,
-            prev_cell(fake_centered),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392B40),
-            fake_right,
-            prev_cell(fake_right),
-        );
+        hook(0x0039_29f8, fake_centered, prev_cell(fake_centered));
+        hook(0x0039_2b40, fake_right, prev_cell(fake_right));
     }
 
     pair_u64!(
-        old_font_draw_text_centered_varargs,
         new_font_draw_text_centered_varargs,
-        ssx3_ee::s04::f_001dca40__generated,
         a_font_draw_text_centered_varargs
     );
 
     #[test]
     fn font_draw_text_centered_varargs_boundary() {
-        fakes::boundary(
-            old_font_draw_text_centered_varargs,
-            new_font_draw_text_centered_varargs,
-            48,
-            &|c, seed| {
-                c.pc = 0x001d_ca40;
-                aligned_fixture(c, seed, 0x1dca_40);
-            },
-        );
+        fakes::boundary(new_font_draw_text_centered_varargs, 48, &|c, seed| {
+            c.pc = 0x001d_ca40;
+            aligned_fixture(c, seed, 0x1dca_40);
+        });
     }
 
     pair_u64!(
-        old_font_draw_text_right_varargs,
         new_font_draw_text_right_varargs,
-        ssx3_ee::s04::f_001dca80__generated,
         a_font_draw_text_right_varargs
     );
 
     #[test]
     fn font_draw_text_right_varargs_boundary() {
-        fakes::boundary(
-            old_font_draw_text_right_varargs,
-            new_font_draw_text_right_varargs,
-            48,
-            &|c, seed| {
-                c.pc = 0x001d_ca80;
-                aligned_fixture(c, seed, 0x1dca_80);
-            },
-        );
+        fakes::boundary(new_font_draw_text_right_varargs, 48, &|c, seed| {
+            c.pc = 0x001d_ca80;
+            aligned_fixture(c, seed, 0x1dca_80);
+        });
     }
 
     // --- Font_DrawTextScaledVarargs. -----------------------------------------------------------
@@ -1995,43 +1828,36 @@ mod tests {
     // ldl/ldr + sdl/sdr.
 
     pair_u64!(
-        old_font_draw_text_scaled_varargs,
         new_font_draw_text_scaled_varargs,
-        ssx3_ee::s04::f_001dc9d0__generated,
         a_font_draw_text_scaled_varargs
     );
 
     #[test]
     fn font_draw_text_scaled_varargs_boundary() {
-        fakes::boundary(
-            old_font_draw_text_scaled_varargs,
-            new_font_draw_text_scaled_varargs,
-            64,
-            &|c, seed| {
-                c.pc = 0x001d_c9d0;
-                let mut r = fakes::machine(c, seed, 0x1dc9_d0, 0);
-                arm(c);
-                clear(c, JOURNAL, 0x100 / 4);
-                c.bus.write64(CFG_FAKE_RET0, full64(&mut r));
-                c.bus.write64(CFG_FAKE_RET1, full64(&mut r));
-                c.bus.write32(CFG_UNWIND, if seed % 5 == 0 { 1 } else { 0 });
-                let base = F + 0x7000;
-                let obj = base + if seed % 2 == 0 { 0 } else { 4 };
-                fill(c, &mut r, obj, 0x40 / 4);
-                c.bus.write32(obj + FONT_SCALE_BASE, r.edge_f32());
-                c.bus.write32(obj + FONT_SCALE_BASE + 4, r.edge_f32());
-                c.g[A0][0] = high_bits(&mut r, seed) | obj as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.g[T0][0] = full64(&mut r);
-                c.g[T1][0] = full64(&mut r);
-                c.g[T2][0] = full64(&mut r);
-                c.g[T3][0] = full64(&mut r);
-                for f in [12usize, 13, 14, 15, 16, 17, 18] {
-                    c.f[f] = r.edge_f32();
-                }
-            },
-        );
+        fakes::boundary(new_font_draw_text_scaled_varargs, 64, &|c, seed| {
+            c.pc = 0x001d_c9d0;
+            let mut r = fakes::machine(c, seed, 0x1dc9_d0, 0);
+            arm(c);
+            clear(c, JOURNAL, 0x100 / 4);
+            c.bus.write64(CFG_FAKE_RET0, full64(&mut r));
+            c.bus.write64(CFG_FAKE_RET1, full64(&mut r));
+            c.bus.write32(CFG_UNWIND, if seed % 5 == 0 { 1 } else { 0 });
+            let base = F + 0x7000;
+            let obj = base + if seed % 2 == 0 { 0 } else { 4 };
+            fill(c, &mut r, obj, 0x40 / 4);
+            c.bus.write32(obj + FONT_SCALE_BASE, r.edge_f32());
+            c.bus.write32(obj + FONT_SCALE_BASE + 4, r.edge_f32());
+            c.g[A0][0] = high_bits(&mut r, seed) | obj as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = full64(&mut r);
+            c.g[T1][0] = full64(&mut r);
+            c.g[T2][0] = full64(&mut r);
+            c.g[T3][0] = full64(&mut r);
+            for f in [12usize, 13, 14, 15, 16, 17, 18] {
+                c.f[f] = r.edge_f32();
+            }
+        });
     }
 }

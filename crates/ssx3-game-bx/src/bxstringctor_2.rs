@@ -1154,7 +1154,6 @@ mod tests {
     use crate::difftest::fakes::Map;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row
     /// `bxstringctor_2`).
@@ -1246,14 +1245,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1291,12 +1290,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -1306,12 +1300,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write32(RESULT, c.f[0]);
-                c.bus.write32(RESULT + 4, c.f[1]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write32(RESULT, c.f[0]);
@@ -1380,16 +1369,11 @@ mod tests {
     // 1, head2/head3), whole-64 self high bits ignored, payload low word stored, message kind
     // 0xfd / vtable 0x4813e0 / extra 0, list splice and returned sx(head).
 
-    pair!(
-        old_msg11,
-        new_msg11,
-        ssx3_ee::s07::f_00269b90__generated,
-        a_csetup_man_client_recv_msg11
-    );
+    pair!(new_msg11, a_csetup_man_client_recv_msg11);
 
     #[test]
     fn csetup_man_client_recv_msg11_boundary() {
-        fakes::boundary(old_msg11, new_msg11, 64, &|c, seed| {
+        fakes::boundary(new_msg11, 64, &|c, seed| {
             setup_msg(c, seed, 0x0026_9b90);
         });
     }
@@ -1397,16 +1381,11 @@ mod tests {
     // --- cSetupMan_ClientRecvMsg12 (0x269c40). -------------------------------------------------
     // Same shared body with kind 0xfe, vtable 0x4813c0, extra 1.
 
-    pair!(
-        old_msg12,
-        new_msg12,
-        ssx3_ee::s07::f_00269c40__generated,
-        a_csetup_man_client_recv_msg12
-    );
+    pair!(new_msg12, a_csetup_man_client_recv_msg12);
 
     #[test]
     fn csetup_man_client_recv_msg12_boundary() {
-        fakes::boundary(old_msg12, new_msg12, 64, &|c, seed| {
+        fakes::boundary(new_msg12, 64, &|c, seed| {
             setup_msg(c, seed, 0x0026_9c40);
         });
     }
@@ -1414,16 +1393,11 @@ mod tests {
     // --- cSetupMan_ClientRecvMsg13 (0x269cf0). -------------------------------------------------
     // Same shared body with kind 0xfe, vtable 0x4813c0, extra 0.
 
-    pair!(
-        old_msg13,
-        new_msg13,
-        ssx3_ee::s07::f_00269cf0__generated,
-        a_csetup_man_client_recv_msg13
-    );
+    pair!(new_msg13, a_csetup_man_client_recv_msg13);
 
     #[test]
     fn csetup_man_client_recv_msg13_boundary() {
-        fakes::boundary(old_msg13, new_msg13, 64, &|c, seed| {
+        fakes::boundary(new_msg13, 64, &|c, seed| {
             setup_msg(c, seed, 0x0026_9cf0);
         });
     }
@@ -1433,16 +1407,11 @@ mod tests {
     // `self->value` read at +8 after the allocation and copied to the new node; kind 0xfd,
     // vtable 0x4813e0.
 
-    pair!(
-        old_net_fd,
-        new_net_fd,
-        ssx3_ee::s07::f_00269dc0__generated,
-        a_net_event_fd_clone
-    );
+    pair!(new_net_fd, a_net_event_fd_clone);
 
     #[test]
     fn net_event_fd_clone_boundary() {
-        fakes::boundary(old_net_fd, new_net_fd, 48, &|c, seed| {
+        fakes::boundary(new_net_fd, 48, &|c, seed| {
             setup_clone(c, seed, 0x0026_9dc0);
         });
     }
@@ -1450,16 +1419,11 @@ mod tests {
     // --- NetEventFE_Clone (0x269e40). ----------------------------------------------------------
     // Same clone body with kind 0xfe and vtable 0x4813c0.
 
-    pair!(
-        old_net_fe,
-        new_net_fe,
-        ssx3_ee::s07::f_00269e40__generated,
-        a_net_event_fe_clone
-    );
+    pair!(new_net_fe, a_net_event_fe_clone);
 
     #[test]
     fn net_event_fe_clone_boundary() {
-        fakes::boundary(old_net_fe, new_net_fe, 48, &|c, seed| {
+        fakes::boundary(new_net_fe, 48, &|c, seed| {
             setup_clone(c, seed, 0x0026_9e40);
         });
     }
@@ -1469,16 +1433,11 @@ mod tests {
     // (including a whole-64 value whose low word is 0x64) -> no call and v0=0x65; whole src
     // and id lanes forwarded; callee's whole v0 returned.
 
-    pair!(
-        old_read_ai,
-        new_read_ai,
-        ssx3_ee::s07::f_00269ed8__generated,
-        a_path_read_a_i_field
-    );
+    pair!(new_read_ai, a_path_read_a_i_field);
 
     #[test]
     fn path_read_a_i_field_boundary() {
-        fakes::boundary(old_read_ai, new_read_ai, 80, &|c, seed| {
+        fakes::boundary(new_read_ai, 80, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_9ed8, 0);
             c.pc = 0x0026_9ed8;
             arm(c);
@@ -1515,12 +1474,7 @@ mod tests {
     // types; final lower == *dist (writes upper) vs not equal (writes lower); distance update
     // and the Path_GetPointAtDistance call args (whole out/path, a2=0, f12=chosen, f13 kept).
 
-    pair!(
-        old_marker,
-        new_marker,
-        ssx3_ee::s07::f_00269f18__generated,
-        a_path_find_marker_boundary
-    );
+    pair!(new_marker, a_path_find_marker_boundary);
 
     /// The `Path_FindMarkerBoundary` fixture; `value`: the real `Path_GetPointAtDistance` (a
     /// path with 0..3 segments) in place of the fake.
@@ -1581,9 +1535,7 @@ mod tests {
 
     #[test]
     fn path_find_marker_boundary_boundary() {
-        fakes::boundary(old_marker, new_marker, 72, &|c, seed| {
-            marker_setup(c, seed, false)
-        });
+        fakes::boundary(new_marker, 72, &|c, seed| marker_setup(c, seed, false));
     }
 
     // The owned core: the typed side reads `*dist`, asks `path_find_marker_boundary_value` and
@@ -1611,7 +1563,6 @@ mod tests {
     #[test]
     fn path_find_marker_boundary_value_boundary() {
         fakes::boundary_mapped(
-            old_marker,
             new_marker_value,
             72,
             &|c, seed| marker_setup(c, seed, true),
@@ -1624,16 +1575,11 @@ mod tests {
     // Branches: whole-64 flag zero (call with sx(self+0x38), whole src, a2=0) vs nonzero (no
     // call, v0 remains the caller's); callee v0 returned.
 
-    pair!(
-        old_read_track,
-        new_read_track,
-        ssx3_ee::s07::f_0026a070__generated,
-        a_path_read_track_field
-    );
+    pair!(new_read_track, a_path_read_track_field);
 
     #[test]
     fn path_read_track_field_boundary() {
-        fakes::boundary(old_read_track, new_read_track, 64, &|c, seed| {
+        fakes::boundary(new_read_track, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a070, 0);
             c.pc = 0x0026_a070;
             arm(c);
@@ -1658,16 +1604,11 @@ mod tests {
     // Straight-line: base at path+0x38 read, f13 = base - b then f12 = base - a in that order,
     // whole path/out/max lanes forwarded, callee's whole v0 returned.
 
-    pair!(
-        old_query_rev,
-        new_query_rev,
-        ssx3_ee::s07::f_0026a090__generated,
-        a_path_query_events_reversed
-    );
+    pair!(new_query_rev, a_path_query_events_reversed);
 
     #[test]
     fn path_query_events_reversed_boundary() {
-        fakes::boundary(old_query_rev, new_query_rev, 64, &|c, seed| {
+        fakes::boundary(new_query_rev, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a090, 0);
             c.pc = 0x0026_a090;
             arm(c);
@@ -1717,7 +1658,6 @@ mod tests {
     #[test]
     fn path_query_events_reversed_value_boundary() {
         fakes::boundary_mapped(
-            old_query_rev,
             new_query_rev_value,
             120,
             &|c, seed| {
@@ -1758,16 +1698,11 @@ mod tests {
     // result) vs b >= 0 (hi = base - b); f12/f13 set to lo/hi for Path_HasEventInRange; whole
     // path lane forwarded; whole callee v0 returned.
 
-    pair!(
-        old_has_rev,
-        new_has_rev,
-        ssx3_ee::s07::f_0026a0b8__generated,
-        a_path_has_event_in_range_reversed
-    );
+    pair!(new_has_rev, a_path_has_event_in_range_reversed);
 
     #[test]
     fn path_has_event_in_range_reversed_boundary() {
-        fakes::boundary(old_has_rev, new_has_rev, 80, &|c, seed| {
+        fakes::boundary(new_has_rev, 80, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a0b8, 0);
             c.pc = 0x0026_a0b8;
             arm(c);
@@ -1798,16 +1733,11 @@ mod tests {
     // Straight-line: PathData_ReadVec3 with whole dst/src and a2=dst, then PathData_ReadFloat
     // with sx(dst+0xc)/sx(src+0xc) and the same whole a2; returns the second callee's whole v0.
 
-    pair!(
-        old_read_seg,
-        new_read_seg,
-        ssx3_ee::s07::f_0026a338__generated,
-        a_path_read_segment
-    );
+    pair!(new_read_seg, a_path_read_segment);
 
     #[test]
     fn path_read_segment_boundary() {
-        fakes::boundary(old_read_seg, new_read_seg, 64, &|c, seed| {
+        fakes::boundary(new_read_seg, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a338, 0);
             c.pc = 0x0026_a338;
             arm(c);
@@ -1833,12 +1763,7 @@ mod tests {
     // len (t=len); flat xy and four-lane VU dot paths; improvement true and false; out aliasing
     // point on some seeds; whole f0/f1 result and out/dist RAM.
 
-    pair_f0!(
-        old_closest,
-        new_closest,
-        ssx3_ee::s07::f_0026a428__generated,
-        a_path_get_closest_point
-    );
+    pair_f0!(new_closest, a_path_get_closest_point);
 
     /// The `Path_GetClosestPoint` fixture; `alias`: `out` is the point on some seeds.
     fn closest_setup(c: &mut Cpu, seed: u32, alias: bool) {
@@ -1895,7 +1820,6 @@ mod tests {
     #[test]
     fn path_get_closest_point_boundary() {
         fakes::boundary_mapped(
-            old_closest,
             new_closest,
             120,
             &|c, seed| closest_setup(c, seed, true),
@@ -1925,7 +1849,6 @@ mod tests {
     #[test]
     fn path_get_closest_point_value_boundary() {
         fakes::boundary_mapped(
-            old_closest,
             new_closest_value,
             120,
             &|c, seed| closest_setup(c, seed, false),
@@ -1941,12 +1864,7 @@ mod tests {
     // and false; out aliasing cursor/point on some seeds; whole f0/f1 result and out/cursor/dist
     // RAM.
 
-    pair_f0!(
-        old_closest_from,
-        new_closest_from,
-        ssx3_ee::s07::f_0026a638__generated,
-        a_path_get_closest_point_from
-    );
+    pair_f0!(new_closest_from, a_path_get_closest_point_from);
 
     /// The `Path_GetClosestPointFrom` fixture; `alias`: `out` is the cursor or the point on some
     /// seeds.
@@ -2037,7 +1955,6 @@ mod tests {
     #[test]
     fn path_get_closest_point_from_boundary() {
         fakes::boundary_mapped(
-            old_closest_from,
             new_closest_from,
             120,
             &|c, seed| closest_from_setup(c, seed, true),
@@ -2065,7 +1982,6 @@ mod tests {
     #[test]
     fn path_get_closest_point_from_value_boundary() {
         fakes::boundary_mapped(
-            old_closest_from,
             new_closest_from_value,
             120,
             &|c, seed| closest_from_setup(c, seed, false),
@@ -2079,17 +1995,11 @@ mod tests {
     // through 1..5 segments, t past the end selects the last segment; output dir xyz + w=0 and
     // whole-64 out return; high path bits ignored.
 
-    pair!(
-        old_dir,
-        new_dir,
-        ssx3_ee::s07::f_0026a8b8__generated,
-        a_path_get_dir_at_distance
-    );
+    pair!(new_dir, a_path_get_dir_at_distance);
 
     #[test]
     fn path_get_dir_at_distance_boundary() {
         fakes::boundary_mapped(
-            old_dir,
             new_dir,
             64,
             &|c, seed| {
@@ -2135,17 +2045,11 @@ mod tests {
     // largest-axis combine both branch orders (y < x vs not, and the z comparison); structured
     // seeds cover all 27 axis combinations, later seeds use PS2 edge floats.
 
-    pair_f0!(
-        old_bounds,
-        new_bounds,
-        ssx3_ee::s07::f_0026a9b0__generated,
-        a_path_bounds_distance
-    );
+    pair_f0!(new_bounds, a_path_bounds_distance);
 
     #[test]
     fn path_bounds_distance_boundary() {
         fakes::boundary_mapped(
-            old_bounds,
             new_bounds,
             72,
             &|c, seed| {
@@ -2208,17 +2112,11 @@ mod tests {
         }
     }
 
-    pair!(
-        old_read_event,
-        new_read_event,
-        ssx3_ee::s07::f_0026a378__generated,
-        a_path_read_event
-    );
+    pair!(new_read_event, a_path_read_event);
 
     #[test]
     fn path_read_event_boundary() {
         fakes::boundary_mapped(
-            old_read_event,
             new_read_event,
             75,
             &|c, seed| {

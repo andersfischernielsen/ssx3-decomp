@@ -970,7 +970,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{DATA, elf_image, fill, put_char_table};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_316fb8_2`).
     const GATE: u32 = DATA + 0x4660;
@@ -1074,14 +1073,6 @@ mod tests {
         (b"%d\x81\x40%d", b"1\x81\x40"),
         (b"\x81\x40 %s", b"\x81\x40 ok"),
     ];
-
-    fn old_svfscanf(c: &mut Cpu) {
-        ssx3_ee::s15::f_00417ab8__generated(c);
-        let v = c.g[V0][0];
-        let pc = c.pc;
-        c.bus.write64(RESULT, v);
-        c.bus.write64(RESULT + 8, pc as u64);
-    }
 
     fn new_svfscanf(c: &mut Cpu) {
         a_svfscanf(c);
@@ -1214,6 +1205,6 @@ mod tests {
     /// seeds). Not reached: an invalid multibyte format character (the old body loops on it).
     #[test]
     fn svfscanf_boundary() {
-        fakes::boundary_mapped(old_svfscanf, new_svfscanf, 400, &setup, map, &[]);
+        fakes::boundary_mapped(new_svfscanf, 400, &setup, map, &[]);
     }
 }

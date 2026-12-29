@@ -1566,7 +1566,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_6`).
@@ -1624,11 +1623,7 @@ mod tests {
 
     fn fake_ieee754_logf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ieee754_logf),
-                ssx3_ee::s15::f_0040e550__generated,
-            );
+            return fall_back(c, prev_cell(fake_ieee754_logf));
         }
         let x = FpuF32(c.f[12]);
         let v = x * FpuF32(0x3f00_0000) + FpuF32(0x3f80_0000);
@@ -1638,11 +1633,7 @@ mod tests {
 
     fn fake_isnanf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_isnanf),
-                ssx3_ee::s15::f_0040f9d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_isnanf));
         }
         let mag = c.f[12] & 0x7fff_ffff;
         let nan = (mag > 0x7f80_0000) as u32;
@@ -1652,11 +1643,7 @@ mod tests {
 
     fn fake_extendsfdf2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_extendsfdf2),
-                ssx3_ee::s15::f_00413af8__generated,
-            );
+            return fall_back(c, prev_cell(fake_extendsfdf2));
         }
         let x = c.f[12] as u64;
         let handled = (c.bus.read32(LOGF_HANDLED) & 1) as u64;
@@ -1667,11 +1654,7 @@ mod tests {
 
     fn fake_subdf3(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_subdf3),
-                ssx3_ee::s15::f_00411f70__generated,
-            );
+            return fall_back(c, prev_cell(fake_subdf3));
         }
         let a = c.g[A0][0];
         let b = c.g[A1][0];
@@ -1681,11 +1664,7 @@ mod tests {
 
     fn fake_getreent(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_getreent),
-                ssx3_ee::s15::f_00415fb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_getreent));
         }
         c.g[V0][0] = LOGF_REENT as u64;
         logf_fake_ret(c, 5);
@@ -1693,11 +1672,7 @@ mod tests {
 
     fn fake_matherr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_matherr),
-                ssx3_ee::s15::f_0040f878__generated,
-            );
+            return fall_back(c, prev_cell(fake_matherr));
         }
         let p = c.g[A0][0] as u32;
         let arg1 = c.ld(p.wrapping_add(8));
@@ -1708,11 +1683,7 @@ mod tests {
 
     fn fake_truncdfsf2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_truncdfsf2),
-                ssx3_ee::s15::f_004127a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_truncdfsf2));
         }
         let d = c.g[A0][0];
         let bits = (d as u32) ^ ((d >> 32) as u32) ^ 0x3f80_0000;
@@ -1722,46 +1693,13 @@ mod tests {
 
     fn arm_logf(c: &mut Cpu) {
         arm_gate(c);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040E550),
-            fake_ieee754_logf,
-            prev_cell(fake_ieee754_logf),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F9D0),
-            fake_isnanf,
-            prev_cell(fake_isnanf),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00413AF8),
-            fake_extendsfdf2,
-            prev_cell(fake_extendsfdf2),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00411F70),
-            fake_subdf3,
-            prev_cell(fake_subdf3),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FB8),
-            fake_getreent,
-            prev_cell(fake_getreent),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F878),
-            fake_matherr,
-            prev_cell(fake_matherr),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004127A8),
-            fake_truncdfsf2,
-            prev_cell(fake_truncdfsf2),
-        );
-    }
-
-    fn old_logf(c: &mut Cpu) {
-        ssx3_ee::s15::f_0040da10__generated(c);
-        c.bus.write32(RESULT, c.f[0]);
+        hook(0x0040_e550, fake_ieee754_logf, prev_cell(fake_ieee754_logf));
+        hook(0x0040_f9d0, fake_isnanf, prev_cell(fake_isnanf));
+        hook(0x0041_3af8, fake_extendsfdf2, prev_cell(fake_extendsfdf2));
+        hook(0x0041_1f70, fake_subdf3, prev_cell(fake_subdf3));
+        hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
+        hook(0x0040_f878, fake_matherr, prev_cell(fake_matherr));
+        hook(0x0041_27a8, fake_truncdfsf2, prev_cell(fake_truncdfsf2));
     }
 
     fn new_logf(c: &mut Cpu) {
@@ -1778,7 +1716,7 @@ mod tests {
     /// `EXC_ERR != 0` branch (the real `matherr` returns 0 and never writes `EXC_ERR`).
     #[test]
     fn logf_boundary() {
-        fakes::boundary(old_logf, new_logf, 384, &|c, seed| {
+        fakes::boundary(new_logf, 384, &|c, seed| {
             let mut r = prepare(c, seed, ENTRIES[0]);
             arm_logf(c);
             let version = match (seed / 16) % 4 {
@@ -1826,12 +1764,6 @@ mod tests {
     // ---------------------------------------------------------------------------------------
     // EIntr boundary.
 
-    fn old_e_intr(c: &mut Cpu) {
-        ssx3_ee::s15::f_0042c0c0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write32(RESULT2, c.cop0[12]);
-    }
-
     fn new_e_intr(c: &mut Cpu) {
         a_e_intr(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1843,7 +1775,6 @@ mod tests {
     #[test]
     fn e_intr_boundary() {
         fakes::boundary_mapped(
-            old_e_intr,
             new_e_intr,
             32,
             &|c, seed| {
@@ -1863,12 +1794,6 @@ mod tests {
     const MEM_A: u32 = F + 0x1000;
     const MEM_B: u32 = F + 0x2000;
 
-    fn old_memcmp(c: &mut Cpu) {
-        ssx3_ee::s15::f_00415fc8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_memcmp(c: &mut Cpu) {
         a_memcmp(c);
         let v = c.g[V0][0];
@@ -1884,7 +1809,6 @@ mod tests {
     #[test]
     fn memcmp_boundary() {
         fakes::boundary_mapped(
-            old_memcmp,
             new_memcmp,
             192,
             &|c, seed| {
@@ -1957,11 +1881,7 @@ mod tests {
 
     fn fake_ai_all_players_finished(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ai_all_players_finished),
-                ssx3_ee::s00::f_0012a250__generated,
-            );
+            return fall_back(c, prev_cell(fake_ai_all_players_finished));
         }
         let finished = (c.bus.read32(CFG + 0x14) != 0) as u64;
         let high = (c.bus.read32(CFG + 0x18) & 1) as u64;
@@ -1975,22 +1895,14 @@ mod tests {
 
     fn fake_ai_set_race_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ai_set_race_state),
-                ssx3_ee::s00::f_00113b10__generated,
-            );
+            return fall_back(c, prev_cell(fake_ai_set_race_state));
         }
         race_fake_ret(c, 2, 0x1111_2222_3333_4444);
     }
 
     fn fake_game_module_request_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_module_request_state),
-                ssx3_ee::s06::f_00231250__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_module_request_state));
         }
         race_fake_ret(c, 3, 0xaaaa_bbbb_cccc_dddd);
     }
@@ -1998,25 +1910,20 @@ mod tests {
     fn arm_race(c: &mut Cpu) {
         arm_gate(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012A250),
+            0x0012_a250,
             fake_ai_all_players_finished,
             prev_cell(fake_ai_all_players_finished),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_00113B10),
+            0x0011_3b10,
             fake_ai_set_race_state,
             prev_cell(fake_ai_set_race_state),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231250),
+            0x0023_1250,
             fake_game_module_request_state,
             prev_cell(fake_game_module_request_state),
         );
-    }
-
-    fn old_race_state(c: &mut Cpu) {
-        ssx3_ee::s00::f_00113db0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_race_state(c: &mut Cpu) {
@@ -2031,7 +1938,7 @@ mod tests {
     /// == 1 with state/module calls, and unwind early returns.
     #[test]
     fn race_state_race_update_boundary() {
-        fakes::boundary(old_race_state, new_race_state, 64, &|c, seed| {
+        fakes::boundary(new_race_state, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRIES[3]);
             arm_race(c);
             c.bus.write32(RACE_AI + RACE_STATE_FRAMES, r.next_u32());
@@ -2077,11 +1984,7 @@ mod tests {
 
     fn fake_hud_panel_segment(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hud_panel_segment),
-                ssx3_ee::s05::f_0021ea00__generated,
-            );
+            return fall_back(c, prev_cell(fake_hud_panel_segment));
         }
         let n = c.bus.read32(HUD_JCOUNT);
         c.bus.write32(HUD_JCOUNT, n.wrapping_add(1));
@@ -2119,15 +2022,10 @@ mod tests {
     fn arm_hud(c: &mut Cpu) {
         arm_gate(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0021EA00),
+            0x0021_ea00,
             fake_hud_panel_segment,
             prev_cell(fake_hud_panel_segment),
         );
-    }
-
-    fn old_hud(c: &mut Cpu) {
-        ssx3_ee::s05::f_0021e7e0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_hud(c: &mut Cpu) {
@@ -2143,7 +2041,7 @@ mod tests {
     /// unwinding early returns. Not reached: events (no loops here).
     #[test]
     fn hud_draw_stretched_panel_boundary() {
-        fakes::boundary(old_hud, new_hud, 120, &|c, seed| {
+        fakes::boundary(new_hud, 120, &|c, seed| {
             let mut r = prepare(c, seed, ENTRIES[4]);
             arm_hud(c);
             fill(c, &mut r, HUD_SELF, 0x4a0 / 4);
@@ -2225,11 +2123,7 @@ mod tests {
 
     fn fake_get_instance_lighting(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_instance_lighting),
-                ssx3_ee::s09::f_002f5400__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_instance_lighting));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -2246,15 +2140,10 @@ mod tests {
     fn arm_light(c: &mut Cpu) {
         arm_gate(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F5400),
+            0x002f_5400,
             fake_get_instance_lighting,
             prev_cell(fake_get_instance_lighting),
         );
-    }
-
-    fn old_light(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f5148__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_light(c: &mut Cpu) {
@@ -2268,7 +2157,7 @@ mod tests {
     /// reached: force bit clear/set and both call outcomes.
     #[test]
     fn world_light_man_light_instance_cb_boundary() {
-        fakes::boundary(old_light, new_light, 64, &|c, seed| {
+        fakes::boundary(new_light, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRIES[5]);
             arm_light(c);
             c.bus.write32(GAME_GP - LIGHT_WORLD_GP, LIGHT_WORLD_F);
@@ -2306,11 +2195,7 @@ mod tests {
 
     fn fake_plat_set_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_plat_set_volume),
-                ssx3_ee::s08::f_002af6c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_plat_set_volume));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -2326,15 +2211,10 @@ mod tests {
     fn arm_track(c: &mut Cpu) {
         arm_gate(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF6C0),
+            0x002a_f6c0,
             fake_plat_set_volume,
             prev_cell(fake_plat_set_volume),
         );
-    }
-
-    fn old_track(c: &mut Cpu) {
-        ssx3_ee::s14::f_003d62c8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_track(c: &mut Cpu) {
@@ -2348,7 +2228,7 @@ mod tests {
     /// `PATH_PlatSetVolume` call, and the unwind early return.
     #[test]
     fn path_track_set_volume_boundary() {
-        fakes::boundary(old_track, new_track, 96, &|c, seed| {
+        fakes::boundary(new_track, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRIES[6]);
             arm_track(c);
             let status = r.next_u32() as u8;
@@ -2388,11 +2268,7 @@ mod tests {
 
     fn fake_ea_mutex_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mutex_lock),
-                ssx3_ee::s14::f_003e5700__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mutex_lock));
         }
         let a0 = c.g[A0][0] as u32;
         let st = a0.wrapping_sub(SF_MUTEX);
@@ -2410,11 +2286,7 @@ mod tests {
 
     fn fake_ea_mutex_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mutex_unlock),
-                ssx3_ee::s14::f_003e5760__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mutex_unlock));
         }
         let a0 = c.g[A0][0] as u32;
         let st = a0.wrapping_sub(SF_MUTEX);
@@ -2438,11 +2310,7 @@ mod tests {
 
     fn fake_ea_file_set_request_priority(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_file_set_request_priority),
-                ssx3_ee::s14::f_003dcfc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_file_set_request_priority));
         }
         let a0 = c.g[A0][0] as u64;
         let a1 = c.g[A1][0] as u64;
@@ -2457,25 +2325,20 @@ mod tests {
     fn arm_stream(c: &mut Cpu) {
         arm_gate(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
+            0x003e_5700,
             fake_ea_mutex_lock,
             prev_cell(fake_ea_mutex_lock),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
+            0x003e_5760,
             fake_ea_mutex_unlock,
             prev_cell(fake_ea_mutex_unlock),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DCFC0),
+            0x003d_cfc0,
             fake_ea_file_set_request_priority,
             prev_cell(fake_ea_file_set_request_priority),
         );
-    }
-
-    fn old_stream(c: &mut Cpu) {
-        ssx3_ee::s14::f_003dfc48__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_stream(c: &mut Cpu) {
@@ -2491,7 +2354,7 @@ mod tests {
     /// returns.
     #[test]
     fn stream_file_consume_bytes_boundary() {
-        fakes::boundary(old_stream, new_stream, 96, &|c, seed| {
+        fakes::boundary(new_stream, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRIES[7]);
             arm_stream(c);
             fill(c, &mut r, SF_ST, 0x200 / 4);
@@ -2567,44 +2430,32 @@ mod tests {
 
     fn mb_get_pos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(mb_get_pos),
-                ssx3_ee::s04::f_001e91f8__generated,
-            );
+            return fall_back(c, prev_cell(mb_get_pos));
         }
-        fakes::fold(c, ssx3_ee::s04::f_001e91f8__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn mb_get_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(mb_get_size),
-                ssx3_ee::s04::f_001e9220__generated,
-            );
+            return fall_back(c, prev_cell(mb_get_size));
         }
-        fakes::fold(c, ssx3_ee::s04::f_001e9220__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn mb_get_scale(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(mb_get_scale),
-                ssx3_ee::s04::f_001e9290__generated,
-            );
+            return fall_back(c, prev_cell(mb_get_scale));
         }
-        fakes::fold(c, ssx3_ee::s04::f_001e9290__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     /// The old body's `HUD_AlignElemPos` runs for real (its entry is dropped by the map, the
     /// two alignment helpers it calls are compared).
     fn mb_align(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(mb_align), ssx3_ee::s04::f_001f10f8__generated);
+            return fall_back(c, prev_cell(mb_align));
         }
-        ssx3_ee::s04::f_001f10f8__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     /// An alignment helper answers a coordinate in `f0` that depends on its real arguments (the
@@ -2628,22 +2479,14 @@ mod tests {
 
     fn mb_align_x(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(mb_align_x),
-                ssx3_ee::s05::f_0021e750__generated,
-            );
+            return fall_back(c, prev_cell(mb_align_x));
         }
         mb_align_answer(c, 0x0021_e750);
     }
 
     fn mb_align_y(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(mb_align_y),
-                ssx3_ee::s05::f_0021e7a8__generated,
-            );
+            return fall_back(c, prev_cell(mb_align_y));
         }
         mb_align_answer(c, 0x0021_e7a8);
     }
@@ -2652,11 +2495,7 @@ mod tests {
     /// state's texture short, then answers like any fake.
     fn mb_draw_prims(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(mb_draw_prims),
-                ssx3_ee::s12::f_00391cb0__generated,
-            );
+            return fall_back(c, prev_cell(mb_draw_prims));
         }
         let n = c.bus.read32(MB_JCOUNT);
         c.bus.write32(MB_JCOUNT, n.wrapping_add(1));
@@ -2678,41 +2517,13 @@ mod tests {
 
     fn arm_meter(c: &mut Cpu) {
         arm_gate(c);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E91F8),
-            mb_get_pos,
-            prev_cell(mb_get_pos),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E9220),
-            mb_get_size,
-            prev_cell(mb_get_size),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E9290),
-            mb_get_scale,
-            prev_cell(mb_get_scale),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001F10F8),
-            mb_align,
-            prev_cell(mb_align),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0021E750),
-            mb_align_x,
-            prev_cell(mb_align_x),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0021E7A8),
-            mb_align_y,
-            prev_cell(mb_align_y),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391CB0),
-            mb_draw_prims,
-            prev_cell(mb_draw_prims),
-        );
+        hook(0x001e_91f8, mb_get_pos, prev_cell(mb_get_pos));
+        hook(0x001e_9220, mb_get_size, prev_cell(mb_get_size));
+        hook(0x001e_9290, mb_get_scale, prev_cell(mb_get_scale));
+        hook(0x001f_10f8, mb_align, prev_cell(mb_align));
+        hook(0x0021_e750, mb_align_x, prev_cell(mb_align_x));
+        hook(0x0021_e7a8, mb_align_y, prev_cell(mb_align_y));
+        hook(0x0039_1cb0, mb_draw_prims, prev_cell(mb_draw_prims));
     }
 
     fn mb_setup(c: &mut Cpu, seed: u32) {
@@ -2808,10 +2619,6 @@ mod tests {
         }
     }
 
-    fn old_meter(c: &mut Cpu) {
-        ssx3_ee::s05::f_0021d1a0__generated(c);
-    }
-
     fn new_meter(c: &mut Cpu) {
         a_hud_draw_meter_bar(c);
     }
@@ -2858,14 +2665,14 @@ mod tests {
     /// Not reached: NaN/inf fills (the PS2 has none).
     #[test]
     fn hud_draw_meter_bar_boundary() {
-        fakes::boundary_mapped(old_meter, new_meter, 300, &mb_setup, mb_map, &[]);
+        fakes::boundary_mapped(new_meter, 300, &mb_setup, mb_map, &[]);
     }
 
     /// The same, through `hud_draw_meter_bar_value` (the rect as a value, stored by the test
     /// adapter): the owned rect equals what the old body wrote to its out-pointer.
     #[test]
     fn hud_draw_meter_bar_value_boundary() {
-        fakes::boundary_mapped(old_meter, new_meter_value, 300, &mb_setup, mb_map, &[]);
+        fakes::boundary_mapped(new_meter_value, 300, &mb_setup, mb_map, &[]);
     }
 }
 
@@ -2890,10 +2697,8 @@ mod approach_jump_tests {
     const CAJ_RIDER_HEIGHT: u32 = 0x4c8;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x4a40;
     const MAGIC: u32 = 0x5e43_0c01;
@@ -2922,11 +2727,7 @@ mod approach_jump_tests {
 
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_query),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_query));
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..48u32 {
@@ -2941,11 +2742,7 @@ mod approach_jump_tests {
 
     fn fake_point_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_point_at),
-                ssx3_ee::s07::f_0026ab20__generated,
-            );
+            return fall_back(c, prev_cell(fake_point_at));
         }
         let out = c.g[A0][0] as u32;
         let w = [
@@ -2962,11 +2759,7 @@ mod approach_jump_tests {
 
     fn fake_follow(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_follow),
-                ssx3_ee::s00::f_00100680__generated,
-            );
+            return fall_back(c, prev_cell(fake_follow));
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 2, &regs);
@@ -2975,7 +2768,7 @@ mod approach_jump_tests {
 
     fn fake_plan(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_plan), ssx3_ee::s00::f_0010bfa8__generated);
+            return fall_back(c, prev_cell(fake_plan));
         }
         let regs = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         journal(c, 3, &regs);
@@ -2984,11 +2777,7 @@ mod approach_jump_tests {
 
     fn fake_crouch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_crouch),
-                ssx3_ee::s00::f_0010c140__generated,
-            );
+            return fall_back(c, prev_cell(fake_crouch));
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 4, &regs);
@@ -2996,46 +2785,29 @@ mod approach_jump_tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-            fake_query,
-            prev_cell(fake_query),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026AB20),
-            fake_point_at,
-            prev_cell(fake_point_at),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100680),
-            fake_follow,
-            prev_cell(fake_follow),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010BFA8),
-            fake_plan,
-            prev_cell(fake_plan),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010C140),
-            fake_crouch,
-            prev_cell(fake_crouch),
-        );
-        for (slot, f) in [
+        hook(0x0014_06c0, fake_query, prev_cell(fake_query));
+        hook(0x0026_ab20, fake_point_at, prev_cell(fake_point_at));
+        hook(0x0010_0680, fake_follow, prev_cell(fake_follow));
+        hook(0x0010_bfa8, fake_plan, prev_cell(fake_plan));
+        hook(0x0010_c140, fake_crouch, prev_cell(fake_crouch));
+        for (slot, f, prev) in [
             (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010B980),
+                0x0010_b980,
                 fake_find_jump_marker as fn(&mut Cpu),
+                prev_cell(fake_find_jump_marker),
             ),
             (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100610),
+                0x0010_0610,
                 fake_get_steer_target,
+                prev_cell(fake_get_steer_target),
             ),
             (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100348),
+                0x0010_0348,
                 fake_compute_steer,
+                prev_cell(fake_compute_steer),
             ),
         ] {
-            hook(slot, f, prev_cell(f));
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -3054,42 +2826,26 @@ mod approach_jump_tests {
     /// call and run the real body (its own callees stay recorded).
     fn fake_find_jump_marker(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_jump_marker),
-                ssx3_ee::s00::f_0010b980__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_jump_marker));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s00::f_0010b980__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn fake_get_steer_target(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_steer_target),
-                ssx3_ee::s00::f_00100610__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_steer_target));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s00::f_00100610__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn fake_compute_steer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_compute_steer),
-                ssx3_ee::s00::f_00100348__generated,
-            );
+            return fall_back(c, prev_cell(fake_compute_steer));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s00::f_00100348__generated(c);
-    }
-
-    fn old_approach(c: &mut Cpu) {
-        ssx3_ee::s00::f_001009e0__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn new_approach(c: &mut Cpu) {
@@ -3107,7 +2863,6 @@ mod approach_jump_tests {
     #[test]
     fn computer_actor_rider_cruise_approach_jump_boundary() {
         fakes::boundary_mapped(
-            old_approach,
             new_approach,
             300,
             &|c, seed| {
@@ -3222,7 +2977,6 @@ mod probe_rail_tests {
     const PR_OVERLAP: u32 = 0x860;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, elf_image, put_vec};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -3234,20 +2988,10 @@ mod probe_rail_tests {
     /// recorded for the old side's call and run the real body (its callees stay recorded).
     fn fold_nearest_rail(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fold_nearest_rail),
-                ssx3_ee::s11::f_00334680__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fold_nearest_rail));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s11::f_00334680__generated(c);
-    }
-
-    fn old_probe(c: &mut Cpu) {
-        ssx3_ee::s00::f_001086b8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn new_probe(c: &mut Cpu) {
@@ -3258,7 +3002,7 @@ mod probe_rail_tests {
 
     #[test]
     fn rider_probe_rail_boundary() {
-        fakes::boundary(old_probe, new_probe, 300, &|c, seed| {
+        fakes::boundary(new_probe, 300, &|c, seed| {
             elf_image(c);
             let mut r = fakes::machine(c, seed, 0x1086_b8, 0);
             let me = DATA + 0x1000;
@@ -3271,7 +3015,7 @@ mod probe_rail_tests {
             let dir = DATA + 0x7100;
             c.bus.write64(RESULT, 0);
             fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00334680),
+                0x0033_4680,
                 fold_nearest_rail,
                 fakes::prev_cell(fold_nearest_rail),
             );
@@ -3362,8 +3106,6 @@ mod release_chunk_tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
     const GATE: u32 = DATA + 0x4e80;
@@ -3382,7 +3124,7 @@ mod release_chunk_tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -3393,7 +3135,7 @@ mod release_chunk_tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -3405,7 +3147,7 @@ mod release_chunk_tests {
     }
 
     release_fakes! {
-        fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
+        fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         fake_consume s14 OVERRIDE_003DFC48 f_003dfc48__generated |c| fakes::fake_call(c, 0x003d_fc48);
         fake_lock s14 OVERRIDE_003E5700 f_003e5700__generated |c| fakes::fake_call(c, 0x003e_5700);
         fake_unlock s14 OVERRIDE_003E5760 f_003e5760__generated |c| fakes::fake_call(c, 0x003e_5760);
@@ -3460,11 +3202,6 @@ mod release_chunk_tests {
         c.g[A1][0] = sx(chunk);
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e13e8__generated(c);
-        c.bus.write32(RESULT, 1);
-    }
-
     fn new(c: &mut Cpu) {
         a_stream_file_release_chunk(c);
         c.bus.write32(RESULT, 1);
@@ -3472,6 +3209,6 @@ mod release_chunk_tests {
 
     #[test]
     fn stream_file_release_chunk_boundary() {
-        fakes::boundary(old, new, 260, &setup);
+        fakes::boundary(new, 260, &setup);
     }
 }

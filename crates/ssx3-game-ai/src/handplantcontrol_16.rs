@@ -148,14 +148,10 @@ mod tests {
             $(
                 #[test]
                 fn $test() {
-                    fn old(c: &mut Cpu) {
-                        store_ret(c, ssx3_ee::s01::$gen);
-                    }
                     fn typed(c: &mut Cpu) {
                         store_ret(c, $adapter);
                     }
                     fakes::boundary_mapped(
-                        old,
                         typed,
                         64,
                         &|c, seed| leaf_setup(c, seed, $pc),

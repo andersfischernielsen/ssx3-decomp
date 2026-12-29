@@ -720,7 +720,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, S1, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -789,12 +788,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -807,7 +801,7 @@ mod tests {
 
     fn fake_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lock), ssx3_ee::s14::f_003e5700__generated);
+            return fall_back(c, prev_cell(fake_lock));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == EA_MUTEX_LOCK {
             c.g[V0][0] = 0;
@@ -820,11 +814,7 @@ mod tests {
 
     fn fake_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_unlock),
-                ssx3_ee::s14::f_003e5760__generated,
-            );
+            return fall_back(c, prev_cell(fake_unlock));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == EA_MUTEX_UNLOCK {
             c.g[V0][0] = 0;
@@ -837,11 +827,7 @@ mod tests {
 
     fn fake_overhead(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_overhead),
-                ssx3_ee::s06::f_00252960__generated,
-            );
+            return fall_back(c, prev_cell(fake_overhead));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == MEM_GET_HEAP_BLOCK_OVERHEAD {
             c.g[V0][0] = 0;
@@ -854,11 +840,7 @@ mod tests {
 
     fn fake_init_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_init_block),
-                ssx3_ee::s06::f_002516d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_block));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == MEM_INIT_BLOCK_HEADER {
             c.g[V0][0] = 0;
@@ -878,7 +860,7 @@ mod tests {
 
     fn fake_oom(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_oom), ssx3_ee::s10::f_0031f018__generated);
+            return fall_back(c, prev_cell(fake_oom));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == 0x0031_f018 {
             c.g[V0][0] = 0;
@@ -900,7 +882,7 @@ mod tests {
 
     fn fake_div(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_div), ssx3_ee::s15::f_0040fcb0__generated);
+            return fall_back(c, prev_cell(fake_div));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == FUNC_DIVDI3 {
             c.g[V0][0] = 0;
@@ -913,7 +895,7 @@ mod tests {
 
     fn fake_mul(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_mul), ssx3_ee::s15::f_004114d0__generated);
+            return fall_back(c, prev_cell(fake_mul));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == FUNC_MULDI3 {
             c.g[V0][0] = 0;
@@ -926,11 +908,7 @@ mod tests {
 
     fn fake_more_core(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_more_core),
-                ssx3_ee::s10::f_0031ffd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_more_core));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == DLHEAP_MORE_CORE {
             c.g[V0][0] = 0;
@@ -945,11 +923,7 @@ mod tests {
 
     fn fake_malloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_malloc),
-                ssx3_ee::s10::f_0031e818__generated,
-            );
+            return fall_back(c, prev_cell(fake_malloc));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == DLHEAP_MALLOC {
             c.g[V0][0] = 0;
@@ -962,7 +936,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s10::f_0031ed60__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == DLHEAP_FREE {
             c.g[V0][0] = 0;
@@ -975,11 +949,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == DLHEAP_MEMCPY {
             c.g[V0][0] = 0;
@@ -999,11 +969,7 @@ mod tests {
 
     fn fake_getreent(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_getreent),
-                ssx3_ee::s15::f_00415fb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_getreent));
         }
         if c.bus.read32(CFG + CFG_UNWIND) == DLHEAP_GETREENT {
             c.g[V0][0] = 0;
@@ -1017,67 +983,18 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-                fake_lock,
-                prev_cell(fake_lock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-                fake_unlock,
-                prev_cell(fake_unlock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252960),
-                fake_overhead,
-                prev_cell(fake_overhead),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002516D0),
-                fake_init_block,
-                prev_cell(fake_init_block),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031F018),
-                fake_oom,
-                prev_cell(fake_oom),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040FCB0),
-                fake_div,
-                prev_cell(fake_div),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004114D0),
-                fake_mul,
-                prev_cell(fake_mul),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031FFD8),
-                fake_more_core,
-                prev_cell(fake_more_core),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031E818),
-                fake_malloc,
-                prev_cell(fake_malloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031ED60),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FB8),
-                fake_getreent,
-                prev_cell(fake_getreent),
-            );
+            hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
+            hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
+            hook(0x0025_2960, fake_overhead, prev_cell(fake_overhead));
+            hook(0x0025_16d0, fake_init_block, prev_cell(fake_init_block));
+            hook(0x0031_f018, fake_oom, prev_cell(fake_oom));
+            hook(0x0040_fcb0, fake_div, prev_cell(fake_div));
+            hook(0x0041_14d0, fake_mul, prev_cell(fake_mul));
+            hook(0x0031_ffd8, fake_more_core, prev_cell(fake_more_core));
+            hook(0x0031_e818, fake_malloc, prev_cell(fake_malloc));
+            hook(0x0031_ed60, fake_free, prev_cell(fake_free));
+            hook(0x003e_6574, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
         });
     }
 
@@ -1250,38 +1167,24 @@ mod tests {
         }
     }
 
-    pair!(
-        old_mem_heap_alloc_aligned,
-        new_mem_heap_alloc_aligned,
-        ssx3_ee::s06::f_00252a10__generated,
-        a_mem_heap_alloc_aligned
-    );
+    pair!(new_mem_heap_alloc_aligned, a_mem_heap_alloc_aligned);
 
     #[test]
     fn mem_heap_alloc_aligned_boundary() {
-        fakes::boundary(
-            old_mem_heap_alloc_aligned,
-            new_mem_heap_alloc_aligned,
-            144,
-            &|c, seed| mem_alloc_fixture(c, seed),
-        );
+        fakes::boundary(new_mem_heap_alloc_aligned, 144, &|c, seed| {
+            mem_alloc_fixture(c, seed)
+        });
     }
 
     // --- DLHeap_InitState. ---------------------------------------------------------------------
     // Branches: straight-line 95-node thread loop, `heap` low 32-bit address with high garbage,
     // initial word low two bits 0..3, initial top word with odd/even low bit (OR 1). No calls.
 
-    pair!(
-        old_dlheap_init_state,
-        new_dlheap_init_state,
-        ssx3_ee::s10::f_0031e260__generated,
-        a_dlheap_init_state
-    );
+    pair!(new_dlheap_init_state, a_dlheap_init_state);
 
     #[test]
     fn dlheap_init_state_boundary() {
         fakes::boundary_mapped(
-            old_dlheap_init_state,
             new_dlheap_init_state,
             16,
             &|c, seed| {
@@ -1322,16 +1225,11 @@ mod tests {
     // zero-extension, pagesize/top_size masking, the two helper calls and all three MoreCore
     // argument sets including the whole negated extra; unwind at each callee.
 
-    pair!(
-        old_dlheap_sys_trim,
-        new_dlheap_sys_trim,
-        ssx3_ee::s10::f_0031e6d8__generated,
-        a_dlheap_sys_trim
-    );
+    pair!(new_dlheap_sys_trim, a_dlheap_sys_trim);
 
     #[test]
     fn dlheap_sys_trim_boundary() {
-        fakes::boundary(old_dlheap_sys_trim, new_dlheap_sys_trim, 60, &|c, seed| {
+        fakes::boundary(new_dlheap_sys_trim, 60, &|c, seed| {
             base(c, seed, 0x31e6d8, 0x0031_e6d8);
             install();
             let shape = seed % 5;
@@ -1544,17 +1442,10 @@ mod tests {
         c.pc = 0x0031_f018;
     }
 
-    pair!(
-        old_dlheap_realloc,
-        new_dlheap_realloc,
-        ssx3_ee::s10::f_0031f018__generated,
-        a_dlheap_realloc
-    );
+    pair!(new_dlheap_realloc, a_dlheap_realloc);
 
     #[test]
     fn dlheap_realloc_boundary() {
-        fakes::boundary(old_dlheap_realloc, new_dlheap_realloc, 128, &|c, seed| {
-            realloc_fixture(c, seed)
-        });
+        fakes::boundary(new_dlheap_realloc, 128, &|c, seed| realloc_fixture(c, seed));
     }
 }

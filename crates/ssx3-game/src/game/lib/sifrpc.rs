@@ -244,7 +244,7 @@ mod tests {
         ($name:ident, $addr:expr, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 fake_leaf(c, $addr);
             }
@@ -257,26 +257,14 @@ mod tests {
     fake!(fake_write_back, WRITE_BACK_DCACHE, f_00426358__generated);
 
     fn install_fakes() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 4] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004265D0),
-                fake_get_packet,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426678),
-                fake_free_packet,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004261B0),
-                fake_send_cmd,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426358),
-                fake_write_back,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 4] = [
+            (0x0042_65d0, fake_get_packet, prev_cell(fake_get_packet)),
+            (0x0042_6678, fake_free_packet, prev_cell(fake_free_packet)),
+            (0x0042_61b0, fake_send_cmd, prev_cell(fake_send_cmd)),
+            (0x0042_6358, fake_write_back, prev_cell(fake_write_back)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -427,7 +415,6 @@ mod tests {
     fn sce_sif_bind_rpc_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_00426b48__generated,
             sce_sif_bind_rpc,
             40,
             &|c, seed| {
@@ -457,7 +444,6 @@ mod tests {
     fn sce_sif_call_rpc_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_00426d18__generated,
             sce_sif_call_rpc,
             160,
             &|c, seed| {
@@ -502,7 +488,6 @@ mod tests {
     #[test]
     fn sce_sif_check_stat_rpc_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00426f08__generated,
             sce_sif_check_stat_rpc,
             40,
             &|c, seed| {

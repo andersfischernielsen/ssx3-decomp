@@ -252,7 +252,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -302,7 +301,7 @@ mod tests {
         ($name:ident $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::s09::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -342,35 +341,31 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA58),
+                0x002c_aa58,
                 fake_menu_page_ctor,
                 prev_cell(fake_menu_page_ctor),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD2A0),
+                0x002c_d2a0,
                 fake_null_item_ctor,
                 prev_cell(fake_null_item_ctor),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD350),
+                0x002c_d350,
                 fake_space_item_ctor,
                 prev_cell(fake_space_item_ctor),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD8F8),
+                0x002c_d8f8,
                 fake_int_item_ctor,
                 prev_cell(fake_int_item_ctor),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CDCE8),
+                0x002c_dce8,
                 fake_float_item_ctor,
                 prev_cell(fake_float_item_ctor),
             );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CBCC8),
-                fake_add_item,
-                prev_cell(fake_add_item),
-            );
+            hook(0x002c_bcc8, fake_add_item, prev_cell(fake_add_item));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -403,12 +398,6 @@ mod tests {
         r
     }
 
-    fn old_render_toggles_menu_ctor(c: &mut Cpu) {
-        ssx3_ee::s06::f_00247e60__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_render_toggles_menu_ctor(c: &mut Cpu) {
         a_render_toggles_menu_ctor(c);
         let v = c.g[V0][0];
@@ -423,14 +412,9 @@ mod tests {
     // t0-t3; f12/f13 are compared on every call.
     #[test]
     fn render_toggles_menu_ctor_boundary() {
-        fakes::boundary(
-            old_render_toggles_menu_ctor,
-            new_render_toggles_menu_ctor,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-            },
-        );
+        fakes::boundary(new_render_toggles_menu_ctor, 64, &|c, seed| {
+            let mut r = prepare(c, seed);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        });
     }
 }

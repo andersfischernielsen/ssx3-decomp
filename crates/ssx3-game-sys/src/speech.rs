@@ -3677,14 +3677,12 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twin needs `pc`), then `fix`.
     fn run_with(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         map: fakes::MapFn,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -3697,13 +3695,8 @@ mod tests {
         );
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_with(old, typed, entry, fakes::kernel_map, fix);
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_with(typed, entry, fakes::kernel_map, fix);
     }
 
     /// The answers of the faked callees: the condition hook answers 0, 1 or -1 by its value
@@ -3886,7 +3879,7 @@ mod tests {
     /// A fake `SPCH_RandNext` (gated): the forced word, so a draw can repeat for ever.
     fn fake_rand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rand), ssx3_ee::s14::f_003db4d0__generated);
+            return fall_back(c, prev_cell(fake_rand));
         }
         c.g[V0][0] = sx(c.bus.read32(FORCED));
         c.pc = c.g[RA][0] as u32;
@@ -3895,11 +3888,7 @@ mod tests {
     /// A fake `SPCH_AssignVariations` (gated): the forced answer.
     fn fake_assign(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_assign),
-                ssx3_ee::s14::f_003d93c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_assign));
         }
         c.g[V0][0] = sx(c.bus.read32(FORCED));
         c.pc = c.g[RA][0] as u32;
@@ -3911,9 +3900,8 @@ mod tests {
     /// are reached by construction, the carries by the all-ones words.
     #[test]
     fn rand_next_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003db4d0__generated);
         store_v0!(t, a_rand_next);
-        run(o, t, 0x003d_b4d0, &|c, r, seed| {
+        run(t, 0x003d_b4d0, &|c, r, seed| {
             for i in 0..6 {
                 let special = pick(r, &[0xffff_ffffu32, 0, 1, 0x8000_0000]);
                 let v = if seed % 5 == 0 { special } else { r.next_u32() };
@@ -3934,14 +3922,9 @@ mod tests {
     /// repeats kept); 32 tries all seen (forced draw 0, every history entry 0 for the key).
     #[test]
     fn random_no_repeat_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003db5c0__generated);
         store_v0!(t, a_random_no_repeat);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DB4D0),
-            fake_rand,
-            prev_cell(fake_rand),
-        );
-        run(o, t, 0x003d_b5c0, &|c, r, seed| {
+        hook(0x003d_b4d0, fake_rand, prev_cell(fake_rand));
+        run(t, 0x003d_b5c0, &|c, r, seed| {
             let range = pick(r, &[1u32, 2, 3, 4, 6, 22, 50, 100, 0x1_0000]);
             let key = if seed % 4 == 0 {
                 u64::MAX
@@ -3979,9 +3962,8 @@ mod tests {
     /// various ages, absent, and the write position past the ring (the wrap).
     #[test]
     fn history_find_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d6e30__generated);
         store_v0!(t, a_history_find);
-        run(o, t, 0x003d_6e30, &|c, r, seed| {
+        run(t, 0x003d_6e30, &|c, r, seed| {
             let tb = DATA + 0x400;
             let cols = rnd(r, 4);
             let rows = 1 + rnd(r, 8);
@@ -4004,9 +3986,8 @@ mod tests {
     /// random-subset table (its subset bit set and clear); negative rows.
     #[test]
     fn is_sample_allowed_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d8780__generated);
         store_v0!(t, a_is_sample_allowed);
-        run(o, t, 0x003d_8780, &|c, r, seed| {
+        run(t, 0x003d_8780, &|c, r, seed| {
             let st = DATA + 0x100;
             let tb = DATA + 0x400;
             let rows = 1 + rnd(r, 8);
@@ -4026,9 +4007,8 @@ mod tests {
     /// rows -1 and one past.
     #[test]
     fn decode_sample_entry_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003db838__generated);
         store_v0!(t, a_decode_sample_entry);
-        run(o, t, 0x003d_b838, &|c, r, _seed| {
+        run(t, 0x003d_b838, &|c, r, _seed| {
             let tb = DATA + 0x400;
             let out = DATA + 0x1000;
             let cols = rnd(r, 6);
@@ -4064,9 +4044,8 @@ mod tests {
     /// position, absent, and a bank without events.
     #[test]
     fn find_event_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d7110__generated);
         store_v0!(t, a_find_event);
-        run(o, t, 0x003d_7110, &|c, r, _seed| {
+        run(t, 0x003d_7110, &|c, r, _seed| {
             let key = banks_and_key(c, r);
             args(c, &[key]);
         });
@@ -4075,9 +4054,8 @@ mod tests {
     /// As `find_event_boundary`; the output is kept when no bank matches.
     #[test]
     fn find_bank_type_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d8330__generated);
         store_v0!(t, a_find_bank_type);
-        run(o, t, 0x003d_8330, &|c, r, _seed| {
+        run(t, 0x003d_8330, &|c, r, _seed| {
             let key = banks_and_key(c, r);
             w32(c, DATA + 0x4100, 0xdead_beef);
             args(c, &[key, DATA + 0x4100]);
@@ -4103,9 +4081,8 @@ mod tests {
 
     #[test]
     fn find_bank_user_data_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d81f0__generated);
         store_v0!(t, a_find_bank_user_data);
-        run(o, t, 0x003d_81f0, &|c, r, _seed| {
+        run(t, 0x003d_81f0, &|c, r, _seed| {
             let key = banks_and_key(c, r);
             w32(c, DATA + 0x4100, 0xdead_beef);
             args(c, &[key, DATA + 0x4100]);
@@ -4117,9 +4094,8 @@ mod tests {
     /// (sparse masks).
     #[test]
     fn check_event_masks_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d9ed0__generated);
         store_v0!(t, a_check_event_masks);
-        run(o, t, 0x003d_9ed0, &|c, r, seed| {
+        run(t, 0x003d_9ed0, &|c, r, seed| {
             let ev = DATA + 0x100;
             let ph = DATA + 0x500;
             let mk = DATA + 0x900;
@@ -4162,9 +4138,8 @@ mod tests {
     /// (priority not below), the skipped record, nothing found (-1).
     #[test]
     fn alloc_queue_slot_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d72a0__generated);
         store_v0!(t, a_alloc_queue_slot);
-        run(o, t, 0x003d_72a0, &|c, r, seed| {
+        run(t, 0x003d_72a0, &|c, r, seed| {
             queue(c, r, seed % 3 != 0, 2);
             let prio = rnd(r, 6);
             let chan = rnd(r, 2);
@@ -4177,50 +4152,40 @@ mod tests {
     /// them); the counter dropping to and clamped at 0.
     #[test]
     fn free_queue_slot_boundary() {
-        run(
-            ssx3_ee::s14::f_003d7c38__generated,
-            a_free_queue_slot,
-            0x003d_7c38,
-            &|c, r, _seed| {
-                queue(c, r, true, 3);
-                let s = rnd(r, 18);
-                if s < 16 {
-                    let chan = rb(c, rec(s) + REC_CHAN);
-                    let word_b = pick(r, &[s, u32::MAX]);
-                    w32(c, REQ + REQ_WORD_B + 4 * chan, word_b);
-                    let word_a = pick(r, &[s, u32::MAX]);
-                    w32(c, REQ + REQ_WORD_A + 4 * chan, word_a);
-                    let j = rnd(r, 16);
-                    let j2 = rnd(r, 16);
-                    w16(c, rec(s) + REC_NEXT, j);
-                    w16(c, rec(j) + REC_CONT, 1);
-                    w8(c, rec(j) + REC_USED, 1);
-                    let next = pick(r, &[0xffff, j2]);
-                    w16(c, rec(j) + REC_NEXT, next);
-                    let hit = pick(r, &[u32::MAX, j]);
-                    w32(c, REQ + REQ_WORD_A + 4 * chan, hit);
-                    let head_cont = pick(r, &[0, 0, 0, 1]);
-                    w16(c, rec(s) + REC_CONT, head_cont);
-                }
-                args(c, &[s]);
-            },
-        );
+        run(a_free_queue_slot, 0x003d_7c38, &|c, r, _seed| {
+            queue(c, r, true, 3);
+            let s = rnd(r, 18);
+            if s < 16 {
+                let chan = rb(c, rec(s) + REC_CHAN);
+                let word_b = pick(r, &[s, u32::MAX]);
+                w32(c, REQ + REQ_WORD_B + 4 * chan, word_b);
+                let word_a = pick(r, &[s, u32::MAX]);
+                w32(c, REQ + REQ_WORD_A + 4 * chan, word_a);
+                let j = rnd(r, 16);
+                let j2 = rnd(r, 16);
+                w16(c, rec(s) + REC_NEXT, j);
+                w16(c, rec(j) + REC_CONT, 1);
+                w8(c, rec(j) + REC_USED, 1);
+                let next = pick(r, &[0xffff, j2]);
+                w16(c, rec(j) + REC_NEXT, next);
+                let hit = pick(r, &[u32::MAX, j]);
+                w32(c, REQ + REQ_WORD_A + 4 * chan, hit);
+                let head_cont = pick(r, &[0, 0, 0, 1]);
+                w16(c, rec(s) + REC_CONT, head_cont);
+            }
+            args(c, &[s]);
+        });
     }
 
     /// Older records freed (earlier time, tie by sequence number) unless flag 4; newer ones with
     /// status 100 setting the pending flag; other channels, free records and continuations skipped.
     #[test]
     fn purge_channel_requests_boundary() {
-        run(
-            ssx3_ee::s14::f_003d7d58__generated,
-            a_purge_channel_requests,
-            0x003d_7d58,
-            &|c, r, _seed| {
-                queue(c, r, true, 2);
-                let idx = rnd(r, 16);
-                args(c, &[idx]);
-            },
-        );
+        run(a_purge_channel_requests, 0x003d_7d58, &|c, r, _seed| {
+            queue(c, r, true, 2);
+            let idx = rnd(r, 16);
+            args(c, &[idx]);
+        });
     }
 
     /// An unbound channel line; a line whose event is missing or has no follow-up list; the
@@ -4228,9 +4193,8 @@ mod tests {
     /// is retried with none.
     #[test]
     fn select_request_for_channel_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d7a50__generated);
         store_v0!(t, a_select_request_for_channel);
-        run(o, t, 0x003d_7a50, &|c, r, _seed| {
+        run(t, 0x003d_7a50, &|c, r, _seed| {
             queue(c, r, false, 8);
             bank(c, r, 0, BANK_DATA, 1, 2, 4);
             for ch in 0..8 {
@@ -4253,9 +4217,8 @@ mod tests {
     /// (hit, miss, no bank).
     #[test]
     fn match_conditions_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d85c8__generated);
         store_v0!(t, a_match_conditions);
-        run(o, t, 0x003d_85c8, &|c, r, seed| {
+        run(t, 0x003d_85c8, &|c, r, seed| {
             let cx = DATA + 0x100;
             let cd = DATA + 0x300;
             let vl = DATA + 0x500;
@@ -4305,32 +4268,27 @@ mod tests {
     /// No options, one, several; zero-weight options (appended last); the draws are real.
     #[test]
     fn pick_weighted_boundary() {
-        run(
-            ssx3_ee::s14::f_003d8cb0__generated,
-            a_pick_weighted,
-            0x003d_8cb0,
-            &|c, r, _seed| {
-                let st = DATA + 0x100;
-                let out = DATA + 0x1000;
-                let n = pick(r, &[0, 1, 2, 4, 7]);
-                w8(c, st + 6, n);
-                for i in 0..n {
-                    w16(c, st + 0xc + 2 * i, 0x10 + i);
-                    let class = rnd(r, 8);
-                    let weight = rnd(r, 32);
-                    let weight = pick(r, &[0, weight, weight]);
-                    w8(c, st + 0x40 + 4 * i, class << 5 | weight);
-                }
-                for k in 0..8 {
-                    let v = pick(r, &[0, 1, 2, 3]);
-                    w32(c, WEIGHT_TABLE + 4 * k, v);
-                }
-                for i in 0..16 {
-                    w8(c, out + i, 0xee);
-                }
-                args(c, &[st, out]);
-            },
-        );
+        run(a_pick_weighted, 0x003d_8cb0, &|c, r, _seed| {
+            let st = DATA + 0x100;
+            let out = DATA + 0x1000;
+            let n = pick(r, &[0, 1, 2, 4, 7]);
+            w8(c, st + 6, n);
+            for i in 0..n {
+                w16(c, st + 0xc + 2 * i, 0x10 + i);
+                let class = rnd(r, 8);
+                let weight = rnd(r, 32);
+                let weight = pick(r, &[0, weight, weight]);
+                w8(c, st + 0x40 + 4 * i, class << 5 | weight);
+            }
+            for k in 0..8 {
+                let v = pick(r, &[0, 1, 2, 3]);
+                w32(c, WEIGHT_TABLE + 4 * k, v);
+            }
+            for i in 0..16 {
+                w8(c, out + i, 0xee);
+            }
+            args(c, &[st, out]);
+        });
     }
 
     /// Mode 1, a template with variables (shuffled, `AssignVariations` forced to 0 or 1; mode 2
@@ -4338,14 +4296,9 @@ mod tests {
     /// without a match, and bind columns (kind 0xfe, bit 7 clear) stored into the usage area.
     #[test]
     fn resolve_event_parts_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d95b8__generated);
         store_v0!(t, a_resolve_event_parts);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D93C0),
-            fake_assign,
-            prev_cell(fake_assign),
-        );
-        run(o, t, 0x003d_95b8, &|c, r, seed| {
+        hook(0x003d_93c0, fake_assign, prev_cell(fake_assign));
+        run(t, 0x003d_95b8, &|c, r, seed| {
             let ly = DATA + 0x100;
             let sl = DATA + 0x500;
             let rq = DATA + 0x800;
@@ -4409,9 +4362,8 @@ mod tests {
     /// argument indexes 0, 1..3 and 19; a bank matching (its sub id passed) and no bank.
     #[test]
     fn eval_part_choice_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003db208__generated);
         store_v0!(t, a_eval_part_choice);
-        run_with(o, t, 0x003d_b208, map, &|c, r, seed| {
+        run_with(t, 0x003d_b208, map, &|c, r, seed| {
             let ev = DATA + 0x100;
             let ar = DATA + 0x500;
             let nm = DATA + 0x700;
@@ -4451,9 +4403,8 @@ mod tests {
     /// (-1 and set), the history push; the buffer size 0 or set (the percentage).
     #[test]
     fn notify_play_callback_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d9830__generated);
         store_v0!(t, a_notify_play_callback);
-        run_with(o, t, 0x003d_9830, map, &|c, r, seed| {
+        run_with(t, 0x003d_9830, map, &|c, r, seed| {
             let ph = DATA + 0x100;
             let ky = DATA + 0x200;
             let tp = DATA + 0x300;
@@ -4500,47 +4451,37 @@ mod tests {
 
     #[test]
     fn reset_sentence_boundary() {
-        run(
-            ssx3_ee::s14::f_003d9a40__generated,
-            a_reset_sentence,
-            0x003d_9a40,
-            &|c, r, _seed| {
-                fill(c, r, SENT, 0x500);
-            },
-        );
+        run(a_reset_sentence, 0x003d_9a40, &|c, r, _seed| {
+            fill(c, r, SENT, 0x500);
+        });
     }
 
     /// A free list (-1), the same channel, another channel (nothing); the phrase count below
     /// and at 8; phrases of 0 to 4 slots appending line records.
     #[test]
     fn sentence_append_boundary() {
-        run(
-            ssx3_ee::s14::f_003d9ac8__generated,
-            a_sentence_append,
-            0x003d_9ac8,
-            &|c, r, _seed| {
-                let sl = DATA + 0x100;
-                let ph = DATA + 0x500;
-                let ar = DATA + 0x600;
-                fill(c, r, SENT, 0x500);
-                fill(c, r, sl, 0x100);
-                fill(c, r, ar, 0x80);
-                let id = rnd(r, 3);
-                let other = rnd(r, 3);
-                let channel = pick(r, &[u32::MAX, id, other]);
-                w32(c, SENT, channel);
-                let phrases = rnd(r, 10);
-                w32(c, SENT + SENT_PHRASES, phrases);
-                let lines = rnd(r, 0x2c);
-                w32(c, SENT + SENT_LINES, lines);
-                let slots = rnd(r, 5);
-                let kind = rnd(r, 4);
-                w8(c, ph + 4, slots << 2 | kind);
-                let event = r.next_u32();
-                let variant = rnd(r, 256);
-                args(c, &[sl, id, event, ph, variant, ar]);
-            },
-        );
+        run(a_sentence_append, 0x003d_9ac8, &|c, r, _seed| {
+            let sl = DATA + 0x100;
+            let ph = DATA + 0x500;
+            let ar = DATA + 0x600;
+            fill(c, r, SENT, 0x500);
+            fill(c, r, sl, 0x100);
+            fill(c, r, ar, 0x80);
+            let id = rnd(r, 3);
+            let other = rnd(r, 3);
+            let channel = pick(r, &[u32::MAX, id, other]);
+            w32(c, SENT, channel);
+            let phrases = rnd(r, 10);
+            w32(c, SENT + SENT_PHRASES, phrases);
+            let lines = rnd(r, 0x2c);
+            w32(c, SENT + SENT_LINES, lines);
+            let slots = rnd(r, 5);
+            let kind = rnd(r, 4);
+            w8(c, ph + 4, slots << 2 | kind);
+            let event = r.next_u32();
+            let variant = rnd(r, 256);
+            args(c, &[sl, id, event, ph, variant, ar]);
+        });
     }
 
     // --- The second list. ----------------------------------------------------------------------
@@ -4606,7 +4547,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE2) != MAGIC2 {
-                        return fall_back(c, prev_cell($name), ssx3_ee::s14::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let v = answer(c, $k);
                     c.g[V0][0] = sx(v);
@@ -4617,7 +4558,7 @@ mod tests {
             fn install_scripted() {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::s14::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::s14::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -4656,11 +4597,7 @@ mod tests {
     /// `SPCH_QueueEventArgs` (gated): the 20 words it was given go to `OUT`; answers script 6.
     fn fake_queue_args(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(
-                c,
-                prev_cell(fake_queue_args),
-                ssx3_ee::s14::f_003d7418__generated,
-            );
+            return fall_back(c, prev_cell(fake_queue_args));
         }
         let buf = c.g[A0][0] as u32;
         for i in 0..20 {
@@ -4676,7 +4613,7 @@ mod tests {
     /// answers script 25.
     fn fake_eval(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_eval), ssx3_ee::s14::f_003db208__generated);
+            return fall_back(c, prev_cell(fake_eval));
         }
         let out = c.g[A3][0] as u32;
         let v = c.bus.read32(NEG);
@@ -4689,7 +4626,7 @@ mod tests {
     /// `SPCH_PickWeighted` (gated): the first `event[6]` bytes of `ORDER` go to its output.
     fn fake_pick(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_pick), ssx3_ee::s14::f_003d8cb0__generated);
+            return fall_back(c, prev_cell(fake_pick));
         }
         let event = c.g[A0][0] as u32;
         let out = c.g[A1][0] as u32;
@@ -4704,7 +4641,7 @@ mod tests {
     /// `SPCH_GetBankIdBytes` (gated): the two words at `IDS` go to its two outputs.
     fn fake_ids(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_ids), ssx3_ee::s14::f_003da3a8__generated);
+            return fall_back(c, prev_cell(fake_ids));
         }
         let (a, b) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
         let (x, y) = (c.bus.read32(IDS), c.bus.read32(IDS + 4));
@@ -4716,26 +4653,10 @@ mod tests {
 
     fn install_fakes() {
         install_scripted();
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D7418),
-            fake_queue_args,
-            prev_cell(fake_queue_args),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DB208),
-            fake_eval,
-            prev_cell(fake_eval),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D8CB0),
-            fake_pick,
-            prev_cell(fake_pick),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DA3A8),
-            fake_ids,
-            prev_cell(fake_ids),
-        );
+        hook(0x003d_7418, fake_queue_args, prev_cell(fake_queue_args));
+        hook(0x003d_b208, fake_eval, prev_cell(fake_eval));
+        hook(0x003d_8cb0, fake_pick, prev_cell(fake_pick));
+        hook(0x003d_a3a8, fake_ids, prev_cell(fake_ids));
     }
 
     /// `map` plus the hooks of this list: the fallback hook answers `FB_ANS[a0]`, the accept
@@ -4762,9 +4683,8 @@ mod tests {
     /// No array, no slots (0, negative), empty slots, other ids, the first match.
     #[test]
     fn find_bank_by_id_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d6d50__generated);
         store_v0!(t, a_find_bank_by_id);
-        run(o, t, 0x003d_6d50, &|c, r, seed| {
+        run(t, 0x003d_6d50, &|c, r, seed| {
             let array = if seed % 6 == 0 { 0 } else { AREA };
             w32(c, GAME_GP + GP_TABLES, array);
             let count = pick(r, &[0, u32::MAX, 1, 3, 6]);
@@ -4785,31 +4705,25 @@ mod tests {
     /// its end: the entry is stored or not, the position wraps), with and without a subset map.
     #[test]
     fn history_push_boundary() {
-        run(
-            ssx3_ee::s14::f_003d6ee8__generated,
-            a_history_push,
-            0x003d_6ee8,
-            &|c, r, _seed| {
-                let cols = rnd(r, 4);
-                let rows = 1 + rnd(r, 12);
-                let hist = pick(r, &[0, 1, 3, 5]);
-                let subset = rnd(r, 2) == 0;
-                table(c, r, AREA, cols, rows, hist, subset);
-                let start = ring(c, AREA);
-                let pos = pick(r, &[0, 1, hist, hist + 2, 4]);
-                w8(c, start, pos);
-                let key = r.next_u32();
-                args(c, &[AREA, key]);
-            },
-        );
+        run(a_history_push, 0x003d_6ee8, &|c, r, _seed| {
+            let cols = rnd(r, 4);
+            let rows = 1 + rnd(r, 12);
+            let hist = pick(r, &[0, 1, 3, 5]);
+            let subset = rnd(r, 2) == 0;
+            table(c, r, AREA, cols, rows, hist, subset);
+            let start = ring(c, AREA);
+            let pos = pick(r, &[0, 1, hist, hist + 2, 4]);
+            w8(c, start, pos);
+            let key = r.next_u32();
+            args(c, &[AREA, key]);
+        });
     }
 
     /// With and without the clock hook (the fake answers).
     #[test]
     fn get_time_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003db9a0__generated);
         store_v0!(t, a_get_time);
-        run(o, t, 0x003d_b9a0, &|c, _r, seed| {
+        run(t, 0x003d_b9a0, &|c, _r, seed| {
             let hook_fn = if seed % 3 == 0 { 0 } else { TIME_FN };
             w32(c, HOOKS + HOOK_TIME, hook_fn);
         });
@@ -4818,9 +4732,8 @@ mod tests {
     /// The play list of the channel or another one, with phrases (positive) or none (0, negative).
     #[test]
     fn has_pending_sentence_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003da3f0__generated);
         store_v0!(t, a_has_pending_sentence);
-        run(o, t, 0x003d_a3f0, &|c, r, _seed| {
+        run(t, 0x003d_a3f0, &|c, r, _seed| {
             let channel = pick(r, &[0, 1, 2, u32::MAX]);
             w32(c, SENT, channel);
             let phrases = pick(r, &[u32::MAX, 0, 1, 5]);
@@ -4833,9 +4746,8 @@ mod tests {
     /// Care masks and values against flags with and without ignored bits (all outcomes).
     #[test]
     fn match_flags_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003db3b8__generated);
         store_v0!(t, a_match_flags);
-        run(o, t, 0x003d_b3b8, &|c, r, seed| {
+        run(t, 0x003d_b3b8, &|c, r, seed| {
             let node = AREA;
             let care = if seed % 4 == 0 { 0 } else { rnd(r, 256) };
             w8(c, node + 2, care);
@@ -4855,9 +4767,8 @@ mod tests {
     /// output is kept when none matches.
     #[test]
     fn find_bank_data_ptr_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d83b8__generated);
         store_v0!(t, a_find_bank_data_ptr);
-        run(o, t, 0x003d_83b8, &|c, r, _seed| {
+        run(t, 0x003d_83b8, &|c, r, _seed| {
             let key = banks_and_key(c, r);
             w32(c, DATA + 0x4100, 0xdead_beef);
             args(c, &[key, DATA + 0x4100]);
@@ -4871,9 +4782,8 @@ mod tests {
     #[test]
     fn queue_event_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d76f0__generated);
         store_v0!(t, a_queue_event);
-        run(o, t, 0x003d_76f0, &|c, r, _seed| {
+        run(t, 0x003d_76f0, &|c, r, _seed| {
             zero_stack_n(c, 0x400);
             script(c, 6, &[1, 0, 7]);
             for k in 0..16 {
@@ -4900,9 +4810,8 @@ mod tests {
     /// words copied. The callees are the real ones.
     #[test]
     fn queue_event_args_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d7418__generated);
         store_v0!(t, a_queue_event_args);
-        run(o, t, 0x003d_7418, &|c, r, seed| {
+        run(t, 0x003d_7418, &|c, r, seed| {
             queue(c, r, seed % 3 != 0, 3);
             bank(c, r, 0, BANK_DATA, 1, 2, 3);
             let channel = rnd(r, 3);
@@ -4930,9 +4839,8 @@ mod tests {
     /// age and sequence ties. The callees are the real ones.
     #[test]
     fn select_request_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d7760__generated);
         store_v0!(t, a_select_request);
-        run(o, t, 0x003d_7760, &|c, r, seed| {
+        run(t, 0x003d_7760, &|c, r, seed| {
             queue(c, r, false, 2);
             bank(c, r, 0, BANK_DATA, 1, 2, 0);
             let minimum = rnd(r, 5);
@@ -4975,9 +4883,8 @@ mod tests {
     #[test]
     fn dequeue_channel_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d7ec8__generated);
         store_v0!(t, a_dequeue_channel);
-        run_with(o, t, 0x003d_7ec8, map_b, &|c, r, _seed| {
+        run_with(t, 0x003d_7ec8, map_b, &|c, r, _seed| {
             queue(c, r, true, 3);
             let mut picks = [0u32; 3];
             for v in picks.iter_mut() {
@@ -5007,9 +4914,8 @@ mod tests {
     #[test]
     fn service_channel_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d8040__generated);
         store_v0!(t, a_service_channel);
-        run(o, t, 0x003d_8040, &|c, r, _seed| {
+        run(t, 0x003d_8040, &|c, r, _seed| {
             let busy = pick(r, &[0, 0, 1]);
             w32(c, GAME_GP + GP_SERVICE_BUSY, busy);
             let pending = pick(r, &[0, 1]);
@@ -5030,9 +4936,8 @@ mod tests {
     #[test]
     fn build_sentence_with_fallback_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003da418__generated);
         store_v0!(t, a_build_sentence_with_fallback);
-        run_with(o, t, 0x003d_a418, map_b, &|c, r, _seed| {
+        run_with(t, 0x003d_a418, map_b, &|c, r, _seed| {
             let mut builds = [0u32; 4];
             for v in builds.iter_mut() {
                 *v = pick(r, &[0, 0, 3, u32::MAX]);
@@ -5054,9 +4959,8 @@ mod tests {
     /// Modes 0, 1, 2 and others; rates and bit counts that make the product negative.
     #[test]
     fn calc_buffer_size_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d6778__generated);
         store_v0!(t, a_calc_buffer_size);
-        run(o, t, 0x003d_6778, &|c, r, _seed| {
+        run(t, 0x003d_6778, &|c, r, _seed| {
             let rate = pick(
                 r,
                 &[0, 8000, 22050, 48000, u32::MAX, 0x8000_0000, 123_456_789],
@@ -5073,9 +4977,8 @@ mod tests {
     #[test]
     fn add_event_table_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d66c0__generated);
         store_v0!(t, a_add_event_table);
-        run(o, t, 0x003d_66c0, &|c, r, _seed| {
+        run(t, 0x003d_66c0, &|c, r, _seed| {
             let answer = pick(r, &[0, 1, 9]);
             script(c, 24, &[answer]);
             let key = pick(r, &[0, 3, 7, 8, 9, u32::MAX]);
@@ -5089,9 +4992,8 @@ mod tests {
     #[test]
     fn register_event_table_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d6498__generated);
         store_v0!(t, a_register_event_table);
-        run(o, t, 0x003d_6498, &|c, r, seed| {
+        run(t, 0x003d_6498, &|c, r, seed| {
             zero_stack_n(c, 0x100);
             let data = AREA + 0x4000;
             fill(c, r, data, 0x40);
@@ -5123,9 +5025,8 @@ mod tests {
     /// of the seed's share set).
     #[test]
     fn add_bank_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d69f0__generated);
         store_v0!(t, a_add_bank);
-        run(o, t, 0x003d_69f0, &|c, r, seed| {
+        run(t, 0x003d_69f0, &|c, r, seed| {
             let array = if seed % 8 == 0 { 0 } else { AREA };
             w32(c, GAME_GP + GP_TABLES, array);
             let count = pick(r, &[0, 2, 4, 8]);
@@ -5170,9 +5071,8 @@ mod tests {
     #[test]
     fn choose_sample_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d88c8__generated);
         store_v0!(t, a_choose_sample);
-        run(o, t, 0x003d_88c8, &|c, r, _seed| {
+        run(t, 0x003d_88c8, &|c, r, _seed| {
             let set = AREA;
             let sel = AREA + 0x200;
             let event = AREA + 0x400;
@@ -5234,9 +5134,8 @@ mod tests {
     #[test]
     fn choose_event_samples_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d9088__generated);
         store_v0!(t, a_choose_event_samples);
-        run(o, t, 0x003d_9088, &|c, r, seed| {
+        run(t, 0x003d_9088, &|c, r, seed| {
             let set = AREA;
             let part = AREA + 0x200;
             let ar = AREA + 0x500;
@@ -5306,9 +5205,8 @@ mod tests {
     #[test]
     fn play_sentence_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d9bd8__generated);
         store_v0!(t, a_play_sentence);
-        run_with(o, t, 0x003d_9bd8, map_b, &|c, r, seed| {
+        run_with(t, 0x003d_9bd8, map_b, &|c, r, seed| {
             zero_stack_n(c, 0x400);
             fill(c, r, SENT, 0x480);
             let bank_id = rnd(r, 3);
@@ -5385,9 +5283,8 @@ mod tests {
     #[test]
     fn build_sentence_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d9fb0__generated);
         store_v0!(t, a_build_sentence);
-        run(o, t, 0x003d_9fb0, &|c, r, seed| {
+        run(t, 0x003d_9fb0, &|c, r, seed| {
             zero_stack_n(c, 0x400);
             let ar = AREA;
             let ev = AREA + 0x400;
@@ -5498,9 +5395,8 @@ mod tests {
     /// real arguments compared.
     #[test]
     fn init_state_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d6840__generated);
         store_v0!(t, a_init_state);
-        run_with(o, t, 0x003d_6840, map_init, &|c, r, seed| {
+        run_with(t, 0x003d_6840, map_init, &|c, r, seed| {
             fill(c, r, HOOKS, 0xd80);
             fill(c, r, SENT, 0x500);
             fill_gp(c, r);
@@ -5515,77 +5411,55 @@ mod tests {
     /// No array, count 0 or negative (stored, nothing cleared), counts 1..8 over random words.
     #[test]
     fn set_bank_table_boundary() {
-        run(
-            ssx3_ee::s14::f_003d6c60__generated,
-            a_set_bank_table,
-            0x003d_6c60,
-            &|c, r, seed| {
-                fill(c, r, AREA, 0x80);
-                fill_gp(c, r);
-                let count = pick(r, &[-3i32, 0, 1, 2, 5, 8]);
-                let table = if seed % 5 == 0 { 0 } else { AREA };
-                argi(c, 0, count);
-                c.g[A1][0] = table as u64;
-            },
-        );
+        run(a_set_bank_table, 0x003d_6c60, &|c, r, seed| {
+            fill(c, r, AREA, 0x80);
+            fill_gp(c, r);
+            let count = pick(r, &[-3i32, 0, 1, 2, 5, 8]);
+            let table = if seed % 5 == 0 { 0 } else { AREA };
+            argi(c, 0, count);
+            c.g[A1][0] = table as u64;
+        });
     }
 
     #[test]
     fn reset_queue_boundary() {
-        run(
-            ssx3_ee::s14::f_003d71d8__generated,
-            a_reset_queue,
-            0x003d_71d8,
-            &|c, r, _seed| {
-                fill(c, r, REQ, 0x680);
-                fill_gp(c, r);
-            },
-        );
+        run(a_reset_queue, 0x003d_71d8, &|c, r, _seed| {
+            fill(c, r, REQ, 0x680);
+            fill_gp(c, r);
+        });
     }
 
     #[test]
     fn clear_event_tables_boundary() {
-        run(
-            ssx3_ee::s14::f_003d8278__generated,
-            a_clear_event_tables,
-            0x003d_8278,
-            &|c, r, _seed| {
-                fill(c, r, BANKS, 0x80);
-            },
-        );
+        run(a_clear_event_tables, 0x003d_8278, &|c, r, _seed| {
+            fill(c, r, BANKS, 0x80);
+        });
     }
 
     /// Seeds 0, 1, all ones and random (the sums wrap); the ring and generator start random.
     #[test]
     fn seed_random_boundary() {
-        run(
-            ssx3_ee::s14::f_003db790__generated,
-            a_seed_random,
-            0x003d_b790,
-            &|c, r, _seed| {
-                fill(c, r, HISTORY, 0x80);
-                fill(c, r, RNG, 0x20);
-                fill_gp(c, r);
-                let x = r.next_u32();
-                let s = pick(r, &[0, 1, u32::MAX, 0x8000, x]);
-                args(c, &[s]);
-            },
-        );
+        run(a_seed_random, 0x003d_b790, &|c, r, _seed| {
+            fill(c, r, HISTORY, 0x80);
+            fill(c, r, RNG, 0x20);
+            fill_gp(c, r);
+            let x = r.next_u32();
+            let s = pick(r, &[0, 1, u32::MAX, 0x8000, x]);
+            args(c, &[s]);
+        });
     }
 
     #[test]
     fn get_config_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d6768__generated);
         store_v0!(t, a_get_config);
-        run(o, t, 0x003d_6768, &|_c, _r, _seed| {});
+        run(t, 0x003d_6768, &|_c, _r, _seed| {});
     }
 
     /// Positive and negative counts (the shift wraps).
     #[test]
     fn calc_bank_table_size_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d6c58__generated);
         store_v0!(t, a_calc_bank_table_size);
-        run(o, t, 0x003d_6c58, &|c, r, _seed| {
+        run(t, 0x003d_6c58, &|c, r, _seed| {
             let x = r.next_u32();
             let n = pick(r, &[0, 1, 8, u32::MAX, 0x4000_0000, x]);
             args(c, &[n]);
@@ -5594,57 +5468,41 @@ mod tests {
 
     #[test]
     fn reset_bank_table_boundary() {
-        run(
-            ssx3_ee::s14::f_003d6d40__generated,
-            a_reset_bank_table,
-            0x003d_6d40,
-            &|c, r, _seed| fill_gp(c, r),
-        );
+        run(a_reset_bank_table, 0x003d_6d40, &|c, r, _seed| {
+            fill_gp(c, r)
+        });
     }
 
     /// `ClearBankTable` has the same typed body as `ResetBankTable`.
     #[test]
     fn clear_bank_table_boundary() {
-        run(
-            ssx3_ee::s14::f_003d6d30__generated,
-            a_reset_bank_table,
-            0x003d_6d30,
-            &|c, r, _seed| fill_gp(c, r),
-        );
+        run(a_reset_bank_table, 0x003d_6d30, &|c, r, _seed| {
+            fill_gp(c, r)
+        });
     }
 
     /// Distinct outputs, and both outputs the same word (the second store wins).
     #[test]
     fn get_bank_id_bytes_boundary() {
-        run(
-            ssx3_ee::s14::f_003da3a8__generated,
-            a_get_bank_id_bytes,
-            0x003d_a3a8,
-            &|c, r, seed| {
-                fill(c, r, AREA, 0x200);
-                let b = if seed % 4 == 0 {
-                    AREA + 0x100
-                } else {
-                    AREA + 0x104
-                };
-                args(c, &[AREA, AREA + 0x100, b]);
-            },
-        );
+        run(a_get_bank_id_bytes, 0x003d_a3a8, &|c, r, seed| {
+            fill(c, r, AREA, 0x200);
+            let b = if seed % 4 == 0 {
+                AREA + 0x100
+            } else {
+                AREA + 0x104
+            };
+            args(c, &[AREA, AREA + 0x100, b]);
+        });
     }
 
     #[test]
     fn set_time_offset_boundary() {
-        run(
-            ssx3_ee::s14::f_003da3c0__generated,
-            a_set_time_offset,
-            0x003d_a3c0,
-            &|c, r, _seed| {
-                fill_gp(c, r);
-                let x = r.next_u32();
-                let v = pick(r, &[0, u32::MAX, x]);
-                args(c, &[v]);
-            },
-        );
+        run(a_set_time_offset, 0x003d_a3c0, &|c, r, _seed| {
+            fill_gp(c, r);
+            let x = r.next_u32();
+            let v = pick(r, &[0, u32::MAX, x]);
+            args(c, &[v]);
+        });
     }
 
     /// The registration is scripted (0, 1, 9); the old body's `a1` is 0 and its `a2`, `a3` are
@@ -5652,50 +5510,35 @@ mod tests {
     #[test]
     fn add_event_table_default_boundary() {
         install_fakes();
-        run(
-            ssx3_ee::s14::f_003d6748__generated,
-            a_add_event_table_default,
-            0x003d_6748,
-            &|c, r, _seed| {
-                let answer = pick(r, &[0, 1, 9]);
-                script(c, 24, &[answer]);
-                args(c, &[AREA + 0x40, 0, 0, 0]);
-            },
-        );
+        run(a_add_event_table_default, 0x003d_6748, &|c, r, _seed| {
+            let answer = pick(r, &[0, 1, 9]);
+            script(c, 24, &[answer]);
+            args(c, &[AREA + 0x40, 0, 0, 0]);
+        });
     }
 
     /// The driver down (marker 0, random) and up (nothing but the marker and the hooks change;
     /// the two clearing callees are called with no arguments).
     #[test]
     fn shutdown_boundary() {
-        run(
-            ssx3_ee::s14::f_003d67f8__generated,
-            a_shutdown,
-            0x003d_67f8,
-            &|c, r, seed| {
-                fill(c, r, HOOKS, 0x40);
-                fill_gp(c, r);
-                let marker = match seed % 3 {
-                    0 => SPCH_UP,
-                    1 => 0,
-                    _ => r.next_u32(),
-                };
-                w32(c, GAME_GP + GP_INIT, marker);
-                args(c, &[0, 0, 0, 0]);
-            },
-        );
+        run(a_shutdown, 0x003d_67f8, &|c, r, seed| {
+            fill(c, r, HOOKS, 0x40);
+            fill_gp(c, r);
+            let marker = match seed % 3 {
+                0 => SPCH_UP,
+                1 => 0,
+                _ => r.next_u32(),
+            };
+            w32(c, GAME_GP + GP_INIT, marker);
+            args(c, &[0, 0, 0, 0]);
+        });
     }
 
     #[test]
     fn reset_channel_events_boundary() {
-        run(
-            ssx3_ee::s14::f_003d69a8__generated,
-            a_reset_channel_events,
-            0x003d_69a8,
-            &|c, r, _seed| {
-                fill(c, r, CHANNEL_LINES, 0x80);
-            },
-        );
+        run(a_reset_channel_events, 0x003d_69a8, &|c, r, _seed| {
+            fill(c, r, CHANNEL_LINES, 0x80);
+        });
     }
 
     /// The driver down (nothing, the seed is not stored); up with no array, with count 0 or
@@ -5703,63 +5546,52 @@ mod tests {
     /// and random-subset tables (both callees called with the table; their real effect compared).
     #[test]
     fn set_variation_boundary() {
-        run(
-            ssx3_ee::s14::f_003d6bc0__generated,
-            a_set_variation,
-            0x003d_6bc0,
-            &|c, r, seed| {
-                fill_gp(c, r);
-                fill(c, r, AREA, 0x80);
-                let up = if seed % 6 == 0 { 0 } else { SPCH_UP };
-                w32(c, GAME_GP + GP_INIT, up);
-                let array = if seed % 7 == 1 { 0 } else { AREA };
-                w32(c, GAME_GP + GP_TABLES, array);
-                let count = pick(r, &[-1i32, 0, 1, 3, 5, 5]);
-                w32(c, GAME_GP + GP_TABLE_COUNT, count as u32);
-                for k in 0..5 {
-                    let t = AREA + 0x200 + 0x400 * k;
-                    let cols = rnd(r, 4);
-                    let rows = rnd(r, 20);
-                    let subset = rnd(r, 2) == 0;
-                    table(c, r, t, cols, rows, 0, subset);
-                    let n = pick(r, &[0, 1, 3, 5]);
-                    let (map, _) = subset_map(c, t);
-                    w8(c, t + map, n);
-                    let ptr = if rnd(r, 5) == 0 { 0 } else { t };
-                    w32(c, AREA + 4 * k, ptr);
-                }
-                let x = r.next_u32();
-                let s = pick(r, &[0, 7, x]);
-                args(c, &[s, 0, 0, 0]);
-            },
-        );
+        run(a_set_variation, 0x003d_6bc0, &|c, r, seed| {
+            fill_gp(c, r);
+            fill(c, r, AREA, 0x80);
+            let up = if seed % 6 == 0 { 0 } else { SPCH_UP };
+            w32(c, GAME_GP + GP_INIT, up);
+            let array = if seed % 7 == 1 { 0 } else { AREA };
+            w32(c, GAME_GP + GP_TABLES, array);
+            let count = pick(r, &[-1i32, 0, 1, 3, 5, 5]);
+            w32(c, GAME_GP + GP_TABLE_COUNT, count as u32);
+            for k in 0..5 {
+                let t = AREA + 0x200 + 0x400 * k;
+                let cols = rnd(r, 4);
+                let rows = rnd(r, 20);
+                let subset = rnd(r, 2) == 0;
+                table(c, r, t, cols, rows, 0, subset);
+                let n = pick(r, &[0, 1, 3, 5]);
+                let (map, _) = subset_map(c, t);
+                w8(c, t + map, n);
+                let ptr = if rnd(r, 5) == 0 { 0 } else { t };
+                w32(c, AREA + 4 * k, ptr);
+            }
+            let x = r.next_u32();
+            let s = pick(r, &[0, 7, x]);
+            args(c, &[s, 0, 0, 0]);
+        });
     }
 
     /// No array; a slot in range; slot 0 and 5 (past the fixture's words, still valid memory).
     #[test]
     fn remove_bank_boundary() {
-        run(
-            ssx3_ee::s14::f_003d6ca0__generated,
-            a_remove_bank,
-            0x003d_6ca0,
-            &|c, r, seed| {
-                fill(c, r, AREA - 0x10, 0x80);
-                fill_gp(c, r);
-                let array = if seed % 5 == 0 { 0 } else { AREA };
-                w32(c, GAME_GP + GP_TABLES, array);
-                let slot = pick(r, &[0i32, 1, 3, 5, -1]);
-                argi(c, 0, slot);
-            },
-        );
+        run(a_remove_bank, 0x003d_6ca0, &|c, r, seed| {
+            fill(c, r, AREA - 0x10, 0x80);
+            fill_gp(c, r);
+            let array = if seed % 5 == 0 { 0 } else { AREA };
+            w32(c, GAME_GP + GP_TABLES, array);
+            let slot = pick(r, &[0i32, 1, 3, 5, -1]);
+            argi(c, 0, slot);
+        });
     }
 
     /// No array; negative slot; a count of 0xffff; entries below, at and above the count; a
     /// slot whose table pointer is empty.
     #[test]
     fn bank_has_sample_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d6cf8__generated);
         store_v0!(t, a_bank_has_sample);
-        run(o, t, 0x003d_6cf8, &|c, r, seed| {
+        run(t, 0x003d_6cf8, &|c, r, seed| {
             fill_gp(c, r);
             let array = if seed % 6 == 0 { 0 } else { AREA };
             w32(c, GAME_GP + GP_TABLES, array);
@@ -5781,9 +5613,8 @@ mod tests {
     /// ids, the second slot; high bits in the arguments (masked); no match (-1).
     #[test]
     fn find_bank_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d6db8__generated);
         store_v0!(t, a_find_bank);
-        run(o, t, 0x003d_6db8, &|c, r, seed| {
+        run(t, 0x003d_6db8, &|c, r, seed| {
             fill_gp(c, r);
             let array = if seed % 7 == 0 { 0 } else { AREA };
             w32(c, GAME_GP + GP_TABLES, array);
@@ -5820,24 +5651,18 @@ mod tests {
 
     #[test]
     fn bank_mark_variation_bits_boundary() {
-        run(
-            ssx3_ee::s14::f_003d6f80__generated,
-            a_bank_mark_variation_bits,
-            0x003d_6f80,
-            &|c, r, _seed| subset_fixture(c, r, &[0, 1, 2, 3, 5, 7, 255]),
-        );
+        run(a_bank_mark_variation_bits, 0x003d_6f80, &|c, r, _seed| {
+            subset_fixture(c, r, &[0, 1, 2, 3, 5, 7, 255])
+        });
     }
 
     /// The first map byte zero (nothing) or set (the following `(rows + 7) / 8` bytes cleared);
     /// rows 0 (nothing to clear) included.
     #[test]
     fn bank_clear_usage_bits_boundary() {
-        run(
-            ssx3_ee::s14::f_003d7038__generated,
-            a_bank_clear_usage_bits,
-            0x003d_7038,
-            &|c, r, _seed| subset_fixture(c, r, &[0, 1, 5]),
-        );
+        run(a_bank_clear_usage_bits, 0x003d_7038, &|c, r, _seed| {
+            subset_fixture(c, r, &[0, 1, 5])
+        });
     }
 
     // --- The fourth list. ----------------------------------------------------------------------
@@ -5920,16 +5745,11 @@ mod tests {
     /// eight), channel words zero and not; the channel lines reset by the real callee.
     #[test]
     fn flush_queue_boundary() {
-        run(
-            ssx3_ee::s14::f_003d7b98__generated,
-            a_flush_queue,
-            0x003d_7b98,
-            &|c, r, _seed| {
-                let chans = pick(r, &[8, 8, 40]);
-                queue(c, r, false, chans);
-                fill(c, r, CHANNEL_LINES, 0x40);
-            },
-        );
+        run(a_flush_queue, 0x003d_7b98, &|c, r, _seed| {
+            let chans = pick(r, &[8, 8, 40]);
+            queue(c, r, false, chans);
+            fill(c, r, CHANNEL_LINES, 0x40);
+        });
     }
 
     /// Busy (flag cleared, nothing else); the channel's words valid or not (16, -1); a build that
@@ -5938,35 +5758,29 @@ mod tests {
     #[test]
     fn service_channel_direct_boundary() {
         install_fakes();
-        run(
-            ssx3_ee::s14::f_003d80b0__generated,
-            a_service_channel_direct,
-            0x003d_80b0,
-            &|c, r, _seed| {
-                queue(c, r, true, 8);
-                let busy = pick(r, &[0, 0, 1]);
-                w32(c, GAME_GP + GP_SERVICE_BUSY, busy);
-                let x = rnd(r, 10);
-                let first = pick(r, &[0, 3, 15, 16, u32::MAX]);
-                w32(c, REQ + REQ_WORD_A + 4 * x, first);
-                let request = pick(r, &[0, 5, 15, 16, u32::MAX]);
-                w32(c, REQ + REQ_WORD_B + 4 * x, request);
-                let built = pick(r, &[0, 1, 4]);
-                script(c, 3, &[built]);
-                let played = pick(r, &[0, 6]);
-                script(c, 2, &[played]);
-                args(c, &[x]);
-            },
-        );
+        run(a_service_channel_direct, 0x003d_80b0, &|c, r, _seed| {
+            queue(c, r, true, 8);
+            let busy = pick(r, &[0, 0, 1]);
+            w32(c, GAME_GP + GP_SERVICE_BUSY, busy);
+            let x = rnd(r, 10);
+            let first = pick(r, &[0, 3, 15, 16, u32::MAX]);
+            w32(c, REQ + REQ_WORD_A + 4 * x, first);
+            let request = pick(r, &[0, 5, 15, 16, u32::MAX]);
+            w32(c, REQ + REQ_WORD_B + 4 * x, request);
+            let built = pick(r, &[0, 1, 4]);
+            script(c, 3, &[built]);
+            let played = pick(r, &[0, 6]);
+            script(c, 2, &[played]);
+            args(c, &[x]);
+        });
     }
 
     /// The dequeue (scripted) answers 0, 1, 7 and -1; the result passes through.
     #[test]
     fn dequeue_channel0_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d8170__generated);
         store_v0!(t, a_dequeue_channel0);
-        run(o, t, 0x003d_8170, &|c, r, _seed| {
+        run(t, 0x003d_8170, &|c, r, _seed| {
             let v = pick(r, &[0, 1, 7, u32::MAX]);
             script(c, 1, &[v]);
         });
@@ -5977,29 +5791,23 @@ mod tests {
     #[test]
     fn service_channel0_boundary() {
         install_fakes();
-        run(
-            ssx3_ee::s14::f_003d8190__generated,
-            a_service_channel0,
-            0x003d_8190,
-            &|c, r, _seed| {
-                let busy = pick(r, &[0, 0, 1]);
-                w32(c, GAME_GP + GP_SERVICE_BUSY, busy);
-                let pending = pick(r, &[0, 1]);
-                script(c, 0, &[pending]);
-                let dequeued = pick(r, &[0, 1, 2]);
-                script(c, 1, &[dequeued]);
-                let played = pick(r, &[0, 5]);
-                script(c, 2, &[played]);
-            },
-        );
+        run(a_service_channel0, 0x003d_8190, &|c, r, _seed| {
+            let busy = pick(r, &[0, 0, 1]);
+            w32(c, GAME_GP + GP_SERVICE_BUSY, busy);
+            let pending = pick(r, &[0, 1]);
+            script(c, 0, &[pending]);
+            let dequeued = pick(r, &[0, 1, 2]);
+            script(c, 1, &[dequeued]);
+            let played = pick(r, &[0, 5]);
+            script(c, 2, &[played]);
+        });
     }
 
     /// Empty slots, slots of other ids, the first match (its halfword at +0x14 is random).
     #[test]
     fn find_bank_field14_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d82b0__generated);
         store_v0!(t, a_find_bank_field14);
-        run(o, t, 0x003d_82b0, &|c, r, _seed| {
+        run(t, 0x003d_82b0, &|c, r, _seed| {
             let key = banks_and_key(c, r);
             args(c, &[key]);
         });
@@ -6009,9 +5817,8 @@ mod tests {
     #[test]
     fn call_ready_callback_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003d8598__generated);
         store_v0!(t, a_call_ready_callback);
-        run_with(o, t, 0x003d_8598, map_b, &|c, r, _seed| {
+        run_with(t, 0x003d_8598, map_b, &|c, r, _seed| {
             let hook_fn = pick(r, &[0, ACCEPT_FN, ACCEPT_FN]);
             w32(c, HOOKS + HOOK_ACCEPT, hook_fn);
             for i in 0..8 {
@@ -6028,9 +5835,8 @@ mod tests {
     /// and ignored ones. The real decode runs on both sides.
     #[test]
     fn build_sentence_part_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d8e58__generated);
         store_v0!(t, a_build_sentence_part);
-        run(o, t, 0x003d_8e58, &|c, r, _seed| {
+        run(t, 0x003d_8e58, &|c, r, _seed| {
             let (sel, phrase) = phrase_fixture(c, r);
             args(c, &[sel, phrase]);
         });
@@ -6075,9 +5881,8 @@ mod tests {
     /// `BuildSentencePart` and the decode are the real functions.
     #[test]
     fn assign_variations_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003d93c0__generated);
         store_v0!(t, a_assign_variations);
-        run(o, t, 0x003d_93c0, &|c, r, seed| {
+        run(t, 0x003d_93c0, &|c, r, seed| {
             let (sel, phrase) = phrase_fixture(c, r);
             let size = pick(r, &[0, 1000, 3000, 7]);
             w32(c, GAME_GP + GP_BUFFER_SIZE, size);
@@ -6095,9 +5900,8 @@ mod tests {
     #[test]
     fn resolve_bank_ref_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003da5c8__generated);
         store_v0!(t, a_resolve_bank_ref);
-        run(o, t, 0x003d_a5c8, &|c, r, _seed| {
+        run(t, 0x003d_a5c8, &|c, r, _seed| {
             let rf = AREA;
             let tb = AREA + 0x100;
             let out = AREA + 0x300;
@@ -6131,9 +5935,8 @@ mod tests {
     /// negative (the signed division); the real decode.
     #[test]
     fn calc_load_percent_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003da910__generated);
         store_v0!(t, a_calc_load_percent);
-        run(o, t, 0x003d_a910, &|c, r, _seed| {
+        run(t, 0x003d_a910, &|c, r, _seed| {
             let (sel, phrase) = phrase_fixture(c, r);
             let size = pick(r, &[0, 1000, 3000, 7, 0x8000_0000, u32::MAX]);
             w32(c, GAME_GP + GP_BUFFER_SIZE, size);
@@ -6146,24 +5949,19 @@ mod tests {
     #[test]
     fn shuffle_choices_boundary() {
         install_fakes();
-        run(
-            ssx3_ee::s14::f_003dab58__generated,
-            a_shuffle_choices,
-            0x003d_ab58,
-            &|c, r, _seed| {
-                let (sel, phrase) = phrase_fixture(c, r);
-                for i in 0..12 {
-                    let len = rnd(r, 7);
-                    w8(c, sel + 8 * i + SEL_ENT_LEN, len);
-                }
-                let mut answers = [0u32; 10];
-                for v in answers.iter_mut() {
-                    *v = pick(r, &[0, 1, 2, 3, 4, 5]);
-                }
-                script(c, 9, &answers);
-                args(c, &[phrase, sel]);
-            },
-        );
+        run(a_shuffle_choices, 0x003d_ab58, &|c, r, _seed| {
+            let (sel, phrase) = phrase_fixture(c, r);
+            for i in 0..12 {
+                let len = rnd(r, 7);
+                w8(c, sel + 8 * i + SEL_ENT_LEN, len);
+            }
+            let mut answers = [0u32; 10];
+            for v in answers.iter_mut() {
+                *v = pick(r, &[0, 1, 2, 3, 4, 5]);
+            }
+            script(c, 9, &answers);
+            args(c, &[phrase, sel]);
+        });
     }
 
     /// Keys -1 (no history), 0, 5 and negative halfwords; draws (scripted) small and large;
@@ -6171,9 +5969,8 @@ mod tests {
     #[test]
     fn roll_variation_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003daca8__generated);
         store_v0!(t, a_roll_variation);
-        run(o, t, 0x003d_aca8, &|c, r, _seed| {
+        run(t, 0x003d_aca8, &|c, r, _seed| {
             let slot = AREA;
             fill(c, r, slot, 0x10);
             let key = pick(r, &[0xffff, 0, 5, 0x8000]);
@@ -6189,16 +5986,11 @@ mod tests {
     /// 0 to 4 slots. The bank lookup and the decode are the real functions.
     #[test]
     fn prepare_event_samples_boundary() {
-        run(
-            ssx3_ee::s14::f_003dace8__generated,
-            a_prepare_event_samples,
-            0x003d_ace8,
-            &|c, r, _seed| {
-                let key = banks_and_key(c, r);
-                let (sel, phrase) = phrase_fixture(c, r);
-                args(c, &[key, sel, phrase]);
-            },
-        );
+        run(a_prepare_event_samples, 0x003d_ace8, &|c, r, _seed| {
+            let key = banks_and_key(c, r);
+            let (sel, phrase) = phrase_fixture(c, r);
+            args(c, &[key, sel, phrase]);
+        });
     }
 
     /// No callback (nothing); keys with and without a bank (type 0 when none); 0 to 4 slots, tag
@@ -6209,7 +6001,6 @@ mod tests {
     fn notify_event_callback_boundary() {
         install_fakes();
         run_with(
-            ssx3_ee::s14::f_003dae48__generated,
             a_notify_event_callback,
             0x003d_ae48,
             map_b,
@@ -6246,9 +6037,8 @@ mod tests {
     #[test]
     fn roll_chance_boundary() {
         install_fakes();
-        store_v0!(o, ssx3_ee::s14::f_003db008__generated);
         store_v0!(t, a_roll_chance);
-        run(o, t, 0x003d_b008, &|c, r, _seed| {
+        run(t, 0x003d_b008, &|c, r, _seed| {
             let chance = AREA;
             fill(c, r, chance, 0x10);
             let limit = pick(r, &[0, 1, 50, 100, 255]);
@@ -6263,9 +6053,8 @@ mod tests {
     /// words (the entry table moves).
     #[test]
     fn get_event_param_boundary() {
-        store_v0!(o, ssx3_ee::s14::f_003db3e0__generated);
         store_v0!(t, a_get_event_param);
-        run(o, t, 0x003d_b3e0, &|c, r, seed| {
+        run(t, 0x003d_b3e0, &|c, r, seed| {
             let header = AREA;
             fill(c, r, header, 0x200);
             let n = pick(r, &[0, 1, 5, 0x40, 0xff]);

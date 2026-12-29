@@ -938,7 +938,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -947,7 +947,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1121,13 +1121,7 @@ mod tests {
 
     /// An old/typed pair of wrappers; `$store` records `v0` for the comparison.
     macro_rules! pair {
-        ($o:ident, $n:ident, $gen:path, $ad:ident, $store:expr) => {
-            fn $o(c: &mut Cpu) {
-                $gen(c);
-                if $store {
-                    store_v0(c);
-                }
-            }
+        ($n:ident, $ad:ident, $store:expr) => {
             fn $n(c: &mut Cpu) {
                 $ad(c);
                 if $store {
@@ -1137,125 +1131,23 @@ mod tests {
         };
     }
 
-    pair!(
-        old_finish_time,
-        new_finish_time,
-        ssx3_ee::s00::f_00122d78__generated,
-        a_rider_estimate_finish_time,
-        true
-    );
-    pair!(
-        old_final_score,
-        new_final_score,
-        ssx3_ee::s00::f_00122e50__generated,
-        a_rider_estimate_final_score,
-        true
-    );
-    pair!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s00::f_001235f8__generated,
-        a_rider_force_reset,
-        false
-    );
-    pair!(
-        old_script,
-        new_script,
-        ssx3_ee::s00::f_00123da8__generated,
-        a_rider_update_from_script,
-        false
-    );
-    pair!(
-        old_quat,
-        new_quat,
-        ssx3_ee::s00::f_001241c0__generated,
-        a_quat_from_euler,
-        false
-    );
-    pair!(
-        old_stop,
-        new_stop,
-        ssx3_ee::s00::f_00125038__generated,
-        a_rider_stop_transition,
-        false
-    );
-    pair!(
-        old_add_vel,
-        new_add_vel,
-        ssx3_ee::s00::f_001250a8__generated,
-        a_rider_add_velocity,
-        false
-    );
-    pair!(
-        old_check,
-        new_check,
-        ssx3_ee::s00::f_00125228__generated,
-        a_rider_check_race_finish,
-        true
-    );
-    pair!(
-        old_quit,
-        new_quit,
-        ssx3_ee::s00::f_001253d0__generated,
-        a_rider_mark_quit_requested,
-        false
-    );
-    pair!(
-        old_boost,
-        new_boost,
-        ssx3_ee::s00::f_00125958__generated,
-        a_rider_set_boost_enabled,
-        false
-    );
-    pair!(
-        old_wind,
-        new_wind,
-        ssx3_ee::s00::f_00125970__generated,
-        a_rider_apply_wind_force,
-        false
-    );
-    pair!(
-        old_empty,
-        new_empty,
-        ssx3_ee::s00::f_00125ad0__generated,
-        a_rider_empty_progress_hook,
-        false
-    );
-    pair!(
-        old_sum,
-        new_sum,
-        ssx3_ee::s00::f_00125ad8__generated,
-        a_rider_get_sync_checksum,
-        true
-    );
-    pair!(
-        old_trick,
-        new_trick,
-        ssx3_ee::s00::f_001276f0__generated,
-        a_player_get_trick_button,
-        true
-    );
-    pair!(
-        old_uber,
-        new_uber,
-        ssx3_ee::s00::f_00127848__generated,
-        a_player_get_uber_grind_button,
-        true
-    );
-    pair!(
-        old_rumble,
-        new_rumble,
-        ssx3_ee::s00::f_001278d0__generated,
-        a_player_pulse_rumble,
-        false
-    );
-    pair!(
-        old_say,
-        new_say,
-        ssx3_ee::s08::f_002a3c00__generated,
-        a_ssx_audio_system_arcade_say20a8,
-        false
-    );
+    pair!(new_finish_time, a_rider_estimate_finish_time, true);
+    pair!(new_final_score, a_rider_estimate_final_score, true);
+    pair!(new_reset, a_rider_force_reset, false);
+    pair!(new_script, a_rider_update_from_script, false);
+    pair!(new_quat, a_quat_from_euler, false);
+    pair!(new_stop, a_rider_stop_transition, false);
+    pair!(new_add_vel, a_rider_add_velocity, false);
+    pair!(new_check, a_rider_check_race_finish, true);
+    pair!(new_quit, a_rider_mark_quit_requested, false);
+    pair!(new_boost, a_rider_set_boost_enabled, false);
+    pair!(new_wind, a_rider_apply_wind_force, false);
+    pair!(new_empty, a_rider_empty_progress_hook, false);
+    pair!(new_sum, a_rider_get_sync_checksum, true);
+    pair!(new_trick, a_player_get_trick_button, true);
+    pair!(new_uber, a_player_get_uber_grind_button, true);
+    pair!(new_rumble, a_player_pulse_rumble, false);
+    pair!(new_say, a_ssx_audio_system_arcade_say20a8, false);
 
     /// The machine, the game image (`.lit4`, tables), the fakes, and a return address.
     fn init(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
@@ -1297,13 +1189,8 @@ mod tests {
         }
     }
 
-    fn test_boundary(
-        old: fn(&mut Cpu),
-        new: fn(&mut Cpu),
-        seeds: u32,
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) {
-        fakes::boundary_mapped(old, new, seeds, setup, fakes::kernel_map, &[]);
+    fn test_boundary(new: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
+        fakes::boundary_mapped(new, seeds, setup, fakes::kernel_map, &[]);
     }
 
     /// `Rider_EstimateFinishTime`. By seed: tick count positive/zero/odd, start distance and
@@ -1312,7 +1199,7 @@ mod tests {
     /// Not reachable: none.
     #[test]
     fn rider_estimate_finish_time_boundary() {
-        test_boundary(old_finish_time, new_finish_time, 800, &|c, seed| {
+        test_boundary(new_finish_time, 800, &|c, seed| {
             c.pc = 0x0012_2d78;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x122d78);
             rider_noise(c, &mut r);
@@ -1363,7 +1250,7 @@ mod tests {
     /// and above 1 (the clamp), the estimate below and above 1000 (the clamp), edge floats.
     #[test]
     fn rider_estimate_final_score_boundary() {
-        test_boundary(old_final_score, new_final_score, 800, &|c, seed| {
+        test_boundary(new_final_score, 800, &|c, seed| {
             c.pc = 0x0012_2e50;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x122e50);
             rider_noise(c, &mut r);
@@ -1393,7 +1280,7 @@ mod tests {
     /// `Rider_ForceReset`: straight line; the state object's two words and the two calls.
     #[test]
     fn rider_force_reset_boundary() {
-        test_boundary(old_reset, new_reset, 100, &|c, seed| {
+        test_boundary(new_reset, 100, &|c, seed| {
             c.pc = 0x0012_35f8;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1235f8);
             rider_noise(c, &mut r);
@@ -1413,7 +1300,7 @@ mod tests {
     /// with the buffer contents, `a3` and the float arguments compared), edge floats.
     #[test]
     fn rider_update_from_script_boundary() {
-        test_boundary(old_script, new_script, 300, &|c, seed| {
+        test_boundary(new_script, 300, &|c, seed| {
             c.pc = 0x0012_3da8;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x123da8);
             rider_noise(c, &mut r);
@@ -1434,7 +1321,7 @@ mod tests {
     /// `Quat_FromEuler`. By seed: random angles (plus edge floats) in x, y, z; the result quad.
     #[test]
     fn quat_from_euler_boundary() {
-        test_boundary(old_quat, new_quat, 400, &|c, seed| {
+        test_boundary(new_quat, 400, &|c, seed| {
             c.pc = 0x0012_41c0;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1241c0);
             for i in 0..8u32 {
@@ -1452,7 +1339,7 @@ mod tests {
     /// 1 or not (the second lookup and the stop).
     #[test]
     fn rider_stop_transition_boundary() {
-        test_boundary(old_stop, new_stop, 400, &|c, seed| {
+        test_boundary(new_stop, 400, &|c, seed| {
             c.pc = 0x0012_5038;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x125038);
             rider_noise(c, &mut r);
@@ -1487,7 +1374,7 @@ mod tests {
     /// not (the prime call with `f12` and the new velocity).
     #[test]
     fn rider_add_velocity_boundary() {
-        test_boundary(old_add_vel, new_add_vel, 400, &|c, seed| {
+        test_boundary(new_add_vel, 400, &|c, seed| {
             c.pc = 0x0012_50a8;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1250a8);
             rider_noise(c, &mut r);
@@ -1515,7 +1402,7 @@ mod tests {
     /// Not reachable: none.
     #[test]
     fn rider_check_race_finish_boundary() {
-        test_boundary(old_check, new_check, 1600, &|c, seed| {
+        test_boundary(new_check, 1600, &|c, seed| {
             c.pc = 0x0012_5228;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x125228);
             rider_noise(c, &mut r);
@@ -1580,7 +1467,7 @@ mod tests {
     /// `Rider_MarkQuitRequested`: finish time negative (flag, vtable call, table store) or not.
     #[test]
     fn rider_mark_quit_requested_boundary() {
-        test_boundary(old_quit, new_quit, 300, &|c, seed| {
+        test_boundary(new_quit, 300, &|c, seed| {
             c.pc = 0x0012_53d0;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1253d0);
             rider_noise(c, &mut r);
@@ -1600,7 +1487,7 @@ mod tests {
     /// (still nonzero as a register: no clear).
     #[test]
     fn rider_set_boost_enabled_boundary() {
-        test_boundary(old_boost, new_boost, 200, &|c, seed| {
+        test_boundary(new_boost, 200, &|c, seed| {
             c.pc = 0x0012_5958;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x125958);
             rider_noise(c, &mut r);
@@ -1620,7 +1507,7 @@ mod tests {
     /// vector); the `.lit4` constants are fixture values.
     #[test]
     fn rider_apply_wind_force_boundary() {
-        test_boundary(old_wind, new_wind, 1200, &|c, seed| {
+        test_boundary(new_wind, 1200, &|c, seed| {
             c.pc = 0x0012_5970;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x125970);
             rider_noise(c, &mut r);
@@ -1661,11 +1548,7 @@ mod tests {
     /// test applies the push for real instead of recording it).
     fn fake_add_velocity_native(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_velocity_native),
-                ssx3_ee::s00::f_001250a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_velocity_native));
         }
         a_rider_add_velocity(c);
     }
@@ -1685,11 +1568,26 @@ mod tests {
             let mut c = crate::difftest::fresh();
             let _ = init(&mut c, 7, 0x5e07_0041_0000 ^ 0x125970);
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_001250A8),
+                0x0012_50a8,
                 fake_add_velocity_native,
                 prev_cell(fake_add_velocity_native),
             );
-            // The image holds the stock `.lit4` words; the patch rescales the share.
+            // The stock `.lit4` words (the synthetic image holds hash words there): the wind cap
+            // 1388.89, the speed per weather unit 27.78, the minimum 277.78, degrees to radians,
+            // radians to the 512-entry table, and the share 0.015 (`tick::PER_TICK`'s stock).
+            put_words(
+                &mut c,
+                GAME_GP - LIT_WIND_MAX,
+                &[
+                    0x44ad_9c72,
+                    0x41de_38e4,
+                    0x438a_e38e,
+                    0x3c8e_fa36,
+                    0x42a2_f983,
+                ],
+            );
+            put_words(&mut c, POOL_K, &[STOCK_K]);
+            // The patch rescales the share.
             assert_eq!(c.bus.read32(POOL_K), STOCK_K, "image word 0x49b88c");
             tick::set_for_test(&mut c, hz);
             tick::patch_per_tick(&mut c, hz);
@@ -1763,7 +1661,7 @@ mod tests {
     /// `Rider_EmptyProgressHook`: returns.
     #[test]
     fn rider_empty_progress_hook_boundary() {
-        test_boundary(old_empty, new_empty, 20, &|c, seed| {
+        test_boundary(new_empty, 20, &|c, seed| {
             c.pc = 0x0012_5ad0;
             let _ = init(c, seed, 0x5e07_0041_0000 ^ 0x125ad0);
         });
@@ -1772,7 +1670,7 @@ mod tests {
     /// `Rider_GetSyncChecksum`: seven random floats (edge floats now and then); the sum order.
     #[test]
     fn rider_get_sync_checksum_boundary() {
-        test_boundary(old_sum, new_sum, 600, &|c, seed| {
+        test_boundary(new_sum, 600, &|c, seed| {
             c.pc = 0x0012_5ad8;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x125ad8);
             rider_noise(c, &mut r);
@@ -1797,7 +1695,7 @@ mod tests {
     /// `Player_GetTrickButton`: the first held button at each of the 15 places, or none.
     #[test]
     fn player_get_trick_button_boundary() {
-        test_boundary(old_trick, new_trick, 300, &|c, seed| {
+        test_boundary(new_trick, 300, &|c, seed| {
             c.pc = 0x0012_76f0;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1276f0);
             let k = seed % 17;
@@ -1813,7 +1711,7 @@ mod tests {
     /// `Player_GetUberGrindButton`: the first held button at each of the 4 places, or none.
     #[test]
     fn player_get_uber_grind_button_boundary() {
-        test_boundary(old_uber, new_uber, 200, &|c, seed| {
+        test_boundary(new_uber, 200, &|c, seed| {
             c.pc = 0x0012_7848;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x127848);
             let k = seed % 6;
@@ -1829,7 +1727,7 @@ mod tests {
     /// `Player_PulseRumble`: the level above, below and equal to the stored one, edge floats.
     #[test]
     fn player_pulse_rumble_boundary() {
-        test_boundary(old_rumble, new_rumble, 400, &|c, seed| {
+        test_boundary(new_rumble, 400, &|c, seed| {
             c.pc = 0x0012_78d0;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x1278d0);
             let cur = fl(&mut r, 2.0);
@@ -1848,7 +1746,7 @@ mod tests {
     /// call with `arg`); `t0..t2` and `f12` of the context call are recorded.
     #[test]
     fn ssx_audio_system_arcade_say20a8_boundary() {
-        test_boundary(old_say, new_say, 1200, &|c, seed| {
+        test_boundary(new_say, 1200, &|c, seed| {
             c.pc = 0x002a_3c00;
             let mut r = init(c, seed, 0x5e07_0041_0000 ^ 0x2a3c00);
             c.bus.write32(GAME_GP + GP_SPEECH_HOOK, 0x0031_c128);

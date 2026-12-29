@@ -105,8 +105,6 @@ for a front end that runs the renderer's VU1 work elsewhere (below).
 
 | Feature | Meaning |
 | --- | --- |
-| `ee-threads` (default) | The EE game code crate (`ssx3-ee`: the skeleton of `generated/ee-symbols.tsv`; the name is historical). |
-| `ee-reference` | Compile the real `generated/ee` instead of the skeleton (the differential tests' oracle). |
 | `emu-gs`, `vu1-microcode` | The emulated GS and VU1 (verification renderers, `SSX3_RENDER=emu/shadow`). |
 | `callprof` | The call-graph profiler (`SSX3_CALLPROF`). |
 

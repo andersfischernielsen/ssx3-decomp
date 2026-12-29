@@ -798,7 +798,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
@@ -891,7 +890,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -900,7 +899,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1035,18 +1034,8 @@ mod tests {
     // count zero, positive (index*8 added to the table pointer) and negative; high bits in `self`
     // and index ignored by the 32-bit address/shift; both table entry points. Not reached: none.
 
-    fn old_ct3(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014dc10__generated(c);
-        put64(c, RESULT, c.g[V0][0]);
-    }
-
     fn new_ct3(c: &mut Cpu) {
         a_bolts_get_char_table3(c);
-        put64(c, RESULT, c.g[V0][0]);
-    }
-
-    fn old_ct4(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014dc50__generated(c);
         put64(c, RESULT, c.g[V0][0]);
     }
 
@@ -1077,7 +1066,6 @@ mod tests {
     #[test]
     fn bolts_get_char_table3_boundary() {
         fakes::boundary_mapped(
-            old_ct3,
             new_ct3,
             96,
             &|c, seed| {
@@ -1092,7 +1080,6 @@ mod tests {
     #[test]
     fn bolts_get_char_table4_boundary() {
         fakes::boundary_mapped(
-            old_ct4,
             new_ct4,
             96,
             &|c, seed| {
@@ -1111,17 +1098,13 @@ mod tests {
     // counts 0..2, and an unwind out of each call. Not reached: event back-edge delivery (the
     // 60 Hz fixtures never make an event due).
 
-    fn old_read(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014be70__generated(c);
-    }
-
     fn new_read(c: &mut Cpu) {
         a_bolts_read_file(c);
     }
 
     #[test]
     fn bolts_read_file_boundary() {
-        fakes::boundary(old_read, new_read, 64, &|c, seed| {
+        fakes::boundary(new_read, 64, &|c, seed| {
             c.pc = 0x0014_be70;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x14be70, 0);
             clear_cfg(c);
@@ -1193,10 +1176,6 @@ mod tests {
     // out of each fake callee; the key table typed (half of the seeds) or guest halfwords. Not
     // reached: none.
 
-    fn old_build(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014c7a0__generated(c);
-    }
-
     fn new_build(c: &mut Cpu) {
         a_bolts_build_game_bolts(c);
     }
@@ -1217,7 +1196,7 @@ mod tests {
 
     #[test]
     fn bolts_build_game_bolts_boundary() {
-        fakes::boundary(old_build, new_build, 96, &|c, seed| {
+        fakes::boundary(new_build, 96, &|c, seed| {
             c.pc = 0x0014_c7a0;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x14c7a0, 0);
             clear_cfg(c);

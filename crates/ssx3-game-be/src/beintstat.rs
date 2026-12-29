@@ -746,7 +746,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -798,13 +797,13 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     // Inside a folded producer (`GATE + 8`) the leaves run real code: they
                     // neither count nor unwind, and keep their effects (the typed side does
                     // the producer's work in Rust).
                     if $c.bus.read32(GATE + 8) != 0 {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let n = $c.bus.read32(CFG + CFG_CALLS);
                     $c.bus.write32(CFG + CFG_CALLS, n.wrapping_add(1));
@@ -820,7 +819,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -953,61 +952,37 @@ mod tests {
     /// holds the magic.
     fn fold_str_hash(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fold_str_hash),
-                ssx3_ee::s10::f_00317670__generated,
-            );
+            return fall_back(c, prev_cell(fold_str_hash));
         }
         put32(c, GATE + 8, 1);
-        fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         put32(c, GATE + 8, 0);
     }
 
     fn fold_to_ascii(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fold_to_ascii),
-                ssx3_ee::s08::f_002c2580__generated,
-            );
+            return fall_back(c, prev_cell(fold_to_ascii));
         }
         put32(c, GATE + 8, 1);
-        fakes::fold(c, ssx3_ee::s08::f_002c2580__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         put32(c, GATE + 8, 0);
     }
 
     fn fold_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fold_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fold_sprintf));
         }
         put32(c, GATE + 8, 1);
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         put32(c, GATE + 8, 0);
     }
 
     fn install_folds() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-                fold_str_hash,
-                prev_cell(fold_str_hash),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2580),
-                fold_to_ascii,
-                prev_cell(fold_to_ascii),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fold_sprintf,
-                prev_cell(fold_sprintf),
-            );
+            hook(0x0031_7670, fold_str_hash, prev_cell(fold_str_hash));
+            hook(0x002c_2580, fold_to_ascii, prev_cell(fold_to_ascii));
+            hook(0x0041_7828, fold_sprintf, prev_cell(fold_sprintf));
         });
     }
 
@@ -1018,15 +993,6 @@ mod tests {
     // whole-64 `value` below, equal to, above, high-word-positive, negative high bit, and
     // low-word-only matches; unwind at the sharing and rating calls. Not reached: unaligned
     // stack copy (folded into a direct threshold read).
-
-    fn old_trick(c: &mut Cpu) {
-        let ret = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_00149778__generated(c);
-        if c.pc == ret {
-            let v = c.g[V0][0];
-            c.bus.write64(RESULT, v);
-        }
-    }
 
     fn new_trick(c: &mut Cpu) {
         let ret = c.g[RA][0] as u32;
@@ -1039,7 +1005,7 @@ mod tests {
 
     #[test]
     fn bechar_int_is_trick_score_above_rating_boundary() {
-        fakes::boundary(old_trick, new_trick, 96, &|c, seed| {
+        fakes::boundary(new_trick, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_9778);
             let mut table = [0i32; RATING_LEVELS as usize];
             for (i, slot) in table.iter_mut().enumerate() {
@@ -1118,15 +1084,6 @@ mod tests {
     // random, the entry's old flag word random (bit 2 set), and unwind at each of the ten fake
     // calls.
 
-    fn old_reset_player(c: &mut Cpu) {
-        let ret = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_00149a88__generated(c);
-        if c.pc == ret {
-            let v = c.g[V0][0];
-            c.bus.write64(RESULT, v);
-        }
-    }
-
     fn new_reset_player(c: &mut Cpu) {
         let ret = c.g[RA][0] as u32;
         a_be_library_reset_player_profile(c);
@@ -1146,7 +1103,7 @@ mod tests {
         const VT: [u32; 3] = [F + 0x3_0700, F + 0x3_0900, F + 0x3_0b00];
         const METHODS: [u32; 3] = [0x001e_2a08, 0x0014_a0e0, 0x0014_a080];
         const LABEL_FN: u32 = 0x0014_5750;
-        fakes::boundary(old_reset_player, new_reset_player, 240, &|c, seed| {
+        fakes::boundary(new_reset_player, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_9a88);
             // The real `sprintf` (folded on the old side) reads libc state: the reent behind
             // `_impure_ptr`, its locale name and `MB_CUR_MAX`. The typed side's owned printf
@@ -1223,17 +1180,13 @@ mod tests {
     // at every call position (first delete, before/at Destroy, after Destroy, last slot and
     // the conditional delete of self). Not reached: none.
 
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s01::f_001499a8__generated(c);
-    }
-
     fn new_dtor(c: &mut Cpu) {
         a_belibrary_dtor(c);
     }
 
     #[test]
     fn belibrary_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 64, &|c, seed| {
+        fakes::boundary(new_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_99a8);
             for (i, off) in [
                 D_004A11B4, D_004A11C0, D_004A1208, D_004A11C4, D_004A120C, D_004A1210, D_004A1204,
@@ -1286,13 +1239,6 @@ mod tests {
     // none. The adapter returns to `ra` and leaves `v0` unchanged; fixture `v0` and return
     // register are written to RESULT.
 
-    fn old_stub_a078(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014a078__generated(c);
-        let v = c.g[V0][0];
-        put64(c, RESULT, v);
-        put64(c, RESULT + 8, c.pc as u64);
-    }
-
     fn new_stub_a078(c: &mut Cpu) {
         a_be_empty_stub_a078(c);
         let v = c.g[V0][0];
@@ -1303,7 +1249,6 @@ mod tests {
     #[test]
     fn be_empty_stub_a078_boundary() {
         fakes::boundary_mapped(
-            old_stub_a078,
             new_stub_a078,
             16,
             &|c, seed| {
@@ -1322,15 +1267,6 @@ mod tests {
     // load and at early/middle/last getter calls. Not reached: the unaligned copy loop (both
     // real bases are 8-byte aligned).
 
-    fn old_ctor(c: &mut Cpu) {
-        let ret = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_00149860__generated(c);
-        if c.pc == ret {
-            let v = c.g[V0][0];
-            put64(c, RESULT, v);
-        }
-    }
-
     fn new_ctor(c: &mut Cpu) {
         let ret = c.g[RA][0] as u32;
         a_be_library_ctor(c);
@@ -1342,7 +1278,7 @@ mod tests {
 
     #[test]
     fn be_library_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
+        fakes::boundary(new_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_9860);
             fill(c, &mut r, DEFAULT_BLOCK_SRC, 0xa28 / 4);
             fill(c, &mut r, DEFAULT_BLOCK_DST, 0xa28 / 4);
@@ -1367,17 +1303,13 @@ mod tests {
     // fixed 11 bytes), option-DB memset, all three profile-library resets, every grab-point
     // store, and unwind at each of the eleven fake-call positions. Not reached: none.
 
-    fn old_load_char_db(c: &mut Cpu) {
-        ssx3_ee::s01::f_00149bb8__generated(c);
-    }
-
     fn new_load_char_db(c: &mut Cpu) {
         a_belibrary_load_char_db(c);
     }
 
     #[test]
     fn belibrary_load_char_db_boundary() {
-        fakes::boundary(old_load_char_db, new_load_char_db, 80, &|c, seed| {
+        fakes::boundary(new_load_char_db, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_9bb8);
             for i in 0..0x46u32 {
                 c.bus.write8(0x0044_0f00 + i, r.next_u32() as u8);

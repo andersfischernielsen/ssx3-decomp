@@ -897,7 +897,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     disturb($c);
@@ -909,7 +909,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1110,19 +1110,12 @@ mod tests {
     /// A scrambled machine at `entry`, the image loaded (the `.lit4` pool and the vector
     /// constants), the fakes armed with a script of random words, the stack window zeroed (the
     /// old body reads stack words it never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_mapped(old, typed, entry, seeds, fakes::kernel_map, fix);
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_mapped(typed, entry, seeds, fakes::kernel_map, fix);
     }
 
     /// [`run`], the calls of the old body and of the typed one going through `map`.
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -1130,7 +1123,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1220,10 +1212,6 @@ mod tests {
 
     // --- Rider_Reset. --------------------------------------------------------------------------
 
-    fn old_reset(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011d390__generated(c);
-    }
-
     fn new_reset(c: &mut Cpu) {
         a_rider_reset(c);
     }
@@ -1253,7 +1241,7 @@ mod tests {
     /// all four start point choices, and the boost reset on and off. Not reachable: none.
     #[test]
     fn rider_reset_boundary() {
-        run(old_reset, new_reset, 0x0011_d390, 3000, &|c, r, seed| {
+        run(new_reset, 0x0011_d390, 3000, &|c, r, seed| {
             fill_rider(c, r);
             set_world(c);
             set_rider_vtable(c, r);
@@ -1281,10 +1269,6 @@ mod tests {
     }
 
     // --- Rider_Place. --------------------------------------------------------------------------
-
-    fn old_place(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011d660__generated(c);
-    }
 
     fn new_place(c: &mut Cpu) {
         let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0];
@@ -1441,14 +1425,7 @@ mod tests {
     /// ([`assert_caller_buffers`]). Not reachable: none.
     #[test]
     fn rider_place_boundary() {
-        run_mapped(
-            old_place,
-            new_place,
-            0x0011_d660,
-            4000,
-            place_map,
-            &place_setup,
-        );
+        run_mapped(new_place, 0x0011_d660, 4000, place_map, &place_setup);
         // The reachability of the branches, when every seed ran. Every run makes two sine and
         // cosine calls and one more when the tilt is taken (an arcsine call), so the runs are
         // `(sin_cos - asin) / 2` and the probes of the drop are fewer than them when some
@@ -1473,24 +1450,13 @@ mod tests {
     /// got another controller than the reset, and the tilt, are checked to have been reached.
     #[test]
     fn rider_place_repoint_boundary() {
-        run_mapped(
-            old_place,
-            new_place,
-            0x0011_d660,
-            300,
-            place_map,
-            &|c, r, seed| {
-                place_setup(c, r, seed);
-                put32(c, MUTATE, 1);
-            },
-        );
+        run_mapped(new_place, 0x0011_d660, 300, place_map, &|c, r, seed| {
+            place_setup(c, r, seed);
+            put32(c, MUTATE, 1);
+        });
         let seeds = crate::difftest::seed_count(300);
         // Each side that runs reaches setup once per seed.
-        let sides = if crate::difftest::vectors::replay() {
-            1
-        } else {
-            2
-        };
+        let sides = { 1 };
         assert_eq!(
             counted(&REPOINTED),
             sides * seeds,

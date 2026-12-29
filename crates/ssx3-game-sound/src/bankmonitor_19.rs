@@ -843,7 +843,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x22b0;
     const MAGIC: u32 = 0x5e20_001c;
@@ -902,14 +901,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -985,12 +984,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $gen:path, $adapter:path) => {
-            fn $old(c: &mut Cpu) {
-                ($gen)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:path) => {
             fn $new(c: &mut Cpu) {
                 ($adapter)(c);
                 let v = c.g[V0][0];
@@ -999,82 +993,21 @@ mod tests {
         };
     }
 
-    pair!(
-        old_aux_fade,
-        new_aux_fade,
-        ssx3_ee::s14::f_003d5cc0__generated,
-        a_path_track_update_aux_send_fade
-    );
-    pair!(
-        old_fade3,
-        new_fade3,
-        ssx3_ee::s14::f_003d5ee8__generated,
-        a_path_track_update_fade3
-    );
-    pair!(
-        old_stream_handle,
-        new_stream_handle,
-        ssx3_ee::s08::f_002bac38__generated,
-        a_music_player_get_song_stream_handle
-    );
-    pair!(
-        old_apply_delay,
-        new_apply_delay,
-        ssx3_ee::s08::f_002bac98__generated,
-        a_music_player_apply_delay_params
-    );
-    pair!(
-        old_plat_init,
-        new_plat_init,
-        ssx3_ee::s08::f_002ae048__generated,
-        a_path_plat_init
-    );
-    pair!(
-        old_song_create,
-        new_song_create,
-        ssx3_ee::s08::f_002b1b98__generated,
-        a_song_instance_create
-    );
-    pair!(
-        old_fade_step,
-        new_fade_step,
-        ssx3_ee::s08::f_002b3e20__generated,
-        a_bank_monitor_fade_step
-    );
-    pair!(
-        old_init_play,
-        new_init_play,
-        ssx3_ee::s08::f_002b9338__generated,
-        a_bank_monitor_init_current_play_params
-    );
-    pair!(
-        old_reset_params,
-        new_reset_params,
-        ssx3_ee::s08::f_002b93b8__generated,
-        a_bank_monitor_reset_current_params
-    );
-    pair!(
-        old_push_params,
-        new_push_params,
-        ssx3_ee::s08::f_002b95b0__generated,
-        a_bank_monitor_push_default_params
-    );
-    pair!(
-        old_func325f44,
-        new_func325f44,
-        ssx3_ee::s10::f_00325f44__generated,
-        a_func_00325f44
-    );
-    pair!(
-        old_enc_sizes,
-        new_enc_sizes,
-        ssx3_ee::s13::f_003beca0__generated,
-        a_snd_enc_buffer_sizes
-    );
+    pair!(new_aux_fade, a_path_track_update_aux_send_fade);
+    pair!(new_fade3, a_path_track_update_fade3);
+    pair!(new_stream_handle, a_music_player_get_song_stream_handle);
+    pair!(new_apply_delay, a_music_player_apply_delay_params);
+    pair!(new_plat_init, a_path_plat_init);
+    pair!(new_song_create, a_song_instance_create);
+    pair!(new_fade_step, a_bank_monitor_fade_step);
+    pair!(new_init_play, a_bank_monitor_init_current_play_params);
+    pair!(new_reset_params, a_bank_monitor_reset_current_params);
+    pair!(new_push_params, a_bank_monitor_push_default_params);
+    pair!(new_func325f44, a_func_00325f44);
+    pair!(new_enc_sizes, a_snd_enc_buffer_sizes);
 
-    fn run_leaf(old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+    fn run_leaf(typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             120,
             &|c, seed| {
@@ -1089,29 +1022,27 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| prepare(c, seed, entry, fix));
+        fakes::boundary(typed, seeds, &|c, seed| prepare(c, seed, entry, fix));
     }
 
     /// [`run_calls`], and `seeds` more machines on which one of the first `calls` calls does not
     /// come back, each in turn.
     fn run_stops(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         calls: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        run_calls(old, typed, entry, seeds, fix);
+        run_calls(typed, entry, seeds, fix);
         let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
         let all = |_: &mut Cpu, _: &[u64; 7]| fakes::Map::Keep;
-        fakes::boundary_mapped_unwinding(old, typed, seeds, calls, &setup, all, &[]);
+        fakes::boundary_mapped_unwinding(typed, seeds, calls, &setup, all, &[]);
     }
 
     /// A scrambled machine at `entry` with the fakes armed, then `fix`.
@@ -1201,15 +1132,9 @@ mod tests {
 
     #[test]
     fn path_track_update_aux_send_fade_boundary() {
-        run_calls(
-            old_aux_fade,
-            new_aux_fade,
-            0x003d_5cc0,
-            400,
-            &|c, r, seed| {
-                fade_fixture(c, r, seed, false);
-            },
-        );
+        run_calls(new_aux_fade, 0x003d_5cc0, 400, &|c, r, seed| {
+            fade_fixture(c, r, seed, false);
+        });
     }
 
     // --- PATH_TrackUpdateFade3. -----------------------------------------------------------------
@@ -1218,7 +1143,7 @@ mod tests {
     // 0xffffffffffffff80 mask the old body leaves in a2).
     #[test]
     fn path_track_update_fade3_boundary() {
-        run_calls(old_fade3, new_fade3, 0x003d_5ee8, 400, &|c, r, seed| {
+        run_calls(new_fade3, 0x003d_5ee8, 400, &|c, r, seed| {
             fade_fixture(c, r, seed, true);
         });
     }
@@ -1229,29 +1154,23 @@ mod tests {
     // v0 passed through.
     #[test]
     fn music_player_get_song_stream_handle_boundary() {
-        run_calls(
-            old_stream_handle,
-            new_stream_handle,
-            0x002b_ac38,
-            160,
-            &|c, r, seed| {
-                let this = FIX + 0x4000;
-                fill(c, r, this, 0x420 / 4);
-                let song = if seed % 4 == 0 {
-                    0
-                } else if seed % 5 == 0 {
-                    r.next_u32() | 0x8000_0000
-                } else {
-                    (FIX + 0x5000) | (r.next_u32() & 0xff)
-                };
-                put32(c, this + MP_SONG, song);
-                put64(c, CFG_ANS_STREAM, rand64(r));
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = rand64(r);
-                c.g[A2][0] = rand64(r);
-                c.g[A3][0] = rand64(r);
-            },
-        );
+        run_calls(new_stream_handle, 0x002b_ac38, 160, &|c, r, seed| {
+            let this = FIX + 0x4000;
+            fill(c, r, this, 0x420 / 4);
+            let song = if seed % 4 == 0 {
+                0
+            } else if seed % 5 == 0 {
+                r.next_u32() | 0x8000_0000
+            } else {
+                (FIX + 0x5000) | (r.next_u32() & 0xff)
+            };
+            put32(c, this + MP_SONG, song);
+            put64(c, CFG_ANS_STREAM, rand64(r));
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = rand64(r);
+            c.g[A2][0] = rand64(r);
+            c.g[A3][0] = rand64(r);
+        });
     }
 
     // --- MusicPlayer_ApplyDelayParams. ----------------------------------------------------------
@@ -1259,21 +1178,15 @@ mod tests {
     // full 64-bit returned v0. Noncanonical high words on self/a2/a3 are exercised.
     #[test]
     fn music_player_apply_delay_params_boundary() {
-        run_calls(
-            old_apply_delay,
-            new_apply_delay,
-            0x002b_ac98,
-            160,
-            &|c, r, _| {
-                let this = FIX + 0x4000;
-                fill(c, r, this, 0x420 / 4);
-                put32(c, this + MP_SONG, r.next_u32() | 0x8000_0000);
-                put64(c, CFG_ANS_DELAY, rand64(r));
-                c.g[A0][0] = (rand64(r) & !0xffff_ffffu64) | (this as u64);
-                c.g[A2][0] = rand64(r);
-                c.g[A3][0] = rand64(r);
-            },
-        );
+        run_calls(new_apply_delay, 0x002b_ac98, 160, &|c, r, _| {
+            let this = FIX + 0x4000;
+            fill(c, r, this, 0x420 / 4);
+            put32(c, this + MP_SONG, r.next_u32() | 0x8000_0000);
+            put64(c, CFG_ANS_DELAY, rand64(r));
+            c.g[A0][0] = (rand64(r) & !0xffff_ffffu64) | (this as u64);
+            c.g[A2][0] = rand64(r);
+            c.g[A3][0] = rand64(r);
+        });
     }
 
     // --- PATH_PlatInit. -------------------------------------------------------------------------
@@ -1283,20 +1196,13 @@ mod tests {
     // hook-table stores and the v0 address 0x2ae000.
     #[test]
     fn path_plat_init_boundary() {
-        run_stops(
-            old_plat_init,
-            new_plat_init,
-            0x002a_e048,
-            160,
-            2,
-            &|c, r, _| {
-                put64(c, CFG_ANS_CLIENT, rand64(r));
-                put64(c, CFG_CLOBBER_A3, rand64(r));
-                put64(c, CFG_ANS_SYNC, rand64(r));
-                c.g[A0][0] = rand64(r);
-                c.g[A1][0] = rand64(r);
-            },
-        );
+        run_stops(new_plat_init, 0x002a_e048, 160, 2, &|c, r, _| {
+            put64(c, CFG_ANS_CLIENT, rand64(r));
+            put64(c, CFG_CLOBBER_A3, rand64(r));
+            put64(c, CFG_ANS_SYNC, rand64(r));
+            c.g[A0][0] = rand64(r);
+            c.g[A1][0] = rand64(r);
+        });
     }
 
     // --- SongInstance_Create. -------------------------------------------------------------------
@@ -1306,24 +1212,17 @@ mod tests {
     // forwarded as the constructor's `this`, and the full 64-bit returned v0.
     #[test]
     fn song_instance_create_boundary() {
-        run_stops(
-            old_song_create,
-            new_song_create,
-            0x002b_1b98,
-            160,
-            2,
-            &|c, r, seed| {
-                put64(c, CFG_ALLOC_RET, rand64(r));
-                put64(c, CFG_CTOR_RET, rand64(r));
-                for i in 0..8usize {
-                    let mut v = rand64(r);
-                    if i == 4 && seed % 3 == 0 {
-                        v = (v & !0xffu64) | 0x80;
-                    }
-                    c.g[A0 + i][0] = v;
+        run_stops(new_song_create, 0x002b_1b98, 160, 2, &|c, r, seed| {
+            put64(c, CFG_ALLOC_RET, rand64(r));
+            put64(c, CFG_CTOR_RET, rand64(r));
+            for i in 0..8usize {
+                let mut v = rand64(r);
+                if i == 4 && seed % 3 == 0 {
+                    v = (v & !0xffu64) | 0x80;
                 }
-            },
-        );
+                c.g[A0 + i][0] = v;
+            }
+        });
     }
 
     // --- func_002B3E20 (base-volume fade step). -------------------------------------------------
@@ -1336,7 +1235,7 @@ mod tests {
         fn bits(v: f32) -> u32 {
             v.to_bits()
         }
-        run_leaf(old_fade_step, new_fade_step, &|c, r, seed| {
+        run_leaf(new_fade_step, &|c, r, seed| {
             c.pc = 0x002b_3e20;
             let this = FIX + 0x4000;
             let song = FIX + 0x5000;
@@ -1369,23 +1268,17 @@ mod tests {
     // a1..a3 preserved in the call.
     #[test]
     fn bank_monitor_init_current_play_params_boundary() {
-        run_calls(
-            old_init_play,
-            new_init_play,
-            0x002b_9338,
-            160,
-            &|c, r, _| {
-                let this = FIX + 0x4000;
-                fill(c, r, this, 0x100 / 4);
-                put32(c, this + OPT_INST, r.next_u32());
-                put32(c, this + OPT_CURRENT, r.next_u32());
-                put64(c, CFG_ANS_PLAY_OPTS, rand64(r));
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = rand64(r);
-                c.g[A2][0] = rand64(r);
-                c.g[A3][0] = rand64(r);
-            },
-        );
+        run_calls(new_init_play, 0x002b_9338, 160, &|c, r, _| {
+            let this = FIX + 0x4000;
+            fill(c, r, this, 0x100 / 4);
+            put32(c, this + OPT_INST, r.next_u32());
+            put32(c, this + OPT_CURRENT, r.next_u32());
+            put64(c, CFG_ANS_PLAY_OPTS, rand64(r));
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = rand64(r);
+            c.g[A2][0] = rand64(r);
+            c.g[A3][0] = rand64(r);
+        });
     }
 
     // Fixture shared by ResetCurrentParams and PushDefaultParams: a level index 0..3 (push
@@ -1435,26 +1328,18 @@ mod tests {
     // re-reads (including the +0x68 store aliasing the index field), and v0 = lw(self+0x7c).
     #[test]
     fn bank_monitor_reset_current_params_boundary() {
-        run_calls(
-            old_reset_params,
-            new_reset_params,
-            0x002b_93b8,
-            200,
-            &|c, r, seed| opts_fixture(c, r, seed, false),
-        );
+        run_calls(new_reset_params, 0x002b_93b8, 200, &|c, r, seed| {
+            opts_fixture(c, r, seed, false)
+        });
     }
 
     // --- BankMonitor_PushDefaultParams. ---------------------------------------------------------
     // Same as the reset fixture with the level index incremented first (stays in 0..3).
     #[test]
     fn bank_monitor_push_default_params_boundary() {
-        run_calls(
-            old_push_params,
-            new_push_params,
-            0x002b_95b0,
-            200,
-            &|c, r, seed| opts_fixture(c, r, seed, true),
-        );
+        run_calls(new_push_params, 0x002b_95b0, 200, &|c, r, seed| {
+            opts_fixture(c, r, seed, true)
+        });
     }
 
     // --- func_00325F44. -------------------------------------------------------------------------
@@ -1463,20 +1348,14 @@ mod tests {
     // back through.
     #[test]
     fn func_00325f44_boundary() {
-        run_calls(
-            old_func325f44,
-            new_func325f44,
-            0x0032_5f44,
-            80,
-            &|c, r, _| {
-                put64(c, CFG_ANS_PREPROC, rand64(r));
-                for i in 0..8usize {
-                    c.g[A0 + i][0] = rand64(r);
-                }
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        run_calls(new_func325f44, 0x0032_5f44, 80, &|c, r, _| {
+            put64(c, CFG_ANS_PREPROC, rand64(r));
+            for i in 0..8usize {
+                c.g[A0 + i][0] = rand64(r);
+            }
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- func_003BECA0 (SNDENC_BufferSizes). ----------------------------------------------------
@@ -1486,7 +1365,7 @@ mod tests {
     // state and work stores at varied low-pointer words with junk high words.
     #[test]
     fn snd_enc_buffer_sizes_boundary() {
-        run_leaf(old_enc_sizes, new_enc_sizes, &|c, r, seed| {
+        run_leaf(new_enc_sizes, &|c, r, seed| {
             c.pc = 0x003b_eca0;
             for i in 0..(0x200u32 / 4) {
                 put32(c, FIX + 0x5000 + 4 * i, r.next_u32());

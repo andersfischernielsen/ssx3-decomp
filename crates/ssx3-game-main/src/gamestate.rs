@@ -1020,7 +1020,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::difftest::{hold_live, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::vbase::VbPtr;
@@ -1146,7 +1145,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1158,7 +1157,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident, $value:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1177,11 +1176,7 @@ mod tests {
 
     fn fake_be_iface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_be_iface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_iface));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BE_IFACE, ra);
@@ -1203,11 +1198,7 @@ mod tests {
 
     fn fake_get_section(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_section),
-                ssx3_ee::s05::f_0022e098__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_section));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GET_SECTION, ra);
@@ -1217,11 +1208,7 @@ mod tests {
 
     fn fake_table_has(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_table_has),
-                ssx3_ee::s10::f_00309dd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_table_has));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TABLE_HAS, ra);
@@ -1233,11 +1220,7 @@ mod tests {
 
     fn fake_replay_paused(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_replay_paused),
-                ssx3_ee::s07::f_00270280__generated,
-            );
+            return fall_back(c, prev_cell(fake_replay_paused));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, REPLAY_PAUSED, ra);
@@ -1247,11 +1230,7 @@ mod tests {
 
     fn fake_str_hash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_str_hash),
-                ssx3_ee::s10::f_00317670__generated,
-            );
+            return fall_back(c, prev_cell(fake_str_hash));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, STR_HASH, ra);
@@ -1269,11 +1248,7 @@ mod tests {
 
     fn fake_ui_find_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_find_state),
-                ssx3_ee::s13::f_0039f9d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_find_state));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UI_FIND_STATE, ra);
@@ -1300,11 +1275,7 @@ mod tests {
     gated_stub!(fake_ui_close_all, UI_CLOSE_ALL, s13, f_0039f840__generated);
     fn fake_unload_world(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_unload_world),
-                ssx3_ee::s07::f_00278cd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_unload_world));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UNLOAD_WORLD, ra);
@@ -1317,11 +1288,7 @@ mod tests {
 
     fn fake_is_load_done(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_load_done),
-                ssx3_ee::s07::f_00278d58__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_load_done));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, IS_LOAD_DONE, ra);
@@ -1334,11 +1301,7 @@ mod tests {
 
     fn fake_list_add_choice(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_add_choice),
-                ssx3_ee::s07::f_00278e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_add_choice));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIST_ADD_CHOICE, ra);
@@ -1353,11 +1316,7 @@ mod tests {
 
     fn fake_list_get_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_get_state),
-                ssx3_ee::s07::f_002791d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_get_state));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIST_GET_STATE, ra);
@@ -1371,11 +1330,7 @@ mod tests {
 
     fn fake_computer_slots(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_computer_slots),
-                ssx3_ee::s00::f_0012abd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_computer_slots));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_COMPUTER_SLOTS, ra);
@@ -1385,11 +1340,7 @@ mod tests {
 
     fn fake_actor_slots(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_actor_slots),
-                ssx3_ee::s00::f_0012acf8__generated,
-            );
+            return fall_back(c, prev_cell(fake_actor_slots));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_ACTOR_SLOTS, ra);
@@ -1431,11 +1382,7 @@ mod tests {
 
     fn fake_setup_computers(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_setup_computers),
-                ssx3_ee::s00::f_00128958__generated,
-            );
+            return fall_back(c, prev_cell(fake_setup_computers));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_SETUP_COMPUTERS, ra);
@@ -1455,11 +1402,7 @@ mod tests {
 
     fn fake_reset_default(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_default),
-                ssx3_ee::s00::f_001289f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_default));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_RESET_DEFAULT, ra);
@@ -1473,11 +1416,7 @@ mod tests {
 
     fn fake_all_loaded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_all_loaded),
-                ssx3_ee::s00::f_0012a180__generated,
-            );
+            return fall_back(c, prev_cell(fake_all_loaded));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_ALL_LOADED, ra);
@@ -1500,11 +1439,7 @@ mod tests {
 
     fn fake_streamer_clearance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_streamer_clearance),
-                ssx3_ee::s13::f_003a9770__generated,
-            );
+            return fall_back(c, prev_cell(fake_streamer_clearance));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, STREAMER_CLEARANCE, ra);
@@ -1515,11 +1450,7 @@ mod tests {
 
     fn fake_transition_man(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_transition_man),
-                ssx3_ee::s06::f_00230698__generated,
-            );
+            return fall_back(c, prev_cell(fake_transition_man));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TRANSITION_MAN, ra);
@@ -1528,11 +1459,7 @@ mod tests {
 
     fn fake_active_field(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_active_field),
-                ssx3_ee::s07::f_00279298__generated,
-            );
+            return fall_back(c, prev_cell(fake_active_field));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, ACTIVE_FIELD, ra);
@@ -1542,11 +1469,7 @@ mod tests {
 
     fn fake_skip_finish(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_skip_finish),
-                ssx3_ee::s07::f_0027a9f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_skip_finish));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SKIP_FINISH, ra);
@@ -1558,11 +1481,7 @@ mod tests {
 
     fn fake_finish_active(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_finish_active),
-                ssx3_ee::s07::f_0027aa80__generated,
-            );
+            return fall_back(c, prev_cell(fake_finish_active));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, FINISH_ACTIVE, ra);
@@ -1580,11 +1499,7 @@ mod tests {
 
     fn fake_list_play_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_play_status),
-                ssx3_ee::s07::f_00279220__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_play_status));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIST_PLAY_STATUS, ra);
@@ -1594,11 +1509,7 @@ mod tests {
 
     fn fake_rider_start_pos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_start_pos),
-                ssx3_ee::s00::f_00122c28__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_start_pos));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RIDER_START_POS, ra);
@@ -1618,11 +1529,7 @@ mod tests {
 
     fn fake_visited_leaf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_visited_leaf),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_visited_leaf));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, VISITED_LEAF, ra);
@@ -1631,11 +1538,7 @@ mod tests {
 
     fn fake_goto_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_goto_next),
-                ssx3_ee::s06::f_00233aa0__generated,
-            );
+            return fall_back(c, prev_cell(fake_goto_next));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GOTO_NEXT, ra);
@@ -1648,267 +1551,150 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
+            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
+            hook(0x0014_4bc0, fake_track_info, prev_cell(fake_track_info));
+            hook(0x0022_e098, fake_get_section, prev_cell(fake_get_section));
+            hook(0x0030_9dd0, fake_table_has, prev_cell(fake_table_has));
+            hook(0x0030_9e50, fake_table_call, prev_cell(fake_table_call));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_instance,
-                prev_cell(fake_be_instance),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_iface,
-                prev_cell(fake_be_iface),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BC0),
-                fake_track_info,
-                prev_cell(fake_track_info),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022E098),
-                fake_get_section,
-                prev_cell(fake_get_section),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00309DD0),
-                fake_table_has,
-                prev_cell(fake_table_has),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00309E50),
-                fake_table_call,
-                prev_cell(fake_table_call),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00270280),
+                0x0027_0280,
                 fake_replay_paused,
                 prev_cell(fake_replay_paused),
             );
+            hook(0x0031_7670, fake_str_hash, prev_cell(fake_str_hash));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-                fake_str_hash,
-                prev_cell(fake_str_hash),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00234BE8),
+                0x0023_4be8,
                 fake_play_script_event,
                 prev_cell(fake_play_script_event),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F9D8),
+                0x0039_f9d8,
                 fake_ui_find_state,
                 prev_cell(fake_ui_find_state),
             );
+            hook(0x0028_b180, fake_audio_get, prev_cell(fake_audio_get));
+            hook(0x0029_c7b0, fake_audio_gate, prev_cell(fake_audio_gate));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
-                fake_audio_get,
-                prev_cell(fake_audio_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_0029C7B0),
-                fake_audio_gate,
-                prev_cell(fake_audio_gate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028C8C0),
+                0x0028_c8c0,
                 fake_audio_countdown,
                 prev_cell(fake_audio_countdown),
             );
+            hook(0x0029_c420, fake_audio_light, prev_cell(fake_audio_light));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_0029C420),
-                fake_audio_light,
-                prev_cell(fake_audio_light),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00113B10),
+                0x0011_3b10,
                 fake_ai_set_race_state,
                 prev_cell(fake_ai_set_race_state),
             );
+            hook(0x0014_de68, fake_be_set_state, prev_cell(fake_be_set_state));
+            hook(0x0039_f840, fake_ui_close_all, prev_cell(fake_ui_close_all));
+            hook(0x0027_8cd8, fake_unload_world, prev_cell(fake_unload_world));
+            hook(0x0027_90a0, fake_list_stop, prev_cell(fake_list_stop));
+            hook(0x0027_8d58, fake_is_load_done, prev_cell(fake_is_load_done));
+            hook(0x0027_8f38, fake_list_prepare, prev_cell(fake_list_prepare));
+            hook(0x0027_8e20, fake_list_add, prev_cell(fake_list_add));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DE68),
-                fake_be_set_state,
-                prev_cell(fake_be_set_state),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F840),
-                fake_ui_close_all,
-                prev_cell(fake_ui_close_all),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278CD8),
-                fake_unload_world,
-                prev_cell(fake_unload_world),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002790A0),
-                fake_list_stop,
-                prev_cell(fake_list_stop),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278D58),
-                fake_is_load_done,
-                prev_cell(fake_is_load_done),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278F38),
-                fake_list_prepare,
-                prev_cell(fake_list_prepare),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278E20),
-                fake_list_add,
-                prev_cell(fake_list_add),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278E50),
+                0x0027_8e50,
                 fake_list_add_choice,
                 prev_cell(fake_list_add_choice),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002791D8),
+                0x0027_91d8,
                 fake_list_get_state,
                 prev_cell(fake_list_get_state),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012ABD0),
+                0x0012_abd0,
                 fake_computer_slots,
                 prev_cell(fake_computer_slots),
             );
+            hook(0x0012_acf8, fake_actor_slots, prev_cell(fake_actor_slots));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012ACF8),
-                fake_actor_slots,
-                prev_cell(fake_actor_slots),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00238160),
+                0x0023_8160,
                 fake_gamemode_start_mode,
                 prev_cell(fake_gamemode_start_mode),
             );
+            hook(0x0014_4d98, fake_set_num_ai, prev_cell(fake_set_num_ai));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144D98),
-                fake_set_num_ai,
-                prev_cell(fake_set_num_ai),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147338),
+                0x0014_7338,
                 fake_player_set_char,
                 prev_cell(fake_player_set_char),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001473D0),
+                0x0014_73d0,
                 fake_player_set_alt,
                 prev_cell(fake_player_set_alt),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012B030),
+                0x0012_b030,
                 fake_remove_computers,
                 prev_cell(fake_remove_computers),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012B000),
+                0x0012_b000,
                 fake_remove_actors,
                 prev_cell(fake_remove_actors),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00128958),
+                0x0012_8958,
                 fake_setup_computers,
                 prev_cell(fake_setup_computers),
             );
+            hook(0x0012_8998, fake_setup_actors, prev_cell(fake_setup_actors));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00128998),
-                fake_setup_actors,
-                prev_cell(fake_setup_actors),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_001289F0),
+                0x0012_89f0,
                 fake_reset_default,
                 prev_cell(fake_reset_default),
             );
+            hook(0x0012_8a10, fake_reset_order, prev_cell(fake_reset_order));
+            hook(0x0012_96f8, fake_load_next, prev_cell(fake_load_next));
+            hook(0x0012_a180, fake_all_loaded, prev_cell(fake_all_loaded));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00128A10),
-                fake_reset_order,
-                prev_cell(fake_reset_order),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_001296F8),
-                fake_load_next,
-                prev_cell(fake_load_next),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012A180),
-                fake_all_loaded,
-                prev_cell(fake_all_loaded),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00233B28),
+                0x0023_3b28,
                 fake_game_state_load,
                 prev_cell(fake_game_state_load),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9658),
+                0x003a_9658,
                 fake_streamer_set_view,
                 prev_cell(fake_streamer_set_view),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9770),
+                0x003a_9770,
                 fake_streamer_clearance,
                 prev_cell(fake_streamer_clearance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00230698),
+                0x0023_0698,
                 fake_transition_man,
                 prev_cell(fake_transition_man),
             );
+            hook(0x0027_9298, fake_active_field, prev_cell(fake_active_field));
+            hook(0x0027_a9f0, fake_skip_finish, prev_cell(fake_skip_finish));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00279298),
-                fake_active_field,
-                prev_cell(fake_active_field),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0027A9F0),
-                fake_skip_finish,
-                prev_cell(fake_skip_finish),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0027AA80),
+                0x0027_aa80,
                 fake_finish_active,
                 prev_cell(fake_finish_active),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00279220),
+                0x0027_9220,
                 fake_list_play_status,
                 prev_cell(fake_list_play_status),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00122C28),
+                0x0012_2c28,
                 fake_rider_start_pos,
                 prev_cell(fake_rider_start_pos),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s04::OVERRIDE_001F36D8),
+                0x001f_36d8,
                 fake_load_clear_busy,
                 prev_cell(fake_load_clear_busy),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B3A70),
-                fake_music_pause,
-                prev_cell(fake_music_pause),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028CD48),
-                fake_play_peak,
-                prev_cell(fake_play_peak),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_visited_leaf,
-                prev_cell(fake_visited_leaf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00233AA0),
-                fake_goto_next,
-                prev_cell(fake_goto_next),
-            );
+            hook(0x002b_3a70, fake_music_pause, prev_cell(fake_music_pause));
+            hook(0x0028_cd48, fake_play_peak, prev_cell(fake_play_peak));
+            hook(0x0014_06c0, fake_visited_leaf, prev_cell(fake_visited_leaf));
+            hook(0x0023_3aa0, fake_goto_next, prev_cell(fake_goto_next));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1940,10 +1726,7 @@ mod tests {
     const JOURNAL_ENTRIES: u32 = 8;
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1951,12 +1734,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1986,32 +1764,22 @@ mod tests {
     // Branches: TableHasFunction nonzero (calls CallTableFunction) vs zero (skips it). Every
     // call is logged with whole 64-bit name lane (noncanonical high words in some seeds).
 
-    pair_void!(
-        old_play_script_event,
-        new_play_script_event,
-        ssx3_ee::s06::f_00234be8__generated,
-        a_game_state_play_script_event
-    );
+    pair_void!(new_play_script_event, a_game_state_play_script_event);
 
     #[test]
     fn game_state_play_script_event_boundary() {
-        fakes::boundary(
-            old_play_script_event,
-            new_play_script_event,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_4be8);
-                world_chain(c);
-                put32(c, GAME_GP.wrapping_add(0xce8 as u32), WS);
-                put32(c, TRACK, 0x1000 + seed * 7);
-                cfg(c, CFG_TABLE_HAS, if seed % 2 == 0 { 0 } else { 0x1234 });
-                cfg(c, CFG_SECTION, 0x2000 + seed * 3);
-                let hi = high_bits(&mut r, seed);
-                c.g[A0][0] = ptr_hi(SELF, hi);
-                let hi = high_bits(&mut r, seed + 1);
-                c.g[A1][0] = ptr_hi(NAME, hi);
-            },
-        );
+        fakes::boundary(new_play_script_event, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_4be8);
+            world_chain(c);
+            put32(c, GAME_GP.wrapping_add(0xce8 as u32), WS);
+            put32(c, TRACK, 0x1000 + seed * 7);
+            cfg(c, CFG_TABLE_HAS, if seed % 2 == 0 { 0 } else { 0x1234 });
+            cfg(c, CFG_SECTION, 0x2000 + seed * 3);
+            let hi = high_bits(&mut r, seed);
+            c.g[A0][0] = ptr_hi(SELF, hi);
+            let hi = high_bits(&mut r, seed + 1);
+            c.g[A1][0] = ptr_hi(NAME, hi);
+        });
     }
 
     // --- GameStateCountdown_Update (0x0023_4c68). ----------------------------------------------
@@ -2021,12 +1789,7 @@ mod tests {
     // including negative/zero/32-bit-boundary timers. Not reached: the wrapper's rate guard
     // (60 Hz boundary) and an unwinding callee.
 
-    pair_void!(
-        old_countdown_update,
-        new_countdown_update,
-        ssx3_ee::s06::f_00234c68__generated,
-        a_game_state_countdown_update
-    );
+    pair_void!(new_countdown_update, a_game_state_countdown_update);
 
     #[test]
     fn game_state_countdown_update_boundary() {
@@ -2048,34 +1811,29 @@ mod tests {
             300,
             0xffff_fffe,
         ];
-        fakes::boundary(
-            old_countdown_update,
-            new_countdown_update,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_4c68);
-                world_chain(c);
-                let kind = seed % 12;
-                let q = (seed / 12) as usize;
-                cfg(c, CFG_PAUSED, (kind == 0) as u32);
-                let mode = if kind == 1 {
-                    4
-                } else {
-                    [0u8, 1, 2, 3, 5][(seed / 12) as usize % 5]
-                };
-                put8(c, D_WORLD_TYPE, mode);
-                let frames = FRAMES[q % FRAMES.len()];
-                put32(c, RACE + AI_COUNTDOWN_FRAMES, frames);
-                let obj = if q % 2 == 0 { OBJ } else { 0 };
-                cfg(c, CFG_OBJ, obj);
-                if obj == OBJ {
-                    put32(c, OBJ + 0x8, TABLE);
-                    put16(c, TABLE + 0xc0, (0x10i16 + (q as i16 & 0xf)) as u16);
-                    put32(c, TABLE + 0xc4, fakes::FAKE);
-                }
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_countdown_update, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_4c68);
+            world_chain(c);
+            let kind = seed % 12;
+            let q = (seed / 12) as usize;
+            cfg(c, CFG_PAUSED, (kind == 0) as u32);
+            let mode = if kind == 1 {
+                4
+            } else {
+                [0u8, 1, 2, 3, 5][(seed / 12) as usize % 5]
+            };
+            put8(c, D_WORLD_TYPE, mode);
+            let frames = FRAMES[q % FRAMES.len()];
+            put32(c, RACE + AI_COUNTDOWN_FRAMES, frames);
+            let obj = if q % 2 == 0 { OBJ } else { 0 };
+            cfg(c, CFG_OBJ, obj);
+            if obj == OBJ {
+                put32(c, OBJ + 0x8, TABLE);
+                put16(c, TABLE + 0xc0, (0x10i16 + (q as i16 & 0xf)) as u16);
+                put32(c, TABLE + 0xc4, fakes::FAKE);
+            }
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- GameStateRace_Enter (0x0023_4e20). ----------------------------------------------------
@@ -2083,16 +1841,11 @@ mod tests {
     // count in 1..9 (valid) vs 0 or >=10 (opens the finish screen). Not reached: unwinding
     // callees.
 
-    pair_void!(
-        old_race_enter,
-        new_race_enter,
-        ssx3_ee::s06::f_00234e20__generated,
-        a_game_state_race_enter
-    );
+    pair_void!(new_race_enter, a_game_state_race_enter);
 
     #[test]
     fn game_state_race_enter_boundary() {
-        fakes::boundary(old_race_enter, new_race_enter, 64, &|c, seed| {
+        fakes::boundary(new_race_enter, 64, &|c, seed| {
             let _r = prepare(c, seed, 0x0023_4e20);
             world_chain(c);
             put32(c, GAME_GP.wrapping_sub(0x488), GAME);
@@ -2120,17 +1873,11 @@ mod tests {
     // Leaf (no guest calls): boundary_mapped with the kernel map and no skip. Covers clearing
     // the game-module pointer, both v-table stores, all fields and the whole 64-bit self result.
 
-    pair_u64!(
-        old_reset_ctor,
-        new_reset_ctor,
-        ssx3_ee::s06::f_00234ef8__generated,
-        a_game_state_reset_ctor
-    );
+    pair_u64!(new_reset_ctor, a_game_state_reset_ctor);
 
     #[test]
     fn game_state_reset_ctor_boundary() {
         fakes::boundary_mapped(
-            old_reset_ctor,
             new_reset_ctor,
             8,
             &|c, seed| {
@@ -2155,264 +1902,254 @@ mod tests {
     // flag/ticks below/at/above 180 and a negative tick count; step 5 and 6 (leave without
     // store). Not reached: event delivery at the loop back edge and unwinding callees.
 
-    pair_void!(
-        old_reset_overlay_update,
-        new_reset_overlay_update,
-        ssx3_ee::s06::f_00235080__generated,
-        a_game_state_reset_overlay_update
-    );
+    pair_void!(new_reset_overlay_update, a_game_state_reset_overlay_update);
 
     #[test]
     fn game_state_reset_overlay_update_boundary() {
-        fakes::boundary(
-            old_reset_overlay_update,
-            new_reset_overlay_update,
-            272,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_5080);
-                clear_journal(c);
-                write_overlay_table(c);
-                world_chain(c);
-                put32(c, GAME_GP.wrapping_sub(0x488), GAME);
-                put16(c, VT_RACE + IFACE_SUBMIT_SLOT, 0x10);
-                put32(c, VT_RACE + IFACE_SUBMIT_SLOT + 4, fakes::FAKE);
-                put16(c, VT_PLAYER + IFACE_SUBMIT_SLOT, 0x20);
-                put32(c, VT_PLAYER + IFACE_SUBMIT_SLOT + 4, fakes::FAKE);
-                put32(c, IFACE_RACE + IFACE_VTABLE, VT_RACE);
-                put32(c, IFACE_PLAYER + IFACE_VTABLE, VT_PLAYER);
-                fill(c, &mut r, SELF, 8);
-                fill(c, &mut r, GM, 0x100 / 4);
-                fill(c, &mut r, RACE, 0x100 / 4);
-                fill(c, &mut r, SECTION, 0x200 / 4);
-                put32(c, SECTION + SECTION_LOCATION, 10);
-                put32(c, SECTION + SECTION_WAIT_TRANSPORT, 0);
-                put32(c, APP + APP_MODE_MAN, GM);
-                put32(c, GAME + MODULE_SECTION_MAN, SECTION);
-                for i in 0..6u32 {
-                    put32(c, GM + GM_CHARACTERS + 4 * i, 0x100 + i * 17 + seed);
-                    put32(c, GM + GM_CHEAT_CHARACTERS + 4 * i, 0x200 + i * 19 + seed);
-                }
-                cfg(c, CFG_LOAD_DONE, 1);
-                cfg(c, CFG_STATE0, 0);
-                cfg(c, CFG_STATE1, 0);
-                cfg(c, CFG_COMPUTER_SLOTS, 1);
-                cfg(c, CFG_ACTOR_SLOTS, 1);
-                cfg(c, CFG_READY, 1);
-                put8(c, D_WORLD_TYPE, 0);
-                put8(c, D_WORLD_QUICK, 0);
-                put8(c, D_WORLD_EVENT_MODE, 10);
-                put32(c, RACE + AI_PLAYER_BASE, 0);
-                put32(c, RACE + AI_COMPUTER_ALLOCATED, 0);
-                put32(c, RACE + AI_ACTORS_ALLOCATED, 0);
-                put32(c, SELF + GS_STEP, 0);
-                put32(c, SELF + GS_FLAG14, 0);
-                put32(c, SELF + GS_COUNT18, seed);
+        fakes::boundary(new_reset_overlay_update, 272, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_5080);
+            clear_journal(c);
+            write_overlay_table(c);
+            world_chain(c);
+            put32(c, GAME_GP.wrapping_sub(0x488), GAME);
+            put16(c, VT_RACE + IFACE_SUBMIT_SLOT, 0x10);
+            put32(c, VT_RACE + IFACE_SUBMIT_SLOT + 4, fakes::FAKE);
+            put16(c, VT_PLAYER + IFACE_SUBMIT_SLOT, 0x20);
+            put32(c, VT_PLAYER + IFACE_SUBMIT_SLOT + 4, fakes::FAKE);
+            put32(c, IFACE_RACE + IFACE_VTABLE, VT_RACE);
+            put32(c, IFACE_PLAYER + IFACE_VTABLE, VT_PLAYER);
+            fill(c, &mut r, SELF, 8);
+            fill(c, &mut r, GM, 0x100 / 4);
+            fill(c, &mut r, RACE, 0x100 / 4);
+            fill(c, &mut r, SECTION, 0x200 / 4);
+            put32(c, SECTION + SECTION_LOCATION, 10);
+            put32(c, SECTION + SECTION_WAIT_TRANSPORT, 0);
+            put32(c, APP + APP_MODE_MAN, GM);
+            put32(c, GAME + MODULE_SECTION_MAN, SECTION);
+            for i in 0..6u32 {
+                put32(c, GM + GM_CHARACTERS + 4 * i, 0x100 + i * 17 + seed);
+                put32(c, GM + GM_CHEAT_CHARACTERS + 4 * i, 0x200 + i * 19 + seed);
+            }
+            cfg(c, CFG_LOAD_DONE, 1);
+            cfg(c, CFG_STATE0, 0);
+            cfg(c, CFG_STATE1, 0);
+            cfg(c, CFG_COMPUTER_SLOTS, 1);
+            cfg(c, CFG_ACTOR_SLOTS, 1);
+            cfg(c, CFG_READY, 1);
+            put8(c, D_WORLD_TYPE, 0);
+            put8(c, D_WORLD_QUICK, 0);
+            put8(c, D_WORLD_EVENT_MODE, 10);
+            put32(c, RACE + AI_PLAYER_BASE, 0);
+            put32(c, RACE + AI_COMPUTER_ALLOCATED, 0);
+            put32(c, RACE + AI_ACTORS_ALLOCATED, 0);
+            put32(c, SELF + GS_STEP, 0);
+            put32(c, SELF + GS_FLAG14, 0);
+            put32(c, SELF + GS_COUNT18, seed);
 
-                let case = seed % 34;
-                match case {
-                    0 => {
-                        // step 0: plain reset, no transport wait.
-                        put32(c, SELF + GS_FLAG14, 0);
-                        put32(c, SECTION + SECTION_WAIT_TRANSPORT, 0);
-                        put32(c, SECTION + SECTION_LOCATION, 10);
-                    }
-                    1 => {
-                        put32(c, SELF + GS_FLAG14, 0);
-                        put32(c, SECTION + SECTION_WAIT_TRANSPORT, 1);
-                        put32(c, SECTION + SECTION_LOCATION, 13);
-                    }
-                    2 => {
-                        put32(c, SELF + GS_FLAG14, 0);
-                        put32(c, SECTION + SECTION_WAIT_TRANSPORT, 1);
-                        put32(c, SECTION + SECTION_LOCATION, 14);
-                    }
-                    3 => {
-                        put32(c, SELF + GS_FLAG14, 1);
-                        put32(c, SECTION + SECTION_LOCATION, 14);
-                    }
-                    4 => {
-                        put32(c, SELF + GS_FLAG14, 1);
-                        put32(c, SECTION + SECTION_LOCATION, 15);
-                    }
-                    5 => {
-                        put32(c, SELF + GS_FLAG14, 1);
-                        put32(c, SECTION + SECTION_LOCATION, 16);
-                    }
-                    6 => {
-                        cfg(c, CFG_LOAD_DONE, 0);
-                    }
-                    7 => {
-                        put32(c, SELF + GS_STEP, 1);
-                        cfg(c, CFG_STATE0, 1);
-                    }
-                    8 => {
-                        put32(c, SELF + GS_STEP, 1);
-                        cfg(c, CFG_STATE0, 0);
-                        cfg(c, CFG_STATE1, 1);
-                    }
-                    9 => {
-                        put32(c, SELF + GS_STEP, 1);
-                        cfg(c, CFG_STATE0, 2);
-                        cfg(c, CFG_STATE1, 0);
-                    }
-                    10 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        cfg(c, CFG_COMPUTER_SLOTS, 0);
-                    }
-                    11 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        cfg(c, CFG_COMPUTER_SLOTS, 1);
-                        cfg(c, CFG_ACTOR_SLOTS, 0);
-                    }
-                    12 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put8(c, D_WORLD_EVENT_MODE, 5);
-                        put32(c, GM + GM_NUMBER_AI, 3);
-                        put32(c, GM + GM_SIM_AI, 2);
-                        put32(c, RACE + AI_PLAYER_BASE, 1);
-                        put8(c, D_WORLD_TYPE, 0);
-                    }
-                    13 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put8(c, D_WORLD_EVENT_MODE, 12);
-                        put32(c, GM + GM_NUMBER_AI, 2);
-                        put32(c, GM + GM_SIM_AI, 2);
-                        put32(c, RACE + AI_PLAYER_BASE, 2);
-                        put8(c, D_WORLD_TYPE, 0);
-                        put8(c, D_WORLD_QUICK, 0);
-                    }
-                    14 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put8(c, D_WORLD_EVENT_MODE, 7);
-                        put32(c, GM + GM_NUMBER_AI, 5);
-                        put32(c, GM + GM_SIM_AI, 3);
-                        put32(c, RACE + AI_PLAYER_BASE, 0);
-                        put8(c, D_WORLD_TYPE, 3);
-                    }
-                    15 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put8(c, D_WORLD_EVENT_MODE, 11);
-                        put32(c, GM + GM_NUMBER_AI, 0);
-                        put32(c, GM + GM_SIM_AI, 0);
-                        put32(c, RACE + AI_PLAYER_BASE, 3);
-                        put8(c, D_WORLD_TYPE, 0);
-                        put8(c, D_WORLD_QUICK, 1);
-                    }
-                    16 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put8(c, D_WORLD_EVENT_MODE, 6);
-                        put32(c, GM + GM_NUMBER_AI, 0);
-                        put32(c, GM + GM_SIM_AI, 0);
-                        put32(c, RACE + AI_PLAYER_BASE, 0);
-                        put8(c, D_WORLD_TYPE, 0);
-                        put8(c, D_WORLD_QUICK, 0);
-                        cfg(c, CFG_NEW_WORLD_TYPE, 1);
-                    }
-                    17 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put8(c, D_WORLD_EVENT_MODE, 7);
-                        put32(c, GM + GM_NUMBER_AI, 1);
-                        put32(c, GM + GM_SIM_AI, 3);
-                        put32(c, RACE + AI_PLAYER_BASE, 2);
-                        put8(c, D_WORLD_TYPE, 1);
-                    }
-                    18 => {
-                        put32(c, SELF + GS_STEP, 3);
-                        cfg(c, CFG_READY, 0);
-                    }
-                    19 => {
-                        put32(c, SELF + GS_STEP, 3);
-                        cfg(c, CFG_READY, 1);
-                        put8(c, D_WORLD_TYPE, 0);
-                        put32(c, RACE + AI_COMPUTER_ALLOCATED, 5);
-                        put32(c, RACE + AI_ACTORS_ALLOCATED, 7);
-                    }
-                    20 => {
-                        put32(c, SELF + GS_STEP, 3);
-                        cfg(c, CFG_READY, 1);
-                        put8(c, D_WORLD_TYPE, 0);
-                        put32(c, RACE + AI_COMPUTER_ALLOCATED, 0);
-                        put32(c, RACE + AI_ACTORS_ALLOCATED, 0);
-                    }
-                    21 => {
-                        put32(c, SELF + GS_STEP, 3);
-                        cfg(c, CFG_READY, 1);
-                        put8(c, D_WORLD_TYPE, 0);
-                        put32(c, RACE + AI_COMPUTER_ALLOCATED, 0xffff_ffff);
-                        put32(c, RACE + AI_ACTORS_ALLOCATED, 1);
-                    }
-                    22 => {
-                        put32(c, SELF + GS_STEP, 3);
-                        cfg(c, CFG_READY, 1);
-                        put8(c, D_WORLD_TYPE, 5);
-                        put8(c, D_WORLD_QUICK, 0);
-                    }
-                    23 => {
-                        put32(c, SELF + GS_STEP, 3);
-                        cfg(c, CFG_READY, 1);
-                        put8(c, D_WORLD_TYPE, 5);
-                        put8(c, D_WORLD_QUICK, 1);
-                    }
-                    24 => {
-                        put32(c, SELF + GS_STEP, 3);
-                        cfg(c, CFG_READY, 1);
-                        put8(c, D_WORLD_TYPE, 2);
-                    }
-                    25 => {
-                        put32(c, SELF + GS_STEP, 4);
-                        put32(c, SELF + GS_FLAG14, 0);
-                        put32(c, SELF + GS_COUNT18, 250);
-                    }
-                    26 => {
-                        put32(c, SELF + GS_STEP, 4);
-                        put32(c, SELF + GS_FLAG14, 1);
-                        put32(c, SELF + GS_COUNT18, 179);
-                    }
-                    27 => {
-                        put32(c, SELF + GS_STEP, 4);
-                        put32(c, SELF + GS_FLAG14, 1);
-                        put32(c, SELF + GS_COUNT18, 180);
-                    }
-                    28 => {
-                        put32(c, SELF + GS_STEP, 4);
-                        put32(c, SELF + GS_FLAG14, 1);
-                        put32(c, SELF + GS_COUNT18, 0xffff_ffff);
-                    }
-                    29 => {
-                        put32(c, SELF + GS_STEP, 5);
-                    }
-                    30 => {
-                        put32(c, SELF + GS_STEP, 6);
-                    }
-                    31 => {
-                        put32(c, SELF + GS_STEP, 0);
-                        put32(c, SELF + GS_FLAG14, 0);
-                        put32(c, SECTION + SECTION_WAIT_TRANSPORT, 1);
-                        put32(c, SECTION + SECTION_LOCATION, 17);
-                    }
-                    32 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put8(c, D_WORLD_EVENT_MODE, 7);
-                        put32(c, GM + GM_NUMBER_AI, 1);
-                        put32(c, GM + GM_SIM_AI, 3);
-                        put32(c, RACE + AI_PLAYER_BASE, 2);
-                        put8(c, D_WORLD_TYPE, 1);
-                    }
-                    _ => {
-                        put32(c, SELF + GS_STEP, 3);
-                        cfg(c, CFG_READY, 1);
-                        put8(c, D_WORLD_TYPE, 0);
-                        put32(c, RACE + AI_COMPUTER_ALLOCATED, 0);
-                        put32(c, RACE + AI_ACTORS_ALLOCATED, 0xffff_ffff);
-                    }
+            let case = seed % 34;
+            match case {
+                0 => {
+                    // step 0: plain reset, no transport wait.
+                    put32(c, SELF + GS_FLAG14, 0);
+                    put32(c, SECTION + SECTION_WAIT_TRANSPORT, 0);
+                    put32(c, SECTION + SECTION_LOCATION, 10);
                 }
-                // Half the seeds: the game-mode manager is typed (its block stale).
-                if (seed / 34) % 2 == 1 {
-                    hold_live::<GameModeMan>(c, GM);
+                1 => {
+                    put32(c, SELF + GS_FLAG14, 0);
+                    put32(c, SECTION + SECTION_WAIT_TRANSPORT, 1);
+                    put32(c, SECTION + SECTION_LOCATION, 13);
                 }
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+                2 => {
+                    put32(c, SELF + GS_FLAG14, 0);
+                    put32(c, SECTION + SECTION_WAIT_TRANSPORT, 1);
+                    put32(c, SECTION + SECTION_LOCATION, 14);
+                }
+                3 => {
+                    put32(c, SELF + GS_FLAG14, 1);
+                    put32(c, SECTION + SECTION_LOCATION, 14);
+                }
+                4 => {
+                    put32(c, SELF + GS_FLAG14, 1);
+                    put32(c, SECTION + SECTION_LOCATION, 15);
+                }
+                5 => {
+                    put32(c, SELF + GS_FLAG14, 1);
+                    put32(c, SECTION + SECTION_LOCATION, 16);
+                }
+                6 => {
+                    cfg(c, CFG_LOAD_DONE, 0);
+                }
+                7 => {
+                    put32(c, SELF + GS_STEP, 1);
+                    cfg(c, CFG_STATE0, 1);
+                }
+                8 => {
+                    put32(c, SELF + GS_STEP, 1);
+                    cfg(c, CFG_STATE0, 0);
+                    cfg(c, CFG_STATE1, 1);
+                }
+                9 => {
+                    put32(c, SELF + GS_STEP, 1);
+                    cfg(c, CFG_STATE0, 2);
+                    cfg(c, CFG_STATE1, 0);
+                }
+                10 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    cfg(c, CFG_COMPUTER_SLOTS, 0);
+                }
+                11 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    cfg(c, CFG_COMPUTER_SLOTS, 1);
+                    cfg(c, CFG_ACTOR_SLOTS, 0);
+                }
+                12 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put8(c, D_WORLD_EVENT_MODE, 5);
+                    put32(c, GM + GM_NUMBER_AI, 3);
+                    put32(c, GM + GM_SIM_AI, 2);
+                    put32(c, RACE + AI_PLAYER_BASE, 1);
+                    put8(c, D_WORLD_TYPE, 0);
+                }
+                13 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put8(c, D_WORLD_EVENT_MODE, 12);
+                    put32(c, GM + GM_NUMBER_AI, 2);
+                    put32(c, GM + GM_SIM_AI, 2);
+                    put32(c, RACE + AI_PLAYER_BASE, 2);
+                    put8(c, D_WORLD_TYPE, 0);
+                    put8(c, D_WORLD_QUICK, 0);
+                }
+                14 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put8(c, D_WORLD_EVENT_MODE, 7);
+                    put32(c, GM + GM_NUMBER_AI, 5);
+                    put32(c, GM + GM_SIM_AI, 3);
+                    put32(c, RACE + AI_PLAYER_BASE, 0);
+                    put8(c, D_WORLD_TYPE, 3);
+                }
+                15 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put8(c, D_WORLD_EVENT_MODE, 11);
+                    put32(c, GM + GM_NUMBER_AI, 0);
+                    put32(c, GM + GM_SIM_AI, 0);
+                    put32(c, RACE + AI_PLAYER_BASE, 3);
+                    put8(c, D_WORLD_TYPE, 0);
+                    put8(c, D_WORLD_QUICK, 1);
+                }
+                16 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put8(c, D_WORLD_EVENT_MODE, 6);
+                    put32(c, GM + GM_NUMBER_AI, 0);
+                    put32(c, GM + GM_SIM_AI, 0);
+                    put32(c, RACE + AI_PLAYER_BASE, 0);
+                    put8(c, D_WORLD_TYPE, 0);
+                    put8(c, D_WORLD_QUICK, 0);
+                    cfg(c, CFG_NEW_WORLD_TYPE, 1);
+                }
+                17 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put8(c, D_WORLD_EVENT_MODE, 7);
+                    put32(c, GM + GM_NUMBER_AI, 1);
+                    put32(c, GM + GM_SIM_AI, 3);
+                    put32(c, RACE + AI_PLAYER_BASE, 2);
+                    put8(c, D_WORLD_TYPE, 1);
+                }
+                18 => {
+                    put32(c, SELF + GS_STEP, 3);
+                    cfg(c, CFG_READY, 0);
+                }
+                19 => {
+                    put32(c, SELF + GS_STEP, 3);
+                    cfg(c, CFG_READY, 1);
+                    put8(c, D_WORLD_TYPE, 0);
+                    put32(c, RACE + AI_COMPUTER_ALLOCATED, 5);
+                    put32(c, RACE + AI_ACTORS_ALLOCATED, 7);
+                }
+                20 => {
+                    put32(c, SELF + GS_STEP, 3);
+                    cfg(c, CFG_READY, 1);
+                    put8(c, D_WORLD_TYPE, 0);
+                    put32(c, RACE + AI_COMPUTER_ALLOCATED, 0);
+                    put32(c, RACE + AI_ACTORS_ALLOCATED, 0);
+                }
+                21 => {
+                    put32(c, SELF + GS_STEP, 3);
+                    cfg(c, CFG_READY, 1);
+                    put8(c, D_WORLD_TYPE, 0);
+                    put32(c, RACE + AI_COMPUTER_ALLOCATED, 0xffff_ffff);
+                    put32(c, RACE + AI_ACTORS_ALLOCATED, 1);
+                }
+                22 => {
+                    put32(c, SELF + GS_STEP, 3);
+                    cfg(c, CFG_READY, 1);
+                    put8(c, D_WORLD_TYPE, 5);
+                    put8(c, D_WORLD_QUICK, 0);
+                }
+                23 => {
+                    put32(c, SELF + GS_STEP, 3);
+                    cfg(c, CFG_READY, 1);
+                    put8(c, D_WORLD_TYPE, 5);
+                    put8(c, D_WORLD_QUICK, 1);
+                }
+                24 => {
+                    put32(c, SELF + GS_STEP, 3);
+                    cfg(c, CFG_READY, 1);
+                    put8(c, D_WORLD_TYPE, 2);
+                }
+                25 => {
+                    put32(c, SELF + GS_STEP, 4);
+                    put32(c, SELF + GS_FLAG14, 0);
+                    put32(c, SELF + GS_COUNT18, 250);
+                }
+                26 => {
+                    put32(c, SELF + GS_STEP, 4);
+                    put32(c, SELF + GS_FLAG14, 1);
+                    put32(c, SELF + GS_COUNT18, 179);
+                }
+                27 => {
+                    put32(c, SELF + GS_STEP, 4);
+                    put32(c, SELF + GS_FLAG14, 1);
+                    put32(c, SELF + GS_COUNT18, 180);
+                }
+                28 => {
+                    put32(c, SELF + GS_STEP, 4);
+                    put32(c, SELF + GS_FLAG14, 1);
+                    put32(c, SELF + GS_COUNT18, 0xffff_ffff);
+                }
+                29 => {
+                    put32(c, SELF + GS_STEP, 5);
+                }
+                30 => {
+                    put32(c, SELF + GS_STEP, 6);
+                }
+                31 => {
+                    put32(c, SELF + GS_STEP, 0);
+                    put32(c, SELF + GS_FLAG14, 0);
+                    put32(c, SECTION + SECTION_WAIT_TRANSPORT, 1);
+                    put32(c, SECTION + SECTION_LOCATION, 17);
+                }
+                32 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put8(c, D_WORLD_EVENT_MODE, 7);
+                    put32(c, GM + GM_NUMBER_AI, 1);
+                    put32(c, GM + GM_SIM_AI, 3);
+                    put32(c, RACE + AI_PLAYER_BASE, 2);
+                    put8(c, D_WORLD_TYPE, 1);
+                }
+                _ => {
+                    put32(c, SELF + GS_STEP, 3);
+                    cfg(c, CFG_READY, 1);
+                    put8(c, D_WORLD_TYPE, 0);
+                    put32(c, RACE + AI_COMPUTER_ALLOCATED, 0);
+                    put32(c, RACE + AI_ACTORS_ALLOCATED, 0xffff_ffff);
+                }
+            }
+            // Half the seeds: the game-mode manager is typed (its block stale).
+            if (seed / 34) % 2 == 1 {
+                hold_live::<GameModeMan>(c, GM);
+            }
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     fn write_overlay_table(c: &mut Cpu) {
@@ -2435,43 +2172,27 @@ mod tests {
     // No branches: unload scripts, stop list 1, store step 5. The fixture changes the script
     // engine global during the first call so the reload before the second call is observed.
 
-    pair_void!(
-        old_reset_overlay_exit,
-        new_reset_overlay_exit,
-        ssx3_ee::s06::f_00235570__generated,
-        a_game_state_reset_overlay_exit
-    );
+    pair_void!(new_reset_overlay_exit, a_game_state_reset_overlay_exit);
 
     #[test]
     fn game_state_reset_overlay_exit_boundary() {
-        fakes::boundary(
-            old_reset_overlay_exit,
-            new_reset_overlay_exit,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_5570);
-                put32(c, GAME_GP.wrapping_sub(0x84c), ENGINE);
-                cfg(c, CFG_NEW_ENGINE, (seed % 2) as u32);
-                fill(c, &mut r, SELF, 8);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_reset_overlay_exit, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_5570);
+            put32(c, GAME_GP.wrapping_sub(0x84c), ENGINE);
+            cfg(c, CFG_NEW_ENGINE, (seed % 2) as u32);
+            fill(c, &mut r, SELF, 8);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+        });
     }
 
     // --- GameStateReset_v08 (0x002355b0). ------------------------------------------------------
     // Leaf: true only for state word +0x10 == 5; covers zero, 4, 5, 0xffffffff and random words.
 
-    pair_u64!(
-        old_reset_v08,
-        new_reset_v08,
-        ssx3_ee::s06::f_002355b0__generated,
-        a_game_state_reset_v08
-    );
+    pair_u64!(new_reset_v08, a_game_state_reset_v08);
 
     #[test]
     fn game_state_reset_v08_boundary() {
         fakes::boundary_mapped(
-            old_reset_v08,
             new_reset_v08,
             8,
             &|c, seed| {
@@ -2497,16 +2218,11 @@ mod tests {
     // (set section+0x1a4, clear flag); list-1 play status nonzero vs zero (GotoNext). The
     // finish-active fake changes the script-engine global for some seeds to check the reload.
 
-    pair_void!(
-        old_reset_update,
-        new_reset_update,
-        ssx3_ee::s06::f_002357f8__generated,
-        a_game_state_reset_update
-    );
+    pair_void!(new_reset_update, a_game_state_reset_update);
 
     #[test]
     fn game_state_reset_update_boundary() {
-        fakes::boundary(old_reset_update, new_reset_update, 64, &|c, seed| {
+        fakes::boundary(new_reset_update, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0023_57f8);
             world_chain(c);
             put32(c, GAME_GP.wrapping_sub(0x488), GAME);
@@ -2547,35 +2263,25 @@ mod tests {
     // the re-read of `lw(stream)` every iteration and the slot targets/deltas are compared;
     // whole 64-bit self/data lanes carry noncanonical high words.
 
-    pair_void!(
-        old_gamestatereset_load_state,
-        new_gamestatereset_load_state,
-        ssx3_ee::s06::f_00235a18__generated,
-        a_gamestatereset_load_state
-    );
+    pair_void!(new_gamestatereset_load_state, a_gamestatereset_load_state);
 
     #[test]
     fn game_state_reset_load_state_boundary() {
-        fakes::boundary(
-            old_gamestatereset_load_state,
-            new_gamestatereset_load_state,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_5a18);
-                put32(c, STREAM, STREAM_VT);
-                put16(c, STREAM_VT + STREAM_SLOT2, 0x20);
-                put32(c, STREAM_VT + STREAM_SLOT2 + 4, SKIP_FINISH);
-                put16(c, STREAM_VT2 + STREAM_SLOT2, 0x30);
-                put32(c, STREAM_VT2 + STREAM_SLOT2 + 4, GOTO_NEXT);
-                cfg(c, CFG_MUTATE_STREAM, (seed % 2) as u32);
-                cfg(c, CFG_SKIP_VT, STREAM_VT2);
-                cfg(c, CFG_GOTO_VT, STREAM_VT);
-                let hi_self = high_bits(&mut r, seed);
-                let hi_data = high_bits(&mut r, seed + 1);
-                c.g[A0][0] = ptr_hi(SELF, hi_self);
-                c.g[A1][0] = ptr_hi(STREAM, hi_data);
-            },
-        );
+        fakes::boundary(new_gamestatereset_load_state, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_5a18);
+            put32(c, STREAM, STREAM_VT);
+            put16(c, STREAM_VT + STREAM_SLOT2, 0x20);
+            put32(c, STREAM_VT + STREAM_SLOT2 + 4, SKIP_FINISH);
+            put16(c, STREAM_VT2 + STREAM_SLOT2, 0x30);
+            put32(c, STREAM_VT2 + STREAM_SLOT2 + 4, GOTO_NEXT);
+            cfg(c, CFG_MUTATE_STREAM, (seed % 2) as u32);
+            cfg(c, CFG_SKIP_VT, STREAM_VT2);
+            cfg(c, CFG_GOTO_VT, STREAM_VT);
+            let hi_self = high_bits(&mut r, seed);
+            let hi_data = high_bits(&mut r, seed + 1);
+            c.g[A0][0] = ptr_hi(SELF, hi_self);
+            c.g[A1][0] = ptr_hi(STREAM, hi_data);
+        });
     }
 
     // --- GameStateRestartRace_Update (0x00235cc8). --------------------------------------------
@@ -2588,219 +2294,199 @@ mod tests {
     // pointer during Rider_StartMarkerPos to check the generated reload points. Not reached:
     // event back-edges and unwinding callees.
 
-    pair_void!(
-        old_restart_race_update,
-        new_restart_race_update,
-        ssx3_ee::s06::f_00235cc8__generated,
-        a_game_state_restart_race_update
-    );
+    pair_void!(new_restart_race_update, a_game_state_restart_race_update);
 
     #[test]
     fn game_state_restart_race_update_boundary() {
         let limit_bits = 20000.0f32.to_bits();
-        fakes::boundary(
-            old_restart_race_update,
-            new_restart_race_update,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_5cc8);
-                world_chain(c);
-                put32(c, GAME + MODULE_WORLD, WORLD);
-                put32(c, GAME_GP.wrapping_sub(0x488), GAME);
-                put32(c, GAME_GP.wrapping_sub(0x848), APP);
-                put32(c, GAME_GP.wrapping_sub(0x84c), ENGINE);
-                put32(c, GAME_GP.wrapping_sub(0x5170), 45000.0f32.to_bits());
-                put32(c, GAME_GP.wrapping_sub(0x516c), limit_bits);
-                put32(c, WORLD, CACHE);
-                hold_live::<World>(c, WORLD);
-                put32(c, WORLD2, CACHE2);
-                put32(c, RACE + AI_PLAYERS, PLAYER0);
-                put32(c, PLAYER0 + PLAYER_RIDER, RIDER);
-                put32(c, TRANS + 0x1c, TRANS_VT);
-                put16(c, TRANS_VT + 0x40, 0x10);
-                put32(c, TRANS_VT + 0x44, VISITED_LEAF);
-                fill(c, &mut r, SELF, 8);
-                fill(c, &mut r, RACE, 0x80 / 4);
-                put32(c, RACE + AI_PLAYERS, PLAYER0);
-                put32(c, RACE + AI_COMPUTERS_ACTIVE, r.next_u32());
-                put32(c, RACE + AI_ACTORS_ACTIVE, r.next_u32());
-                put32(c, SELF + GS_STEP, 0);
-                put32(c, SELF + GS_FLAG14, 0);
-                put32(c, SELF + GS_COUNT18, 0);
-                put32(c, CAM + CAMERA_VIEW_ID, 0);
-                cfg(c, CFG_COMPUTER_SLOTS, 1);
-                cfg(c, CFG_READY, 1);
-                cfg(c, CFG_DIST_BITS, 25000.0f32.to_bits());
-                cfg(c, CFG_STATE0, 0);
-                cfg(c, CFG_ACTIVE, 0);
-                cfg(c, CFG_TRANS_FLAG, 0);
-                put32(c, TRANS + 0x44, 0);
-                put32(c, D_AI_RIDER_COUNT, 0);
+        fakes::boundary(new_restart_race_update, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_5cc8);
+            world_chain(c);
+            put32(c, GAME + MODULE_WORLD, WORLD);
+            put32(c, GAME_GP.wrapping_sub(0x488), GAME);
+            put32(c, GAME_GP.wrapping_sub(0x848), APP);
+            put32(c, GAME_GP.wrapping_sub(0x84c), ENGINE);
+            put32(c, GAME_GP.wrapping_sub(0x5170), 45000.0f32.to_bits());
+            put32(c, GAME_GP.wrapping_sub(0x516c), limit_bits);
+            put32(c, WORLD, CACHE);
+            hold_live::<World>(c, WORLD);
+            put32(c, WORLD2, CACHE2);
+            put32(c, RACE + AI_PLAYERS, PLAYER0);
+            put32(c, PLAYER0 + PLAYER_RIDER, RIDER);
+            put32(c, TRANS + 0x1c, TRANS_VT);
+            put16(c, TRANS_VT + 0x40, 0x10);
+            put32(c, TRANS_VT + 0x44, VISITED_LEAF);
+            fill(c, &mut r, SELF, 8);
+            fill(c, &mut r, RACE, 0x80 / 4);
+            put32(c, RACE + AI_PLAYERS, PLAYER0);
+            put32(c, RACE + AI_COMPUTERS_ACTIVE, r.next_u32());
+            put32(c, RACE + AI_ACTORS_ACTIVE, r.next_u32());
+            put32(c, SELF + GS_STEP, 0);
+            put32(c, SELF + GS_FLAG14, 0);
+            put32(c, SELF + GS_COUNT18, 0);
+            put32(c, CAM + CAMERA_VIEW_ID, 0);
+            cfg(c, CFG_COMPUTER_SLOTS, 1);
+            cfg(c, CFG_READY, 1);
+            cfg(c, CFG_DIST_BITS, 25000.0f32.to_bits());
+            cfg(c, CFG_STATE0, 0);
+            cfg(c, CFG_ACTIVE, 0);
+            cfg(c, CFG_TRANS_FLAG, 0);
+            put32(c, TRANS + 0x44, 0);
+            put32(c, D_AI_RIDER_COUNT, 0);
 
-                let case = seed % 24;
-                match case {
-                    0 => {
-                        put32(c, SELF + GS_STEP, 0);
-                        cfg(c, CFG_COMPUTER_SLOTS, 0);
-                    }
-                    1 => {
-                        put32(c, SELF + GS_STEP, 0);
-                        put32(c, D_AI_RIDER_COUNT, 0);
-                    }
-                    2 => {
-                        put32(c, SELF + GS_STEP, 0);
-                        put32(c, D_AI_RIDER_COUNT, 2);
-                    }
-                    3 => {
-                        put32(c, SELF + GS_STEP, 0);
-                        put32(c, D_AI_RIDER_COUNT, 0xffff_ffff);
-                    }
-                    4 => {
-                        put32(c, SELF + GS_STEP, 0xffff_ffff);
-                    }
-                    5 => {
-                        put32(c, SELF + GS_STEP, 1);
-                        cfg(c, CFG_READY, 0);
-                        put32(c, CAM + CAMERA_VIEW_ID, 0);
-                    }
-                    6 => {
-                        put32(c, SELF + GS_STEP, 1);
-                        cfg(c, CFG_READY, 1);
-                        put32(c, CAM + CAMERA_VIEW_ID, 0);
-                    }
-                    7 => {
-                        put32(c, SELF + GS_STEP, 1);
-                        cfg(c, CFG_READY, 1);
-                        put32(c, CAM + CAMERA_VIEW_ID, 5);
-                        cfg(c, CFG_MUTATE_WORLD, 1);
-                        cfg(c, CFG_MUTATE_CACHE, 1);
-                    }
-                    8 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 0);
-                    }
-                    9 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        cfg(c, CFG_DIST_BITS, 19999.0f32.to_bits());
-                        put32(c, SELF + GS_FLAG14, 200);
-                    }
-                    10 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        cfg(c, CFG_DIST_BITS, 25000.0f32.to_bits());
-                        put32(c, SELF + GS_FLAG14, 118);
-                    }
-                    11 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        cfg(c, CFG_DIST_BITS, 20000.0f32.to_bits());
-                        put32(c, SELF + GS_FLAG14, 200);
-                        cfg(c, CFG_STATE0, 1);
-                    }
-                    12 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        cfg(c, CFG_DIST_BITS, 20001.0f32.to_bits());
-                        put32(c, SELF + GS_FLAG14, 200);
-                        cfg(c, CFG_ACTIVE, 1);
-                    }
-                    13 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        put32(c, SELF + GS_FLAG14, 200);
-                        put32(c, TRANS + 0x44, 1);
-                    }
-                    14 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        put32(c, SELF + GS_FLAG14, 200);
-                        put32(c, TRANS_VT + 0x44, fakes::FAKE);
-                    }
-                    15 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        put32(c, SELF + GS_FLAG14, 200);
-                    }
-                    16 => {
-                        put32(c, SELF + GS_STEP, 3);
-                    }
-                    17 => {
-                        put32(c, SELF + GS_STEP, 4);
-                    }
-                    18 => {
-                        put32(c, SELF + GS_STEP, 5);
-                    }
-                    19 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        put32(c, SELF + GS_FLAG14, 200);
-                        cfg(c, CFG_DIST_BITS, limit_bits);
-                    }
-                    20 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        put32(c, SELF + GS_FLAG14, 119);
-                    }
-                    21 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        put32(c, SELF + GS_FLAG14, 118);
-                        cfg(c, CFG_ACTIVE, 0);
-                    }
-                    22 => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        put32(c, SELF + GS_FLAG14, 200);
-                        cfg(c, CFG_DIST_BITS, (-5.0f32).to_bits());
-                    }
-                    _ => {
-                        put32(c, SELF + GS_STEP, 2);
-                        put32(c, SELF + GS_COUNT18, 1);
-                        put32(c, SELF + GS_FLAG14, 200);
-                        cfg(c, CFG_TRANS_FLAG, 0);
-                    }
+            let case = seed % 24;
+            match case {
+                0 => {
+                    put32(c, SELF + GS_STEP, 0);
+                    cfg(c, CFG_COMPUTER_SLOTS, 0);
                 }
-                if cfg_at(c, CFG_TRANS_FLAG) != 0 {
+                1 => {
+                    put32(c, SELF + GS_STEP, 0);
+                    put32(c, D_AI_RIDER_COUNT, 0);
+                }
+                2 => {
+                    put32(c, SELF + GS_STEP, 0);
+                    put32(c, D_AI_RIDER_COUNT, 2);
+                }
+                3 => {
+                    put32(c, SELF + GS_STEP, 0);
+                    put32(c, D_AI_RIDER_COUNT, 0xffff_ffff);
+                }
+                4 => {
+                    put32(c, SELF + GS_STEP, 0xffff_ffff);
+                }
+                5 => {
+                    put32(c, SELF + GS_STEP, 1);
+                    cfg(c, CFG_READY, 0);
+                    put32(c, CAM + CAMERA_VIEW_ID, 0);
+                }
+                6 => {
+                    put32(c, SELF + GS_STEP, 1);
+                    cfg(c, CFG_READY, 1);
+                    put32(c, CAM + CAMERA_VIEW_ID, 0);
+                }
+                7 => {
+                    put32(c, SELF + GS_STEP, 1);
+                    cfg(c, CFG_READY, 1);
+                    put32(c, CAM + CAMERA_VIEW_ID, 5);
+                    cfg(c, CFG_MUTATE_WORLD, 1);
+                    cfg(c, CFG_MUTATE_CACHE, 1);
+                }
+                8 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 0);
+                }
+                9 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    cfg(c, CFG_DIST_BITS, 19999.0f32.to_bits());
+                    put32(c, SELF + GS_FLAG14, 200);
+                }
+                10 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    cfg(c, CFG_DIST_BITS, 25000.0f32.to_bits());
+                    put32(c, SELF + GS_FLAG14, 118);
+                }
+                11 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    cfg(c, CFG_DIST_BITS, 20000.0f32.to_bits());
+                    put32(c, SELF + GS_FLAG14, 200);
+                    cfg(c, CFG_STATE0, 1);
+                }
+                12 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    cfg(c, CFG_DIST_BITS, 20001.0f32.to_bits());
+                    put32(c, SELF + GS_FLAG14, 200);
+                    cfg(c, CFG_ACTIVE, 1);
+                }
+                13 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    put32(c, SELF + GS_FLAG14, 200);
                     put32(c, TRANS + 0x44, 1);
                 }
-                // Half the seeds: the view manager is typed (its block stale).
-                if (seed / 24) % 2 == 1 {
-                    hold_live::<GameViewMan>(c, VIEWS);
+                14 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    put32(c, SELF + GS_FLAG14, 200);
+                    put32(c, TRANS_VT + 0x44, fakes::FAKE);
                 }
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-                // Half the seeds: the player's rider word is a live typed virtual-base pointer.
-                maybe_stale::<VbPtr>(c, &mut r, PLAYER0 + PLAYER_RIDER);
-            },
-        );
+                15 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    put32(c, SELF + GS_FLAG14, 200);
+                }
+                16 => {
+                    put32(c, SELF + GS_STEP, 3);
+                }
+                17 => {
+                    put32(c, SELF + GS_STEP, 4);
+                }
+                18 => {
+                    put32(c, SELF + GS_STEP, 5);
+                }
+                19 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    put32(c, SELF + GS_FLAG14, 200);
+                    cfg(c, CFG_DIST_BITS, limit_bits);
+                }
+                20 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    put32(c, SELF + GS_FLAG14, 119);
+                }
+                21 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    put32(c, SELF + GS_FLAG14, 118);
+                    cfg(c, CFG_ACTIVE, 0);
+                }
+                22 => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    put32(c, SELF + GS_FLAG14, 200);
+                    cfg(c, CFG_DIST_BITS, (-5.0f32).to_bits());
+                }
+                _ => {
+                    put32(c, SELF + GS_STEP, 2);
+                    put32(c, SELF + GS_COUNT18, 1);
+                    put32(c, SELF + GS_FLAG14, 200);
+                    cfg(c, CFG_TRANS_FLAG, 0);
+                }
+            }
+            if cfg_at(c, CFG_TRANS_FLAG) != 0 {
+                put32(c, TRANS + 0x44, 1);
+            }
+            // Half the seeds: the view manager is typed (its block stale).
+            if (seed / 24) % 2 == 1 {
+                hold_live::<GameViewMan>(c, VIEWS);
+            }
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+            // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+            maybe_stale::<VbPtr>(c, &mut r, PLAYER0 + PLAYER_RIDER);
+        });
     }
 
     // --- GameStateRestartRace_Exit (0x00235f20). ----------------------------------------------
     // No branches: one LoadIndicator_ClearBusy(indicator, 3) call; indicator pointer words
     // include 0, a fixture pointer and a sign-bit word.
 
-    pair_void!(
-        old_restart_race_exit,
-        new_restart_race_exit,
-        ssx3_ee::s06::f_00235f20__generated,
-        a_game_state_restart_race_exit
-    );
+    pair_void!(new_restart_race_exit, a_game_state_restart_race_exit);
 
     #[test]
     fn game_state_restart_race_exit_boundary() {
-        fakes::boundary(
-            old_restart_race_exit,
-            new_restart_race_exit,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_5f20);
-                world_chain(c);
-                put32(
-                    c,
-                    GAME + 0x94,
-                    [0u32, SELF, 0x8000_1234, r.next_u32()][seed as usize % 4],
-                );
-            },
-        );
+        fakes::boundary(new_restart_race_exit, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_5f20);
+            world_chain(c);
+            put32(
+                c,
+                GAME + 0x94,
+                [0u32, SELF, 0x8000_1234, r.next_u32()][seed as usize % 4],
+            );
+        });
     }
 }

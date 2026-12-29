@@ -384,7 +384,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -465,21 +464,34 @@ mod tests {
     /// This module's gated fake callees: each fake answers only while the
     /// machine's gate word is this module's magic, otherwise falls back to
     /// the previous override.
+    ///
+    /// Each fake `black_box`es its own name: in the skeleton build every `__generated` body is
+    /// the same panic stub, so fakes with the same body (the two replay-stream fakes, the two
+    /// interface-handler fakes) would be folded into one function, and `hook`/`prev_cell`, which
+    /// know a fake by its address, would leave the second slot running its port. `arm` asserts
+    /// that the addresses differ.
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
             $(
                 fn $name($c: &mut Cpu) {
+                    std::hint::black_box(concat!(module_path!(), "::", stringify!($name)));
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
+                let all: &[fn(&mut Cpu)] = &[$($name),*];
+                for (i, f) in all.iter().enumerate() {
+                    for g in &all[..i] {
+                        assert_ne!(*f as usize, *g as usize, "two be fakes were folded into one");
+                    }
+                }
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -683,17 +695,13 @@ mod tests {
     // the BAGT reset call. Not reached: none (the char truncation has no
     // branch).
 
-    fn old_reset(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014de28__generated(c);
-    }
-
     fn new_reset(c: &mut Cpu) {
         a_be_reset_player_profile(c);
     }
 
     #[test]
     fn be_reset_player_profile_boundary() {
-        fakes::boundary(old_reset, new_reset, 48, &|c, seed| {
+        fakes::boundary(new_reset, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_de28, 0);
             let library = match seed % 4 {
                 0 => 0,
@@ -718,29 +726,19 @@ mod tests {
     // lookup and at the interface handler. Not reached: event back-edge
     // delivery (the 60 Hz fixtures never make an event due).
 
-    fn old_load(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014dfa8__generated(c);
-    }
-
     fn new_load(c: &mut Cpu) {
         a_be_library_load_state(c);
     }
 
     #[test]
     fn be_library_load_state_boundary() {
-        fakes::boundary(old_load, new_load, 32, &|c, seed| {
+        fakes::boundary(new_load, 32, &|c, seed| {
             prepare_replay(c, seed, 0x0014_dfa8, false);
         });
     }
 
     // --- BELibrary_GetSaveDataSize. ------------------------------------------------------------
     // Straight line, no branches and no guest calls: returns 0xbb78.
-
-    fn old_size(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014e048__generated(c);
-        let v = c.g[V0][0];
-        put64(c, RESULT, v);
-    }
 
     fn new_size(c: &mut Cpu) {
         a_be_library_get_save_data_size(c);
@@ -751,7 +749,6 @@ mod tests {
     #[test]
     fn be_library_get_save_data_size_boundary() {
         fakes::boundary_mapped(
-            old_size,
             new_size,
             16,
             &|c, seed| {
@@ -771,12 +768,6 @@ mod tests {
     // values, noncanonical high halves on `self` and `buf`, and an unwind at
     // each of the four calls. Not reached: none.
 
-    fn old_write(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014e050__generated(c);
-        let v = c.g[V0][0];
-        put64(c, RESULT, v);
-    }
-
     fn new_write(c: &mut Cpu) {
         a_be_library_write_save_data(c);
         let v = c.g[V0][0];
@@ -785,7 +776,7 @@ mod tests {
 
     #[test]
     fn be_library_write_save_data_boundary() {
-        fakes::boundary(old_write, new_write, 48, &|c, seed| {
+        fakes::boundary(new_write, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_e050, 0);
             fill(c, &mut r, BUF - 0x10, 0x3004);
             let this = high_bits(&mut r, seed) | LIB as u64;
@@ -825,17 +816,13 @@ mod tests {
     // Branches reached: the deserialize call with the whole incoming `data`
     // lane in `a0`, and an unwind out of it. Not reached: none.
 
-    fn old_read(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014e0c0__generated(c);
-    }
-
     fn new_read(c: &mut Cpu) {
         a_be_library_read_save_data(c);
     }
 
     #[test]
     fn be_library_read_save_data_boundary() {
-        fakes::boundary(old_read, new_read, 24, &|c, seed| {
+        fakes::boundary(new_read, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_e0c0, 0);
             put32(c, CFG + CFG_DESERIALIZE_UNWIND, (seed % 6 == 4) as u32);
             let data = high_bits(&mut r, seed) | (SAVE_DATA + 4 * (seed % 8)) as u64;
@@ -855,17 +842,13 @@ mod tests {
     // lookup and at the interface handler. Not reached: event back-edge
     // delivery (the 60 Hz fixtures never make an event due).
 
-    fn old_save(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014df08__generated(c);
-    }
-
     fn new_save(c: &mut Cpu) {
         a_be_library_save_state(c);
     }
 
     #[test]
     fn be_library_save_state_boundary() {
-        fakes::boundary(old_save, new_save, 32, &|c, seed| {
+        fakes::boundary(new_save, 32, &|c, seed| {
             prepare_replay(c, seed, 0x0014_df08, true);
         });
     }
@@ -874,17 +857,13 @@ mod tests {
     // Branches reached: the empty-stub call with a zero and nonzero
     // `cBE_library` word, and an unwind out of it. Not reached: none.
 
-    fn old_stub(c: &mut Cpu) {
-        ssx3_ee::s01::f_0014dee8__generated(c);
-    }
-
     fn new_stub(c: &mut Cpu) {
         a_be_call_empty_stub_dee8(c);
     }
 
     #[test]
     fn be_call_empty_stub_dee8_boundary() {
-        fakes::boundary(old_stub, new_stub, 16, &|c, seed| {
+        fakes::boundary(new_stub, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_dee8, 0);
             let library = match seed % 4 {
                 0 => 0,

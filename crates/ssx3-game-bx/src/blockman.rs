@@ -251,7 +251,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -293,11 +292,7 @@ mod tests {
 
     fn fake_align_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_align_size),
-                ssx3_ee::s10::f_00316a20__generated,
-            );
+            return fall_back(c, prev_cell(fake_align_size));
         }
         let this = c.g[A0][0] as u32;
         let align = c.bus.read32(this.wrapping_add(BLOCKMAN_ALIGNMENT)).max(1);
@@ -310,11 +305,7 @@ mod tests {
 
     fn fake_operator_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new_named),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new_named));
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         c.pc = c.g[RA][0] as u32;
@@ -324,22 +315,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_6a20, fake_align_size, prev_cell(fake_align_size));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00316A20),
-                fake_align_size,
-                prev_cell(fake_align_size),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_named,
                 prev_cell(fake_operator_new_named),
             );
         });
         c.bus.write32(GATE, MAGIC);
-    }
-
-    fn old_block_man_init(c: &mut Cpu) {
-        ssx3_ee::s10::f_00316a48__generated(c);
     }
 
     fn new_block_man_init(c: &mut Cpu) {
@@ -356,7 +339,7 @@ mod tests {
         // Not reached: the three `event_due` branches (native code charges no cycles,
         // so the 60 Hz fixture never makes an event due), and the `Unwound` path
         // (the fakes return normally).
-        fakes::boundary(old_block_man_init, new_block_man_init, 96, &|c, seed| {
+        fakes::boundary(new_block_man_init, 96, &|c, seed| {
             let mut r = fakes::machine(c, seed, ENTRY as u64, 0);
             arm(c);
             put64(c, CFG_RET, high_bits(&mut r, seed) | ALLOC_BASE as u64);

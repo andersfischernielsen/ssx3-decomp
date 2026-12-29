@@ -472,7 +472,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_14b10`).
@@ -514,14 +513,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -536,11 +528,7 @@ mod tests {
 
     fn fake_game_comm_on_race_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_comm_on_race_end),
-                ssx3_ee::s06::f_00258a48__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_comm_on_race_end));
         }
         fakes::fake_call(c, C_GAME_COMM_ON_RACE_END);
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -550,11 +538,7 @@ mod tests {
 
     fn fake_ai_destroy_all_riders(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ai_destroy_all_riders),
-                ssx3_ee::s00::f_0012b090__generated,
-            );
+            return fall_back(c, prev_cell(fake_ai_destroy_all_riders));
         }
         fakes::fake_call(c, AI_DESTROY_ALL_RIDERS);
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -563,14 +547,13 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258A48),
+            0x0025_8a48,
             fake_game_comm_on_race_end,
             prev_cell(fake_game_comm_on_race_end),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012B090),
+            0x0012_b090,
             fake_ai_destroy_all_riders,
             prev_cell(fake_ai_destroy_all_riders),
         );
@@ -587,17 +570,11 @@ mod tests {
     // ignored; output pre-filled to check exact bytes and the final NUL. Not reached: the event
     // back edges (native code charges no cycles, so the fixture never makes an event due).
 
-    pair!(
-        old_trick_build_name,
-        new_trick_build_name,
-        ssx3_ee::s00::f_00116950__generated,
-        a_trick_build_name
-    );
+    pair!(new_trick_build_name, a_trick_build_name);
 
     #[test]
     fn trick_build_name_boundary() {
         fakes::boundary_mapped(
-            old_trick_build_name,
             new_trick_build_name,
             120,
             &trick_setup,
@@ -682,27 +659,24 @@ mod tests {
         c.g[A3][0] = r.next_u32() as u64;
     }
 
-    /// Owned core vs the old body: the name bytes the old body wrote (up to its NUL, which must
-    /// be the first NUL) equal `trick_build_name_value(..).bytes`, over the same seeds and
-    /// fixtures as the boundary test (branches: empty and multi-byte parts, real game tables).
+    /// Owned core: `trick_build_name_value(..)`'s name bytes and residue are the seed's
+    /// outcome, over the same seeds and fixtures as the boundary test (branches: empty and
+    /// multi-byte parts, real game tables).
     #[test]
     fn trick_build_name_value_matches_old_body() {
+        use crate::difftest::vectors::{self, Digest};
         for seed in 0..crate::difftest::seed_count(120) {
-            let mut old = crate::difftest::fresh();
-            trick_setup(&mut old, seed);
-            old_trick_build_name(&mut old);
-            let mut written = Vec::new();
-            let mut at = OUT;
-            while old.bus.read8(at) != 0 {
-                written.push(old.bus.read8(at));
-                at += 1;
-            }
             let mut new = crate::difftest::fresh();
             trick_setup(&mut new, seed);
             let id = new.g[A1][0] as u32;
             let name = trick_build_name_value(&mut new, id);
-            assert_eq!(name.bytes, written, "seed {seed}");
-            assert_eq!(name.residue_v0, old.bus.read64(RESULT), "seed {seed}");
+            let mut d = Digest::default();
+            d.u64(name.residue_v0);
+            d.u64(name.bytes.len() as u64);
+            for &b in &name.bytes {
+                d.u64(b as u64);
+            }
+            vectors::check_outcome(seed, &d);
         }
     }
 
@@ -712,16 +686,11 @@ mod tests {
     // high bits ignored, and the fake callee unwinding (seed % 8 == 0) so the call's early return
     // is covered; the gated fake records the call and its whole a0 lane.
 
-    pair!(
-        old_end_race_enter,
-        new_end_race_enter,
-        ssx3_ee::s00::f_00113e18__generated,
-        a_race_state_end_race_enter
-    );
+    pair!(new_end_race_enter, a_race_state_end_race_enter);
 
     #[test]
     fn race_state_end_race_enter_boundary() {
-        fakes::boundary(old_end_race_enter, new_end_race_enter, 64, &|c, seed| {
+        fakes::boundary(new_end_race_enter, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_END_RACE_ENTER);
             arm(c);
             if seed % 3 == 0 {
@@ -749,17 +718,11 @@ mod tests {
     // overlapping handler/AI placements (this+0x04 == ai+0x0c) and high argument bits ignored;
     // v0 preserved and compared through RESULT, return pc through RESULT_PC.
 
-    pair!(
-        old_pre_race_enter,
-        new_pre_race_enter,
-        ssx3_ee::s00::f_00113d18__generated,
-        a_race_state_pre_race_enter_00113d18
-    );
+    pair!(new_pre_race_enter, a_race_state_pre_race_enter_00113d18);
 
     #[test]
     fn race_state_pre_race_enter_00113d18_boundary() {
         fakes::boundary_mapped(
-            old_pre_race_enter,
             new_pre_race_enter,
             24,
             &|c, seed| {
@@ -797,47 +760,16 @@ mod tests {
     // Leaf (no calls; boundary_mapped). Each is a straight-line `jr ra`: no writes, no calls, v0
     // and all incoming registers preserved; RESULT/RESULT_PC compare v0 and the return target.
 
-    pair!(
-        old_pre_race_update,
-        new_pre_race_update,
-        ssx3_ee::s00::f_00113d28__generated,
-        a_race_state_pre_race_update_00113d28
-    );
-    pair!(
-        old_pre_race_exit,
-        new_pre_race_exit,
-        ssx3_ee::s00::f_00113d30__generated,
-        a_race_state_pre_race_exit_00113d30
-    );
-    pair!(
-        old_end_race_update,
-        new_end_race_update,
-        ssx3_ee::s00::f_00113e40__generated,
-        a_race_state_end_race_update_00113e40
-    );
-    pair!(
-        old_end_race_exit,
-        new_end_race_exit,
-        ssx3_ee::s00::f_00113e48__generated,
-        a_race_state_end_race_exit_00113e48
-    );
-    pair!(
-        old_shutdown_update,
-        new_shutdown_update,
-        ssx3_ee::s00::f_00113e70__generated,
-        a_race_state_shutdown_update_00113e70
-    );
-    pair!(
-        old_shutdown_exit,
-        new_shutdown_exit,
-        ssx3_ee::s00::f_00113e78__generated,
-        a_race_state_shutdown_exit_00113e78
-    );
+    pair!(new_pre_race_update, a_race_state_pre_race_update_00113d28);
+    pair!(new_pre_race_exit, a_race_state_pre_race_exit_00113d30);
+    pair!(new_end_race_update, a_race_state_end_race_update_00113e40);
+    pair!(new_end_race_exit, a_race_state_end_race_exit_00113e48);
+    pair!(new_shutdown_update, a_race_state_shutdown_update_00113e70);
+    pair!(new_shutdown_exit, a_race_state_shutdown_exit_00113e78);
 
     #[test]
     fn race_state_pre_race_update_00113d28_boundary() {
         fakes::boundary_mapped(
-            old_pre_race_update,
             new_pre_race_update,
             16,
             &|c, seed| {
@@ -851,7 +783,6 @@ mod tests {
     #[test]
     fn race_state_pre_race_exit_00113d30_boundary() {
         fakes::boundary_mapped(
-            old_pre_race_exit,
             new_pre_race_exit,
             16,
             &|c, seed| {
@@ -865,7 +796,6 @@ mod tests {
     #[test]
     fn race_state_end_race_update_00113e40_boundary() {
         fakes::boundary_mapped(
-            old_end_race_update,
             new_end_race_update,
             16,
             &|c, seed| {
@@ -879,7 +809,6 @@ mod tests {
     #[test]
     fn race_state_end_race_exit_00113e48_boundary() {
         fakes::boundary_mapped(
-            old_end_race_exit,
             new_end_race_exit,
             16,
             &|c, seed| {
@@ -893,7 +822,6 @@ mod tests {
     #[test]
     fn race_state_shutdown_update_00113e70_boundary() {
         fakes::boundary_mapped(
-            old_shutdown_update,
             new_shutdown_update,
             16,
             &|c, seed| {
@@ -907,7 +835,6 @@ mod tests {
     #[test]
     fn race_state_shutdown_exit_00113e78_boundary() {
         fakes::boundary_mapped(
-            old_shutdown_exit,
             new_shutdown_exit,
             16,
             &|c, seed| {
@@ -924,16 +851,11 @@ mod tests {
     // high word); the fake unwinds for seed % 6 == 0 so the early return after the call is
     // covered; incoming a0/a2/a3 are not arguments of the callee.
 
-    pair!(
-        old_shutdown_enter,
-        new_shutdown_enter,
-        ssx3_ee::s00::f_00113e50__generated,
-        a_race_state_shutdown_enter_00113e50
-    );
+    pair!(new_shutdown_enter, a_race_state_shutdown_enter_00113e50);
 
     #[test]
     fn race_state_shutdown_enter_00113e50_boundary() {
-        fakes::boundary(old_shutdown_enter, new_shutdown_enter, 64, &|c, seed| {
+        fakes::boundary(new_shutdown_enter, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SHUTDOWN_ENTER);
             arm(c);
             c.bus.write32(CFG_UNWIND, (seed % 6 == 0) as u32);

@@ -437,7 +437,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -477,7 +476,7 @@ mod tests {
         ($fake:ident, $gen:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $gen);
+                    return fall_back(c, prev_cell($fake));
                 }
                 answer(c);
             }
@@ -485,38 +484,39 @@ mod tests {
     }
 
     // The menu item/base constructors (s09) and the two AvalancheMenu constructors (s06).
-    gated_fake!(fake_menu_item_ctor, ssx3_ee::s09::f_002ca280__generated);
-    gated_fake!(fake_menu_ctor, ssx3_ee::s09::f_002caa80__generated);
+    gated_fake!(
+        fake_menu_item_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    gated_fake!(
+        fake_menu_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated_fake!(
         fake_avalanche_menu_ctor,
-        ssx3_ee::s06::f_002501e8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_avalanche_menu_ctor_flags,
-        ssx3_ee::s06::f_00250ae0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CA280),
+                0x002c_a280,
                 fake_menu_item_ctor,
                 prev_cell(fake_menu_item_ctor),
             );
+            hook(0x002c_aa80, fake_menu_ctor, prev_cell(fake_menu_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA80),
-                fake_menu_ctor,
-                prev_cell(fake_menu_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002501E8),
+                0x0025_01e8,
                 fake_avalanche_menu_ctor,
                 prev_cell(fake_avalanche_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00250AE0),
+                0x0025_0ae0,
                 fake_avalanche_menu_ctor_flags,
                 prev_cell(fake_avalanche_menu_ctor_flags),
             );
@@ -600,18 +600,8 @@ mod tests {
         arm(c);
     }
 
-    fn old_avalanche_menu_ctor_2(c: &mut Cpu) {
-        ssx3_ee::s06::f_00250ae0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_avalanche_menu_ctor_2(c: &mut Cpu) {
         a_avalanche_menu_ctor_2(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
-    fn old_aivisual_effects_menus_static_init_destroy(c: &mut Cpu) {
-        ssx3_ee::s06::f_00250cb0__generated(c);
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
@@ -627,12 +617,7 @@ mod tests {
     // sign-extended low-word member address and flags 2.
     #[test]
     fn avalanche_menu_ctor_2_boundary() {
-        fakes::boundary(
-            old_avalanche_menu_ctor_2,
-            new_avalanche_menu_ctor_2,
-            64,
-            &avalanche_menu_setup,
-        );
+        fakes::boundary(new_avalanche_menu_ctor_2, 64, &avalanche_menu_setup);
     }
 
     // Branches: `prio != 0xffff` early return with a zero low word and with a high-word-only
@@ -646,7 +631,6 @@ mod tests {
     #[test]
     fn aivisual_effects_menus_static_init_destroy_boundary() {
         fakes::boundary_mapped(
-            old_aivisual_effects_menus_static_init_destroy,
             new_aivisual_effects_menus_static_init_destroy,
             64,
             &static_init_setup,

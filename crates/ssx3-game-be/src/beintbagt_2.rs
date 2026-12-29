@@ -453,7 +453,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -492,11 +491,7 @@ mod tests {
 
     fn fake_alt_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alt_character),
-                ssx3_ee::s01::f_0014a0b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_alt_character));
         }
         let answer = c.bus.read64(CFG + CFG_ALT);
         clobber(c);
@@ -506,11 +501,7 @@ mod tests {
 
     fn fake_slot_value(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_slot_value),
-                ssx3_ee::s01::f_0014fea8__generated,
-            );
+            return fall_back(c, prev_cell(fake_slot_value));
         }
         let answer = c.bus.read64(CFG + CFG_SLOT);
         clobber(c);
@@ -521,17 +512,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0B0),
+                0x0014_a0b0,
                 fake_alt_character,
                 prev_cell(fake_alt_character),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014FEA8),
-                fake_slot_value,
-                prev_cell(fake_slot_value),
-            );
+            hook(0x0014_fea8, fake_slot_value, prev_cell(fake_slot_value));
         });
         put32(c, GATE, MAGIC);
     }
@@ -555,10 +541,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -566,12 +549,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -586,12 +564,7 @@ mod tests {
     // 8-aligned loop and the event checks are not reached at 60 Hz. Destination gaps and the
     // bytes before the staged table stay random through the unaligned read-modify-write stores.
 
-    pair_void!(
-        old_v01,
-        new_v01,
-        ssx3_ee::s01::f_0014f960__generated,
-        a_be_bagt_int_v01
-    );
+    pair_void!(new_v01, a_be_bagt_int_v01);
 
     fn fill_copy_tables(c: &mut Cpu, r: &mut Rng) {
         // Live table: 3 profiles × 10 records (profile stride 0x13ec).
@@ -604,7 +577,6 @@ mod tests {
     #[test]
     fn be_bagt_int_v01_boundary() {
         fakes::boundary_mapped(
-            old_v01,
             new_v01,
             8,
             &|c, seed| {
@@ -621,17 +593,11 @@ mod tests {
     // unaligned loop runs with the real table bases (staged source 6 mod 8), so the 8-aligned
     // loop and the event checks are not reached at 60 Hz.
 
-    pair_void!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s01::f_0014fc40__generated,
-        a_be_bagt_int_reset_profile
-    );
+    pair_void!(new_reset, a_be_bagt_int_reset_profile);
 
     #[test]
     fn be_bagt_int_reset_profile_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             6,
             &|c, seed| {
@@ -655,19 +621,9 @@ mod tests {
     // in all four argument lanes. The trick table's animation pointer word and animation data
     // are seeded; the fake slot value decides the variant slot.
 
-    pair!(
-        old_anim2,
-        new_anim2,
-        ssx3_ee::s01::f_001502c8__generated,
-        a_be_bagt_int_get_trick_anim2
-    );
+    pair!(new_anim2, a_be_bagt_int_get_trick_anim2);
 
-    pair!(
-        old_value,
-        new_value,
-        ssx3_ee::s01::f_001503f8__generated,
-        a_be_bagt_int_get_trick_value
-    );
+    pair!(new_value, a_be_bagt_int_get_trick_value);
 
     fn trick_setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = prepare(c, seed, entry);
@@ -706,14 +662,14 @@ mod tests {
 
     #[test]
     fn be_bagt_int_get_trick_anim2_boundary() {
-        fakes::boundary(old_anim2, new_anim2, 72, &|c, seed| {
+        fakes::boundary(new_anim2, 72, &|c, seed| {
             trick_setup(c, seed, ANIM2_ENTRY);
         });
     }
 
     #[test]
     fn be_bagt_int_get_trick_value_boundary() {
-        fakes::boundary(old_value, new_value, 72, &|c, seed| {
+        fakes::boundary(new_value, 72, &|c, seed| {
             trick_setup(c, seed, VALUE_ENTRY);
         });
     }

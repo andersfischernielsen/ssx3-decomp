@@ -1207,10 +1207,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::driver_fakes::{self, OBJECT, OTHER, Returns, Row, Script};
+    use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// The gate word of the fakes and its magic (assignments.json: bankmonitor).
     const GATE: u32 = DATA + 0x2190;
@@ -1261,7 +1260,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        fall_back($c, prev_cell($name));
                         return;
                     }
                     let v = { $body };
@@ -1272,7 +1271,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1333,148 +1332,50 @@ mod tests {
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $new:ident, $oldf:expr, $newf:expr) => {
-            fn $old(c: &mut Cpu) {
-                store_v0(c, $oldf);
-            }
+        ($new:ident, $newf:expr) => {
             fn $new(c: &mut Cpu) {
                 store_v0(c, $newf);
             }
         };
     }
 
+    pair_v0!(new_ini_parser_dtor, a_ini_parser_dtor);
+    pair_v0!(new_ini_parser_at_section_end, a_ini_parser_at_section_end);
     pair_v0!(
-        old_ini_parser_dtor,
-        new_ini_parser_dtor,
-        ssx3_ee::s08::f_002a7890__generated,
-        a_ini_parser_dtor
-    );
-    pair_v0!(
-        old_ini_parser_at_section_end,
-        new_ini_parser_at_section_end,
-        ssx3_ee::s08::f_002a7f90__generated,
-        a_ini_parser_at_section_end
-    );
-    pair_v0!(
-        old_bank_monitor_reset_instance,
         new_bank_monitor_reset_instance,
-        ssx3_ee::s08::f_002ad398__generated,
         a_bank_monitor_reset_instance
     );
+    pair_v0!(new_bank_monitor_stop_all, a_bank_monitor_stop_all);
+    pair_v0!(new_bank_monitor_timer_init, a_bank_monitor_timer_init);
+    pair_v0!(new_bank_monitor_timer_is_free, a_bank_monitor_timer_is_free);
+    pair_v0!(new_bank_monitor_timer_enable, a_bank_monitor_timer_enable);
+    pair_v0!(new_bank_monitor_tick, a_bank_monitor_tick);
+    pair_v0!(new_audio_rand, a_audio_rand);
+    pair_v0!(new_path_get_track_data, a_path_get_track_data);
+    pair_v0!(new_path_plat_track_init, a_path_plat_track_init);
     pair_v0!(
-        old_bank_monitor_stop_all,
-        new_bank_monitor_stop_all,
-        ssx3_ee::s08::f_002ad3c0__generated,
-        a_bank_monitor_stop_all
-    );
-    pair_v0!(
-        old_bank_monitor_timer_init,
-        new_bank_monitor_timer_init,
-        ssx3_ee::s08::f_002ad848__generated,
-        a_bank_monitor_timer_init
-    );
-    pair_v0!(
-        old_bank_monitor_timer_is_free,
-        new_bank_monitor_timer_is_free,
-        ssx3_ee::s08::f_002ad930__generated,
-        a_bank_monitor_timer_is_free
-    );
-    pair_v0!(
-        old_bank_monitor_timer_enable,
-        new_bank_monitor_timer_enable,
-        ssx3_ee::s08::f_002ad980__generated,
-        a_bank_monitor_timer_enable
-    );
-    pair_v0!(
-        old_bank_monitor_tick,
-        new_bank_monitor_tick,
-        ssx3_ee::s08::f_002adc10__generated,
-        a_bank_monitor_tick
-    );
-    pair_v0!(
-        old_audio_rand,
-        new_audio_rand,
-        ssx3_ee::s08::f_002adf60__generated,
-        a_audio_rand
-    );
-    pair_v0!(
-        old_path_get_track_data,
-        new_path_get_track_data,
-        ssx3_ee::s08::f_002adfb0__generated,
-        a_path_get_track_data
-    );
-    pair_v0!(
-        old_path_plat_track_init,
-        new_path_plat_track_init,
-        ssx3_ee::s08::f_002ae138__generated,
-        a_path_plat_track_init
-    );
-    pair_v0!(
-        old_path_plat_find_free_track_slot,
         new_path_plat_find_free_track_slot,
-        ssx3_ee::s08::f_002ae1b8__generated,
         a_path_plat_find_free_track_slot
     );
+    pair_v0!(new_path_plat_bank_slot_init, a_path_plat_bank_slot_init);
+    pair_v0!(new_path_plat_find_bank_slot, a_path_plat_find_bank_slot);
+    pair_v0!(new_path_plat_add_bank, a_path_plat_add_bank);
+    pair_v0!(new_path_plat_remove_bank, a_path_plat_remove_bank);
     pair_v0!(
-        old_path_plat_bank_slot_init,
-        new_path_plat_bank_slot_init,
-        ssx3_ee::s08::f_002ae1f0__generated,
-        a_path_plat_bank_slot_init
-    );
-    pair_v0!(
-        old_path_plat_find_bank_slot,
-        new_path_plat_find_bank_slot,
-        ssx3_ee::s08::f_002ae230__generated,
-        a_path_plat_find_bank_slot
-    );
-    pair_v0!(
-        old_path_plat_add_bank,
-        new_path_plat_add_bank,
-        ssx3_ee::s08::f_002ae298__generated,
-        a_path_plat_add_bank
-    );
-    pair_v0!(
-        old_path_plat_remove_bank,
-        new_path_plat_remove_bank,
-        ssx3_ee::s08::f_002ae328__generated,
-        a_path_plat_remove_bank
-    );
-    pair_v0!(
-        old_path_plat_remove_oldest_bank,
         new_path_plat_remove_oldest_bank,
-        ssx3_ee::s08::f_002ae3a8__generated,
         a_path_plat_remove_oldest_bank
     );
     pair_v0!(
-        old_path_plat_calc_track_mem_size,
         new_path_plat_calc_track_mem_size,
-        ssx3_ee::s08::f_002ae478__generated,
         a_path_plat_calc_track_mem_size
     );
-    pair_v0!(
-        old_path_plat_set_track_file,
-        new_path_plat_set_track_file,
-        ssx3_ee::s08::f_002ae768__generated,
-        a_path_plat_set_track_file
-    );
-    pair_v0!(
-        old_path_plat_mark_track_dirty,
-        new_path_plat_mark_track_dirty,
-        ssx3_ee::s08::f_002aec28__generated,
-        a_path_plat_mark_track_dirty
-    );
+    pair_v0!(new_path_plat_set_track_file, a_path_plat_set_track_file);
+    pair_v0!(new_path_plat_mark_track_dirty, a_path_plat_mark_track_dirty);
 
     /// Boundary run: a scrambled machine at `entry`, the fakes armed, the stack window zeroed and
     /// the result area cleared, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1499,29 +1400,23 @@ mod tests {
     /// call or not); result stored from v0.
     #[test]
     fn ini_parser_dtor_boundary() {
-        run(
-            old_ini_parser_dtor,
-            new_ini_parser_dtor,
-            0x002a_7890,
-            80,
-            &|c, r, seed| {
-                let this = DATA + 0x20000;
-                let base = DATA + 0x21000;
-                fill(c, r, this, 4);
-                let vec = if seed % 2 == 0 { 0 } else { base };
-                put32(c, this + FP_BASE_PTR, vec);
-                let flags = match seed % 6 {
-                    0 => 0,
-                    1 => 2,
-                    2 => 1,
-                    3 => 3,
-                    4 => 0xffff_fffe,
-                    _ => r.next_u32(),
-                };
-                put32(c, S_DELETE_ANS, r.next_u32());
-                set_args(c, &[this, flags]);
-            },
-        );
+        run(new_ini_parser_dtor, 0x002a_7890, 80, &|c, r, seed| {
+            let this = DATA + 0x20000;
+            let base = DATA + 0x21000;
+            fill(c, r, this, 4);
+            let vec = if seed % 2 == 0 { 0 } else { base };
+            put32(c, this + FP_BASE_PTR, vec);
+            let flags = match seed % 6 {
+                0 => 0,
+                1 => 2,
+                2 => 1,
+                3 => 3,
+                4 => 0xffff_fffe,
+                _ => r.next_u32(),
+            };
+            put32(c, S_DELETE_ANS, r.next_u32());
+            set_args(c, &[this, flags]);
+        });
     }
 
     /// Branches: at/after file end (no whitespace call), inside the file with NUL, `[`, another
@@ -1529,7 +1424,6 @@ mod tests {
     #[test]
     fn ini_parser_at_section_end_boundary() {
         run(
-            old_ini_parser_at_section_end,
             new_ini_parser_at_section_end,
             0x002a_7f90,
             100,
@@ -1564,7 +1458,6 @@ mod tests {
     #[test]
     fn bank_monitor_reset_instance_boundary() {
         run(
-            old_bank_monitor_reset_instance,
             new_bank_monitor_reset_instance,
             0x002a_d398,
             60,
@@ -1587,7 +1480,6 @@ mod tests {
     #[test]
     fn bank_monitor_stop_all_boundary() {
         run(
-            old_bank_monitor_stop_all,
             new_bank_monitor_stop_all,
             0x002a_d3c0,
             12,
@@ -1611,7 +1503,6 @@ mod tests {
     #[test]
     fn bank_monitor_stop_by_callback_boundary() {
         run(
-            ssx3_ee::s08::f_002ad410__generated,
             a_bank_monitor_stop_by_callback,
             0x002a_d410,
             80,
@@ -1665,7 +1556,6 @@ mod tests {
     #[test]
     fn bank_monitor_stop_by_owner_boundary() {
         run(
-            ssx3_ee::s08::f_002ad4d8__generated,
             a_bank_monitor_stop_by_owner,
             0x002a_d4d8,
             48,
@@ -1702,7 +1592,6 @@ mod tests {
     #[test]
     fn bank_monitor_stop_by_bank_boundary() {
         run(
-            ssx3_ee::s08::f_002ad650__generated,
             a_bank_monitor_stop_by_bank,
             0x002a_d650,
             80,
@@ -1749,7 +1638,6 @@ mod tests {
     #[test]
     fn bank_monitor_timer_init_boundary() {
         run(
-            old_bank_monitor_timer_init,
             new_bank_monitor_timer_init,
             0x002a_d848,
             32,
@@ -1764,31 +1652,24 @@ mod tests {
     /// Branches: flags low bit clear (no call) or set (delete call); other bits ignored.
     #[test]
     fn bank_monitor_timer_dtor_boundary() {
-        run(
-            ssx3_ee::s08::f_002ad860__generated,
-            a_bank_monitor_timer_dtor,
-            0x002a_d860,
-            48,
-            &|c, r, seed| {
-                let this = DATA + 0x20000;
-                let flags = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                set_args(c, &[this, flags]);
-            },
-        );
+        run(a_bank_monitor_timer_dtor, 0x002a_d860, 48, &|c, r, seed| {
+            let this = DATA + 0x20000;
+            let flags = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            set_args(c, &[this, flags]);
+        });
     }
 
     /// Branches: `mCountReset` -1 (free) or other values.
     #[test]
     fn bank_monitor_timer_is_free_boundary() {
         run(
-            old_bank_monitor_timer_is_free,
             new_bank_monitor_timer_is_free,
             0x002a_d930,
             48,
@@ -1813,7 +1694,6 @@ mod tests {
     #[test]
     fn bank_monitor_timer_set_period_boundary() {
         run(
-            ssx3_ee::s08::f_002ad970__generated,
             a_bank_monitor_timer_set_period,
             0x002a_d970,
             32,
@@ -1836,7 +1716,6 @@ mod tests {
     #[test]
     fn bank_monitor_timer_enable_boundary() {
         run(
-            old_bank_monitor_timer_enable,
             new_bank_monitor_timer_enable,
             0x002a_d980,
             24,
@@ -1852,7 +1731,6 @@ mod tests {
     #[test]
     fn bank_monitor_timer_disable_boundary() {
         run(
-            ssx3_ee::s08::f_002ad990__generated,
             a_bank_monitor_timer_disable,
             0x002a_d990,
             24,
@@ -1867,30 +1745,24 @@ mod tests {
     /// Branches: paused nonzero (no counter change) or zero (counter incremented, wrapping).
     #[test]
     fn bank_monitor_tick_boundary() {
-        run(
-            old_bank_monitor_tick,
-            new_bank_monitor_tick,
-            0x002a_dc10,
-            64,
-            &|c, r, seed| {
-                let this = DATA + 0x20000;
-                let paused = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff,
-                    3 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                };
-                let counter = match seed % 4 {
-                    0 => 0xffff_ffff,
-                    1 => 0x7fff_ffff,
-                    _ => r.next_u32(),
-                };
-                put32(c, this + MON_PAUSED, paused);
-                put32(c, this + MON_COUNTER, counter);
-                set_args(c, &[this]);
-            },
-        );
+        run(new_bank_monitor_tick, 0x002a_dc10, 64, &|c, r, seed| {
+            let this = DATA + 0x20000;
+            let paused = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff,
+                3 => 0x8000_0000,
+                _ => r.next_u32() | 1,
+            };
+            let counter = match seed % 4 {
+                0 => 0xffff_ffff,
+                1 => 0x7fff_ffff,
+                _ => r.next_u32(),
+            };
+            put32(c, this + MON_PAUSED, paused);
+            put32(c, this + MON_COUNTER, counter);
+            set_args(c, &[this]);
+        });
     }
 
     // --- Audio_Rand. -------------------------------------------------------------------------
@@ -1898,16 +1770,10 @@ mod tests {
     /// Forwards to `BXrand` with no arguments and returns its result.
     #[test]
     fn audio_rand_boundary() {
-        run(
-            old_audio_rand,
-            new_audio_rand,
-            0x002a_df60,
-            48,
-            &|c, r, _seed| {
-                put32(c, S_RAND_ANS, r.next_u32());
-                set_args(c, &[]);
-            },
-        );
+        run(new_audio_rand, 0x002a_df60, 48, &|c, r, _seed| {
+            put32(c, S_RAND_ANS, r.next_u32());
+            set_args(c, &[]);
+        });
     }
 
     // --- PATH_GetTrackData. ------------------------------------------------------------------
@@ -1915,22 +1781,16 @@ mod tests {
     /// Reads `pathxSND_players[slot]` for slots in and beyond the table; result stored from v0.
     #[test]
     fn path_get_track_data_boundary() {
-        run(
-            old_path_get_track_data,
-            new_path_get_track_data,
-            0x002a_dfb0,
-            48,
-            &|c, r, seed| {
-                fill(c, r, PATH_PLAYERS, 0x100);
-                let slot = match seed % 4 {
-                    0 => 0,
-                    1 => 23,
-                    2 => 24,
-                    _ => r.next_u32() % 256,
-                };
-                set_args(c, &[slot]);
-            },
-        );
+        run(new_path_get_track_data, 0x002a_dfb0, 48, &|c, r, seed| {
+            fill(c, r, PATH_PLAYERS, 0x100);
+            let slot = match seed % 4 {
+                0 => 0,
+                1 => 23,
+                2 => 24,
+                _ => r.next_u32() % 256,
+            };
+            set_args(c, &[slot]);
+        });
     }
 
     // --- PATH_PlatShutdown. ------------------------------------------------------------------
@@ -1939,22 +1799,16 @@ mod tests {
     /// client, delete sync task, clear both globals).
     #[test]
     fn path_plat_shutdown_boundary() {
-        run(
-            ssx3_ee::s08::f_002ae100__generated,
-            a_path_plat_shutdown,
-            0x002a_e100,
-            48,
-            &|c, r, seed| {
-                let present = seed % 3 != 0;
-                put32(
-                    c,
-                    GAME_GP + GP_SYNC_CALLBACK,
-                    if present { r.next_u32() | 1 } else { 0 },
-                );
-                put32(c, GAME_GP + GP_TIMER_CLIENT, r.next_u32());
-                set_args(c, &[]);
-            },
-        );
+        run(a_path_plat_shutdown, 0x002a_e100, 48, &|c, r, seed| {
+            let present = seed % 3 != 0;
+            put32(
+                c,
+                GAME_GP + GP_SYNC_CALLBACK,
+                if present { r.next_u32() | 1 } else { 0 },
+            );
+            put32(c, GAME_GP + GP_TIMER_CLIENT, r.next_u32());
+            set_args(c, &[]);
+        });
     }
 
     // --- PATH_PlatTrackInit. -----------------------------------------------------------------
@@ -1962,17 +1816,11 @@ mod tests {
     /// `memset(this, 0, 0x70)` then the -1 defaults and the dirty flag; returns 1.
     #[test]
     fn path_plat_track_init_boundary() {
-        run(
-            old_path_plat_track_init,
-            new_path_plat_track_init,
-            0x002a_e138,
-            48,
-            &|c, r, seed| {
-                let this = DATA + 0x20000 + (seed % 8) as u32 * 0x80;
-                fill(c, r, this, 0x70 / 4);
-                set_args(c, &[this]);
-            },
-        );
+        run(new_path_plat_track_init, 0x002a_e138, 48, &|c, r, seed| {
+            let this = DATA + 0x20000 + (seed % 8) as u32 * 0x80;
+            fill(c, r, this, 0x70 / 4);
+            set_args(c, &[this]);
+        });
     }
 
     // --- PATH_PlatRemoveTrackSlot. -----------------------------------------------------------
@@ -1981,7 +1829,6 @@ mod tests {
     #[test]
     fn path_plat_remove_track_slot_boundary() {
         run(
-            ssx3_ee::s08::f_002ae188__generated,
             a_path_plat_remove_track_slot,
             0x002a_e188,
             40,
@@ -2008,7 +1855,6 @@ mod tests {
     #[test]
     fn path_plat_find_free_track_slot_boundary() {
         run(
-            old_path_plat_find_free_track_slot,
             new_path_plat_find_free_track_slot,
             0x002a_e1b8,
             48,
@@ -2065,7 +1911,6 @@ mod tests {
     #[test]
     fn path_plat_bank_slot_init_boundary() {
         run(
-            old_path_plat_bank_slot_init,
             new_path_plat_bank_slot_init,
             0x002a_e1f0,
             40,
@@ -2084,7 +1929,6 @@ mod tests {
     #[test]
     fn path_plat_find_bank_slot_boundary() {
         run(
-            old_path_plat_find_bank_slot,
             new_path_plat_find_bank_slot,
             0x002a_e230,
             64,
@@ -2151,41 +1995,35 @@ mod tests {
     /// record, both lookups fail (-13); writes the record fields and returns the handle.
     #[test]
     fn path_plat_add_bank_boundary() {
-        run(
-            old_path_plat_add_bank,
-            new_path_plat_add_bank,
-            0x002a_e298,
-            64,
-            &|c, r, seed| {
-                fill(c, r, PATH_BANKS, 240);
-                put32(c, CNT_FIND, 0);
-                for i in 0..32u32 {
-                    put32(c, FIND_ANS + 4 * i, 0xffff_fff8);
+        run(new_path_plat_add_bank, 0x002a_e298, 64, &|c, r, seed| {
+            fill(c, r, PATH_BANKS, 240);
+            put32(c, CNT_FIND, 0);
+            for i in 0..32u32 {
+                put32(c, FIND_ANS + 4 * i, 0xffff_fff8);
+            }
+            match seed % 4 {
+                0 => put32(c, FIND_ANS, 3),
+                1 => {
+                    put32(c, FIND_ANS, 0xffff_fff8);
+                    put32(c, FIND_ANS + 4, 5);
                 }
-                match seed % 4 {
-                    0 => put32(c, FIND_ANS, 3),
-                    1 => {
-                        put32(c, FIND_ANS, 0xffff_fff8);
-                        put32(c, FIND_ANS + 4, 5);
-                    }
-                    2 => {}
-                    _ => {
-                        put32(c, FIND_ANS, 0xffff_ffff);
-                        put32(c, FIND_ANS + 4, 0xffff_fff8);
-                    }
+                2 => {}
+                _ => {
+                    put32(c, FIND_ANS, 0xffff_ffff);
+                    put32(c, FIND_ANS + 4, 0xffff_fff8);
                 }
-                let slot = r.next_u32();
-                let name = r.next_u32();
-                let bank_index = r.next_u32();
-                let handle = match seed % 5 {
-                    0 => 0,
-                    1 => 0xffff_fffb,
-                    2 => 5,
-                    _ => r.next_u32(),
-                };
-                set_args(c, &[slot, name, bank_index, handle]);
-            },
-        );
+            }
+            let slot = r.next_u32();
+            let name = r.next_u32();
+            let bank_index = r.next_u32();
+            let handle = match seed % 5 {
+                0 => 0,
+                1 => 0xffff_fffb,
+                2 => 5,
+                _ => r.next_u32(),
+            };
+            set_args(c, &[slot, name, bank_index, handle]);
+        });
     }
 
     // --- PATH_PlatRemoveBank. ----------------------------------------------------------------
@@ -2194,45 +2032,39 @@ mod tests {
     /// matching record with a handle (remove call and record cleared), returns 0.
     #[test]
     fn path_plat_remove_bank_boundary() {
-        run(
-            old_path_plat_remove_bank,
-            new_path_plat_remove_bank,
-            0x002a_e328,
-            64,
-            &|c, r, seed| {
-                fill(c, r, PATH_BANKS, 240);
-                put32(c, CNT_FIND, 0);
-                for i in 0..32u32 {
-                    put32(c, FIND_ANS + 4 * i, 0xffff_fff8);
+        run(new_path_plat_remove_bank, 0x002a_e328, 64, &|c, r, seed| {
+            fill(c, r, PATH_BANKS, 240);
+            put32(c, CNT_FIND, 0);
+            for i in 0..32u32 {
+                put32(c, FIND_ANS + 4 * i, 0xffff_fff8);
+            }
+            let idx = (seed / 4 % 24) as u32;
+            match seed % 4 {
+                0 => put32(c, FIND_ANS, 0xffff_fff8),
+                1 => put32(c, FIND_ANS, 0xffff_ffff),
+                2 => {
+                    put32(c, FIND_ANS, idx);
+                    let h = match seed % 3 {
+                        0 => 0xffff_ffff,
+                        1 => 0x8000_0000,
+                        _ => r.next_u32() | 0x8000_0000,
+                    };
+                    put32(c, bank_slot(idx) + BK_HANDLE, h);
                 }
-                let idx = (seed / 4 % 24) as u32;
-                match seed % 4 {
-                    0 => put32(c, FIND_ANS, 0xffff_fff8),
-                    1 => put32(c, FIND_ANS, 0xffff_ffff),
-                    2 => {
-                        put32(c, FIND_ANS, idx);
-                        let h = match seed % 3 {
-                            0 => 0xffff_ffff,
-                            1 => 0x8000_0000,
-                            _ => r.next_u32() | 0x8000_0000,
-                        };
-                        put32(c, bank_slot(idx) + BK_HANDLE, h);
-                    }
-                    _ => {
-                        put32(c, FIND_ANS, idx);
-                        let h = match seed % 3 {
-                            0 => 0,
-                            1 => 0x7fff_ffff,
-                            _ => r.next_u32() & 0x7fff_ffff,
-                        };
-                        put32(c, bank_slot(idx) + BK_HANDLE, h);
-                    }
+                _ => {
+                    put32(c, FIND_ANS, idx);
+                    let h = match seed % 3 {
+                        0 => 0,
+                        1 => 0x7fff_ffff,
+                        _ => r.next_u32() & 0x7fff_ffff,
+                    };
+                    put32(c, bank_slot(idx) + BK_HANDLE, h);
                 }
-                let slot = r.next_u32();
-                let bank_index = r.next_u32();
-                set_args(c, &[slot, bank_index]);
-            },
-        );
+            }
+            let slot = r.next_u32();
+            let bank_index = r.next_u32();
+            set_args(c, &[slot, bank_index]);
+        });
     }
 
     // --- PATH_PlatRemoveOldestBank. ----------------------------------------------------------
@@ -2243,7 +2075,6 @@ mod tests {
     #[test]
     fn path_plat_remove_oldest_bank_boundary() {
         run(
-            old_path_plat_remove_oldest_bank,
             new_path_plat_remove_oldest_bank,
             0x002a_e3a8,
             96,
@@ -2308,7 +2139,6 @@ mod tests {
     #[test]
     fn path_plat_calc_track_mem_size_boundary() {
         run(
-            old_path_plat_calc_track_mem_size,
             new_path_plat_calc_track_mem_size,
             0x002a_e478,
             64,
@@ -2342,7 +2172,6 @@ mod tests {
     #[test]
     fn path_plat_set_track_file_boundary() {
         run(
-            old_path_plat_set_track_file,
             new_path_plat_set_track_file,
             0x002a_e768,
             64,
@@ -2381,7 +2210,6 @@ mod tests {
     #[test]
     fn path_plat_clear_prebuffer_boundary() {
         run(
-            ssx3_ee::s08::f_002ae9f8__generated,
             a_path_plat_clear_prebuffer,
             0x002a_e9f8,
             48,
@@ -2425,7 +2253,6 @@ mod tests {
     #[test]
     fn path_plat_mark_track_dirty_boundary() {
         run(
-            old_path_plat_mark_track_dirty,
             new_path_plat_mark_track_dirty,
             0x002a_ec28,
             48,
@@ -2536,9 +2363,7 @@ mod tests {
     fn path_plat_refresh_status_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_efa8,
-            old: ssx3_ee::s08::f_002aefa8__generated,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 600,
             unwind_seeds: 33,
             fixture: players_fixture,

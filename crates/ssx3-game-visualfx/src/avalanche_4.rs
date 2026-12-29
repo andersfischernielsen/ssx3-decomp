@@ -678,9 +678,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (the fakes are hooked once per process; other tests'
     /// machines run the real bodies), then the word of random bits that steers the answers and
@@ -780,7 +778,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let hit_at = c.g[A2][0] as u32;
                     fakes::fake_call(c, $addr);
@@ -788,20 +786,20 @@ mod tests {
                 }
             )*
             fn hook_logged() {
-                $( hook(addr_of_mut!($slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
             }
         };
     }
 
     logged_fakes! {
-        fake_new, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated;
-        fake_rand, 0x0031_77f0, ssx3_ee::s10::OVERRIDE_003177F0, ssx3_ee::s10::f_003177f0__generated;
-        fake_ctor, 0x0032_fb48, ssx3_ee::s11::OVERRIDE_0032FB48, ssx3_ee::s11::f_0032fb48__generated;
-        fake_find_object, 0x0033_78c0, ssx3_ee::s11::OVERRIDE_003378C0, ssx3_ee::s11::f_003378c0__generated;
-        fake_has_anim, 0x0035_0698, ssx3_ee::s11::OVERRIDE_00350698, ssx3_ee::s11::f_00350698__generated;
-        fake_find_contact, 0x0033_6850, ssx3_ee::s11::OVERRIDE_00336850, ssx3_ee::s11::f_00336850__generated;
-        fake_qsort, 0x0041_8ef8, ssx3_ee::s15::OVERRIDE_00418EF8, ssx3_ee::s15::f_00418ef8__generated;
-        fake_memset, 0x0041_6210, ssx3_ee::s15::OVERRIDE_00416210, ssx3_ee::s15::f_00416210__generated;
+        fake_new, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_rand, 0x0031_77f0, ssx3_ee::s10::OVERRIDE_003177F0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_ctor, 0x0032_fb48, ssx3_ee::s11::OVERRIDE_0032FB48, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_find_object, 0x0033_78c0, ssx3_ee::s11::OVERRIDE_003378C0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_has_anim, 0x0035_0698, ssx3_ee::s11::OVERRIDE_00350698, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_find_contact, 0x0033_6850, ssx3_ee::s11::OVERRIDE_00336850, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_qsort, 0x0041_8ef8, ssx3_ee::s15::OVERRIDE_00418EF8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_memset, 0x0041_6210, ssx3_ee::s15::OVERRIDE_00416210, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     /// The callees the typed side runs as Rust (cores and direct calls): on the old side the real
@@ -812,24 +810,24 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fakes::fold(c, $gen);
                 }
             )*
             fn hook_folded() {
-                $( hook(addr_of_mut!($slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
             }
         };
     }
 
     folded! {
-        fold_clamp, ssx3_ee::s09::OVERRIDE_002D64D8, ssx3_ee::s09::f_002d64d8__generated;
-        fold_event, ssx3_ee::s09::OVERRIDE_002D9738, ssx3_ee::s09::f_002d9738__generated;
-        fold_sample, ssx3_ee::s09::OVERRIDE_002EDB20, ssx3_ee::s09::f_002edb20__generated;
-        fold_pack_clamped, ssx3_ee::s09::OVERRIDE_002D55C0, ssx3_ee::s09::f_002d55c0__generated;
-        fold_pack_snorm, ssx3_ee::s09::OVERRIDE_002D5658, ssx3_ee::s09::f_002d5658__generated;
-        fold_pack_bytes, ssx3_ee::s09::OVERRIDE_002D5598, ssx3_ee::s09::f_002d5598__generated;
+        fold_clamp, ssx3_ee::s09::OVERRIDE_002D64D8, ssx3_game_base::difftest::fakes::deleted_body;
+        fold_event, ssx3_ee::s09::OVERRIDE_002D9738, ssx3_game_base::difftest::fakes::deleted_body;
+        fold_sample, ssx3_ee::s09::OVERRIDE_002EDB20, ssx3_game_base::difftest::fakes::deleted_body;
+        fold_pack_clamped, ssx3_ee::s09::OVERRIDE_002D55C0, ssx3_game_base::difftest::fakes::deleted_body;
+        fold_pack_snorm, ssx3_ee::s09::OVERRIDE_002D5658, ssx3_game_base::difftest::fakes::deleted_body;
+        fold_pack_bytes, ssx3_ee::s09::OVERRIDE_002D5598, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     fn arm(c: &mut Cpu) {
@@ -865,6 +863,9 @@ mod tests {
         // The colour blend (1.0 in the image) would turn the layer-less fixture painters' colour
         // into zero bytes; 0.5 lets the colour path write visible bytes.
         w(c, GAME_GP + 0x9b4, 0.5f32.to_bits());
+        // The colour scale of `Avalanche_PackClamped255x3` (`gp + 0x948`): the synthetic image's
+        // hash word clamps every channel to zero; 1.0 keeps the blended colour.
+        w(c, GAME_GP + 0x948, 1.0f32.to_bits());
         // One node in five slides.
         put_floats(c, &[(GAME_GP + GP_SLIDE_CHANCE, 0.2)]);
         // The node: source (a vec4 at +0x40), length, fade, radius, type.
@@ -923,12 +924,6 @@ mod tests {
         c.g[A1][0] = sx(AV);
     }
 
-    fn old_bake(c: &mut Cpu) {
-        // The generated body reads the block: the live module is written back first.
-        c.release_object(WORLD2);
-        ssx3_ee::s09::f_002d66a0__generated(c);
-    }
-
     fn new_bake(c: &mut Cpu) {
         a_avalanche_bake_node_history(c);
     }
@@ -954,7 +949,7 @@ mod tests {
     /// Not reached: a callee that does not come back (the deterministic fakes never unwind).
     #[test]
     fn avalanche_bake_node_history_boundary() {
-        fakes::boundary_mapped(old_bake, new_bake, 240, &setup, ignore_stale_floats, &[]);
+        fakes::boundary_mapped(new_bake, 240, &setup, ignore_stale_floats, &[]);
     }
 
     /// The seeds reach the colour path: some frame has colour bytes written.
@@ -971,39 +966,5 @@ mod tests {
             }
         }
         assert!(seen >= 5, "only {seen} seeds wrote colour bytes");
-    }
-
-    /// The old body makes the calls of every arm the typed body mirrors (return addresses of the
-    /// logged, faked calls).
-    #[test]
-    fn avalanche_bake_node_history_reaches_every_call() {
-        let mut seen = std::collections::BTreeSet::new();
-        for seed in 0..240 {
-            let mut c = crate::difftest::fresh();
-            setup(&mut c, seed);
-            crate::difftest::run_generated(&mut c, old_bake);
-            seen.extend(fakes::logged_returns(&mut c));
-        }
-        for ret in [
-            0x002d_675c,
-            0x002d_6778,
-            0x002d_67dc,
-            0x002d_67f8,
-            0x002d_6988,
-            0x002d_699c,
-            0x002d_69d4,
-            0x002d_6e3c,
-            0x002d_6e50,
-            0x002d_6ed0,
-            0x002d_7184,
-            0x002d_720c,
-            0x002d_7b94,
-            0x002d_7bac,
-        ] {
-            assert!(
-                seen.contains(&ret),
-                "no seed made the call returning to {ret:#x}"
-            );
-        }
     }
 }

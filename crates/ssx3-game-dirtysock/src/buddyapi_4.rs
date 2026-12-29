@@ -857,7 +857,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, SP as STACK};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP as SP_REG, T0, T1, T2, T3, V0};
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `buddyapi_4`).
@@ -880,7 +879,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -912,11 +911,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             macro_rules! hook_fake {
                 ($name:ident, $shard:ident, $slot:ident) => {
                     hook(
-                        addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -929,12 +927,6 @@ mod tests {
 
     // --- DirtyRpc_Call boundary. ---------------------------------------------------------------
 
-    fn old_dirty_rpc_call(c: &mut Cpu) {
-        ssx3_ee::s14::f_003f4c68__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_dirty_rpc_call(c: &mut Cpu) {
         a_dirty_rpc_call(c);
         let v = c.g[V0][0];
@@ -946,7 +938,7 @@ mod tests {
         // Branches: whole-register forwarding of a0-a3 and t0-t3, caller stack words +0/+8 and a3
         // at +0x10, whole 64-bit v0 pass-through. The fake DirtyRpc_Send journals every forwarded
         // lane and the three stack words into RAM so the boundary oracle checks them.
-        fakes::boundary(old_dirty_rpc_call, new_dirty_rpc_call, 24, &|c, seed| {
+        fakes::boundary(new_dirty_rpc_call, 24, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3f4c68, 0);
             c.pc = 0x003f_4c68;
             c.g[RA][0] = 0x0040_0000 + 8 * seed as u64;
@@ -970,12 +962,6 @@ mod tests {
 
     // --- DirtyRpc_InitRequest boundary. --------------------------------------------------------
 
-    fn old_dirty_rpc_init_request(c: &mut Cpu) {
-        ssx3_ee::s14::f_003f4c98__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_dirty_rpc_init_request(c: &mut Cpu) {
         a_dirty_rpc_init_request(c);
         let v = c.g[V0][0];
@@ -991,7 +977,6 @@ mod tests {
         // id (return 1), or exhausts (return -1); whole 64-bit module/func tag comparisons
         // (noncanonical high words), idx 128 boundary and high-word pointer bits ignored.
         fakes::boundary_mapped(
-            old_dirty_rpc_init_request,
             new_dirty_rpc_init_request,
             128,
             &|c, seed| {
@@ -1168,7 +1153,6 @@ mod process_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::lobby_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const API: u32 = LOBBY;
     const LOOKUP: u32 = LOBBY + 0x800;
@@ -1224,7 +1208,6 @@ mod process_tests {
     fn process(seeds: u32, fixture: Fixture, exits: Exits) -> Row {
         Row {
             entry: 0x003f_17d8,
-            old: s14::f_003f17d8__generated,
             table: TYPED,
             seeds,
             fixture,

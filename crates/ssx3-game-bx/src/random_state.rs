@@ -104,6 +104,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
+    use crate::difftest::vectors::{self, Digest};
     use crate::difftest::{DATA, fill, fresh};
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
 
@@ -136,7 +137,6 @@ mod tests {
     #[test]
     fn rand_next_boundary() {
         fakes::boundary_mapped(
-            |c| next_and_keep(c, ssx3_ee::s10::f_00317a08__generated),
             |c| next_and_keep(c, a_rand_next),
             2000,
             &|c, seed| {
@@ -172,7 +172,6 @@ mod tests {
     fn rand_seed_boundary() {
         let fifth = RandomState::seeded(0).0[4];
         fakes::boundary_mapped(
-            |c| seed_and_keep(c, ssx3_ee::s10::f_00317958__generated),
             |c| seed_and_keep(c, a_rand_seed),
             300,
             &|c, seed| {
@@ -199,44 +198,60 @@ mod tests {
         );
     }
 
+    /// One call on `c`: `Rand_Seed` (`seeding`) or `Rand_Next` at `at`. Only the state at `at`
+    /// changes; returns `v0`, the scratch `v1` of `Rand_Seed`, and the three states after it.
+    fn step_on(
+        c: &mut Cpu,
+        f: GuestFn,
+        seeding: bool,
+        at: u32,
+        seed: u32,
+    ) -> (u64, u64, [RandomState; 3]) {
+        c.g[A0][0] = at as u64;
+        c.g[A1][0] = seed as u64;
+        c.cycles = 0;
+        let before = GENERATORS.map(|g| RandomState::read(c, Addr(g)));
+        f(c);
+        let after = GENERATORS.map(|g| RandomState::read(c, Addr(g)));
+        for (i, g) in GENERATORS.into_iter().enumerate() {
+            assert_eq!(before[i] != after[i], g == at, "{at:#x} and {g:#x}");
+        }
+        // `Rand_Next` leaves a scratch value in `v1`.
+        let v1 = if seeding { c.g[V1][0] } else { 0 };
+        (c.g[V0][0], v1, after)
+    }
+
+    /// What a step folds into the outcome: its results and the three states.
+    fn fold(d: &mut Digest, (v0, v1, states): &(u64, u64, [RandomState; 3])) {
+        d.u64(*v0);
+        d.u64(*v1);
+        for w in states.iter().flat_map(|s| s.0) {
+            d.u64(w as u64);
+        }
+    }
+
     /// 200,000 steps from each of several seeds, the three generators in turn: every result and,
-    /// after every step, every word of all three states.
+    /// after every step, every word of all three states: the results and states go into one
+    /// outcome per seed.
     #[test]
     fn long_sequences_match_the_original() {
         const STEPS: usize = 200_000;
-        let sides: [[GuestFn; 2]; 2] = [
-            [
-                ssx3_ee::s10::f_00317958__generated,
-                ssx3_ee::s10::f_00317a08__generated,
-            ],
-            [a_rand_seed, a_rand_next],
-        ];
-        let mut machines = [fresh(), fresh()];
-        let mut call = |f: usize, at: u32, seed: u32| {
-            let [a, b] = [0, 1].map(|side| {
-                let c = &mut machines[side];
-                c.g[A0][0] = at as u64;
-                c.g[A1][0] = seed as u64;
-                c.cycles = 0;
-                let before = GENERATORS.map(|g| RandomState::read(c, Addr(g)));
-                sides[side][f](c);
-                let after = GENERATORS.map(|g| RandomState::read(c, Addr(g)));
-                for (i, g) in GENERATORS.into_iter().enumerate() {
-                    assert_eq!(before[i] != after[i], g == at, "{at:#x} and {g:#x}");
-                }
-                // `Rand_Next` leaves a scratch value in `v1`.
-                let v1 = if f == 0 { c.g[V1][0] } else { 0 };
-                (c.g[V0][0], v1, after)
-            });
-            assert_eq!(a, b, "function {f} at {at:#x}, seed {seed:#x}");
+        let typed: [GuestFn; 2] = [a_rand_seed, a_rand_next];
+        let mut typed_machine = fresh();
+        let mut call = |d: &mut Digest, f: usize, at: u32, seed: u32| {
+            let b = step_on(&mut typed_machine, typed[f], f == 0, at, seed);
+            fold(d, &b);
         };
-        for seed in [0, 1, 0x1234_5678, 0x8000_0000, 0xdead_beef, u32::MAX] {
-            call(0, MAIN, seed);
-            call(0, GAME, !seed);
-            call(0, GAME_RAND, seed.rotate_left(16) ^ 0x55);
+        let seeds = [0, 1, 0x1234_5678, 0x8000_0000, 0xdead_beef, u32::MAX];
+        for (i, seed) in seeds.into_iter().enumerate() {
+            let mut d = Digest::default();
+            call(&mut d, 0, MAIN, seed);
+            call(&mut d, 0, GAME, !seed);
+            call(&mut d, 0, GAME_RAND, seed.rotate_left(16) ^ 0x55);
             for step in 0..STEPS {
-                call(1, GENERATORS[step % 5 % 3], 0);
+                call(&mut d, 1, GENERATORS[step % 5 % 3], 0);
             }
+            vectors::check_outcome(i as u32, &d);
         }
     }
 
@@ -247,40 +262,43 @@ mod tests {
         let mut c = fresh();
         state.write(&mut c, Addr(MAIN));
         c.g[A0][0] = MAIN as u64;
-        ssx3_ee::s10::f_00317a08__generated(&mut c);
+        {
+            a_rand_next(&mut c);
+        }
         assert_eq!(state.next(), 1);
         assert_eq!(state, RandomState([1, 1, 1, 0, 1, u32::MAX]));
         assert_eq!(state, RandomState::read(&mut c, Addr(MAIN)));
     }
 
     /// The counter wraps in the middle of a sequence, from states whose upper words are about to.
+    /// The results and states go into one outcome per start.
     #[test]
     fn sequences_across_the_counter_wrap_match_the_original() {
-        let mut machines = [fresh(), fresh()];
-        for upper in [0, 1, u32::MAX, 0x7fff_ffff, 0x9e37_79b9] {
-            for c in &mut machines {
-                for i in 0..WORDS as u32 {
-                    let w = if i as usize == COUNTER {
-                        u32::MAX - 20
-                    } else {
-                        upper
-                    };
-                    c.bus.write32(GAME + 4 * i, w);
+        let mut typed_machine = fresh();
+        let starts = [0, 1, u32::MAX, 0x7fff_ffff, 0x9e37_79b9];
+        for (n, upper) in starts.into_iter().enumerate() {
+            for i in 0..WORDS as u32 {
+                let w = if i as usize == COUNTER {
+                    u32::MAX - 20
+                } else {
+                    upper
+                };
+                typed_machine.bus.write32(GAME + 4 * i, w);
+            }
+            fn run(c: &mut Cpu, f: GuestFn) -> (u64, RandomState) {
+                c.g[A0][0] = GAME as u64;
+                f(c);
+                (c.g[V0][0], RandomState::read(c, Addr(GAME)))
+            }
+            let mut d = Digest::default();
+            for _ in 0..60 {
+                let b = run(&mut typed_machine, a_rand_next);
+                d.u64(b.0);
+                for w in b.1.0 {
+                    d.u64(w as u64);
                 }
             }
-            for step in 0..60 {
-                let [a, b] = [0, 1].map(|side| {
-                    let c = &mut machines[side];
-                    c.g[A0][0] = GAME as u64;
-                    if side == 0 {
-                        ssx3_ee::s10::f_00317a08__generated(c)
-                    } else {
-                        a_rand_next(c)
-                    }
-                    (c.g[V0][0], RandomState::read(c, Addr(GAME)))
-                });
-                assert_eq!(a, b, "upper words {upper:#x}, step {step}");
-            }
+            vectors::check_outcome(n as u32, &d);
         }
     }
 }

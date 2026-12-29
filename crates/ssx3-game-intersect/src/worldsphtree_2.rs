@@ -827,7 +827,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -836,7 +836,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -854,9 +854,8 @@ mod tests {
 
     // A scrambled machine at `entry` (the game image for the `.sdata` floats and the tables), the
     // fakes armed, the counters cleared, then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -885,7 +884,6 @@ mod tests {
         };
     }
 
-    wrapped_v0!(old_overlap, ssx3_ee::s11::f_00334458__generated);
     wrapped_v0!(new_overlap, a_overlap_list_collide_objects);
 
     // --- Nash_DestroyFwdDiffCache. -------------------------------------------------------------------
@@ -894,19 +892,14 @@ mod tests {
     // destructor (when called) rewrites the field half the time. `a0` carries a random high word.
     #[test]
     fn destroy_fwd_diff_cache() {
-        run(
-            ssx3_ee::s11::f_00334850__generated,
-            a_nash_destroy_fwd_diff_cache,
-            0x0033_4850,
-            &|c, r| {
-                fill(c, r, SELF, 0x80);
-                let junk = r.next_u32();
-                let cache = pick(r, &[0, 0, 1, 0x8000_0000, 0xffff_ffff, SELF, junk]);
-                c.bus.write32(SELF + NASH_CACHE, cache);
-                c.bus.write32(ANS + 0x10, r.next_u32() % 2);
-                c.g[A0][0] = SELF as u64 | high(r);
-            },
-        );
+        run(a_nash_destroy_fwd_diff_cache, 0x0033_4850, &|c, r| {
+            fill(c, r, SELF, 0x80);
+            let junk = r.next_u32();
+            let cache = pick(r, &[0, 0, 1, 0x8000_0000, 0xffff_ffff, SELF, junk]);
+            c.bus.write32(SELF + NASH_CACHE, cache);
+            c.bus.write32(ANS + 0x10, r.next_u32() % 2);
+            c.g[A0][0] = SELF as u64 | high(r);
+        });
     }
 
     // --- Nash_CreateFwdDiffCache. --------------------------------------------------------------------
@@ -915,19 +908,14 @@ mod tests {
     // word reaches the field, both go on whole to the next call), sometimes canonical addresses.
     #[test]
     fn create_fwd_diff_cache() {
-        run(
-            ssx3_ee::s11::f_00334800__generated,
-            a_nash_create_fwd_diff_cache,
-            0x0033_4800,
-            &|c, r| {
-                fill(c, r, SELF, 0x80);
-                let (alloc, ctor) = (word64(r), word64(r));
-                let canonical = sx(r.next_u32());
-                c.bus.write64(ANS, pick(r, &[alloc, canonical]));
-                c.bus.write64(ANS + 8, pick(r, &[ctor, canonical ^ 0x10]));
-                c.g[A0][0] = SELF as u64 | high(r);
-            },
-        );
+        run(a_nash_create_fwd_diff_cache, 0x0033_4800, &|c, r| {
+            fill(c, r, SELF, 0x80);
+            let (alloc, ctor) = (word64(r), word64(r));
+            let canonical = sx(r.next_u32());
+            c.bus.write64(ANS, pick(r, &[alloc, canonical]));
+            c.bus.write64(ANS + 8, pick(r, &[ctor, canonical ^ 0x10]));
+            c.g[A0][0] = SELF as u64 | high(r);
+        });
     }
 
     // --- OverlapList_CollideObjects. -----------------------------------------------------------------
@@ -960,7 +948,7 @@ mod tests {
     // the old body must read again. `full` and the registers carry high words.
     #[test]
     fn overlap_list_collide_objects() {
-        run(old_overlap, new_overlap, 0x0033_4458, &|c, r| {
+        run(new_overlap, 0x0033_4458, &|c, r| {
             fill(c, r, LIST, 0x2c0);
             fill(c, r, QUERY, 0x40);
             fill(c, r, NODES, 0x400);
@@ -1074,12 +1062,7 @@ mod tests {
     // or holding `hit` and `dist`. The pointers carry high words.
     #[test]
     fn rail_find_nearest_point() {
-        run(
-            ssx3_ee::s11::f_00335128__generated,
-            a_rail_find_nearest_point,
-            0x0033_5128,
-            &rail_fixture,
-        );
+        run(a_rail_find_nearest_point, 0x0033_5128, &rail_fixture);
     }
 
     /// The typed side of the value core's boundary: the position read here (a quadword, as the
@@ -1094,12 +1077,7 @@ mod tests {
 
     #[test]
     fn rail_find_nearest_point_at_boundary() {
-        run(
-            ssx3_ee::s11::f_00335128__generated,
-            core_rail_find_nearest_point,
-            0x0033_5128,
-            &rail_fixture,
-        );
+        run(core_rail_find_nearest_point, 0x0033_5128, &rail_fixture);
     }
 
     fn rail_fixture(c: &mut Cpu, r: &mut Rng) {

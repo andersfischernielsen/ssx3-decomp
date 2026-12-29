@@ -994,10 +994,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `wscriptcache_7`).
     const GATE: u32 = DATA + 0x43c0;
@@ -1116,11 +1114,7 @@ mod tests {
 
     fn fake_get_block_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_block_size),
-                ssx3_ee::s13::f_003b3bb0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_block_size));
         }
         let n = c.bus.read32(CFG + CFG_GETBLOCK_CNT);
         c.bus.write32(CFG + CFG_GETBLOCK_CNT, n.wrapping_add(1));
@@ -1137,11 +1131,7 @@ mod tests {
 
     fn fake_get_bpp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_bpp),
-                ssx3_ee::s13::f_003b39d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_bpp));
         }
         let a0 = c.g[A0][0] as u32;
         let fmt = c.bus.read8(a0);
@@ -1153,11 +1143,7 @@ mod tests {
 
     fn fake_is_palette_format(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_palette_format),
-                ssx3_ee::s13::f_003b4708__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_palette_format));
         }
         let fmt = c.g[A0][0] as u32;
         let ans = fmt == SHP_FORMAT_PALETTE16 || fmt == SHP_FORMAT_PALETTE32;
@@ -1167,11 +1153,7 @@ mod tests {
 
     fn fake_swizzle_addr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_swizzle_addr),
-                ssx3_ee::s13::f_003b4218__generated,
-            );
+            return fall_back(c, prev_cell(fake_swizzle_addr));
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -1192,7 +1174,7 @@ mod tests {
         ($name:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s13::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let a0 = c.g[A0][0];
                 let a1 = c.g[A1][0];
@@ -1215,11 +1197,7 @@ mod tests {
 
     fn fake_alloc_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_sprintf));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1241,11 +1219,7 @@ mod tests {
     /// `SHP_CalcPixelDataSize` (0x3b3a50): record the five argument lanes, answer the fixture.
     fn fake_pixel_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pixel_size),
-                ssx3_ee::s13::f_003b3a50__generated,
-            );
+            return fall_back(c, prev_cell(fake_pixel_size));
         }
         for (i, r) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
             let v = c.g[r][0];
@@ -1258,11 +1232,7 @@ mod tests {
     /// `strlen` (0x416810): record `a0`, answer the real length.
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strlen),
-                ssx3_ee::s15::f_00416810__generated,
-            );
+            return fall_back(c, prev_cell(fake_strlen));
         }
         let a0 = c.g[A0][0];
         put64(c, REC + REC_STRLEN, a0);
@@ -1276,11 +1246,7 @@ mod tests {
 
     fn fake_calc_total_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_calc_total_size),
-                ssx3_ee::s13::f_003b4478__generated,
-            );
+            return fall_back(c, prev_cell(fake_calc_total_size));
         }
         let a0 = c.g[A0][0];
         c.bus.write64(REC + REC_CALC_TOTAL_ARG, a0);
@@ -1290,11 +1256,7 @@ mod tests {
 
     fn fake_relocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_relocate),
-                ssx3_ee::s13::f_003b4540__generated,
-            );
+            return fall_back(c, prev_cell(fake_relocate));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1306,11 +1268,7 @@ mod tests {
 
     fn fake_clone(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_clone),
-                ssx3_ee::s13::f_003b4690__generated,
-            );
+            return fall_back(c, prev_cell(fake_clone));
         }
         let a0 = c.g[A0][0];
         c.bus.write64(REC + REC_CLONE_ARG, a0);
@@ -1320,11 +1278,7 @@ mod tests {
 
     fn fake_get_pixel_ptr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_pixel_ptr),
-                ssx3_ee::s13::f_003b4010__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_pixel_ptr));
         }
         let n = c.bus.read32(CFG + CFG_PIXPTR_CNT);
         c.bus.write32(CFG + CFG_PIXPTR_CNT, n.wrapping_add(1));
@@ -1334,11 +1288,7 @@ mod tests {
 
     fn fake_decode_dxt(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_decode_dxt),
-                ssx3_ee::s13::f_003b33b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_decode_dxt));
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -1350,11 +1300,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_copy));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1375,11 +1321,7 @@ mod tests {
 
     fn fake_eac_unpack(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_eac_unpack),
-                ssx3_ee::s13::f_003b47f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_eac_unpack));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1391,11 +1333,7 @@ mod tests {
 
     fn fake_mem_move(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_move),
-                ssx3_ee::s14::f_003e6188__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_move));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1418,100 +1356,44 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B3BB0),
+                0x003b_3bb0,
                 fake_get_block_size,
                 prev_cell(fake_get_block_size),
             );
+            hook(0x003b_39d8, fake_get_bpp, prev_cell(fake_get_bpp));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B39D8),
-                fake_get_bpp,
-                prev_cell(fake_get_bpp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4708),
+                0x003b_4708,
                 fake_is_palette_format,
                 prev_cell(fake_is_palette_format),
             );
+            hook(0x003b_4218, fake_swizzle_addr, prev_cell(fake_swizzle_addr));
+            hook(0x003b_42b0, fake_psmt4, prev_cell(fake_psmt4));
+            hook(0x003b_4338, fake_psmt8, prev_cell(fake_psmt8));
+            hook(0x003b_43c0, fake_psmct16, prev_cell(fake_psmct16));
+            hook(0x003b_4448, fake_psmct32, prev_cell(fake_psmct32));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4218),
-                fake_swizzle_addr,
-                prev_cell(fake_swizzle_addr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B42B0),
-                fake_psmt4,
-                prev_cell(fake_psmt4),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4338),
-                fake_psmt8,
-                prev_cell(fake_psmt8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B43C0),
-                fake_psmct16,
-                prev_cell(fake_psmct16),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4448),
-                fake_psmct32,
-                prev_cell(fake_psmct32),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                0x0041_7828,
                 fake_alloc_sprintf,
                 prev_cell(fake_alloc_sprintf),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4478),
+                0x003b_4478,
                 fake_calc_total_size,
                 prev_cell(fake_calc_total_size),
             );
+            hook(0x003b_4540, fake_relocate, prev_cell(fake_relocate));
+            hook(0x003b_4690, fake_clone, prev_cell(fake_clone));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4540),
-                fake_relocate,
-                prev_cell(fake_relocate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4690),
-                fake_clone,
-                prev_cell(fake_clone),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4010),
+                0x003b_4010,
                 fake_get_pixel_ptr,
                 prev_cell(fake_get_pixel_ptr),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B33B0),
-                fake_decode_dxt,
-                prev_cell(fake_decode_dxt),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B47F8),
-                fake_eac_unpack,
-                prev_cell(fake_eac_unpack),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B3A50),
-                fake_pixel_size,
-                prev_cell(fake_pixel_size),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6188),
-                fake_mem_move,
-                prev_cell(fake_mem_move),
-            );
+            hook(0x003b_33b0, fake_decode_dxt, prev_cell(fake_decode_dxt));
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x003b_47f8, fake_eac_unpack, prev_cell(fake_eac_unpack));
+            hook(0x003b_3a50, fake_pixel_size, prev_cell(fake_pixel_size));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x003e_6188, fake_mem_move, prev_cell(fake_mem_move));
         });
     }
 
@@ -1531,12 +1413,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1546,10 +1423,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1571,16 +1445,11 @@ mod tests {
     // level loop's width/height halving, and a DXT tail relink/relocate; the unpack allocator is
     // called through the 0x44c450 hook.
 
-    pair_u64!(
-        old_shp_unpack,
-        new_shp_unpack,
-        ssx3_ee::s13::f_003b3578__generated,
-        a_shp_unpack
-    );
+    pair_u64!(new_shp_unpack, a_shp_unpack);
 
     #[test]
     fn shp_unpack_boundary() {
-        fakes::boundary(old_shp_unpack, new_shp_unpack, 56, &|c, seed| {
+        fakes::boundary(new_shp_unpack, 56, &|c, seed| {
             let mut r = prepare(c, seed, 0x003b_3578);
             let kind = seed % 14;
             let variant = seed / 14;
@@ -1674,12 +1543,7 @@ mod tests {
     // and a tag below 0x70 that is not "i". `SHP_CalcPixelDataSize` and `strlen` are the recorded
     // fixtures of both sides.
 
-    pair_u64!(
-        old_shp_get_block_size,
-        new_shp_get_block_size,
-        ssx3_ee::s13::f_003b3bb0__generated,
-        a_shp_get_block_size
-    );
+    pair_u64!(new_shp_get_block_size, a_shp_get_block_size);
 
     /// The old body runs the real `RefPack_GetSizes` (0x3b4d00); the typed side walks the
     /// stream itself (`refpack_sizes`), so that internal call is not compared (its result,
@@ -1695,7 +1559,6 @@ mod tests {
     #[test]
     fn shp_get_block_size_boundary() {
         fakes::boundary_mapped(
-            old_shp_get_block_size,
             new_shp_get_block_size,
             48,
             &|c, seed| {
@@ -1798,17 +1661,11 @@ mod tests {
     // Branches: every bpp low word 0..39 (each jump-table arm), out-of-table values, and values
     // whose high word is nonzero (the low word selects the table entry).
 
-    pair_u64!(
-        old_shp_palette_format_for_bpp,
-        new_shp_palette_format_for_bpp,
-        ssx3_ee::s13::f_003b38b8__generated,
-        a_shp_palette_format_for_bpp
-    );
+    pair_u64!(new_shp_palette_format_for_bpp, a_shp_palette_format_for_bpp);
 
     #[test]
     fn shp_palette_format_for_bpp_boundary() {
         fakes::boundary_mapped(
-            old_shp_palette_format_for_bpp,
             new_shp_palette_format_for_bpp,
             48,
             &|c, seed| {
@@ -1842,17 +1699,11 @@ mod tests {
     // Branches: null; long name in the first block; in a later block; no long-name block to the
     // chain end; a block that is not long-name and ends the chain; nonzero pointer high word.
 
-    pair_u64!(
-        old_shp_find_long_name,
-        new_shp_find_long_name,
-        ssx3_ee::s13::f_003b3a10__generated,
-        a_shp_find_long_name
-    );
+    pair_u64!(new_shp_find_long_name, a_shp_find_long_name);
 
     #[test]
     fn shp_find_long_name_boundary() {
         fakes::boundary_mapped(
-            old_shp_find_long_name,
             new_shp_find_long_name,
             40,
             &|c, seed| {
@@ -1908,115 +1759,105 @@ mod tests {
     // negative clamped to 1, DXT1/3/5 rounded to 4x4, signed row rounding; format high words and
     // swizzle flags with only high bits set; the one-byte header passed to SHP_GetBpp.
 
-    pair_u64!(
-        old_shp_calc_pixel_data_size,
-        new_shp_calc_pixel_data_size,
-        ssx3_ee::s13::f_003b3a50__generated,
-        a_shp_calc_pixel_data_size
-    );
+    pair_u64!(new_shp_calc_pixel_data_size, a_shp_calc_pixel_data_size);
 
     #[test]
     fn shp_calc_pixel_data_size_boundary() {
-        fakes::boundary(
-            old_shp_calc_pixel_data_size,
-            new_shp_calc_pixel_data_size,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_3a50);
-                let block = seed / 8;
-                let v = (seed % 8) as usize;
-                let bpps = [15u64, 16, 32, 4, 8, 0, 0xffff_ffff, 0x1_0000_000f];
-                let (format, width, height, max_level, swiz, bpp): (u64, u32, u32, u64, u64, u64) =
-                    match block {
-                        0 => (
-                            0x20,
-                            0x100 + [16u32, 23, 8, 15, 0, 7, 24, 31][v],
-                            4,
-                            0,
-                            if v == 7 { 0x1_0000_0000 } else { 1 },
-                            bpps[v],
-                        ),
-                        1 => (
-                            0x21,
-                            [
-                                0x7fff_ffffu32,
-                                0xffff_fff8,
-                                0x110,
-                                0x117,
-                                0x108,
-                                0x10f,
-                                0x1234_5670,
-                                0xffff_ffff,
-                            ][v],
-                            4,
-                            0,
-                            1,
-                            bpps[(v + 3) % 8],
-                        ),
-                        2 => (
-                            0x20,
-                            [4u32, 0, 0xffff_ffff, 1, 8, 16, 3, 7][v],
-                            [4u32, 4, 4, 2, 0, 1, 5, 3][v],
+        fakes::boundary(new_shp_calc_pixel_data_size, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_3a50);
+            let block = seed / 8;
+            let v = (seed % 8) as usize;
+            let bpps = [15u64, 16, 32, 4, 8, 0, 0xffff_ffff, 0x1_0000_000f];
+            let (format, width, height, max_level, swiz, bpp): (u64, u32, u32, u64, u64, u64) =
+                match block {
+                    0 => (
+                        0x20,
+                        0x100 + [16u32, 23, 8, 15, 0, 7, 24, 31][v],
+                        4,
+                        0,
+                        if v == 7 { 0x1_0000_0000 } else { 1 },
+                        bpps[v],
+                    ),
+                    1 => (
+                        0x21,
+                        [
+                            0x7fff_ffffu32,
+                            0xffff_fff8,
+                            0x110,
+                            0x117,
+                            0x108,
+                            0x10f,
+                            0x1234_5670,
+                            0xffff_ffff,
+                        ][v],
+                        4,
+                        0,
+                        1,
+                        bpps[(v + 3) % 8],
+                    ),
+                    2 => (
+                        0x20,
+                        [4u32, 0, 0xffff_ffff, 1, 8, 16, 3, 7][v],
+                        [4u32, 4, 4, 2, 0, 1, 5, 3][v],
+                        (v % 4) as u64,
+                        0,
+                        bpps[v],
+                    ),
+                    3 => (
+                        0x21,
+                        [5u32, 9, 0, 2, 17, 33, 0x8000_0000, 1][v],
+                        [5u32, 1, 3, 0, 7, 2, 4, 6][v],
+                        ((v + 1) % 4) as u64,
+                        0,
+                        bpps[(v + 5) % 8],
+                    ),
+                    4 => (
+                        [0x60u64, 0x61, 0x62, 0x60, 0x61, 0x62, 0x60, 0x61][v],
+                        [1u32, 2, 3, 4, 5, 0, 0xffff_ffff, 8][v],
+                        [1u32, 0, 5, 4, 3, 7, 2, 0xffff_ffff][v],
+                        (v % 4) as u64,
+                        (v % 2) as u64,
+                        bpps[(v + 2) % 8],
+                    ),
+                    5 => (
+                        [0x05u64, 0x22, 0x7d, 0x00, 0x40, 0x70, 0x69, 0x22][v],
+                        [1u32, 2, 3, 4, 5, 6, 7, 8][v],
+                        [8u32, 7, 6, 5, 4, 3, 2, 1][v],
+                        ((v + 2) % 4) as u64,
+                        (v % 2) as u64,
+                        bpps[(v + 1) % 8],
+                    ),
+                    6 => (
+                        high_bits(&mut r, seed)
+                            | [0x20u64, 0x21, 0x60, 0x61, 0x62, 0x05, 0x22, 0x70][v],
+                        [0x110u32, 0x10f, 4, 5, 7, 8, 0, 3][v],
+                        [4u32, 3, 2, 7, 1, 5, 6, 0][v],
+                        (v % 3) as u64,
+                        if v % 2 == 0 { 0x1_0000_0000 } else { 0 },
+                        bpps[(v + 4) % 8],
+                    ),
+                    _ => {
+                        let fmt = high_bits(&mut r, seed / 3)
+                            | [0x20u64, 0x05, 0x60, 0x22, 0x21, 0x61, 0x70, 0x62][v];
+                        let w = r.next_u32() % 33;
+                        let h = r.next_u32() % 17;
+                        (
+                            fmt,
+                            w,
+                            h,
                             (v % 4) as u64,
-                            0,
-                            bpps[v],
-                        ),
-                        3 => (
-                            0x21,
-                            [5u32, 9, 0, 2, 17, 33, 0x8000_0000, 1][v],
-                            [5u32, 1, 3, 0, 7, 2, 4, 6][v],
-                            ((v + 1) % 4) as u64,
-                            0,
-                            bpps[(v + 5) % 8],
-                        ),
-                        4 => (
-                            [0x60u64, 0x61, 0x62, 0x60, 0x61, 0x62, 0x60, 0x61][v],
-                            [1u32, 2, 3, 4, 5, 0, 0xffff_ffff, 8][v],
-                            [1u32, 0, 5, 4, 3, 7, 2, 0xffff_ffff][v],
-                            (v % 4) as u64,
-                            (v % 2) as u64,
-                            bpps[(v + 2) % 8],
-                        ),
-                        5 => (
-                            [0x05u64, 0x22, 0x7d, 0x00, 0x40, 0x70, 0x69, 0x22][v],
-                            [1u32, 2, 3, 4, 5, 6, 7, 8][v],
-                            [8u32, 7, 6, 5, 4, 3, 2, 1][v],
-                            ((v + 2) % 4) as u64,
-                            (v % 2) as u64,
-                            bpps[(v + 1) % 8],
-                        ),
-                        6 => (
-                            high_bits(&mut r, seed)
-                                | [0x20u64, 0x21, 0x60, 0x61, 0x62, 0x05, 0x22, 0x70][v],
-                            [0x110u32, 0x10f, 4, 5, 7, 8, 0, 3][v],
-                            [4u32, 3, 2, 7, 1, 5, 6, 0][v],
-                            (v % 3) as u64,
-                            if v % 2 == 0 { 0x1_0000_0000 } else { 0 },
-                            bpps[(v + 4) % 8],
-                        ),
-                        _ => {
-                            let fmt = high_bits(&mut r, seed / 3)
-                                | [0x20u64, 0x05, 0x60, 0x22, 0x21, 0x61, 0x70, 0x62][v];
-                            let w = r.next_u32() % 33;
-                            let h = r.next_u32() % 17;
-                            (
-                                fmt,
-                                w,
-                                h,
-                                (v % 4) as u64,
-                                if v % 3 == 0 { 0 } else { 0x1_0000_0000 },
-                                high_bits(&mut r, seed / 5) | bpps[v],
-                            )
-                        }
-                    };
-                put64(c, CFG + CFG_GETBPP, bpp);
-                c.g[A0][0] = format;
-                c.g[A1][0] = width as u64;
-                c.g[A2][0] = height as u64;
-                c.g[A3][0] = max_level;
-                c.g[T0][0] = swiz;
-            },
-        );
+                            if v % 3 == 0 { 0 } else { 0x1_0000_0000 },
+                            high_bits(&mut r, seed / 5) | bpps[v],
+                        )
+                    }
+                };
+            put64(c, CFG + CFG_GETBPP, bpp);
+            c.g[A0][0] = format;
+            c.g[A1][0] = width as u64;
+            c.g[A2][0] = height as u64;
+            c.g[A3][0] = max_level;
+            c.g[T0][0] = swiz;
+        });
     }
 
     // --- SHP_FindInfoData. ---------------------------------------------------------------------
@@ -2024,17 +1865,11 @@ mod tests {
     // in the chain with data flag set/clear; no "i" block to the chain end; nonzero pointer high
     // word.
 
-    pair_u64!(
-        old_shp_find_info_data,
-        new_shp_find_info_data,
-        ssx3_ee::s13::f_003b3d40__generated,
-        a_shp_find_info_data
-    );
+    pair_u64!(new_shp_find_info_data, a_shp_find_info_data);
 
     #[test]
     fn shp_find_info_data_boundary() {
         fakes::boundary_mapped(
-            old_shp_find_info_data,
             new_shp_find_info_data,
             40,
             &|c, seed| {
@@ -2092,80 +1927,70 @@ mod tests {
     // non-palettes (SHP_SwizzleAddr call with full x/y and bit depth), linear rows; DXT1
     // coordinate truncation for positive/negative x/y; pointer high words.
 
-    pair_u64!(
-        old_shp_get_pixel_ptr,
-        new_shp_get_pixel_ptr,
-        ssx3_ee::s13::f_003b4010__generated,
-        a_shp_get_pixel_ptr
-    );
+    pair_u64!(new_shp_get_pixel_ptr, a_shp_get_pixel_ptr);
 
     #[test]
     fn shp_get_pixel_ptr_boundary() {
-        fakes::boundary(
-            old_shp_get_pixel_ptr,
-            new_shp_get_pixel_ptr,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_4010);
-                let fmt = [0x60u32, 0x20, 0x21, 0x22, 0x05, 0x61, 0x62, 0x6f][(seed % 8) as usize];
-                let flags = (if (seed / 8) % 2 == 1 { 0x1000u32 } else { 0 })
-                    | (if (seed / 16) % 2 == 1 { 0x2000u32 } else { 0 })
-                    | (if (seed / 64) % 2 == 1 {
-                        0x8000_0000u32
-                    } else {
-                        0
-                    });
-                let w = [4u16, 5, 2, 1, 0, 0xffff, 8, 0x8000][((seed / 4) % 8) as usize];
-                let h = [4u16, 3, 7, 0, 0xffff, 1, 8, 0x8000][((seed / 28) % 8) as usize];
-                fill(c, &mut r, IMG, 0x40 / 4);
-                put8(c, IMG, fmt as u8);
-                put16(c, IMG + SHP_WIDTH, w);
-                put16(c, IMG + SHP_HEIGHT, h);
-                put32(c, IMG + SHP_FLAGS, flags);
-                if flags & SHP_FLAG_DATA_AT_OFFSET != 0 {
-                    put32(c, IMG + SHP_DATA, 0x20 + ((seed / 7) % 4) * 4);
-                }
-                let bpp = [
-                    15u64,
-                    16,
-                    32,
-                    4,
-                    8,
-                    0,
-                    0xffff_ffff,
-                    0x1_0000_000f,
-                    0xdead_beef_0000_0010,
-                ][((seed / 9) % 9) as usize];
-                put64(c, CFG + CFG_GETBPP, bpp);
-                let level = [0u64, 1, 2, 3, 0xffff_ffff_ffff_ffff][((seed / 11) % 5) as usize];
-                const XS: [u32; 16] = [
-                    0,
-                    1,
-                    7,
-                    8,
-                    15,
-                    16,
-                    23,
-                    24,
-                    31,
-                    42,
-                    64,
-                    127,
-                    0xffff_ffff,
-                    0xffff_fff8,
-                    0x8000_0000,
-                    5,
-                ];
-                let xl = XS[((seed / 3) % 16) as usize];
-                let yl = XS[((seed / 13) % 16) as usize];
-                let x_full = high_bits(&mut r, seed) | xl as u64;
-                let y_full = high_bits(&mut r, seed / 2) | yl as u64;
-                c.g[A0][0] = high_bits(&mut r, seed / 4) | IMG as u64;
-                c.g[A1][0] = x_full;
-                c.g[A2][0] = y_full;
-                c.g[A3][0] = level;
-            },
-        );
+        fakes::boundary(new_shp_get_pixel_ptr, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_4010);
+            let fmt = [0x60u32, 0x20, 0x21, 0x22, 0x05, 0x61, 0x62, 0x6f][(seed % 8) as usize];
+            let flags = (if (seed / 8) % 2 == 1 { 0x1000u32 } else { 0 })
+                | (if (seed / 16) % 2 == 1 { 0x2000u32 } else { 0 })
+                | (if (seed / 64) % 2 == 1 {
+                    0x8000_0000u32
+                } else {
+                    0
+                });
+            let w = [4u16, 5, 2, 1, 0, 0xffff, 8, 0x8000][((seed / 4) % 8) as usize];
+            let h = [4u16, 3, 7, 0, 0xffff, 1, 8, 0x8000][((seed / 28) % 8) as usize];
+            fill(c, &mut r, IMG, 0x40 / 4);
+            put8(c, IMG, fmt as u8);
+            put16(c, IMG + SHP_WIDTH, w);
+            put16(c, IMG + SHP_HEIGHT, h);
+            put32(c, IMG + SHP_FLAGS, flags);
+            if flags & SHP_FLAG_DATA_AT_OFFSET != 0 {
+                put32(c, IMG + SHP_DATA, 0x20 + ((seed / 7) % 4) * 4);
+            }
+            let bpp = [
+                15u64,
+                16,
+                32,
+                4,
+                8,
+                0,
+                0xffff_ffff,
+                0x1_0000_000f,
+                0xdead_beef_0000_0010,
+            ][((seed / 9) % 9) as usize];
+            put64(c, CFG + CFG_GETBPP, bpp);
+            let level = [0u64, 1, 2, 3, 0xffff_ffff_ffff_ffff][((seed / 11) % 5) as usize];
+            const XS: [u32; 16] = [
+                0,
+                1,
+                7,
+                8,
+                15,
+                16,
+                23,
+                24,
+                31,
+                42,
+                64,
+                127,
+                0xffff_ffff,
+                0xffff_fff8,
+                0x8000_0000,
+                5,
+            ];
+            let xl = XS[((seed / 3) % 16) as usize];
+            let yl = XS[((seed / 13) % 16) as usize];
+            let x_full = high_bits(&mut r, seed) | xl as u64;
+            let y_full = high_bits(&mut r, seed / 2) | yl as u64;
+            c.g[A0][0] = high_bits(&mut r, seed / 4) | IMG as u64;
+            c.g[A1][0] = x_full;
+            c.g[A2][0] = y_full;
+            c.g[A3][0] = level;
+        });
     }
 
     // --- SHP_SwizzleAddr. ----------------------------------------------------------------------
@@ -2173,49 +1998,39 @@ mod tests {
     // depths, and high-word bpp values; the PSMT4/8/16/32 helpers called with the original
     // x/y/w lanes and x in a3; whole 64-bit callee return preserved.
 
-    pair_u64!(
-        old_shp_swizzle_addr,
-        new_shp_swizzle_addr,
-        ssx3_ee::s13::f_003b4218__generated,
-        a_shp_swizzle_addr
-    );
+    pair_u64!(new_shp_swizzle_addr, a_shp_swizzle_addr);
 
     #[test]
     fn shp_swizzle_addr_boundary() {
-        fakes::boundary(
-            old_shp_swizzle_addr,
-            new_shp_swizzle_addr,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_4218);
-                for (i, w) in SWIZZLE_TABLE.iter().enumerate() {
-                    put32(c, 0x0049_5740 + 4 * i as u32, *w);
+        fakes::boundary(new_shp_swizzle_addr, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_4218);
+            for (i, w) in SWIZZLE_TABLE.iter().enumerate() {
+                put32(c, 0x0049_5740 + 4 * i as u32, *w);
+            }
+            let bpp_low = if seed < 40 {
+                seed
+            } else {
+                match (seed - 40) % 8 {
+                    0 => 4,
+                    1 => 8,
+                    2 => 15,
+                    3 => 16,
+                    4 => 32,
+                    5 => 3,
+                    6 => 0xffff_fffe,
+                    _ => 0x8000_0004,
                 }
-                let bpp_low = if seed < 40 {
-                    seed
-                } else {
-                    match (seed - 40) % 8 {
-                        0 => 4,
-                        1 => 8,
-                        2 => 15,
-                        3 => 16,
-                        4 => 32,
-                        5 => 3,
-                        6 => 0xffff_fffe,
-                        _ => 0x8000_0004,
-                    }
-                };
-                let bpp_full = high_bits(&mut r, seed) | bpp_low as u64;
-                let x_full = high_bits(&mut r, seed / 2) | r.next_u32() as u64;
-                let y_full = high_bits(&mut r, seed / 3) | r.next_u32() as u64;
-                let w_full = high_bits(&mut r, seed / 5) | r.next_u32() as u64;
-                c.g[A0][0] = x_full;
-                c.g[A1][0] = y_full;
-                c.g[A2][0] = w_full;
-                c.g[A3][0] = full64(&mut r);
-                c.g[T0][0] = bpp_full;
-            },
-        );
+            };
+            let bpp_full = high_bits(&mut r, seed) | bpp_low as u64;
+            let x_full = high_bits(&mut r, seed / 2) | r.next_u32() as u64;
+            let y_full = high_bits(&mut r, seed / 3) | r.next_u32() as u64;
+            let w_full = high_bits(&mut r, seed / 5) | r.next_u32() as u64;
+            c.g[A0][0] = x_full;
+            c.g[A1][0] = y_full;
+            c.g[A2][0] = w_full;
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = bpp_full;
+        });
     }
 
     // --- SHP_CalcTotalSize. --------------------------------------------------------------------
@@ -2223,55 +2038,45 @@ mod tests {
     // sizes zero/positive/negative including a zero first size; palette and non-palette
     // alignment; high bits on the first block pointer.
 
-    pair_u64!(
-        old_shp_calc_total_size,
-        new_shp_calc_total_size,
-        ssx3_ee::s13::f_003b4478__generated,
-        a_shp_calc_total_size
-    );
+    pair_u64!(new_shp_calc_total_size, a_shp_calc_total_size);
 
     #[test]
     fn shp_calc_total_size_boundary() {
-        fakes::boundary(
-            old_shp_calc_total_size,
-            new_shp_calc_total_size,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_4478);
-                let sizes = [0u32, 0x10, 0x18, 0x20, 0x40, 0xffff_fff0, 0x8];
-                for i in 0..16u32 {
-                    put32(
-                        c,
-                        CFG + CFG_GETBLOCK_TABLE + i * 4,
-                        sizes[((seed / 5 + i) % 7) as usize],
-                    );
-                }
-                if seed % 6 == 0 {
-                    c.g[A0][0] = 0;
-                    return;
-                }
-                let off = [0u32, 4, 8, 12][((seed / 2) % 4) as usize];
-                let blocks = 1 + (seed / 6) % 4;
-                let base = IMG + off;
-                fill(c, &mut r, IMG, 0x200 / 4);
-                for k in 0..blocks {
-                    let pal = ((seed >> (k + 1)) & 1) != 0;
-                    let fmt = if pal {
-                        if k % 2 == 0 { 0x20 } else { 0x21 }
-                    } else {
-                        match (seed + k) % 4 {
-                            0 => 0x6f,
-                            1 => 0x69,
-                            2 => 0x05,
-                            _ => 0x7c,
-                        }
-                    };
-                    let next = if k + 1 < blocks { 0x40 } else { 0 };
-                    put32(c, base + k * 0x40, fmt | (next << 8));
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | base as u64;
-            },
-        );
+        fakes::boundary(new_shp_calc_total_size, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_4478);
+            let sizes = [0u32, 0x10, 0x18, 0x20, 0x40, 0xffff_fff0, 0x8];
+            for i in 0..16u32 {
+                put32(
+                    c,
+                    CFG + CFG_GETBLOCK_TABLE + i * 4,
+                    sizes[((seed / 5 + i) % 7) as usize],
+                );
+            }
+            if seed % 6 == 0 {
+                c.g[A0][0] = 0;
+                return;
+            }
+            let off = [0u32, 4, 8, 12][((seed / 2) % 4) as usize];
+            let blocks = 1 + (seed / 6) % 4;
+            let base = IMG + off;
+            fill(c, &mut r, IMG, 0x200 / 4);
+            for k in 0..blocks {
+                let pal = ((seed >> (k + 1)) & 1) != 0;
+                let fmt = if pal {
+                    if k % 2 == 0 { 0x20 } else { 0x21 }
+                } else {
+                    match (seed + k) % 4 {
+                        0 => 0x6f,
+                        1 => 0x69,
+                        2 => 0x05,
+                        _ => 0x7c,
+                    }
+                };
+                let next = if k + 1 < blocks { 0x40 } else { 0 };
+                put32(c, base + k * 0x40, fmt | (next << 8));
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | base as u64;
+        });
     }
 
     // --- SHP_Relocate. -------------------------------------------------------------------------
@@ -2282,16 +2087,11 @@ mod tests {
     // high bits on the first source and destination pointers. The 16-byte header and copy args
     // are journaled by the fakes.
 
-    pair_void!(
-        old_shp_relocate,
-        new_shp_relocate,
-        ssx3_ee::s13::f_003b4540__generated,
-        a_shp_relocate
-    );
+    pair_void!(new_shp_relocate, a_shp_relocate);
 
     #[test]
     fn shp_relocate_boundary() {
-        fakes::boundary(old_shp_relocate, new_shp_relocate, 48, &|c, seed| {
+        fakes::boundary(new_shp_relocate, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x003b_4540);
             let sizes = [0x14u32, 0x15, 0x20, 0, 0x10, 0x18];
             for i in 0..16u32 {

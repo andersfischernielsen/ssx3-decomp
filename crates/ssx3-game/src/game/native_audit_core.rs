@@ -1146,7 +1146,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -1157,7 +1157,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1437,10 +1437,8 @@ mod tests {
     /// of the library's method passed back as it is.
     #[test]
     fn be_library_get_interface_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_0014dd58__generated);
         store_v0!(t, a_be_library_get_interface);
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| {
@@ -1473,10 +1471,8 @@ mod tests {
     /// table word.
     #[test]
     fn section_man_find_logical_section_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_0022e0e0__generated);
         store_v0!(t, a_section_man_find_logical_section);
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| {
@@ -1504,10 +1500,8 @@ mod tests {
     /// Both indices of the table (the typed port halts past it: a state the game never reaches).
     #[test]
     fn game_module_get_splash_manager_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002306a8__generated);
         store_v0!(t, a_game_module_get_splash_manager);
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| {
@@ -1528,7 +1522,6 @@ mod tests {
     #[test]
     fn replay_on_rider_reset_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_00270970__generated,
             a_replay_on_rider_reset,
             SEEDS,
             &|c, seed| {
@@ -1559,7 +1552,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_rider_release_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_00289af8__generated,
             a_ssx_audio_system_rider_release,
             SEEDS,
             &|c, seed| {
@@ -1576,10 +1568,8 @@ mod tests {
     /// poll answer that rejects an instance, a 64-bit id without sign extension.
     #[test]
     fn bank_monitor_find_instance_boundary() {
-        store_v0!(o, ssx3_ee::s08::f_002ad550__generated);
         store_v0!(t, a_bank_monitor_find_instance);
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| {
@@ -1603,7 +1593,6 @@ mod tests {
     #[test]
     fn bank_monitor_stop_handle_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002ad5f0__generated,
             a_bank_monitor_stop_handle,
             SEEDS,
             &|c, seed| {
@@ -1625,7 +1614,6 @@ mod tests {
     #[test]
     fn stop_trick_meter_sound_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_0029b3c0__generated,
             a_stop_trick_meter_sound,
             SEEDS,
             &|c, seed| {
@@ -1653,7 +1641,6 @@ mod tests {
     #[test]
     fn update_rider_world_paint_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_002898a8__generated,
             a_update_rider_world_paint,
             SEEDS,
             &|c, seed| {
@@ -1700,7 +1687,6 @@ mod tests {
     #[test]
     fn play_wipeout_impact_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_00296310__generated,
             a_play_wipeout_impact,
             SEEDS,
             &|c, seed| {
@@ -1718,7 +1704,6 @@ mod tests {
     #[test]
     fn start_wipeout_loop_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_00296868__generated,
             a_start_wipeout_loop,
             SEEDS,
             &|c, seed| {
@@ -1736,7 +1721,6 @@ mod tests {
     #[test]
     fn start_wipeout_loop2_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_00296e80__generated,
             a_start_wipeout_loop2,
             SEEDS,
             &|c, seed| {
@@ -1756,7 +1740,6 @@ mod tests {
     #[test]
     fn play_rider_collision_sound_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_00298488__generated,
             a_play_rider_collision_sound,
             SEEDS,
             &|c, seed| {

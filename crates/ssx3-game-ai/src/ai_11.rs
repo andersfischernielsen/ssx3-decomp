@@ -976,7 +976,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -987,7 +987,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1041,19 +1041,12 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed with scripts of random words, the stack
     /// window zeroed (the old body reads stack words it never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_mapped(old, typed, entry, seeds, fix, fakes::kernel_map);
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_mapped(typed, entry, seeds, fix, fakes::kernel_map);
     }
 
     /// [`run`] with a call map.
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -1061,7 +1054,6 @@ mod tests {
         map: fakes::MapFn,
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1094,7 +1086,7 @@ mod tests {
         }
     }
 
-    /// Wrappers that store `v0` for the oracle (the old bodies leave the result there).
+    /// Wrappers that copy the result in `v0` to RAM, where the outcome digest sees it.
     macro_rules! wrapped {
         ($name:ident, $f:expr, v0) => {
             fn $name(c: &mut Cpu) {
@@ -1206,15 +1198,14 @@ mod tests {
     }
 
     // Each is the slot-1 call with the size of the sub-state and the stream in `a3`; the callee's
-    // answer (zero or not) in `v0` is stored for the oracle.
+    // answer (zero or not) in `v0` is stored for the digest.
     macro_rules! save_state_test {
-        ($test:ident, $old:ident, $new:ident, $shard:ident, $gen:ident, $adapter:ident, $entry:expr) => {
-            wrapped!($old, ssx3_ee::$shard::$gen, v0);
+        ($test:ident, $new:ident, $adapter:ident, $entry:expr) => {
             wrapped!($new, $adapter, v0);
 
             #[test]
             fn $test() {
-                run($old, $new, $entry, SEEDS, &|c, r, _| {
+                run($new, $entry, SEEDS, &|c, r, _| {
                     stream_fixture(c, r);
                     args(c, &[SELF, STREAM]);
                 });
@@ -1224,82 +1215,55 @@ mod tests {
 
     save_state_test!(
         rider_finish_line_sub_save_state_boundary,
-        old_finish_line_save,
         new_finish_line_save,
-        s00,
-        f_0012c9c0__generated,
         a_rider_finish_line_sub_save_state,
         0x0012_c9c0
     );
     save_state_test!(
         rider_wipeout_sub_save_state_boundary,
-        old_wipeout_save,
         new_wipeout_save,
-        s00,
-        f_0012e708__generated,
         a_rider_wipeout_sub_save_state,
         0x0012_e708
     );
     save_state_test!(
         rider_reset_sub_save_state_boundary,
-        old_reset_save,
         new_reset_save,
-        s00,
-        f_0012f5b0__generated,
         a_rider_reset_sub_save_state,
         0x0012_f5b0
     );
     save_state_test!(
         rider_natural_air_sub_save_state_boundary,
-        old_natural_air_save,
         new_natural_air_save,
-        s00,
-        f_0012fbf0__generated,
         a_rider_natural_air_sub_save_state,
         0x0012_fbf0
     );
     save_state_test!(
         rider_board_press_sub_save_state_boundary,
-        old_board_press_save,
         new_board_press_save,
-        s00,
-        f_00131598__generated,
         a_rider_board_press_sub_save_state,
         0x0013_1598
     );
     save_state_test!(
         rider_railslide_sub_save_state_boundary,
-        old_railslide_save,
         new_railslide_save,
-        s01,
-        f_00132840__generated,
         a_rider_railslide_sub_save_state,
         0x0013_2840
     );
     save_state_test!(
         rider_handplant_sub_save_state_boundary,
-        old_handplant_save,
         new_handplant_save,
-        s01,
-        f_001330b8__generated,
         a_rider_handplant_sub_save_state,
         0x0013_30b8
     );
     save_state_test!(
         rider_spin_sub_save_state_boundary,
-        old_spin_save,
         new_spin_save,
-        s01,
-        f_001361f8__generated,
         a_rider_spin_sub_save_state,
         0x0013_61f8
     );
     save_state_test!(
         rider_uber_grind_sub_save_state_boundary,
-        old_uber_grind_save,
         new_uber_grind_save,
-        s01,
-        f_001368e8__generated,
         a_rider_uber_grind_sub_save_state,
         0x0013_68e8
     );
@@ -1311,26 +1275,19 @@ mod tests {
     // hit the fade (blend in `f12`) and the sequence scale set to 1.0 (RAM).
     #[test]
     fn rider_cruise_sub_exit_boundary() {
-        run(
-            ssx3_ee::s00::f_00131c30__generated,
-            a_rider_cruise_sub_exit,
-            0x0013_1c30,
-            SEEDS,
-            &|c, r, _| {
-                rider_fixture(c, r);
-                fill(c, r, SELF, 0x10);
-                put32(c, SELF + CRUISE_RIDER, RIDER);
-                let next = pick(r, &[4, 0, 1, 2, 4, 7]);
-                args(c, &[SELF, next]);
-                stale_vbase(c, r, SELF + CRUISE_RIDER);
-            },
-        );
+        run(a_rider_cruise_sub_exit, 0x0013_1c30, SEEDS, &|c, r, _| {
+            rider_fixture(c, r);
+            fill(c, r, SELF, 0x10);
+            put32(c, SELF + CRUISE_RIDER, RIDER);
+            let next = pick(r, &[4, 0, 1, 2, 4, 7]);
+            args(c, &[SELF, next]);
+            stale_vbase(c, r, SELF + CRUISE_RIDER);
+        });
     }
 
     #[test]
     fn rider_natural_air_sub_exit_boundary() {
         run(
-            ssx3_ee::s00::f_0012fb68__generated,
             a_rider_natural_air_sub_exit,
             0x0012_fb68,
             SEEDS,
@@ -1354,7 +1311,6 @@ mod tests {
     #[test]
     fn rider_natural_air_sub_enter_boundary() {
         run(
-            ssx3_ee::s00::f_0012f620__generated,
             a_rider_natural_air_sub_enter,
             0x0012_f620,
             SEEDS,
@@ -1378,19 +1334,13 @@ mod tests {
     // The slew words and the directional animation call with the constant argument.
     #[test]
     fn rider_prewind_sub_enter_boundary() {
-        run(
-            ssx3_ee::s00::f_0012e980__generated,
-            a_rider_prewind_sub_enter,
-            0x0012_e980,
-            SEEDS,
-            &|c, r, _| {
-                rider_fixture(c, r);
-                fill(c, r, SELF, 0x10);
-                put32(c, SELF + PREWIND_RIDER, RIDER);
-                args(c, &[SELF]);
-                stale_vbase(c, r, SELF + PREWIND_RIDER);
-            },
-        );
+        run(a_rider_prewind_sub_enter, 0x0012_e980, SEEDS, &|c, r, _| {
+            rider_fixture(c, r);
+            fill(c, r, SELF, 0x10);
+            put32(c, SELF + PREWIND_RIDER, RIDER);
+            args(c, &[SELF]);
+            stale_vbase(c, r, SELF + PREWIND_RIDER);
+        });
     }
 
     // --- RiderSpinSub_SetSpinDirection. ---------------------------------------------------------
@@ -1400,7 +1350,6 @@ mod tests {
     #[test]
     fn rider_spin_sub_set_spin_direction_boundary() {
         run(
-            ssx3_ee::s01::f_00135b30__generated,
             a_rider_spin_sub_set_spin_direction,
             0x0013_5b30,
             SEEDS,
@@ -1428,28 +1377,22 @@ mod tests {
     // two scales.
     #[test]
     fn rider_spin_sub_enter_boundary() {
-        run(
-            ssx3_ee::s01::f_00133128__generated,
-            a_rider_spin_sub_enter,
-            0x0013_3128,
-            SEEDS,
-            &|c, r, _| {
-                rider_fixture(c, r);
-                fill(c, r, SELF, 0x20);
-                put32(c, SELF + SPIN_RIDER, RIDER);
-                let vals = [0.0, -0.0, 0.5, -1.0, 2.0, 0.0];
-                let a = fpick(r, &vals);
-                put32(c, RIDER + 0x2a4, a);
-                let b = fpick(r, &vals);
-                put32(c, RIDER + 0x2b0, b);
-                let s = fpick(r, &[0.0, 0.5, 1.0, -1.0, 3.0]);
-                put32(c, RIDER + 0x2dc, s);
-                let s = fpick(r, &[0.0, 0.5, 1.0, -1.0, 3.0]);
-                put32(c, RIDER + 0x2e0, s);
-                args(c, &[SELF]);
-                stale_vbase(c, r, SELF + SPIN_RIDER);
-            },
-        );
+        run(a_rider_spin_sub_enter, 0x0013_3128, SEEDS, &|c, r, _| {
+            rider_fixture(c, r);
+            fill(c, r, SELF, 0x20);
+            put32(c, SELF + SPIN_RIDER, RIDER);
+            let vals = [0.0, -0.0, 0.5, -1.0, 2.0, 0.0];
+            let a = fpick(r, &vals);
+            put32(c, RIDER + 0x2a4, a);
+            let b = fpick(r, &vals);
+            put32(c, RIDER + 0x2b0, b);
+            let s = fpick(r, &[0.0, 0.5, 1.0, -1.0, 3.0]);
+            put32(c, RIDER + 0x2dc, s);
+            let s = fpick(r, &[0.0, 0.5, 1.0, -1.0, 3.0]);
+            put32(c, RIDER + 0x2e0, s);
+            args(c, &[SELF]);
+            stale_vbase(c, r, SELF + SPIN_RIDER);
+        });
     }
 
     // --- RiderSpinSub_Exit. ---------------------------------------------------------------------
@@ -1459,25 +1402,19 @@ mod tests {
     // rotation and the world matrix calls.
     #[test]
     fn rider_spin_sub_exit_boundary() {
-        run(
-            ssx3_ee::s01::f_00134cb0__generated,
-            a_rider_spin_sub_exit,
-            0x0013_4cb0,
-            SEEDS,
-            &|c, r, _| {
-                rider_fixture(c, r);
-                fill(c, r, SELF, 0x20);
-                put32(c, SELF + SPIN_RIDER, RIDER);
-                let s = fpick(r, &[-1.0, 0.0, -0.0, 0.3, 0.6, 1.5, 2.5, 3.0, 5.0]);
-                put32(c, RIDER + 0x2dc, s);
-                let v = fpick(r, &[-1.0, 0.0, 0.5, 1.0]);
-                put32(c, SELF + 0x14, v);
-                let v = fpick(r, &[-0.5, 0.0, 0.5, 1.0]);
-                put32(c, SELF + 0x1c, v);
-                args(c, &[SELF]);
-                stale_vbase(c, r, SELF + SPIN_RIDER);
-            },
-        );
+        run(a_rider_spin_sub_exit, 0x0013_4cb0, SEEDS, &|c, r, _| {
+            rider_fixture(c, r);
+            fill(c, r, SELF, 0x20);
+            put32(c, SELF + SPIN_RIDER, RIDER);
+            let s = fpick(r, &[-1.0, 0.0, -0.0, 0.3, 0.6, 1.5, 2.5, 3.0, 5.0]);
+            put32(c, RIDER + 0x2dc, s);
+            let v = fpick(r, &[-1.0, 0.0, 0.5, 1.0]);
+            put32(c, SELF + 0x14, v);
+            let v = fpick(r, &[-0.5, 0.0, 0.5, 1.0]);
+            put32(c, SELF + 0x1c, v);
+            args(c, &[SELF]);
+            stale_vbase(c, r, SELF + SPIN_RIDER);
+        });
     }
 
     // --- RiderWipeoutSub_Enter. -----------------------------------------------------------------
@@ -1488,7 +1425,6 @@ mod tests {
     #[test]
     fn rider_wipeout_sub_enter_boundary() {
         run_mapped(
-            ssx3_ee::s00::f_0012ca30__generated,
             a_rider_wipeout_sub_enter,
             0x0012_ca30,
             SEEDS,
@@ -1528,18 +1464,12 @@ mod tests {
     // recovery speech.
     #[test]
     fn rider_wipeout_sub_exit_boundary() {
-        run(
-            ssx3_ee::s00::f_0012e690__generated,
-            a_rider_wipeout_sub_exit,
-            0x0012_e690,
-            SEEDS,
-            &|c, r, _| {
-                rider_fixture(c, r);
-                fill(c, r, SELF, 0x30);
-                put32(c, SELF + WIPEOUT_RIDER, RIDER);
-                args(c, &[SELF]);
-                stale_vbase(c, r, SELF + WIPEOUT_RIDER);
-            },
-        );
+        run(a_rider_wipeout_sub_exit, 0x0012_e690, SEEDS, &|c, r, _| {
+            rider_fixture(c, r);
+            fill(c, r, SELF, 0x30);
+            put32(c, SELF + WIPEOUT_RIDER, RIDER);
+            args(c, &[SELF]);
+            stale_vbase(c, r, SELF + WIPEOUT_RIDER);
+        });
     }
 }

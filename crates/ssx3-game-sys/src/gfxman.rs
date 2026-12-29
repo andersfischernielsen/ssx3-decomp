@@ -613,15 +613,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 // ---------------------------------------------------------------------------------------
-// Tests: the boundary oracle against the generated twins, with this unit's own harness.
+// Tests: the typed bodies against their recorded outcomes, with this unit's own harness.
 //
-// `fakes::boundary_mapped` cannot be used here: the old bodies call kernel stubs, the guarded
-// interrupt wrappers and `memset` as real generated code, and the call trace
-// (`prof::trace`, which `boundary_mapped` appends to its log) records those entries, which the
-// typed side never makes. This harness keeps one log in call order instead: the callees are
-// gated fakes in their override slots, the vtable slots are fakes, the old body's kernel
-// syscalls go through `fakes::kernel_map` (thread and semaphore calls dropped, the kick
-// semaphore turned into the kick hook), and the typed side's hooks record the same entries.
+// One log in call order: the callees are gated fakes in their override slots, the vtable
+// slots are fakes, kernel syscalls go through `fakes::kernel_map` (thread and semaphore calls
+// dropped, the kick semaphore turned into the kick hook), and the typed side's hooks record
+// their entries in the same log.
 
 #[cfg(test)]
 mod tests {
@@ -629,7 +626,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map, hook};
     use crate::difftest::{self, CYCLE_BUDGET, DATA, Rng, fill};
     use std::cell::RefCell;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     /// The manager, its vtable, the forced width/height, the state-block destination.
@@ -690,7 +686,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     let Some(v0) = record_call(c, $addr) else {
-                        return fakes::fall_back(c, &$prev, $generated);
+                        return fakes::fall_back(c, &$prev);
                     };
                     let ra = c.g[RA][0] as u32;
                     c.g[V0][0] = v0;
@@ -698,37 +694,37 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
             }
         };
     }
 
     gate_fakes! {
-        (fk_3fdf88, PV_3FDF88, 0x003f_df88, ssx3_ee::s15::OVERRIDE_003FDF88, ssx3_ee::s15::f_003fdf88__generated),
-        (fk_3912a8, PV_3912A8, 0x0039_12a8, ssx3_ee::s12::OVERRIDE_003912A8, ssx3_ee::s12::f_003912a8__generated),
-        (fk_391360, PV_391360, 0x0039_1360, ssx3_ee::s12::OVERRIDE_00391360, ssx3_ee::s12::f_00391360__generated),
-        (fk_3ff060, PV_3FF060, 0x003f_f060, ssx3_ee::s15::OVERRIDE_003FF060, ssx3_ee::s15::f_003ff060__generated),
-        (fk_3fe690, PV_3FE690, 0x003f_e690, ssx3_ee::s15::OVERRIDE_003FE690, ssx3_ee::s15::f_003fe690__generated),
-        (fk_3febc0, PV_3FEBC0, 0x003f_ebc0, ssx3_ee::s15::OVERRIDE_003FEBC0, ssx3_ee::s15::f_003febc0__generated),
-        (fk_3fdab0, PV_3FDAB0, 0x003f_dab0, ssx3_ee::s15::OVERRIDE_003FDAB0, ssx3_ee::s15::f_003fdab0__generated),
-        (fk_3fdfb0, PV_3FDFB0, 0x003f_dfb0, ssx3_ee::s15::OVERRIDE_003FDFB0, ssx3_ee::s15::f_003fdfb0__generated),
-        (fk_317e30, PV_317E30, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
-        (fk_317d70, PV_317D70, 0x0031_7d70, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_ee::s10::f_00317d70__generated),
-        (fk_394d50, PV_394D50, 0x0039_4d50, ssx3_ee::s13::OVERRIDE_00394D50, ssx3_ee::s13::f_00394d50__generated),
-        (fk_3629b8, PV_3629B8, 0x0036_29b8, ssx3_ee::s12::OVERRIDE_003629B8, ssx3_ee::s12::f_003629b8__generated),
-        (fk_366fe8, PV_366FE8, 0x0036_6fe8, ssx3_ee::s12::OVERRIDE_00366FE8, ssx3_ee::s12::f_00366fe8__generated),
-        (fk_361eb8, PV_361EB8, 0x0036_1eb8, ssx3_ee::s12::OVERRIDE_00361EB8, ssx3_ee::s12::f_00361eb8__generated),
-        (fk_37c198, PV_37C198, 0x0037_c198, ssx3_ee::s12::OVERRIDE_0037C198, ssx3_ee::s12::f_0037c198__generated),
-        (fk_37c570, PV_37C570, 0x0037_c570, ssx3_ee::s12::OVERRIDE_0037C570, ssx3_ee::s12::f_0037c570__generated),
-        (fk_37c720, PV_37C720, 0x0037_c720, ssx3_ee::s12::OVERRIDE_0037C720, ssx3_ee::s12::f_0037c720__generated),
-        (fk_37bb10, PV_37BB10, 0x0037_bb10, ssx3_ee::s12::OVERRIDE_0037BB10, ssx3_ee::s12::f_0037bb10__generated),
-        (fk_363490, PV_363490, 0x0036_3490, ssx3_ee::s12::OVERRIDE_00363490, ssx3_ee::s12::f_00363490__generated),
-        (fk_362cc8, PV_362CC8, 0x0036_2cc8, ssx3_ee::s12::OVERRIDE_00362CC8, ssx3_ee::s12::f_00362cc8__generated),
-        (fk_3673d0, PV_3673D0, 0x0036_73d0, ssx3_ee::s12::OVERRIDE_003673D0, ssx3_ee::s12::f_003673d0__generated),
-        (fk_361f90, PV_361F90, 0x0036_1f90, ssx3_ee::s12::OVERRIDE_00361F90, ssx3_ee::s12::f_00361f90__generated),
-        (fk_317e50, PV_317E50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
-        (fk_367360, PV_367360, 0x0036_7360, ssx3_ee::s12::OVERRIDE_00367360, ssx3_ee::s12::f_00367360__generated),
-        (fk_361f40, PV_361F40, 0x0036_1f40, ssx3_ee::s12::OVERRIDE_00361F40, ssx3_ee::s12::f_00361f40__generated),
+        (fk_3fdf88, PV_3FDF88, 0x003f_df88, ssx3_ee::s15::OVERRIDE_003FDF88, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_3912a8, PV_3912A8, 0x0039_12a8, ssx3_ee::s12::OVERRIDE_003912A8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_391360, PV_391360, 0x0039_1360, ssx3_ee::s12::OVERRIDE_00391360, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_3ff060, PV_3FF060, 0x003f_f060, ssx3_ee::s15::OVERRIDE_003FF060, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_3fe690, PV_3FE690, 0x003f_e690, ssx3_ee::s15::OVERRIDE_003FE690, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_3febc0, PV_3FEBC0, 0x003f_ebc0, ssx3_ee::s15::OVERRIDE_003FEBC0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_3fdab0, PV_3FDAB0, 0x003f_dab0, ssx3_ee::s15::OVERRIDE_003FDAB0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_3fdfb0, PV_3FDFB0, 0x003f_dfb0, ssx3_ee::s15::OVERRIDE_003FDFB0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_317e30, PV_317E30, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_317d70, PV_317D70, 0x0031_7d70, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_394d50, PV_394D50, 0x0039_4d50, ssx3_ee::s13::OVERRIDE_00394D50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_3629b8, PV_3629B8, 0x0036_29b8, ssx3_ee::s12::OVERRIDE_003629B8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_366fe8, PV_366FE8, 0x0036_6fe8, ssx3_ee::s12::OVERRIDE_00366FE8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_361eb8, PV_361EB8, 0x0036_1eb8, ssx3_ee::s12::OVERRIDE_00361EB8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_37c198, PV_37C198, 0x0037_c198, ssx3_ee::s12::OVERRIDE_0037C198, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_37c570, PV_37C570, 0x0037_c570, ssx3_ee::s12::OVERRIDE_0037C570, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_37c720, PV_37C720, 0x0037_c720, ssx3_ee::s12::OVERRIDE_0037C720, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_37bb10, PV_37BB10, 0x0037_bb10, ssx3_ee::s12::OVERRIDE_0037BB10, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_363490, PV_363490, 0x0036_3490, ssx3_ee::s12::OVERRIDE_00363490, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_362cc8, PV_362CC8, 0x0036_2cc8, ssx3_ee::s12::OVERRIDE_00362CC8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_3673d0, PV_3673D0, 0x0036_73d0, ssx3_ee::s12::OVERRIDE_003673D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_361f90, PV_361F90, 0x0036_1f90, ssx3_ee::s12::OVERRIDE_00361F90, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_317e50, PV_317E50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_367360, PV_367360, 0x0036_7360, ssx3_ee::s12::OVERRIDE_00367360, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_361f40, PV_361F40, 0x0036_1f40, ssx3_ee::s12::OVERRIDE_00361F40, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// The `miss` hook: the display's vtable fakes. The width and height queries answer the
@@ -912,47 +908,33 @@ mod tests {
         (c, log.calls, sp)
     }
 
-    /// Compare the old body and the typed one over `seeds` fixtures: same calls (hook calls
-    /// included) with the same arguments in order, same RAM outside the stack window and the
-    /// words in `skip` (the kernel object ids the old body stored).
+    /// The typed body over `seeds` fixtures against the recorded outcome: its calls (hook calls
+    /// included) in order with their arguments and the RAM it leaves, outside the stack window
+    /// and the words in `skip` (the kernel object ids the old body stored).
     fn boundary(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         seeds: u32,
         min_calls: usize,
         skip: &[std::ops::Range<u32>],
         setup: &dyn Fn(&mut Cpu, u32),
     ) {
+        use difftest::vectors::{Digest, check_outcome, value_or_stack};
         let mut total = 0;
         for seed in 0..difftest::seed_count(seeds) {
-            let (a, log_a, sp) = run(old, setup, seed);
-            let (b, log_b, _) = run(typed, setup, seed);
-            total += log_a.len();
-            assert_eq!(
-                log_a.len(),
-                log_b.len(),
-                "seed {seed}: number of calls\nold:   {:x?}\ntyped: {:x?}",
-                log_a.iter().map(|k| k[0]).collect::<Vec<_>>(),
-                log_b.iter().map(|k| k[0]).collect::<Vec<_>>()
-            );
-            for (i, (x, y)) in log_a.iter().zip(&log_b).enumerate() {
-                assert!(
-                    difftest::same_call(x, y),
-                    "seed {seed}: call {i} (target, a0-a3, f12, f13): {x:x?} vs {y:x?}"
-                );
+            let (b, log_b, sp) = run(typed, setup, seed);
+            let stack = sp.wrapping_sub(0x1000)..sp;
+            let mut skips = vec![stack.clone()];
+            skips.extend(skip.iter().cloned());
+            let mut digest = Digest::default();
+            digest.ram(&b, &skips);
+            digest.u64(log_b.len() as u64);
+            for call in &log_b {
+                for &v in call {
+                    digest.u64(value_or_stack(v, &stack));
+                }
             }
-            let d: Vec<String> = difftest::ram_diff(&a, &b, sp.wrapping_sub(0x1000)..sp)
-                .into_iter()
-                .filter(|line| {
-                    let addr = line
-                        .split_whitespace()
-                        .nth(1)
-                        .and_then(|w| w.trim_end_matches(':').strip_prefix("0x"))
-                        .and_then(|h| u32::from_str_radix(h, 16).ok());
-                    !addr.is_some_and(|x| skip.iter().any(|r| r.contains(&x)))
-                })
-                .collect();
-            assert!(d.is_empty(), "seed {seed}: {d:#?}");
+            check_outcome(seed, &digest);
+            total += log_b.len();
         }
         assert!(total >= min_calls, "calls compared: {total}");
     }
@@ -974,22 +956,15 @@ mod tests {
             let ops = fakes::take_hardware();
             assert!(ops.is_empty(), "Renderer_Init asked the hardware: {ops:x?}");
         }
-        boundary(
-            ssx3_ee::s12::f_00375a40__generated,
-            typed,
-            32,
-            32 * 20,
-            &[KERNEL_IDS],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x4731_0001);
-                fakes::record_hardware(c);
-                manager(c, &mut r);
-                sizes(c, &mut r, seed % 2 == 1, seed / 2 % 2 == 1);
-                c.bus
-                    .write32(GM + gm::STATE_BLOCK, BLOCK_DST + seed / 4 % 8);
-                c.pc = 0x0037_5a40;
-            },
-        );
+        boundary(typed, 32, 32 * 20, &[KERNEL_IDS], &|c, seed| {
+            let mut r = machine(c, seed, 0x4731_0001);
+            fakes::record_hardware(c);
+            manager(c, &mut r);
+            sizes(c, &mut r, seed % 2 == 1, seed / 2 % 2 == 1);
+            c.bus
+                .write32(GM + gm::STATE_BLOCK, BLOCK_DST + seed / 4 % 8);
+            c.pc = 0x0037_5a40;
+        });
     }
 
     /// Branches: both buffer flips on both lists (`seed % 2`, `seed / 2 % 2`: the old index 0
@@ -997,73 +972,51 @@ mod tests {
     /// (`seed / 4 % 2`, `seed / 8 % 2`).
     #[test]
     fn end_frame_matches() {
-        boundary(
-            ssx3_ee::s12::f_00377a10__generated,
-            end_frame_adapter,
-            32,
-            32 * 8,
-            &[],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x4731_0002);
-                manager(c, &mut r);
-                sizes(c, &mut r, seed / 4 % 2 == 1, seed / 8 % 2 == 1);
-                c.bus.write32(GM + gm::PKT_FLIP, seed % 2);
-                c.bus.write32(GM + gm::LIST_FLIP, seed / 2 % 2);
-                c.pc = 0x0037_7a10;
-            },
-        );
+        boundary(end_frame_adapter, 32, 32 * 8, &[], &|c, seed| {
+            let mut r = machine(c, seed, 0x4731_0002);
+            manager(c, &mut r);
+            sizes(c, &mut r, seed / 4 % 2 == 1, seed / 8 % 2 == 1);
+            c.bus.write32(GM + gm::PKT_FLIP, seed % 2);
+            c.bus.write32(GM + gm::LIST_FLIP, seed / 2 % 2);
+            c.pc = 0x0037_7a10;
+        });
     }
 
     /// Branches: the swap state 4 (the wait reached exactly, passed, still waiting) and another
     /// state.
     #[test]
     fn on_vblank_start_matches() {
-        boundary(
-            ssx3_ee::s12::f_003825f8__generated,
-            on_vblank_start_adapter,
-            64,
-            4,
-            &[],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x4731_0003);
-                manager(c, &mut r);
-                let state = if seed % 4 == 3 { r.next_u32() % 8 } else { 4 };
-                let count = r.next_u32() % 6;
-                let wait = match seed / 4 % 3 {
-                    0 => count + 1,
-                    1 => r.next_u32() % 4,
-                    _ => count + 3,
-                };
-                c.bus.write32(GM + gm::SWAP_STATE, state);
-                c.bus.write32(GM + gm::COUNTER, count);
-                c.bus.write32(GM + gm::WAIT_COUNT, wait);
-                c.pc = 0x0038_25f8;
-            },
-        );
+        boundary(on_vblank_start_adapter, 64, 4, &[], &|c, seed| {
+            let mut r = machine(c, seed, 0x4731_0003);
+            manager(c, &mut r);
+            let state = if seed % 4 == 3 { r.next_u32() % 8 } else { 4 };
+            let count = r.next_u32() % 6;
+            let wait = match seed / 4 % 3 {
+                0 => count + 1,
+                1 => r.next_u32() % 4,
+                _ => count + 3,
+            };
+            c.bus.write32(GM + gm::SWAP_STATE, state);
+            c.bus.write32(GM + gm::COUNTER, count);
+            c.bus.write32(GM + gm::WAIT_COUNT, wait);
+            c.pc = 0x0038_25f8;
+        });
     }
 
     /// Branches: swap state 1 (kick), 3, and the others (0, 2, 4, 5).
     #[test]
     fn on_vif1_dma_end_matches() {
-        boundary(
-            ssx3_ee::s12::f_00382688__generated,
-            on_vif1_dma_end_adapter,
-            24,
-            2,
-            &[],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x4731_0004);
-                manager(c, &mut r);
-                c.bus.write32(GM + gm::SWAP_STATE, seed % 6);
-                c.pc = 0x0038_2688;
-            },
-        );
+        boundary(on_vif1_dma_end_adapter, 24, 2, &[], &|c, seed| {
+            let mut r = machine(c, seed, 0x4731_0004);
+            manager(c, &mut r);
+            c.bus.write32(GM + gm::SWAP_STATE, seed % 6);
+            c.pc = 0x0038_2688;
+        });
     }
 
     #[test]
     fn remove_interrupt_handlers_matches() {
         boundary(
-            ssx3_ee::s12::f_00389118__generated,
             remove_interrupt_handlers_adapter,
             8,
             8 * 4,
@@ -1081,24 +1034,16 @@ mod tests {
     /// managers and shuts the interrupt table down.
     #[test]
     fn shutdown_matches() {
-        boundary(
-            ssx3_ee::s12::f_00376268__generated,
-            shutdown_adapter,
-            16,
-            16 * 8,
-            &[],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x4731_0006);
-                manager(c, &mut r);
-                c.pc = 0x0037_6268;
-            },
-        );
+        boundary(shutdown_adapter, 16, 16 * 8, &[], &|c, seed| {
+            let mut r = machine(c, seed, 0x4731_0006);
+            manager(c, &mut r);
+            c.pc = 0x0037_6268;
+        });
     }
 
     #[test]
     fn graphics_man_remove_interrupt_handlers_matches() {
         boundary(
-            ssx3_ee::s13::f_003946e8__generated,
             graphics_man_remove_interrupt_handlers_adapter,
             4,
             0,

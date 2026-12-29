@@ -910,11 +910,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `belibrary_4`).
     const GATE: u32 = DATA + 0x3240;
@@ -1037,7 +1035,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1143,7 +1141,11 @@ mod tests {
         ONCE.call_once(|| {
             macro_rules! hook_fake {
                 ($slot:ident, $fake:ident) => {
-                    hook(addr_of_mut!(ssx3_ee::s01::$slot), $fake, prev_cell($fake));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::s01::$slot)),
+                        $fake,
+                        prev_cell($fake),
+                    );
                 };
             }
             hook_fake!(OVERRIDE_0014C6A0, fake_load_db);
@@ -1196,12 +1198,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                ($oldf)(c);
-                finish_result(c, ra);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 let ra = c.g[RA][0];
                 $adm(c);
@@ -1210,84 +1207,19 @@ mod tests {
         };
     }
 
-    pair!(
-        old_prepare_for_game,
-        new_prepare_for_game,
-        ssx3_ee::s01::f_0014d068__generated,
-        a_bolts_prepare_for_game
-    );
-    pair!(
-        old_table3_count,
-        new_table3_count,
-        ssx3_ee::s01::f_0014dc00__generated,
-        a_bolts_get_char_table3_count
-    );
-    pair!(
-        old_table4_count,
-        new_table4_count,
-        ssx3_ee::s01::f_0014dc40__generated,
-        a_bolts_get_char_table4_count
-    );
-    pair!(
-        old_restore_flags,
-        new_restore_flags,
-        ssx3_ee::s01::f_0014af10__generated,
-        a_be_bolt_int_restore_all_equip_flags_2
-    );
-    pair!(
-        old_load_global_db,
-        new_load_global_db,
-        ssx3_ee::s01::f_0014bd78__generated,
-        a_bolts_load_global_db
-    );
-    pair!(
-        old_prepare_game_db,
-        new_prepare_game_db,
-        ssx3_ee::s01::f_0014bd98__generated,
-        a_bolts_prepare_game_db
-    );
-    pair!(
-        old_deserialize_save,
-        new_deserialize_save,
-        ssx3_ee::s01::f_0014a5e0__generated,
-        a_be_library_deserialize_save
-    );
-    pair!(
-        old_init_bolt_map,
-        new_init_bolt_map,
-        ssx3_ee::s01::f_0014acf8__generated,
-        a_be_init_rider_char_profile_bolt_map
-    );
-    pair!(
-        old_get_bolt_state,
-        new_get_bolt_state,
-        ssx3_ee::s01::f_0014ada8__generated,
-        a_bolt_int_get_bolt_state
-    );
-    pair!(
-        old_get_rider_bolt_state,
-        new_get_rider_bolt_state,
-        ssx3_ee::s01::f_0014add8__generated,
-        a_bolt_int_get_rider_bolt_state
-    );
-    pair!(
-        old_set_bolt_equipped,
-        new_set_bolt_equipped,
-        ssx3_ee::s01::f_0014afb0__generated,
-        a_bolt_int_set_bolt_equipped
-    );
-    pair!(
-        old_char_record_call,
-        new_char_record_call,
-        ssx3_ee::s01::f_0014b1b0__generated,
-        a_bolt_int_char_record_call_52368
-    );
-    pair!(
-        old_count_available,
-        new_count_available,
-        ssx3_ee::s01::f_0014b2f8__generated,
-        a_bolt_int_count_available_bolts
-    );
+    pair!(new_prepare_for_game, a_bolts_prepare_for_game);
+    pair!(new_table3_count, a_bolts_get_char_table3_count);
+    pair!(new_table4_count, a_bolts_get_char_table4_count);
+    pair!(new_restore_flags, a_be_bolt_int_restore_all_equip_flags_2);
+    pair!(new_load_global_db, a_bolts_load_global_db);
+    pair!(new_prepare_game_db, a_bolts_prepare_game_db);
+    pair!(new_deserialize_save, a_be_library_deserialize_save);
+    pair!(new_init_bolt_map, a_be_init_rider_char_profile_bolt_map);
+    pair!(new_get_bolt_state, a_bolt_int_get_bolt_state);
+    pair!(new_get_rider_bolt_state, a_bolt_int_get_rider_bolt_state);
+    pair!(new_set_bolt_equipped, a_bolt_int_set_bolt_equipped);
+    pair!(new_char_record_call, a_bolt_int_char_record_call_52368);
+    pair!(new_count_available, a_bolt_int_count_available_bolts);
 
     // --- Bolts_PrepareForGame. ----------------------------------------------------------------
     // Branches reached across the seeds: count <= 0 (skip) and positive (entry loop), unlocked
@@ -1300,77 +1232,72 @@ mod tests {
 
     #[test]
     fn bolts_prepare_for_game_boundary() {
-        fakes::boundary(
-            old_prepare_for_game,
-            new_prepare_for_game,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_d068);
-                let lib = F + 0x8000;
-                let counts: [u32; 10] = [0, 0xffff_ffff, 1, 2, 3, 1, 2, 3, 4, 2];
+        fakes::boundary(new_prepare_for_game, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_d068);
+            let lib = F + 0x8000;
+            let counts: [u32; 10] = [0, 0xffff_ffff, 1, 2, 3, 1, 2, 3, 4, 2];
+            for ch in 0..10u32 {
+                let table = RULE_TABLES + ch * 0x40;
+                put32(c, CFG + CFG_TABLE3 + 4 * ch, table);
+                put32(c, CFG + CFG_COUNTS + 4 * ch, counts[ch as usize]);
+                for row in 0..4u32 {
+                    let a = ((seed + ch + row * 3) % 8) as u16;
+                    let b = if (seed + ch + row) % 4 == 0 {
+                        0xffffu16
+                    } else {
+                        ((seed * 3 + ch + row) % 8) as u16
+                    };
+                    put16(c, table + 8 * row + 4, a);
+                    put16(c, table + 8 * row + 6, b);
+                }
+            }
+            for p in 0..3u32 {
                 for ch in 0..10u32 {
-                    let table = RULE_TABLES + ch * 0x40;
-                    put32(c, CFG + CFG_TABLE3 + 4 * ch, table);
-                    put32(c, CFG + CFG_COUNTS + 4 * ch, counts[ch as usize]);
-                    for row in 0..4u32 {
-                        let a = ((seed + ch + row * 3) % 8) as u16;
-                        let b = if (seed + ch + row) % 4 == 0 {
+                    let rec =
+                        BOLT_PROFILE_LIB + p * BOLT_PROFILE_STRIDE + ch * BOLT_CHARACTER_STRIDE;
+                    let idx = p * 10 + ch;
+                    let lookup = LOOKUP_ARRAYS + idx * 0x20;
+                    put32(c, rec + RECORD_COUNT, counts[((idx + seed) % 10) as usize]);
+                    put32(c, rec + RECORD_LOOKUP, lookup);
+                    for e in 0..8u32 {
+                        put32(c, rec + RECORD_ENTRIES + 4 * e, r.next_u32());
+                    }
+                    for k in 0..16u32 {
+                        let v = if (seed.wrapping_add(idx).wrapping_add(k)) % 5 == 0 {
                             0xffffu16
                         } else {
-                            ((seed * 3 + ch + row) % 8) as u16
+                            (r.next_u32() % 8) as u16
                         };
-                        put16(c, table + 8 * row + 4, a);
-                        put16(c, table + 8 * row + 6, b);
+                        put16(c, lookup + 2 * k, v);
+                    }
+                    if idx % 4 == 0 {
+                        put16(c, lookup + FORCED_SLOT_LOOKUP_OFF, 0xffff);
                     }
                 }
-                for p in 0..3u32 {
-                    for ch in 0..10u32 {
-                        let rec =
-                            BOLT_PROFILE_LIB + p * BOLT_PROFILE_STRIDE + ch * BOLT_CHARACTER_STRIDE;
-                        let idx = p * 10 + ch;
-                        let lookup = LOOKUP_ARRAYS + idx * 0x20;
-                        put32(c, rec + RECORD_COUNT, counts[((idx + seed) % 10) as usize]);
-                        put32(c, rec + RECORD_LOOKUP, lookup);
-                        for e in 0..8u32 {
-                            put32(c, rec + RECORD_ENTRIES + 4 * e, r.next_u32());
-                        }
-                        for k in 0..16u32 {
-                            let v = if (seed.wrapping_add(idx).wrapping_add(k)) % 5 == 0 {
-                                0xffffu16
-                            } else {
-                                (r.next_u32() % 8) as u16
-                            };
-                            put16(c, lookup + 2 * k, v);
-                        }
-                        if idx % 4 == 0 {
-                            put16(c, lookup + FORCED_SLOT_LOOKUP_OFF, 0xffff);
-                        }
-                    }
+            }
+            put64(c, CFG + CFG_ANSWER, full64(&mut r));
+            put32(
+                c,
+                CFG + CFG_UNWIND,
+                if seed % 2 == 1 {
+                    (seed / 2) % 65
+                } else {
+                    NEVER
+                },
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | lib as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            // Half of the seeds read the thirty lookups from live typed maps (16 slots each).
+            if (seed / 4) % 2 == 1 {
+                for idx in 0..30u32 {
+                    let lookup = LOOKUP_ARRAYS + idx * 0x20;
+                    c.note_block(lookup, 0x20);
+                    adopt_profile_bolts_map(c, lookup);
                 }
-                put64(c, CFG + CFG_ANSWER, full64(&mut r));
-                put32(
-                    c,
-                    CFG + CFG_UNWIND,
-                    if seed % 2 == 1 {
-                        (seed / 2) % 65
-                    } else {
-                        NEVER
-                    },
-                );
-                c.g[A0][0] = high_bits(&mut r, seed) | lib as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                // Half of the seeds read the thirty lookups from live typed maps (16 slots each).
-                if (seed / 4) % 2 == 1 {
-                    for idx in 0..30u32 {
-                        let lookup = LOOKUP_ARRAYS + idx * 0x20;
-                        c.note_block(lookup, 0x20);
-                        adopt_profile_bolts_map(c, lookup);
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 
     // --- Bolts_GetCharTable3Count / Bolts_GetCharTable4Count. ---------------------------------
@@ -1381,7 +1308,6 @@ mod tests {
     #[test]
     fn bolts_get_char_table3_count_boundary() {
         fakes::boundary_mapped(
-            old_table3_count,
             new_table3_count,
             48,
             &|c, seed| {
@@ -1410,7 +1336,6 @@ mod tests {
     #[test]
     fn bolts_get_char_table4_count_boundary() {
         fakes::boundary_mapped(
-            old_table4_count,
             new_table4_count,
             48,
             &|c, seed| {
@@ -1444,7 +1369,6 @@ mod tests {
     #[test]
     fn be_bolt_int_restore_all_equip_flags_2_boundary() {
         fakes::boundary_mapped(
-            old_restore_flags,
             new_restore_flags,
             32,
             &|c, seed| {
@@ -1477,7 +1401,7 @@ mod tests {
 
     #[test]
     fn bolts_load_global_db_boundary() {
-        fakes::boundary(old_load_global_db, new_load_global_db, 32, &|c, seed| {
+        fakes::boundary(new_load_global_db, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_bd78);
             put64(c, CFG + CFG_ANSWER, full64(&mut r));
             put32(c, CFG + CFG_UNWIND, if seed % 4 == 1 { 0 } else { NEVER });
@@ -1487,7 +1411,7 @@ mod tests {
 
     #[test]
     fn bolts_prepare_game_db_boundary() {
-        fakes::boundary(old_prepare_game_db, new_prepare_game_db, 32, &|c, seed| {
+        fakes::boundary(new_prepare_game_db, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_bd98);
             put64(c, CFG + CFG_ANSWER, full64(&mut r));
             put32(c, CFG + CFG_UNWIND, if seed % 4 == 1 { 0 } else { NEVER });
@@ -1514,64 +1438,59 @@ mod tests {
             CFG_OBJ_SCORE,
             CFG_OBJ_CHAR,
         ];
-        fakes::boundary(
-            old_deserialize_save,
-            new_deserialize_save,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_a5e0);
-                fill(c, &mut r, SAVE_IMAGE, 0xbc00 / 4);
-                let off = match seed % 4 {
-                    0 => 0u32,
-                    1 => 4,
-                    2 => 1,
-                    _ => 7,
-                };
-                let data = SAVE_IMAGE + off;
-                let id0 = ((seed / 4) % 4) as u8;
-                let id1 = match (seed / 16) % 7 {
-                    0 => 0u8,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xff,
-                    5 => 0x80,
-                    _ => 0xfe,
-                };
-                c.bus.write8(data.wrapping_add(0x5d), id0);
-                c.bus.write8(data.wrapping_add(0x79), id1);
-                for (k, slot) in OBJECTS.into_iter().enumerate() {
-                    let k = k as u32;
-                    let obj = OBJ_BASE + OBJ_STRIDE * k;
-                    let vt = VT_BASE + VT_STRIDE * k;
-                    put64(
-                        c,
-                        CFG + slot,
-                        high_bits(&mut r, seed.wrapping_add(k)) | obj as u64,
-                    );
-                    put32(c, obj + IFACE_VTABLE, vt);
-                    let delta = match ((seed as usize) + k as usize) % 5 {
-                        0 => 0i16,
-                        1 => 4,
-                        2 => -4,
-                        3 => 0x7ffc,
-                        _ => (r.next_u32() as i16) & !3,
-                    };
-                    put16(c, vt + IFACE_DISCARD_SLOT_OFFSET, delta as u16);
-                    put32(c, vt + IFACE_DISCARD_SLOT_OFFSET + 4, BE_INTERFACE_DISCARD);
-                }
-                put32(
+        fakes::boundary(new_deserialize_save, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_a5e0);
+            fill(c, &mut r, SAVE_IMAGE, 0xbc00 / 4);
+            let off = match seed % 4 {
+                0 => 0u32,
+                1 => 4,
+                2 => 1,
+                _ => 7,
+            };
+            let data = SAVE_IMAGE + off;
+            let id0 = ((seed / 4) % 4) as u8;
+            let id1 = match (seed / 16) % 7 {
+                0 => 0u8,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xff,
+                5 => 0x80,
+                _ => 0xfe,
+            };
+            c.bus.write8(data.wrapping_add(0x5d), id0);
+            c.bus.write8(data.wrapping_add(0x79), id1);
+            for (k, slot) in OBJECTS.into_iter().enumerate() {
+                let k = k as u32;
+                let obj = OBJ_BASE + OBJ_STRIDE * k;
+                let vt = VT_BASE + VT_STRIDE * k;
+                put64(
                     c,
-                    CFG + CFG_UNWIND,
-                    if seed % 2 == 1 {
-                        (seed / 2) % 12
-                    } else {
-                        NEVER
-                    },
+                    CFG + slot,
+                    high_bits(&mut r, seed.wrapping_add(k)) | obj as u64,
                 );
-                c.g[A0][0] = high_bits(&mut r, seed.wrapping_add(7)) | data as u64;
-            },
-        );
+                put32(c, obj + IFACE_VTABLE, vt);
+                let delta = match ((seed as usize) + k as usize) % 5 {
+                    0 => 0i16,
+                    1 => 4,
+                    2 => -4,
+                    3 => 0x7ffc,
+                    _ => (r.next_u32() as i16) & !3,
+                };
+                put16(c, vt + IFACE_DISCARD_SLOT_OFFSET, delta as u16);
+                put32(c, vt + IFACE_DISCARD_SLOT_OFFSET + 4, BE_INTERFACE_DISCARD);
+            }
+            put32(
+                c,
+                CFG + CFG_UNWIND,
+                if seed % 2 == 1 {
+                    (seed / 2) % 12
+                } else {
+                    NEVER
+                },
+            );
+            c.g[A0][0] = high_bits(&mut r, seed.wrapping_add(7)) | data as u64;
+        });
     }
 
     // --- BE_InitRiderCharProfileBoltMap. ------------------------------------------------------
@@ -1580,7 +1499,7 @@ mod tests {
 
     #[test]
     fn be_init_rider_char_profile_bolt_map_boundary() {
-        fakes::boundary(old_init_bolt_map, new_init_bolt_map, 64, &|c, seed| {
+        fakes::boundary(new_init_bolt_map, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_acf8);
             put64(c, CFG + CFG_PROFILE_DATA, full64(&mut r));
             put64(c, CFG + CFG_ANSWER, full64(&mut r));
@@ -1603,7 +1522,6 @@ mod tests {
     #[test]
     fn bolt_int_get_bolt_state_boundary() {
         fakes::boundary_mapped(
-            old_get_bolt_state,
             new_get_bolt_state,
             64,
             &|c, seed| {
@@ -1633,7 +1551,7 @@ mod tests {
 
     #[test]
     fn bolt_int_count_available_bolts_boundary() {
-        fakes::boundary(old_count_available, new_count_available, 64, &|c, seed| {
+        fakes::boundary(new_count_available, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_b2f8);
             for i in 0..8u32 {
                 put32(c, BOLT_ENTRIES + BOLT_STRIDE * i, r.next_u32());
@@ -1686,7 +1604,6 @@ mod tests {
     #[test]
     fn bolt_int_get_rider_bolt_state_boundary() {
         fakes::boundary_mapped(
-            old_get_rider_bolt_state,
             new_get_rider_bolt_state,
             96,
             &|c, seed| {
@@ -1725,7 +1642,6 @@ mod tests {
     #[test]
     fn bolt_int_char_record_call_52368_boundary() {
         fakes::boundary_mapped(
-            old_char_record_call,
             new_char_record_call,
             128,
             &|c, seed| {
@@ -1791,7 +1707,6 @@ mod tests {
     #[test]
     fn bolt_int_set_bolt_equipped_boundary() {
         fakes::boundary_mapped(
-            old_set_bolt_equipped,
             new_set_bolt_equipped,
             400,
             &|c, seed| {

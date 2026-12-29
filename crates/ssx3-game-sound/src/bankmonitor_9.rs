@@ -1079,7 +1079,7 @@ mod tests {
         ($name:ident, $addr:expr, $shard:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read64(ans_addr($addr));
                 answer(c, v);
@@ -1189,11 +1189,7 @@ mod tests {
     /// `strcmp`: answers 0 only when the first argument is the configured matching name.
     fn fake_004165a8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_004165a8),
-                ssx3_ee::s15::f_004165a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_004165a8));
         }
         let a0 = c.g[A0][0] as u32;
         let match_ptr = c.bus.read32(CFG_STRCMP_MATCH);
@@ -1208,11 +1204,7 @@ mod tests {
     /// `PATHI_selectPlayer`: answers from the two configured tables keyed by the player index.
     fn fake_003d5450(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003d5450),
-                ssx3_ee::s14::f_003d5450__generated,
-            );
+            return fall_back(c, prev_cell(fake_003d5450));
         }
         let a0 = c.g[A0][0];
         let v = if a0 == u64::MAX {
@@ -1228,11 +1220,7 @@ mod tests {
     /// call log) and answers from the table.
     fn fake_002b1b98(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002b1b98),
-                ssx3_ee::s08::f_002b1b98__generated,
-            );
+            return fall_back(c, prev_cell(fake_002b1b98));
         }
         c.bus.write64(J_CREATE_T0, c.g[T0][0]);
         c.bus.write64(J_CREATE_T1, c.g[T1][0]);
@@ -1243,92 +1231,23 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D6778),
-            fake_003d6778,
-            prev_cell(fake_003d6778),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADF60),
-            fake_002adf60,
-            prev_cell(fake_002adf60),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B9100),
-            fake_002b9100,
-            prev_cell(fake_002b9100),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D6840),
-            fake_003d6840,
-            prev_cell(fake_003d6840),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D6C58),
-            fake_003d6c58,
-            prev_cell(fake_003d6c58),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252FA0),
-            fake_00252fa0,
-            prev_cell(fake_00252fa0),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D6C60),
-            fake_003d6c60,
-            prev_cell(fake_003d6c60),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D6768),
-            fake_003d6768,
-            prev_cell(fake_003d6768),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AFD10),
-            fake_002afd10,
-            prev_cell(fake_002afd10),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_00416210,
-            prev_cell(fake_00416210),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B3838),
-            fake_002b3838,
-            prev_cell(fake_002b3838),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B3AC0),
-            fake_002b3ac0,
-            prev_cell(fake_002b3ac0),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B43D8),
-            fake_002b43d8,
-            prev_cell(fake_002b43d8),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF7A0),
-            fake_002af7a0,
-            prev_cell(fake_002af7a0),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
-            fake_004165a8,
-            prev_cell(fake_004165a8),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D5450),
-            fake_003d5450,
-            prev_cell(fake_003d5450),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B1B98),
-            fake_002b1b98,
-            prev_cell(fake_002b1b98),
-        );
+        hook(0x003d_6778, fake_003d6778, prev_cell(fake_003d6778));
+        hook(0x002a_df60, fake_002adf60, prev_cell(fake_002adf60));
+        hook(0x002b_9100, fake_002b9100, prev_cell(fake_002b9100));
+        hook(0x003d_6840, fake_003d6840, prev_cell(fake_003d6840));
+        hook(0x003d_6c58, fake_003d6c58, prev_cell(fake_003d6c58));
+        hook(0x0025_2fa0, fake_00252fa0, prev_cell(fake_00252fa0));
+        hook(0x003d_6c60, fake_003d6c60, prev_cell(fake_003d6c60));
+        hook(0x003d_6768, fake_003d6768, prev_cell(fake_003d6768));
+        hook(0x002a_fd10, fake_002afd10, prev_cell(fake_002afd10));
+        hook(0x0041_6210, fake_00416210, prev_cell(fake_00416210));
+        hook(0x002b_3838, fake_002b3838, prev_cell(fake_002b3838));
+        hook(0x002b_3ac0, fake_002b3ac0, prev_cell(fake_002b3ac0));
+        hook(0x002b_43d8, fake_002b43d8, prev_cell(fake_002b43d8));
+        hook(0x002a_f7a0, fake_002af7a0, prev_cell(fake_002af7a0));
+        hook(0x0041_65a8, fake_004165a8, prev_cell(fake_004165a8));
+        hook(0x003d_5450, fake_003d5450, prev_cell(fake_003d5450));
+        hook(0x002b_1b98, fake_002b1b98, prev_cell(fake_002b1b98));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1340,12 +1259,7 @@ mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                $oldf(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 $newf(c);
                 let v = c.g[V0][0];
@@ -1354,23 +1268,13 @@ mod tests {
         };
     }
 
-    result_pair!(
-        old_spch_init,
-        new_spch_init,
-        ssx3_ee::s08::f_002b0ce0__generated,
-        a_spch_init
-    );
-    result_pair!(
-        old_cancel_pending,
-        new_cancel_pending,
-        ssx3_ee::s08::f_002b1758__generated,
-        a_speech_system_cancel_pending_instance
-    );
+    result_pair!(new_spch_init, a_spch_init);
+    result_pair!(new_cancel_pending, a_speech_system_cancel_pending_instance);
     // --- SPCH_Init. -----------------------------------------------------------------------------
 
     #[test]
     fn spch_init_boundary() {
-        fakes::boundary(old_spch_init, new_spch_init, 64, &|c, seed| {
+        fakes::boundary(new_spch_init, 64, &|c, seed| {
             c.pc = 0x002b_0ce0;
             let mut r = base(c, seed, 0x2b_0ce0, 0);
             let this = DATA + 0x20000;
@@ -1407,7 +1311,6 @@ mod tests {
     #[test]
     fn speech_system_clear_event_contexts_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002b1428__generated,
             a_speech_system_clear_event_contexts,
             64,
             &|c, seed| {
@@ -1426,7 +1329,7 @@ mod tests {
 
     #[test]
     fn speech_system_cancel_pending_instance_boundary() {
-        fakes::boundary(old_cancel_pending, new_cancel_pending, 80, &|c, seed| {
+        fakes::boundary(new_cancel_pending, 80, &|c, seed| {
             c.pc = 0x002b_1758;
             let mut r = base(c, seed, 0x2b_1758, 0);
             let sys = DATA + 0x20000;
@@ -1452,83 +1355,78 @@ mod tests {
 
     #[test]
     fn music_player_play_song_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002b35a0__generated,
-            a_music_player_play_song,
-            120,
-            &|c, seed| {
-                c.pc = 0x002b_35a0;
-                let mut r = base(c, seed, 0x2b_35a0, 0);
-                let this_low = DATA + 0x20000;
-                let vbase = DATA + 0x20100;
-                let bank = DATA + 0x21000;
-                let mon = bank + BANK_MONITOR;
-                fill(c, &mut r, DATA + 0x20000, 0x100 / 4);
-                fill(c, &mut r, bank, 0x300 / 4);
-                let current_tbl = DATA + 0x22000;
-                let posstatic_tbl = DATA + 0x22100;
-                let basevol_tbl = DATA + 0x22200;
-                let delay_tbl = DATA + 0x22800;
-                fill(c, &mut r, current_tbl, 0x100 / 4);
-                let tables = [
-                    (MON_M_POS_STATIC, posstatic_tbl),
-                    (MON_M_BASE_VOL, basevol_tbl),
-                    (MON_M_VOL_CONTROL, DATA + 0x22300),
-                    (MON_M_PTR, DATA + 0x22400),
-                    (MON_M_VIEWPORT, DATA + 0x22500),
-                    (MON_M_VANISH, DATA + 0x22600),
-                    (MON_M_RADIUS, DATA + 0x22700),
-                    (MON_M_DELAY, delay_tbl),
-                    (MON_M_EXTERNAL_VOL, DATA + 0x22900),
-                    (MON_M_TWO_PLAYER_PAN, DATA + 0x22c00),
-                    (MON_M_TWO_PLAYER_SIDE, DATA + 0x22d00),
-                    (MON_M_MAP_TO_MAX_VOL, DATA + 0x22a00),
-                    (MON_M_CLOSE_ON_END, DATA + 0x22b00),
-                ];
-                for (field, tbl) in tables {
-                    put32(c, mon + field, tbl);
-                }
-                fill(c, &mut r, posstatic_tbl, 8);
-                fill(c, &mut r, basevol_tbl, 8);
-                fill(c, &mut r, DATA + 0x22300, 8);
-                fill(c, &mut r, DATA + 0x22400, 8);
-                fill(c, &mut r, DATA + 0x22500, 8);
-                fill(c, &mut r, DATA + 0x22600, 8);
-                fill(c, &mut r, DATA + 0x22700, 8);
-                fill(c, &mut r, delay_tbl, 0x40 / 4);
-                fill(c, &mut r, DATA + 0x22900, 8);
-                fill(c, &mut r, DATA + 0x22a00, 8);
-                fill(c, &mut r, DATA + 0x22b00, 8);
-                fill(c, &mut r, DATA + 0x22c00, 8);
-                fill(c, &mut r, DATA + 0x22d00, 8);
-                put32(c, mon + MON_M_CURRENT, current_tbl);
-                put32(c, bank + BANK_INST, seed % 3);
-                put32(c, this_low, vbase);
-                put32(c, vbase, bank);
-                let this = if seed % 6 == 0 {
-                    ((r.next_u32() as u64) << 32) | this_low as u64
-                } else {
-                    sx(this_low)
-                };
-                let song =
-                    ((r.next_u32() as u64) << 32) | sx(DATA + 0x23000 + 0x10 * (seed % 4)) as u64;
-                let bank_index = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                let volume_control = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                let sync_load = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                set_ans(c, 0x0041_6210, r.next_u32());
-                set_ans(c, 0x002b_3838, r.next_u32());
-                // About half the seeds: the music system's and the stream system's vbase words
-                // are typed objects.
-                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
-                    ssx3_game_base::vbase::adopt_vbases(c, 0, &[this_low, vbase]);
-                }
-                c.g[A0][0] = this;
-                c.g[A1][0] = song;
-                c.g[A2][0] = bank_index;
-                c.g[A3][0] = volume_control;
-                c.g[T0][0] = sync_load;
-            },
-        );
+        fakes::boundary(a_music_player_play_song, 120, &|c, seed| {
+            c.pc = 0x002b_35a0;
+            let mut r = base(c, seed, 0x2b_35a0, 0);
+            let this_low = DATA + 0x20000;
+            let vbase = DATA + 0x20100;
+            let bank = DATA + 0x21000;
+            let mon = bank + BANK_MONITOR;
+            fill(c, &mut r, DATA + 0x20000, 0x100 / 4);
+            fill(c, &mut r, bank, 0x300 / 4);
+            let current_tbl = DATA + 0x22000;
+            let posstatic_tbl = DATA + 0x22100;
+            let basevol_tbl = DATA + 0x22200;
+            let delay_tbl = DATA + 0x22800;
+            fill(c, &mut r, current_tbl, 0x100 / 4);
+            let tables = [
+                (MON_M_POS_STATIC, posstatic_tbl),
+                (MON_M_BASE_VOL, basevol_tbl),
+                (MON_M_VOL_CONTROL, DATA + 0x22300),
+                (MON_M_PTR, DATA + 0x22400),
+                (MON_M_VIEWPORT, DATA + 0x22500),
+                (MON_M_VANISH, DATA + 0x22600),
+                (MON_M_RADIUS, DATA + 0x22700),
+                (MON_M_DELAY, delay_tbl),
+                (MON_M_EXTERNAL_VOL, DATA + 0x22900),
+                (MON_M_TWO_PLAYER_PAN, DATA + 0x22c00),
+                (MON_M_TWO_PLAYER_SIDE, DATA + 0x22d00),
+                (MON_M_MAP_TO_MAX_VOL, DATA + 0x22a00),
+                (MON_M_CLOSE_ON_END, DATA + 0x22b00),
+            ];
+            for (field, tbl) in tables {
+                put32(c, mon + field, tbl);
+            }
+            fill(c, &mut r, posstatic_tbl, 8);
+            fill(c, &mut r, basevol_tbl, 8);
+            fill(c, &mut r, DATA + 0x22300, 8);
+            fill(c, &mut r, DATA + 0x22400, 8);
+            fill(c, &mut r, DATA + 0x22500, 8);
+            fill(c, &mut r, DATA + 0x22600, 8);
+            fill(c, &mut r, DATA + 0x22700, 8);
+            fill(c, &mut r, delay_tbl, 0x40 / 4);
+            fill(c, &mut r, DATA + 0x22900, 8);
+            fill(c, &mut r, DATA + 0x22a00, 8);
+            fill(c, &mut r, DATA + 0x22b00, 8);
+            fill(c, &mut r, DATA + 0x22c00, 8);
+            fill(c, &mut r, DATA + 0x22d00, 8);
+            put32(c, mon + MON_M_CURRENT, current_tbl);
+            put32(c, bank + BANK_INST, seed % 3);
+            put32(c, this_low, vbase);
+            put32(c, vbase, bank);
+            let this = if seed % 6 == 0 {
+                ((r.next_u32() as u64) << 32) | this_low as u64
+            } else {
+                sx(this_low)
+            };
+            let song =
+                ((r.next_u32() as u64) << 32) | sx(DATA + 0x23000 + 0x10 * (seed % 4)) as u64;
+            let bank_index = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            let volume_control = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            let sync_load = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            set_ans(c, 0x0041_6210, r.next_u32());
+            set_ans(c, 0x002b_3838, r.next_u32());
+            // About half the seeds: the music system's and the stream system's vbase words
+            // are typed objects.
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                ssx3_game_base::vbase::adopt_vbases(c, 0, &[this_low, vbase]);
+            }
+            c.g[A0][0] = this;
+            c.g[A1][0] = song;
+            c.g[A2][0] = bank_index;
+            c.g[A3][0] = volume_control;
+            c.g[T0][0] = sync_load;
+        });
     }
 
     // --- MusicPlayer_StartSong. -----------------------------------------------------------------
@@ -1545,103 +1443,98 @@ mod tests {
             (0, 0x3f80_0000),
             (126, 0x3f80_0000),
         ];
-        fakes::boundary(
-            ssx3_ee::s08::f_002b3838__generated,
-            a_music_player_start_song,
-            144,
-            &|c, seed| {
-                c.pc = 0x002b_3838;
-                let mut r = base(c, seed, 0x2b_3838, 0);
-                let this_low = DATA + 0x20000;
-                let vbase = DATA + 0x21000;
-                let bank = DATA + 0x22000;
-                let mon = bank + BANK_MONITOR;
-                let current_tbl = DATA + 0x23000;
-                let basevol_tbl = DATA + 0x23100;
-                let volctrl_tbl = DATA + 0x23140;
-                let vols_cells = DATA + 0x23200;
-                fill(c, &mut r, this_low, 0x440 / 4);
-                fill(c, &mut r, bank, 0x300 / 4);
-                fill(c, &mut r, current_tbl, 8 * 0x18 / 4);
-                fill(c, &mut r, vols_cells, 0x20 / 4);
-                put32(c, this_low, vbase);
-                put32(c, vbase, bank);
-                for i in 0..8u32 {
-                    put32(c, this_low + 4 + 4 * i, r.next_u32());
-                    put32(c, basevol_tbl + 4 * i, 0);
-                    put32(c, volctrl_tbl + 4 * i, 0);
-                }
-                let count: u32 = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 4,
-                    _ => r.next_u32() % 5,
-                };
-                put32(c, this_low + MP_NUM_SONGS, count);
-                let idx0 = r.next_u32() % 4;
-                put32(c, this_low + MP_CURRENT_SONG, idx0);
-                let inst = seed % 3;
-                put32(c, mon + MON_M_INST, inst);
-                put32(c, mon + MON_M_CURRENT, current_tbl);
-                put32(c, mon + MON_M_BASE_VOL, basevol_tbl);
-                put32(c, mon + MON_M_VOL_CONTROL, volctrl_tbl);
+        fakes::boundary(a_music_player_start_song, 144, &|c, seed| {
+            c.pc = 0x002b_3838;
+            let mut r = base(c, seed, 0x2b_3838, 0);
+            let this_low = DATA + 0x20000;
+            let vbase = DATA + 0x21000;
+            let bank = DATA + 0x22000;
+            let mon = bank + BANK_MONITOR;
+            let current_tbl = DATA + 0x23000;
+            let basevol_tbl = DATA + 0x23100;
+            let volctrl_tbl = DATA + 0x23140;
+            let vols_cells = DATA + 0x23200;
+            fill(c, &mut r, this_low, 0x440 / 4);
+            fill(c, &mut r, bank, 0x300 / 4);
+            fill(c, &mut r, current_tbl, 8 * 0x18 / 4);
+            fill(c, &mut r, vols_cells, 0x20 / 4);
+            put32(c, this_low, vbase);
+            put32(c, vbase, bank);
+            for i in 0..8u32 {
+                put32(c, this_low + 4 + 4 * i, r.next_u32());
+                put32(c, basevol_tbl + 4 * i, 0);
+                put32(c, volctrl_tbl + 4 * i, 0);
+            }
+            let count: u32 = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 4,
+                _ => r.next_u32() % 5,
+            };
+            put32(c, this_low + MP_NUM_SONGS, count);
+            let idx0 = r.next_u32() % 4;
+            put32(c, this_low + MP_CURRENT_SONG, idx0);
+            let inst = seed % 3;
+            put32(c, mon + MON_M_INST, inst);
+            put32(c, mon + MON_M_CURRENT, current_tbl);
+            put32(c, mon + MON_M_BASE_VOL, basevol_tbl);
+            put32(c, mon + MON_M_VOL_CONTROL, volctrl_tbl);
 
-                // Volume scaling: 1/5 seeds have a null volume control; the rest use a fixed
-                // table of product cases covering >=127, 0..126 and negative.
-                if seed % 5 != 0 {
-                    let (bv, pf) = vol_cases[((seed / 5) % 8) as usize];
-                    let vol_word = (bv as i8 as i32) as u32;
-                    put32(c, basevol_tbl + 4 * inst, vol_word);
-                    put32(c, vols_cells + 4 * inst, pf);
-                    put32(c, volctrl_tbl + 4 * inst, vols_cells + 4 * inst);
-                }
+            // Volume scaling: 1/5 seeds have a null volume control; the rest use a fixed
+            // table of product cases covering >=127, 0..126 and negative.
+            if seed % 5 != 0 {
+                let (bv, pf) = vol_cases[((seed / 5) % 8) as usize];
+                let vol_word = (bv as i8 as i32) as u32;
+                put32(c, basevol_tbl + 4 * inst, vol_word);
+                put32(c, vols_cells + 4 * inst, pf);
+                put32(c, volctrl_tbl + 4 * inst, vols_cells + 4 * inst);
+            }
 
-                // Song selection: null name uses the current index; else match or fail.
-                let (song_name, match_ptr) = if seed % 3 == 0 {
-                    (0u64, 0u32)
+            // Song selection: null name uses the current index; else match or fail.
+            let (song_name, match_ptr) = if seed % 3 == 0 {
+                (0u64, 0u32)
+            } else {
+                let name_ptr = this_low
+                    .wrapping_add(MP_SONG_NAMES)
+                    .wrapping_add((seed % count.max(1)) * MP_NAME_STRIDE);
+                let high = if seed % 7 == 0 {
+                    (r.next_u32() as u64) << 32
                 } else {
-                    let name_ptr = this_low
-                        .wrapping_add(MP_SONG_NAMES)
-                        .wrapping_add((seed % count.max(1)) * MP_NAME_STRIDE);
-                    let high = if seed % 7 == 0 {
-                        (r.next_u32() as u64) << 32
-                    } else {
-                        0
-                    };
-                    if seed % 2 == 0 && count > 0 {
-                        (high | sx(name_ptr) as u64, name_ptr)
-                    } else {
-                        (high | sx(DATA + 0x24000 + 0x20 * (seed % 4)) as u64, 0)
-                    }
+                    0
                 };
-                put32(c, CFG_STRCMP_MATCH, match_ptr);
-                let this = if seed % 6 == 0 {
-                    ((r.next_u32() as u64) << 32) | this_low as u64
+                if seed % 2 == 0 && count > 0 {
+                    (high | sx(name_ptr) as u64, name_ptr)
                 } else {
-                    sx(this_low)
-                };
-                let bank_index = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                let sync_load = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                set_ans(c, 0x002b_3ac0, r.next_u32());
-                set_ans(c, 0x002b_1b98, r.next_u32());
-                set_ans(c, 0x002b_43d8, r.next_u32());
-                c.bus.write64(J_CREATE_T0, 0);
-                c.bus.write64(J_CREATE_T1, 0);
-                c.bus.write64(J_CREATE_T2, 0);
-                c.bus.write64(J_CREATE_T3, 0);
-                // About half the seeds: the music system's and the stream system's vbase words
-                // are typed objects.
-                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
-                    ssx3_game_base::vbase::adopt_vbases(c, 0, &[this_low, vbase]);
+                    (high | sx(DATA + 0x24000 + 0x20 * (seed % 4)) as u64, 0)
                 }
-                c.g[A0][0] = this;
-                c.g[A1][0] = song_name;
-                c.g[A2][0] = bank_index;
-                c.g[A3][0] = sync_load;
-            },
-        );
+            };
+            put32(c, CFG_STRCMP_MATCH, match_ptr);
+            let this = if seed % 6 == 0 {
+                ((r.next_u32() as u64) << 32) | this_low as u64
+            } else {
+                sx(this_low)
+            };
+            let bank_index = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            let sync_load = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            set_ans(c, 0x002b_3ac0, r.next_u32());
+            set_ans(c, 0x002b_1b98, r.next_u32());
+            set_ans(c, 0x002b_43d8, r.next_u32());
+            c.bus.write64(J_CREATE_T0, 0);
+            c.bus.write64(J_CREATE_T1, 0);
+            c.bus.write64(J_CREATE_T2, 0);
+            c.bus.write64(J_CREATE_T3, 0);
+            // About half the seeds: the music system's and the stream system's vbase words
+            // are typed objects.
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                ssx3_game_base::vbase::adopt_vbases(c, 0, &[this_low, vbase]);
+            }
+            c.g[A0][0] = this;
+            c.g[A1][0] = song_name;
+            c.g[A2][0] = bank_index;
+            c.g[A3][0] = sync_load;
+        });
     }
 
     // --- MusicPlayer_SelectNextSong. ------------------------------------------------------------
@@ -1649,7 +1542,6 @@ mod tests {
     #[test]
     fn music_player_select_next_song_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002b42b8__generated,
             a_music_player_select_next_song,
             200,
             &|c, seed| {
@@ -1717,87 +1609,82 @@ mod tests {
 
     #[test]
     fn path_set_paused_boundary() {
-        fakes::boundary(
-            ssx3_ee::s14::f_003d1038__generated,
-            a_path_set_paused,
-            200,
-            &|c, seed| {
-                c.pc = 0x003d_1038;
-                let mut r = base(c, seed, 0x3d_1038, 0);
-                let player = DATA + 0x21000;
-                fill(c, &mut r, player, 0x100 / 4);
-                for j in 0..24u32 {
-                    let track = DATA + 0x22000 + j * 0x80;
-                    fill(c, &mut r, track, 0x60 / 4);
-                    put32(c, track + PATH_TRACK_VOICE, r.next_u32());
-                    let ptr = if r.next_u32() % 4 == 0 { 0 } else { track };
-                    put32(c, player + PATH_PLAYER_LIST + 4 * j, ptr);
-                }
+        fakes::boundary(a_path_set_paused, 200, &|c, seed| {
+            c.pc = 0x003d_1038;
+            let mut r = base(c, seed, 0x3d_1038, 0);
+            let player = DATA + 0x21000;
+            fill(c, &mut r, player, 0x100 / 4);
+            for j in 0..24u32 {
+                let track = DATA + 0x22000 + j * 0x80;
+                fill(c, &mut r, track, 0x60 / 4);
+                put32(c, track + PATH_TRACK_VOICE, r.next_u32());
+                let ptr = if r.next_u32() % 4 == 0 { 0 } else { track };
+                put32(c, player + PATH_PLAYER_LIST + 4 * j, ptr);
+            }
 
-                let initialized = seed % 13 != 0;
-                let selected_id = if seed % 17 == 0 {
-                    r.next_u32().wrapping_add(1)
+            let initialized = seed % 13 != 0;
+            let selected_id = if seed % 17 == 0 {
+                r.next_u32().wrapping_add(1)
+            } else {
+                0
+            };
+            let first_ans = if seed % 11 == 0 {
+                0
+            } else if seed % 5 == 0 {
+                0x1_0000_0000
+            } else {
+                1 + ((r.next_u32() as u64) << 32)
+            };
+            c.bus.write8(PATH_INIT_FLAG, initialized as u8);
+            c.bus
+                .write8(PATH_MASTER_PAUSED, (r.next_u32() & 0xff) as u8);
+            put32(c, PATH_SELECTED_ID, selected_id);
+            put32(c, PATH_SELECTED_PLAYER, player);
+            c.bus.write64(CFG_SELECT_FIRST, first_ans);
+
+            for i in 0..4u32 {
+                let map = PATH_PLAYERS + i * PATH_MAP_SIZE;
+                let path_data = if (seed / 2 + i) % 5 == 0 {
+                    0
                 } else {
-                    0
+                    r.next_u32().wrapping_add(1)
                 };
-                let first_ans = if seed % 11 == 0 {
+                let path_id = match (seed + i) % 5 {
+                    0 => 0x1100_0000 | (r.next_u32() & 0x00ff_ffff),
+                    1 => 0x1000_0000 | (r.next_u32() & 0x00ff_ffff),
+                    2 => 0x0100_0000 | (r.next_u32() & 0x00ff_ffff),
+                    3 => 0x8100_0000 | (r.next_u32() & 0x00ff_ffff),
+                    _ => r.next_u32(),
+                };
+                put32(c, map + PATH_MAP_ID, path_id);
+                put32(c, map + PATH_MAP_DATA, path_data);
+                let ans = if (seed + i) % 4 == 0 {
                     0
-                } else if seed % 5 == 0 {
+                } else if (seed + i) % 5 == 0 {
                     0x1_0000_0000
                 } else {
-                    1 + ((r.next_u32() as u64) << 32)
+                    (((r.next_u32() as u64) << 32) | r.next_u32() as u64).wrapping_add(1)
                 };
-                c.bus.write8(PATH_INIT_FLAG, initialized as u8);
-                c.bus
-                    .write8(PATH_MASTER_PAUSED, (r.next_u32() & 0xff) as u8);
-                put32(c, PATH_SELECTED_ID, selected_id);
-                put32(c, PATH_SELECTED_PLAYER, player);
-                c.bus.write64(CFG_SELECT_FIRST, first_ans);
+                c.bus.write64(CFG_SELECT_MAP + 8 * i, ans);
+            }
 
-                for i in 0..4u32 {
-                    let map = PATH_PLAYERS + i * PATH_MAP_SIZE;
-                    let path_data = if (seed / 2 + i) % 5 == 0 {
-                        0
-                    } else {
-                        r.next_u32().wrapping_add(1)
-                    };
-                    let path_id = match (seed + i) % 5 {
-                        0 => 0x1100_0000 | (r.next_u32() & 0x00ff_ffff),
-                        1 => 0x1000_0000 | (r.next_u32() & 0x00ff_ffff),
-                        2 => 0x0100_0000 | (r.next_u32() & 0x00ff_ffff),
-                        3 => 0x8100_0000 | (r.next_u32() & 0x00ff_ffff),
-                        _ => r.next_u32(),
-                    };
-                    put32(c, map + PATH_MAP_ID, path_id);
-                    put32(c, map + PATH_MAP_DATA, path_data);
-                    let ans = if (seed + i) % 4 == 0 {
-                        0
-                    } else if (seed + i) % 5 == 0 {
-                        0x1_0000_0000
-                    } else {
-                        (((r.next_u32() as u64) << 32) | r.next_u32() as u64).wrapping_add(1)
-                    };
-                    c.bus.write64(CFG_SELECT_MAP + 8 * i, ans);
+            let mask: u64 = match seed % 6 {
+                0 => u64::MAX,
+                1 => 0x0000_0000_1100_0000 | (r.next_u32() & 0x00ff_ffff) as u64,
+                2 => 0x0000_0000_1000_0000 | (r.next_u32() & 0x00ff_ffff) as u64,
+                3 => 0x0000_0000_0100_0000 | (r.next_u32() & 0x00ff_ffff) as u64,
+                4 => 0x0000_0001_1100_0000 | (r.next_u32() & 0x00ff_ffff) as u64,
+                _ => {
+                    ((r.next_u32() as u64) << 32)
+                        | 0x1100_0000
+                        | (r.next_u32() & 0x00ff_ffff) as u64
                 }
-
-                let mask: u64 = match seed % 6 {
-                    0 => u64::MAX,
-                    1 => 0x0000_0000_1100_0000 | (r.next_u32() & 0x00ff_ffff) as u64,
-                    2 => 0x0000_0000_1000_0000 | (r.next_u32() & 0x00ff_ffff) as u64,
-                    3 => 0x0000_0000_0100_0000 | (r.next_u32() & 0x00ff_ffff) as u64,
-                    4 => 0x0000_0001_1100_0000 | (r.next_u32() & 0x00ff_ffff) as u64,
-                    _ => {
-                        ((r.next_u32() as u64) << 32)
-                            | 0x1100_0000
-                            | (r.next_u32() & 0x00ff_ffff) as u64
-                    }
-                };
-                let paused_arg = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                set_ans(c, 0x002a_f7a0, r.next_u32());
-                c.g[A0][0] = mask;
-                c.g[A1][0] = paused_arg;
-            },
-        );
+            };
+            let paused_arg = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            set_ans(c, 0x002a_f7a0, r.next_u32());
+            c.g[A0][0] = mask;
+            c.g[A1][0] = paused_arg;
+        });
     }
 }
 
@@ -1806,10 +1693,7 @@ mod value_tests {
     use super::*;
     use crate::audio_fakes;
     use crate::difftest::{self, GAME_GP, Rng, fill};
-    use crate::driver_fakes::{
-        self, OBJECT, OTHER, Returns, Row, Script, pick, pointer, rand64, record,
-    };
-    use crate::ssx3_ee;
+    use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script, pick, pointer, rand64, record};
 
     const BASE_PATH: u32 = OTHER + 0x100;
     const CONFIG: u32 = OTHER + 0x200;
@@ -1826,6 +1710,18 @@ mod value_tests {
 
     fn ctor_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
         audio_fakes::texts(c);
+        // The paths' formats and parts (the synthetic image has hash bytes there, whose
+        // conversions run the old frame's buffer over its saved `ra`), as the typed code and
+        // `musicsys.cpp` have them.
+        for (at, text) in [
+            (LOOP_FORMAT, "%s%s%s"),
+            (STR_DATA_SLASH, "data/"),
+            (STR_PCT_S_S, "%s%s"),
+            (STR_AUDIO_MUSIC_BIG, "audio/music.big"),
+            (STR_AUDIO_MUSIC2_BIG, "audio/music2.big"),
+        ] {
+            difftest::put_c_str(c, at, text);
+        }
         fill(c, r, OBJECT, 0x100 / 4);
         fill(c, r, OTHER, 0x800 / 4);
         audio_fakes::text(c, r, BASE_PATH, 0x1f);
@@ -1906,9 +1802,7 @@ mod value_tests {
         const LOAD: u32 = MUSIC_PLAYER_LOAD_SONG_DATA;
         driver_fakes::check(Row {
             entry: 0x002b_1c50,
-            old: ssx3_ee::s08::f_002b1c50__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 2400,
             unwind_seeds: 60,
             fixture: ctor_fixture,

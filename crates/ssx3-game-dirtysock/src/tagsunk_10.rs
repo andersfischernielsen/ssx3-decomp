@@ -797,7 +797,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_10`).
     const GATE: u32 = DATA + 0x2970;
@@ -888,14 +887,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1138,54 +1137,48 @@ mod tests {
     // a mutated state that SendCharacterMsg must re-read; 8-byte 0xf4 event and 12-byte node
     // allocation, splice into the lobby list; list-head word returned).
 
-    wrapped!(old_confirm_character, ssx3_ee::s07::f_00265018__generated);
     wrapped!(new_confirm_character, a_c_setup_man_confirm_character);
 
     #[test]
     fn c_setup_man_confirm_character_boundary() {
-        fakes::boundary(
-            old_confirm_character,
-            new_confirm_character,
-            72,
-            &|c, seed| {
-                let mut r = setup_man_base(c, seed, 0x0026_5018);
-                let host = match seed % 6 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    3 => 0xffff_ffff,
-                    4 => 0,
-                    _ => r.next_u32() | 1,
-                };
-                let _host = if seed % 12 == 4 {
-                    r.next_u32() | 1
-                } else {
-                    host
-                };
-                let states = [0u32, 1, 2, 3, 4, 5, 12, 0x8000_0000, 0xffff_ffff];
-                let state = states[(seed as usize) % states.len()];
-                let host_sel = (seed as usize / states.len()) % 4;
-                let host = match host_sel {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, SETUP + SETUP_IS_HOST, host);
-                put32(c, SETUP + SETUP_STATE, state);
-                put32(c, CFG + CFG_MUTATE_STATE, ((seed as usize / 36) % 2) as u32);
-                put32(c, CFG + CFG_STATE_AFTER, r.next_u32());
-                put64(c, CFG + CFG_LOCAL_RET, rnd64(&mut r));
-                put64(c, CFG + CFG_MSG_RET, rnd64(&mut r));
-                let this = self_full(seed, &mut r);
-                let rider = full_lane(r.next_u32(), seed / 2, &mut r);
-                c.g[A0][0] = this;
-                c.g[A1][0] = rider;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-                arm(c);
-            },
-        );
+        fakes::boundary(new_confirm_character, 72, &|c, seed| {
+            let mut r = setup_man_base(c, seed, 0x0026_5018);
+            let host = match seed % 6 {
+                0 => 0u32,
+                1 => 1,
+                2 => 0x8000_0000,
+                3 => 0xffff_ffff,
+                4 => 0,
+                _ => r.next_u32() | 1,
+            };
+            let _host = if seed % 12 == 4 {
+                r.next_u32() | 1
+            } else {
+                host
+            };
+            let states = [0u32, 1, 2, 3, 4, 5, 12, 0x8000_0000, 0xffff_ffff];
+            let state = states[(seed as usize) % states.len()];
+            let host_sel = (seed as usize / states.len()) % 4;
+            let host = match host_sel {
+                0 => 0u32,
+                1 => 1,
+                2 => 0x8000_0000,
+                _ => r.next_u32() | 1,
+            };
+            put32(c, SETUP + SETUP_IS_HOST, host);
+            put32(c, SETUP + SETUP_STATE, state);
+            put32(c, CFG + CFG_MUTATE_STATE, ((seed as usize / 36) % 2) as u32);
+            put32(c, CFG + CFG_STATE_AFTER, r.next_u32());
+            put64(c, CFG + CFG_LOCAL_RET, rnd64(&mut r));
+            put64(c, CFG + CFG_MSG_RET, rnd64(&mut r));
+            let this = self_full(seed, &mut r);
+            let rider = full_lane(r.next_u32(), seed / 2, &mut r);
+            c.g[A0][0] = this;
+            c.g[A1][0] = rider;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+            arm(c);
+        });
     }
 
     // --- cSetupMan_HostRecvSelect. ---------------------------------------------------------
@@ -1193,44 +1186,38 @@ mod tests {
     // whole 64-bit a2 attribute pointer forwarded to SetRemoteCharacter; state mutated by that
     // call and re-read for SendCharacterMsg(1); 8-byte 0xf3 event and node splice; head returned.
 
-    wrapped!(old_host_recv_select, ssx3_ee::s07::f_00265190__generated);
     wrapped!(new_host_recv_select, a_c_setup_man_host_recv_select);
 
     #[test]
     fn c_setup_man_host_recv_select_boundary() {
-        fakes::boundary(
-            old_host_recv_select,
-            new_host_recv_select,
-            64,
-            &|c, seed| {
-                let mut r = setup_man_base(c, seed, 0x0026_5190);
-                fill(c, &mut r, ATTR, 0x20 / 4);
-                let states = [2u32, 1, 0, 3, 4, 0x8000_0000, 0xffff_ffff];
-                put32(
-                    c,
-                    SETUP + SETUP_STATE,
-                    states[(seed as usize) % states.len()],
-                );
-                put32(c, CFG + CFG_MUTATE_STATE, ((seed / 7) % 2) as u32);
-                put32(c, CFG + CFG_STATE_AFTER, r.next_u32());
-                put64(c, CFG + CFG_REMOTE_RET, rnd64(&mut r));
-                put64(c, CFG + CFG_MSG_RET, rnd64(&mut r));
-                let this = self_full(seed, &mut r);
-                let rider = full_lane(r.next_u32(), seed, &mut r);
-                let attributes = match seed % 5 {
-                    0 => 0u64,
-                    1 => sx(ATTR) | (0xdead_beef_0000_0000u64),
-                    2 => sx(ATTR) | (r.next_u32() as u64) << 32,
-                    3 => sx(ATTR + 1),
-                    _ => full_lane(ATTR, seed / 3, &mut r),
-                };
-                c.g[A0][0] = this;
-                c.g[A1][0] = rider;
-                c.g[A2][0] = attributes;
-                c.g[A3][0] = r.next_u32() as u64;
-                arm(c);
-            },
-        );
+        fakes::boundary(new_host_recv_select, 64, &|c, seed| {
+            let mut r = setup_man_base(c, seed, 0x0026_5190);
+            fill(c, &mut r, ATTR, 0x20 / 4);
+            let states = [2u32, 1, 0, 3, 4, 0x8000_0000, 0xffff_ffff];
+            put32(
+                c,
+                SETUP + SETUP_STATE,
+                states[(seed as usize) % states.len()],
+            );
+            put32(c, CFG + CFG_MUTATE_STATE, ((seed / 7) % 2) as u32);
+            put32(c, CFG + CFG_STATE_AFTER, r.next_u32());
+            put64(c, CFG + CFG_REMOTE_RET, rnd64(&mut r));
+            put64(c, CFG + CFG_MSG_RET, rnd64(&mut r));
+            let this = self_full(seed, &mut r);
+            let rider = full_lane(r.next_u32(), seed, &mut r);
+            let attributes = match seed % 5 {
+                0 => 0u64,
+                1 => sx(ATTR) | (0xdead_beef_0000_0000u64),
+                2 => sx(ATTR) | (r.next_u32() as u64) << 32,
+                3 => sx(ATTR + 1),
+                _ => full_lane(ATTR, seed / 3, &mut r),
+            };
+            c.g[A0][0] = this;
+            c.g[A1][0] = rider;
+            c.g[A2][0] = attributes;
+            c.g[A3][0] = r.next_u32() as u64;
+            arm(c);
+        });
     }
 
     // --- cSetupMan_HostRecvConfirm. --------------------------------------------------------
@@ -1238,52 +1225,46 @@ mod tests {
     // SetRemoteCharacter with a zero third argument; state mutated and re-read for
     // SendCharacterMsg(3); 8-byte 0xf5 event and node splice; head returned.
 
-    wrapped!(old_host_recv_confirm, ssx3_ee::s07::f_00265290__generated);
     wrapped!(new_host_recv_confirm, a_c_setup_man_host_recv_confirm);
 
     #[test]
     fn c_setup_man_host_recv_confirm_boundary() {
-        fakes::boundary(
-            old_host_recv_confirm,
-            new_host_recv_confirm,
-            64,
-            &|c, seed| {
-                let mut r = setup_man_base(c, seed, 0x0026_5290);
-                let states = [
-                    0u32,
-                    1,
-                    2,
-                    3,
-                    4,
-                    5,
-                    12,
-                    0x8000_0000,
-                    0xffff_ffff,
-                    0x7fff_ffff,
-                ];
-                put32(
-                    c,
-                    SETUP + SETUP_STATE,
-                    states[(seed as usize) % states.len()],
-                );
-                put32(
-                    c,
-                    SETUP + SETUP_IS_HOST,
-                    if seed % 3 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                put32(c, CFG + CFG_MUTATE_STATE, ((seed / 5) % 2) as u32);
-                put32(c, CFG + CFG_STATE_AFTER, r.next_u32());
-                put64(c, CFG + CFG_REMOTE_RET, rnd64(&mut r));
-                put64(c, CFG + CFG_MSG_RET, rnd64(&mut r));
-                let this = self_full(seed, &mut r);
-                let rider = full_lane(r.next_u32(), seed / 2, &mut r);
-                c.g[A0][0] = this;
-                c.g[A1][0] = rider;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-                arm(c);
-            },
-        );
+        fakes::boundary(new_host_recv_confirm, 64, &|c, seed| {
+            let mut r = setup_man_base(c, seed, 0x0026_5290);
+            let states = [
+                0u32,
+                1,
+                2,
+                3,
+                4,
+                5,
+                12,
+                0x8000_0000,
+                0xffff_ffff,
+                0x7fff_ffff,
+            ];
+            put32(
+                c,
+                SETUP + SETUP_STATE,
+                states[(seed as usize) % states.len()],
+            );
+            put32(
+                c,
+                SETUP + SETUP_IS_HOST,
+                if seed % 3 == 0 { 0 } else { r.next_u32() | 1 },
+            );
+            put32(c, CFG + CFG_MUTATE_STATE, ((seed / 5) % 2) as u32);
+            put32(c, CFG + CFG_STATE_AFTER, r.next_u32());
+            put64(c, CFG + CFG_REMOTE_RET, rnd64(&mut r));
+            put64(c, CFG + CFG_MSG_RET, rnd64(&mut r));
+            let this = self_full(seed, &mut r);
+            let rider = full_lane(r.next_u32(), seed / 2, &mut r);
+            c.g[A0][0] = this;
+            c.g[A1][0] = rider;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+            arm(c);
+        });
     }
 
     // --- cSetupMan_SendBragMsg6. -----------------------------------------------------------
@@ -1291,12 +1272,11 @@ mod tests {
     // (type 6), 5..6 (stored 7, type 6), >= 7 (type 6); 20-byte {type, id, state} SendPacket
     // buffer journaled; 0xfb event (type/vtable/0/id) and node splice; head returned.
 
-    wrapped!(old_brag6, ssx3_ee::s07::f_00265458__generated);
     wrapped!(new_brag6, a_c_setup_man_send_brag_msg6);
 
     #[test]
     fn c_setup_man_send_brag_msg6_boundary() {
-        fakes::boundary(old_brag6, new_brag6, 80, &|c, seed| {
+        fakes::boundary(new_brag6, 80, &|c, seed| {
             let mut r = setup_man_base(c, seed, 0x0026_5458);
             let states = [
                 12u32,
@@ -1339,12 +1319,11 @@ mod tests {
     // (type 8), 5..6 (stored 7, type 8), >= 7 (type 8); 20-byte {type, slot, value} SendPacket
     // buffer journaled; 0xfc event (type/vtable/0/slot/value) and node splice; head returned.
 
-    wrapped!(old_brag8, ssx3_ee::s07::f_00265568__generated);
     wrapped!(new_brag8, a_c_setup_man_send_brag_msg8);
 
     #[test]
     fn c_setup_man_send_brag_msg8_boundary() {
-        fakes::boundary(old_brag8, new_brag8, 80, &|c, seed| {
+        fakes::boundary(new_brag8, 80, &|c, seed| {
             let mut r = setup_man_base(c, seed, 0x0026_5568);
             let states = [
                 12u32,
@@ -1388,12 +1367,11 @@ mod tests {
     // or other ids (no event, buffer word id low); 20-byte {word, 0xffffffff, 0} packet journaled;
     // ClearChallengeLock with whole 64-bit id; state stored 11.
 
-    wrapped!(old_send_quit, ssx3_ee::s07::f_00265768__generated);
     wrapped!(new_send_quit, a_c_setup_man_send_quit);
 
     #[test]
     fn c_setup_man_send_quit_boundary() {
-        fakes::boundary(old_send_quit, new_send_quit, 80, &|c, seed| {
+        fakes::boundary(new_send_quit, 80, &|c, seed| {
             let mut r = setup_man_base(c, seed, 0x0026_5768);
             let states = [10u32, 0, 1, 5, 11, 12, 0x8000_0000, 0xffff_ffff, 9, 14];
             put32(
@@ -1433,13 +1411,11 @@ mod tests {
     // 0; table word entry 0x266358 restarts the poll re-reading a0/a1; forged table word leaves
     // through jump_out.
 
-    wrapped!(old_mc_poll, ssx3_ee::s07::f_00266358__generated);
     wrapped!(new_mc_poll, a_c_shared_login_man_mc_poll);
 
     #[test]
     fn c_shared_login_man_mc_poll_boundary() {
-        let old = |c: &mut Cpu| fakes::run_past_last_call(c, old_mc_poll);
-        fakes::boundary(old, new_mc_poll, 144, &|c, seed| {
+        fakes::boundary(new_mc_poll, 144, &|c, seed| {
             let mut r = card_base(c, seed, 0x0026_6358);
             const MODES: [u32; 18] = [
                 0xa,
@@ -1573,7 +1549,6 @@ mod update_tests {
     use super::*;
     use crate::difftest::{GAME_GP, Rng};
     use crate::login_fakes::*;
-    use crate::ssx3_ee::s07;
 
     const THIS: u32 = OBJECT;
     const CARD_UPDATE: u32 = CARD_CALL + CARD_VT_UPDATE;
@@ -1606,7 +1581,6 @@ mod update_tests {
     fn c_shared_login_man_update_boundary() {
         check(Row {
             entry: 0x0026_5a68,
-            old: s07::f_00265a68__generated,
             table: TYPED,
             seeds: 150,
             fixture: update,

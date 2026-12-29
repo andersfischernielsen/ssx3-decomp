@@ -360,7 +360,6 @@ mod tests {
     fn sin_cos_boundary() {
         let seen = Cell::new(0u32);
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_0031be50__generated,
             a_sin_cos,
             SEEDS,
             &|c, seed| {
@@ -384,9 +383,11 @@ mod tests {
     }
 
     /// The compatibility registers (`f0`, `f1`, `v1`, `v0`, FCC, `pc`) the old body leaves and
-    /// the adapter reproduces; `v0` is the dispatch residue, not a return value.
+    /// the adapter reproduces; `v0` is the dispatch residue, not a return value. Without the
+    /// oracle the adapter's registers are the seed's outcome.
     #[test]
     fn sin_cos_compat_registers() {
+        use crate::difftest::vectors::{self, Digest};
         let regs = |c: &Cpu| {
             (
                 c.f[0],
@@ -398,13 +399,17 @@ mod tests {
             )
         };
         for seed in 0..seed_count(SEEDS) {
-            let mut old = fresh();
             let mut typed = fresh();
-            setup(&mut old, seed);
             setup(&mut typed, seed);
-            ssx3_ee::s10::f_0031be50__generated(&mut old);
             a_sin_cos(&mut typed);
-            assert_eq!(regs(&*old), regs(&*typed), "seed {seed}");
+            let got = regs(&*typed);
+
+            let (f0, f1, v1, v0, fcc, pc) = got;
+            let mut d = Digest::default();
+            for v in [f0 as u64, f1 as u64, v1, v0, fcc as u64, pc as u64] {
+                d.u64(v);
+            }
+            vectors::check_outcome(seed, &d);
         }
     }
 
@@ -457,16 +462,6 @@ mod tests {
         c.bus.write32(RESULT, f0);
     }
 
-    fn old_sin(c: &mut Cpu) {
-        ssx3_ee::s10::f_0031bf60__generated(c);
-        journal(c);
-    }
-
-    fn old_cos(c: &mut Cpu) {
-        ssx3_ee::s10::f_0031c040__generated(c);
-        journal(c);
-    }
-
     /// The typed side charges nothing: native code has no cycle accounting.
     fn typed_sin(c: &mut Cpu) {
         let cycles = c.cycles;
@@ -488,10 +483,9 @@ mod tests {
     /// switch points between quadrants, denormal and exponent-255 angles and the saturating ones
     /// (`n` = i32::MAX/MIN). The seen bits check the coverage: 0-3 quadrants for x >= 0, 4-7
     /// for x < 0, 8 a saturated `n`, 9 a result of -0.
-    fn scalar_boundary(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), magic: u64, shift: i32) {
+    fn scalar_boundary(entry: u32, typed: fn(&mut Cpu), magic: u64, shift: i32) {
         let seen = Cell::new(0u32);
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -518,23 +512,22 @@ mod tests {
 
     #[test]
     fn sin_boundary() {
-        scalar_boundary(0x0031_bf60, old_sin, typed_sin, MAGIC_SIN, 0);
+        scalar_boundary(0x0031_bf60, typed_sin, MAGIC_SIN, 0);
     }
 
     #[test]
     fn cos_boundary() {
-        scalar_boundary(0x0031_c040, old_cos, typed_cos, MAGIC_COS, 1);
+        scalar_boundary(0x0031_c040, typed_cos, MAGIC_COS, 1);
     }
 
-    /// The whole register file after `Math_Sin`/`Math_Cos` (every GPR and FPR, FCC, `pc`) against
-    /// the generated body, from the randomized state of `fakes::machine` (all GPRs, FPRs and FCC
+    /// The whole register file after `Math_Sin`/`Math_Cos` (every GPR and FPR, FCC, `pc`), noted
+    /// with the recorded outcome, from the randomized state of `fakes::machine` (all GPRs, FPRs and FCC
     /// scrambled; only `f12` holds the angle): the result `f0`, the leftovers `f1`-`f5`, `f12`,
     /// `v0`, `v1`, `at`, and everything the body must not touch (`f3` and `at` after the sine
     /// series), with no cycles charged by the typed side. Both series must have run.
-    fn scalar_compat(old: fn(&mut Cpu), typed: fn(&mut Cpu), magic: u64, shift: i32) {
+    fn scalar_compat(typed: fn(&mut Cpu), magic: u64, shift: i32) {
         let mut series_runs = [0u32; 2];
         for seed in 0..seed_count(SEEDS) {
-            let mut o = fresh();
             let mut t = fresh();
             use crate::difftest::vectors;
             let x = scalar_setup(&mut t, seed, magic);
@@ -553,28 +546,6 @@ mod tests {
             let fcc = ssx3_ee_rt::fpu::FCC;
             vectors::note_debug(&(&t.g, &t.f, t.fcr31 & fcc, t.pc));
             vectors::check_outcome(seed, &vectors::Digest::default());
-            if vectors::replay() {
-                continue;
-            }
-            scalar_setup(&mut o, seed, magic);
-            old(&mut o);
-            let mut diff: Vec<String> = (0..32)
-                .filter(|&i| o.g[i] != t.g[i])
-                .map(|i| format!("g{i} {:x?} vs {:x?}", o.g[i], t.g[i]))
-                .chain(
-                    (0..32)
-                        .filter(|&i| o.f[i] != t.f[i])
-                        .map(|i| format!("f{i} {:08x} vs {:08x}", o.f[i], t.f[i])),
-                )
-                .collect();
-
-            if o.fcr31 & fcc != t.fcr31 & fcc {
-                diff.push(format!("fcc {} vs {}", o.fcr31 & fcc, t.fcr31 & fcc));
-            }
-            if o.pc != t.pc {
-                diff.push(format!("pc {:x} vs {:x}", o.pc, t.pc));
-            }
-            assert!(diff.is_empty(), "seed {seed} x {:08x}: {diff:?}", x.0);
         }
         if seed_count(SEEDS) == SEEDS {
             assert!(
@@ -586,7 +557,7 @@ mod tests {
 
     #[test]
     fn scalar_compat_registers() {
-        scalar_compat(ssx3_ee::s10::f_0031bf60__generated, a_sin, MAGIC_SIN, 0);
-        scalar_compat(ssx3_ee::s10::f_0031c040__generated, a_cos, MAGIC_COS, 1);
+        scalar_compat(a_sin, MAGIC_SIN, 0);
+        scalar_compat(a_cos, MAGIC_COS, 1);
     }
 }

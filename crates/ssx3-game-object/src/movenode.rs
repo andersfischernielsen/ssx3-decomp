@@ -1232,7 +1232,6 @@ mod tests {
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{maybe_stale, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1429,7 +1428,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     if $c.bus.read32(CFG + CFG_UNWIND) != 0 {
                         $c.pc = 0xdead_0000;
@@ -1448,7 +1447,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1808,12 +1807,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1823,10 +1817,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1844,12 +1835,7 @@ mod tests {
     // the UV matrix call each put another block with another part into the object on some seeds.
     // The draw's arguments are journaled; the UV matrix is a scripted value, no address.
 
-    pair_void!(
-        old_render,
-        new_render,
-        ssx3_ee::s11::f_00356298__generated,
-        a_mod_obj_render
-    );
+    pair_void!(new_render, a_mod_obj_render);
 
     #[test]
     fn mod_obj_render_boundary() {
@@ -1862,7 +1848,7 @@ mod tests {
         const PART: u32 = F + 0xa700;
         const OBJ_VT: u32 = F + 0xa800;
         const IMP_VT: u32 = F + 0xa900;
-        fakes::boundary(old_render, new_render, 768, &|c, seed| {
+        fakes::boundary(new_render, 768, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6298);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x20 / 4);
@@ -2049,16 +2035,11 @@ mod tests {
     // Branches: no block -> 1; block with null node -> 1; node virtual call returning whole
     // 64-bit values (incl. non-canonical high words) and unwinding early.
 
-    pair_u64!(
-        old_v14,
-        new_v14,
-        ssx3_ee::s11::f_00355420__generated,
-        a_mod_obj_v14
-    );
+    pair_u64!(new_v14, a_mod_obj_v14);
 
     #[test]
     fn mod_obj_v14_boundary() {
-        fakes::boundary(old_v14, new_v14, 60, &|c, seed| {
+        fakes::boundary(new_v14, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5420);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x10 / 4);
@@ -2089,16 +2070,11 @@ mod tests {
     // Branches: block present -> free tex-flip then store; block absent -> create block then
     // store; fake unwinds on the free/create call.
 
-    pair_u64!(
-        old_set_tex,
-        new_set_tex,
-        ssx3_ee::s11::f_003555a8__generated,
-        a_mod_obj_set_tex_flip_modifier
-    );
+    pair_u64!(new_set_tex, a_mod_obj_set_tex_flip_modifier);
 
     #[test]
     fn mod_obj_set_tex_flip_modifier_boundary() {
-        fakes::boundary(old_set_tex, new_set_tex, 60, &|c, seed| {
+        fakes::boundary(new_set_tex, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_55a8);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x20 / 4);
@@ -2117,16 +2093,11 @@ mod tests {
     // Branches: block present -> free boost then store at +0xc; block absent -> create block
     // then store; fake unwinds on the free/create call.
 
-    pair_u64!(
-        old_set_boost,
-        new_set_boost,
-        ssx3_ee::s11::f_00355600__generated,
-        a_mod_obj_set_boost_modifier
-    );
+    pair_u64!(new_set_boost, a_mod_obj_set_boost_modifier);
 
     #[test]
     fn mod_obj_set_boost_modifier_boundary() {
-        fakes::boundary(old_set_boost, new_set_boost, 60, &|c, seed| {
+        fakes::boundary(new_set_boost, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5600);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x20 / 4);
@@ -2144,16 +2115,11 @@ mod tests {
     // --- ModObj_SetRailModifier. -------------------------------------------------------------
     // Branches: block present -> push only; block absent -> create then push; create unwinds.
 
-    pair_void!(
-        old_set_rail,
-        new_set_rail,
-        ssx3_ee::s11::f_003556a8__generated,
-        a_mod_obj_set_rail_modifier
-    );
+    pair_void!(new_set_rail, a_mod_obj_set_rail_modifier);
 
     #[test]
     fn mod_obj_set_rail_modifier_boundary() {
-        fakes::boundary(old_set_rail, new_set_rail, 60, &|c, seed| {
+        fakes::boundary(new_set_rail, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_56a8);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x40 / 4);
@@ -2174,16 +2140,11 @@ mod tests {
     // timer positive (returned whole), timer non-positive with global frame delta negative/zero/
     // positive (half rounded toward zero), RunScriptEvent arguments/return, and unwinding.
 
-    pair_u64!(
-        old_v40,
-        new_v40,
-        ssx3_ee::s11::f_00355770__generated,
-        a_mod_obj_v40
-    );
+    pair_u64!(new_v40, a_mod_obj_v40);
 
     #[test]
     fn mod_obj_v40_boundary() {
-        fakes::boundary(old_v40, new_v40, 96, &|c, seed| {
+        fakes::boundary(new_v40, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5770);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x20 / 4);
@@ -2266,17 +2227,11 @@ mod tests {
     // Branches: straight-line leaf; frame delta word 0/1/-1/0x80000000/random and seconds bits
     // edge/zero/normal/random, converting both signs through the PS2 float helpers.
 
-    pair_void!(
-        old_v41,
-        new_v41,
-        ssx3_ee::s11::f_00355858__generated,
-        a_mod_obj_v41
-    );
+    pair_void!(new_v41, a_mod_obj_v41);
 
     #[test]
     fn mod_obj_v41_boundary() {
         fakes::boundary_mapped(
-            old_v41,
             new_v41,
             60,
             &|c, seed| {
@@ -2309,16 +2264,11 @@ mod tests {
     // --- ModObj_AddPositionModifier. ---------------------------------------------------------
     // Branches: straight-line alloc/ctor/set; alloc unwinds.
 
-    pair_void!(
-        old_add_position,
-        new_add_position,
-        ssx3_ee::s11::f_003558b8__generated,
-        a_mod_obj_add_position_modifier
-    );
+    pair_void!(new_add_position, a_mod_obj_add_position_modifier);
 
     #[test]
     fn mod_obj_add_position_modifier_boundary() {
-        fakes::boundary(old_add_position, new_add_position, 48, &|c, seed| {
+        fakes::boundary(new_add_position, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_58b8);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, POS, 0x40 / 4);
@@ -2333,16 +2283,11 @@ mod tests {
     // --- ModObj_AddParentModifier. -----------------------------------------------------------
     // Branches: straight-line alloc/ctor/set forwarding four whole lanes; alloc unwinds.
 
-    pair_void!(
-        old_add_parent,
-        new_add_parent,
-        ssx3_ee::s11::f_00355978__generated,
-        a_mod_obj_add_parent_modifier
-    );
+    pair_void!(new_add_parent, a_mod_obj_add_parent_modifier);
 
     #[test]
     fn mod_obj_add_parent_modifier_boundary() {
-        fakes::boundary(old_add_parent, new_add_parent, 48, &|c, seed| {
+        fakes::boundary(new_add_parent, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5978);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, POS, 0x40 / 4);
@@ -2360,16 +2305,11 @@ mod tests {
     // Branches: straight-line alloc/ctor/set; the allocation fake clobbers f12/f13, so the
     // restoration of both incoming floats before the constructor call is checked; alloc unwinds.
 
-    pair_void!(
-        old_add_magnet,
-        new_add_magnet,
-        ssx3_ee::s11::f_003559f8__generated,
-        a_mod_obj_add_magnet_modifier
-    );
+    pair_void!(new_add_magnet, a_mod_obj_add_magnet_modifier);
 
     #[test]
     fn mod_obj_add_magnet_modifier_boundary() {
-        fakes::boundary(old_add_magnet, new_add_magnet, 48, &|c, seed| {
+        fakes::boundary(new_add_magnet, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_59f8);
             fill(c, &mut r, SELF, 0x40 / 4);
             put32(
@@ -2394,16 +2334,11 @@ mod tests {
     // --- ModObj_AddAvaSplineModifier. --------------------------------------------------------
     // Branches: global active flag set -> no calls; clear -> alloc/ctor/set; alloc unwinds.
 
-    pair_void!(
-        old_add_ava,
-        new_add_ava,
-        ssx3_ee::s11::f_00355a78__generated,
-        a_mod_obj_add_ava_spline_modifier
-    );
+    pair_void!(new_add_ava, a_mod_obj_add_ava_spline_modifier);
 
     #[test]
     fn mod_obj_add_ava_spline_modifier_boundary() {
-        fakes::boundary(old_add_ava, new_add_ava, 48, &|c, seed| {
+        fakes::boundary(new_add_ava, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5a78);
             fill(c, &mut r, SELF, 0x40 / 4);
             put32(
@@ -2429,16 +2364,11 @@ mod tests {
     // --- ModObj_AddTexFlipModifier. ----------------------------------------------------------
     // Branches: straight-line alloc/ctor/set; alloc unwinds.
 
-    pair_void!(
-        old_add_tex,
-        new_add_tex,
-        ssx3_ee::s11::f_00355bf0__generated,
-        a_mod_obj_add_tex_flip_modifier
-    );
+    pair_void!(new_add_tex, a_mod_obj_add_tex_flip_modifier);
 
     #[test]
     fn mod_obj_add_tex_flip_modifier_boundary() {
-        fakes::boundary(old_add_tex, new_add_tex, 48, &|c, seed| {
+        fakes::boundary(new_add_tex, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5bf0);
             fill(c, &mut r, SELF, 0x40 / 4);
             put32(
@@ -2461,16 +2391,11 @@ mod tests {
     // --- ModObj_AddBoostModifier. ------------------------------------------------------------
     // Branches: straight-line alloc/ctor/set; alloc unwinds.
 
-    pair_void!(
-        old_add_boost,
-        new_add_boost,
-        ssx3_ee::s11::f_00355c50__generated,
-        a_mod_obj_add_boost_modifier
-    );
+    pair_void!(new_add_boost, a_mod_obj_add_boost_modifier);
 
     #[test]
     fn mod_obj_add_boost_modifier_boundary() {
-        fakes::boundary(old_add_boost, new_add_boost, 48, &|c, seed| {
+        fakes::boundary(new_add_boost, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5c50);
             fill(c, &mut r, SELF, 0x40 / 4);
             put32(
@@ -2493,16 +2418,11 @@ mod tests {
     // --- ModObj_AddRollerModifier. -----------------------------------------------------------
     // Branches: straight-line alloc/ctor/set forwarding four whole lanes; alloc unwinds.
 
-    pair_void!(
-        old_add_roller,
-        new_add_roller,
-        ssx3_ee::s11::f_00355db8__generated,
-        a_mod_obj_add_roller_modifier
-    );
+    pair_void!(new_add_roller, a_mod_obj_add_roller_modifier);
 
     #[test]
     fn mod_obj_add_roller_modifier_boundary() {
-        fakes::boundary(old_add_roller, new_add_roller, 48, &|c, seed| {
+        fakes::boundary(new_add_roller, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5db8);
             fill(c, &mut r, SELF, 0x40 / 4);
             put64(c, CFG + CFG_ALLOC_RET, full64(&mut r));
@@ -2523,16 +2443,11 @@ mod tests {
     // radius call; SpatialHash_Update journals both box pointers' 0x20 bytes, the nash/object
     // whole lanes, and World_GetNash sees zero argument lanes.
 
-    pair_void!(
-        old_v50,
-        new_v50,
-        ssx3_ee::s11::f_003568b0__generated,
-        a_mod_obj_v50
-    );
+    pair_void!(new_v50, a_mod_obj_v50);
 
     #[test]
     fn mod_obj_v50_boundary() {
-        fakes::boundary(old_v50, new_v50, 80, &|c, seed| {
+        fakes::boundary(new_v50, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_68b0);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x20 / 4);
@@ -2608,16 +2523,11 @@ mod tests {
     // Branches: no block / null node -> 0; virtual slot with four incoming lanes (a1..a3, t0)
     // journaled and whole-64 return; unwinding.
 
-    pair_u64!(
-        old_v39,
-        new_v39,
-        ssx3_ee::s11::f_00356a70__generated,
-        a_mod_obj_v39
-    );
+    pair_u64!(new_v39, a_mod_obj_v39);
 
     #[test]
     fn mod_obj_v39_boundary() {
-        fakes::boundary(old_v39, new_v39, 60, &|c, seed| {
+        fakes::boundary(new_v39, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6a70);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x10 / 4);
@@ -2651,16 +2561,11 @@ mod tests {
     // --- ModObj_v43. -------------------------------------------------------------------------
     // Branches: no block -> no call; block -> forward (block, a1, a2) whole lanes journaled.
 
-    pair_void!(
-        old_v43,
-        new_v43,
-        ssx3_ee::s11::f_00356ab8__generated,
-        a_mod_obj_v43
-    );
+    pair_void!(new_v43, a_mod_obj_v43);
 
     #[test]
     fn mod_obj_v43_boundary() {
-        fakes::boundary(old_v43, new_v43, 60, &|c, seed| {
+        fakes::boundary(new_v43, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6ab8);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x10 / 4);
@@ -2677,16 +2582,11 @@ mod tests {
     // --- ModObj_v42. -------------------------------------------------------------------------
     // Branches: no block -> no call; block -> forward (block, a1) whole lanes journaled.
 
-    pair_void!(
-        old_v42,
-        new_v42,
-        ssx3_ee::s11::f_00356ae0__generated,
-        a_mod_obj_v42
-    );
+    pair_void!(new_v42, a_mod_obj_v42);
 
     #[test]
     fn mod_obj_v42_boundary() {
-        fakes::boundary(old_v42, new_v42, 60, &|c, seed| {
+        fakes::boundary(new_v42, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6ae0);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x10 / 4);
@@ -2704,16 +2604,11 @@ mod tests {
     // Branches: no block / null node -> 0; node slot 26 returning exact 2 (whole 64-bit compare),
     // dirty-low-2 non-canonical value, other value, and unwinding.
 
-    pair_u64!(
-        old_v20,
-        new_v20,
-        ssx3_ee::s11::f_00356bf0__generated,
-        a_mod_obj_v20
-    );
+    pair_u64!(new_v20, a_mod_obj_v20);
 
     #[test]
     fn mod_obj_v20_boundary() {
-        fakes::boundary(old_v20, new_v20, 60, &|c, seed| {
+        fakes::boundary(new_v20, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6bf0);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x10 / 4);
@@ -2755,16 +2650,11 @@ mod tests {
     // call MultiSplineModifier_AddRef(node, a1) with both whole lanes journaled, returning its
     // whole 64-bit result.
 
-    pair_u64!(
-        old_v21,
-        new_v21,
-        ssx3_ee::s11::f_00356c48__generated,
-        a_mod_obj_v21
-    );
+    pair_u64!(new_v21, a_mod_obj_v21);
 
     #[test]
     fn mod_obj_v21_boundary() {
-        fakes::boundary(old_v21, new_v21, 60, &|c, seed| {
+        fakes::boundary(new_v21, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6c48);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x10 / 4);
@@ -2822,16 +2712,11 @@ mod tests {
     // Branches: no block / null node -> 0; node slot 26 != 2 -> 0; == 2 (whole 64-bit compare)
     // -> re-read block/node and return the sign-extended state word at node+0x34.
 
-    pair_u64!(
-        old_v23,
-        new_v23,
-        ssx3_ee::s11::f_00356d48__generated,
-        a_mod_obj_v23
-    );
+    pair_u64!(new_v23, a_mod_obj_v23);
 
     #[test]
     fn mod_obj_v23_boundary() {
-        fakes::boundary(old_v23, new_v23, 60, &|c, seed| {
+        fakes::boundary(new_v23, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6d48);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x10 / 4);

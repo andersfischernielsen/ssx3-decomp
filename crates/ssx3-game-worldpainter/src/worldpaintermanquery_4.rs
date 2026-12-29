@@ -1363,7 +1363,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world_painter::{
@@ -1471,12 +1470,7 @@ mod tests {
     /// A leaf function (no calls): `boundary_mapped` with the kernel map and no skips;
     /// the wrapper stores the whole 64-bit `v0` at `RESULT` so it is compared.
     macro_rules! leaf_case {
-        ($test:ident, $old:ident, $new:ident, $addr:expr, $gen:ident, $adapter:ident, $setup:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s08::$gen(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($test:ident, $new:ident, $addr:expr, $adapter:ident, $setup:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -1485,7 +1479,6 @@ mod tests {
             #[test]
             fn $test() {
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     SEEDS,
                     &|c, seed| {
@@ -1501,12 +1494,7 @@ mod tests {
 
     /// A save state with vtable-slot calls: same fixture, faked write slot, `v0` recorded.
     macro_rules! save_case {
-        ($test:ident, $old:ident, $new:ident, $addr:expr, $gen:ident, $adapter:ident, $kind:ty) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s08::$gen(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($test:ident, $new:ident, $addr:expr, $adapter:ident, $kind:ty) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -1514,7 +1502,7 @@ mod tests {
             }
             #[test]
             fn $test() {
-                fakes::boundary($old, $new, SEEDS, &|c, seed| {
+                fakes::boundary($new, SEEDS, &|c, seed| {
                     save_fixture::<$kind>(c, seed, $addr);
                 });
             }
@@ -1528,46 +1516,36 @@ mod tests {
 
     save_case!(
         light_glow_save_state_boundary,
-        old_002bf700,
         new_002bf700,
         0x002b_f700,
-        f_002bf700__generated,
         a_light_glow_save_state,
         WpLightGlow
     );
     save_case!(
         screen_tint_save_state_boundary,
-        old_002bf8b8,
         new_002bf8b8,
         0x002b_f8b8,
-        f_002bf8b8__generated,
         a_screen_tint_save_state,
         WpScreenTint
     );
     save_case!(
         twpigd_sun_save_state_boundary,
-        old_002bfaa0,
         new_002bfaa0,
         0x002b_faa0,
-        f_002bfaa0__generated,
         a_twpigd_sun_save_state,
         WpSun
     );
     save_case!(
         lighting_save_state_boundary,
-        old_002bfd30,
         new_002bfd30,
         0x002b_fd30,
-        f_002bfd30__generated,
         a_lighting_save_state,
         WpLighting
     );
     save_case!(
         danger_save_state_boundary,
-        old_002c0308,
         new_002c0308,
         0x002c_0308,
-        f_002c0308__generated,
         a_danger_save_state,
         WpDanger
     );
@@ -1578,19 +1556,15 @@ mod tests {
 
     leaf_case!(
         world_painter_query_debug_printf_boundary,
-        old_002c0b30,
         new_002c0b30,
         0x002c_0b30,
-        f_002c0b30__generated,
         a_world_painter_query_debug_printf,
         stub_args
     );
     leaf_case!(
         t_wpigd_base_v67_boundary,
-        old_002c1458,
         new_002c1458,
         0x002c_1458,
-        f_002c1458__generated,
         a_t_wpigd_base_v67_002c1458,
         leaf_args
     );
@@ -1601,550 +1575,428 @@ mod tests {
 
     leaf_case!(
         t_wpigd_music_trigger_get08_002c1490_boundary,
-        old_002c1490,
         new_002c1490,
         0x002c_1490,
-        f_002c1490__generated,
         a_t_wpigd_music_trigger_get08_002c1490,
         leaf_args
     );
     leaf_case!(
         t_wpigd_music_trigger_get10_002c1498_boundary,
-        old_002c1498,
         new_002c1498,
         0x002c_1498,
-        f_002c1498__generated,
         a_t_wpigd_music_trigger_get10_002c1498,
         leaf_args
     );
     leaf_case!(
         t_wpigd_mix_get08_002c14a0_boundary,
-        old_002c14a0,
         new_002c14a0,
         0x002c_14a0,
-        f_002c14a0__generated,
         a_t_wpigd_mix_get08_002c14a0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_ambience_get08_002c14a8_boundary,
-        old_002c14a8,
         new_002c14a8,
         0x002c_14a8,
-        f_002c14a8__generated,
         a_t_wpigd_ambience_get08_002c14a8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_speech_get08_002c14b0_boundary,
-        old_002c14b0,
         new_002c14b0,
         0x002c_14b0,
-        f_002c14b0__generated,
         a_t_wpigd_speech_get08_002c14b0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_camera_get08_002c14b8_boundary,
-        old_002c14b8,
         new_002c14b8,
         0x002c_14b8,
-        f_002c14b8__generated,
         a_t_wpigd_camera_get08_002c14b8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_fog_get08_002c14c0_boundary,
-        old_002c14c0,
         new_002c14c0,
         0x002c_14c0,
-        f_002c14c0__generated,
         a_t_wpigd_fog_get08_002c14c0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_fog_get10_002c14c8_boundary,
-        old_002c14c8,
         new_002c14c8,
         0x002c_14c8,
-        f_002c14c8__generated,
         a_t_wpigd_fog_get10_002c14c8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_fog_get18_002c14d0_boundary,
-        old_002c14d0,
         new_002c14d0,
         0x002c_14d0,
-        f_002c14d0__generated,
         a_t_wpigd_fog_get18_002c14d0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_fog_get20_002c14d8_boundary,
-        old_002c14d8,
         new_002c14d8,
         0x002c_14d8,
-        f_002c14d8__generated,
         a_t_wpigd_fog_get20_002c14d8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_fog_get28_002c14e0_boundary,
-        old_002c14e0,
         new_002c14e0,
         0x002c_14e0,
-        f_002c14e0__generated,
         a_t_wpigd_fog_get28_002c14e0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_fog_get30_002c14e8_boundary,
-        old_002c14e8,
         new_002c14e8,
         0x002c_14e8,
-        f_002c14e8__generated,
         a_t_wpigd_fog_get30_002c14e8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_light_glow_get08_002c14f0_boundary,
-        old_002c14f0,
         new_002c14f0,
         0x002c_14f0,
-        f_002c14f0__generated,
         a_t_wpigd_light_glow_get08_002c14f0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_light_glow_get10_002c14f8_boundary,
-        old_002c14f8,
         new_002c14f8,
         0x002c_14f8,
-        f_002c14f8__generated,
         a_t_wpigd_light_glow_get10_002c14f8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_light_glow_get18_002c1500_boundary,
-        old_002c1500,
         new_002c1500,
         0x002c_1500,
-        f_002c1500__generated,
         a_t_wpigd_light_glow_get18_002c1500,
         leaf_args
     );
     leaf_case!(
         t_wpigd_light_glow_get20_002c1508_boundary,
-        old_002c1508,
         new_002c1508,
         0x002c_1508,
-        f_002c1508__generated,
         a_t_wpigd_light_glow_get20_002c1508,
         leaf_args
     );
     leaf_case!(
         t_wpigd_light_glow_get28_002c1510_boundary,
-        old_002c1510,
         new_002c1510,
         0x002c_1510,
-        f_002c1510__generated,
         a_t_wpigd_light_glow_get28_002c1510,
         leaf_args
     );
     leaf_case!(
         t_wpigd_light_glow_get30_002c1518_boundary,
-        old_002c1518,
         new_002c1518,
         0x002c_1518,
-        f_002c1518__generated,
         a_t_wpigd_light_glow_get30_002c1518,
         leaf_args
     );
     leaf_case!(
         t_wpigd_light_glow_get38_002c1520_boundary,
-        old_002c1520,
         new_002c1520,
         0x002c_1520,
-        f_002c1520__generated,
         a_t_wpigd_light_glow_get38_002c1520,
         leaf_args
     );
     leaf_case!(
         t_wpigd_screen_tint_get_tint_red_002c1528_boundary,
-        old_002c1528,
         new_002c1528,
         0x002c_1528,
-        f_002c1528__generated,
         a_t_wpigd_screen_tint_get_tint_red_002c1528,
         leaf_args
     );
     leaf_case!(
         t_wpigd_screen_tint_get_tint_green_002c1530_boundary,
-        old_002c1530,
         new_002c1530,
         0x002c_1530,
-        f_002c1530__generated,
         a_t_wpigd_screen_tint_get_tint_green_002c1530,
         leaf_args
     );
     leaf_case!(
         t_wpigd_screen_tint_get_tint_blue_002c1538_boundary,
-        old_002c1538,
         new_002c1538,
         0x002c_1538,
-        f_002c1538__generated,
         a_t_wpigd_screen_tint_get_tint_blue_002c1538,
         leaf_args
     );
     leaf_case!(
         t_wpigd_screen_tint_get_fill_red_002c1540_boundary,
-        old_002c1540,
         new_002c1540,
         0x002c_1540,
-        f_002c1540__generated,
         a_t_wpigd_screen_tint_get_fill_red_002c1540,
         leaf_args
     );
     leaf_case!(
         t_wpigd_screen_tint_get_fill_green_002c1548_boundary,
-        old_002c1548,
         new_002c1548,
         0x002c_1548,
-        f_002c1548__generated,
         a_t_wpigd_screen_tint_get_fill_green_002c1548,
         leaf_args
     );
     leaf_case!(
         t_wpigd_screen_tint_get_fill_blue_002c1550_boundary,
-        old_002c1550,
         new_002c1550,
         0x002c_1550,
-        f_002c1550__generated,
         a_t_wpigd_screen_tint_get_fill_blue_002c1550,
         leaf_args
     );
     leaf_case!(
         t_wpigd_sky_box_get08_002c1558_boundary,
-        old_002c1558,
         new_002c1558,
         0x002c_1558,
-        f_002c1558__generated,
         a_t_wpigd_sky_box_get08_002c1558,
         leaf_args
     );
     leaf_case!(
         t_wpigd_sun_get_red_002c1570_boundary,
-        old_002c1570,
         new_002c1570,
         0x002c_1570,
-        f_002c1570__generated,
         a_t_wpigd_sun_get_red_002c1570,
         leaf_args
     );
     leaf_case!(
         t_wpigd_sun_get_green_002c1578_boundary,
-        old_002c1578,
         new_002c1578,
         0x002c_1578,
-        f_002c1578__generated,
         a_t_wpigd_sun_get_green_002c1578,
         leaf_args
     );
     leaf_case!(
         t_wpigd_sun_get_blue_002c1580_boundary,
-        old_002c1580,
         new_002c1580,
         0x002c_1580,
-        f_002c1580__generated,
         a_t_wpigd_sun_get_blue_002c1580,
         leaf_args
     );
     leaf_case!(
         t_wpigd_sun_get_intensity_002c1588_boundary,
-        old_002c1588,
         new_002c1588,
         0x002c_1588,
-        f_002c1588__generated,
         a_t_wpigd_sun_get_intensity_002c1588,
         leaf_args
     );
     leaf_case!(
         t_wpigd_sun_get_texture_002c1590_boundary,
-        old_002c1590,
         new_002c1590,
         0x002c_1590,
-        f_002c1590__generated,
         a_t_wpigd_sun_get_texture_002c1590,
         leaf_args
     );
     leaf_case!(
         t_wpigd_sun_get_flare_intensity_002c1598_boundary,
-        old_002c1598,
         new_002c1598,
         0x002c_1598,
-        f_002c1598__generated,
         a_t_wpigd_sun_get_flare_intensity_002c1598,
         leaf_args
     );
     leaf_case!(
         t_wpigd_sun_get_size_002c15a0_boundary,
-        old_002c15a0,
         new_002c15a0,
         0x002c_15a0,
-        f_002c15a0__generated,
         a_t_wpigd_sun_get_size_002c15a0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_surface_get08_002c15a8_boundary,
-        old_002c15a8,
         new_002c15a8,
         0x002c_15a8,
-        f_002c15a8__generated,
         a_t_wpigd_surface_get08_002c15a8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_lighting_get_irradiance_name0_002c15b0_boundary,
-        old_002c15b0,
         new_002c15b0,
         0x002c_15b0,
-        f_002c15b0__generated,
         a_t_wpigd_lighting_get_irradiance_name0_002c15b0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_lighting_get_irradiance_name1_002c15b8_boundary,
-        old_002c15b8,
         new_002c15b8,
         0x002c_15b8,
-        f_002c15b8__generated,
         a_t_wpigd_lighting_get_irradiance_name1_002c15b8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_lighting_get28_002c15c0_boundary,
-        old_002c15c0,
         new_002c15c0,
         0x002c_15c0,
-        f_002c15c0__generated,
         a_t_wpigd_lighting_get28_002c15c0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_lighting_get38_002c15c8_boundary,
-        old_002c15c8,
         new_002c15c8,
         0x002c_15c8,
-        f_002c15c8__generated,
         a_t_wpigd_lighting_get38_002c15c8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_lighting_get48_002c15d0_boundary,
-        old_002c15d0,
         new_002c15d0,
         0x002c_15d0,
-        f_002c15d0__generated,
         a_t_wpigd_lighting_get48_002c15d0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_lighting_get50_002c15d8_boundary,
-        old_002c15d8,
         new_002c15d8,
         0x002c_15d8,
-        f_002c15d8__generated,
         a_t_wpigd_lighting_get50_002c15d8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get08_002c15e0_boundary,
-        old_002c15e0,
         new_002c15e0,
         0x002c_15e0,
-        f_002c15e0__generated,
         a_t_wpigd_weather_get08_002c15e0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get10_002c15e8_boundary,
-        old_002c15e8,
         new_002c15e8,
         0x002c_15e8,
-        f_002c15e8__generated,
         a_t_wpigd_weather_get10_002c15e8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get18_002c15f0_boundary,
-        old_002c15f0,
         new_002c15f0,
         0x002c_15f0,
-        f_002c15f0__generated,
         a_t_wpigd_weather_get18_002c15f0,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get20_002c15f8_boundary,
-        old_002c15f8,
         new_002c15f8,
         0x002c_15f8,
-        f_002c15f8__generated,
         a_t_wpigd_weather_get20_002c15f8,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get28_002c1600_boundary,
-        old_002c1600,
         new_002c1600,
         0x002c_1600,
-        f_002c1600__generated,
         a_t_wpigd_weather_get28_002c1600,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get30_002c1608_boundary,
-        old_002c1608,
         new_002c1608,
         0x002c_1608,
-        f_002c1608__generated,
         a_t_wpigd_weather_get30_002c1608,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get38_002c1610_boundary,
-        old_002c1610,
         new_002c1610,
         0x002c_1610,
-        f_002c1610__generated,
         a_t_wpigd_weather_get38_002c1610,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get40_002c1618_boundary,
-        old_002c1618,
         new_002c1618,
         0x002c_1618,
-        f_002c1618__generated,
         a_t_wpigd_weather_get40_002c1618,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get48_002c1620_boundary,
-        old_002c1620,
         new_002c1620,
         0x002c_1620,
-        f_002c1620__generated,
         a_t_wpigd_weather_get48_002c1620,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get50_002c1628_boundary,
-        old_002c1628,
         new_002c1628,
         0x002c_1628,
-        f_002c1628__generated,
         a_t_wpigd_weather_get50_002c1628,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get58_002c1630_boundary,
-        old_002c1630,
         new_002c1630,
         0x002c_1630,
-        f_002c1630__generated,
         a_t_wpigd_weather_get58_002c1630,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get60_002c1638_boundary,
-        old_002c1638,
         new_002c1638,
         0x002c_1638,
-        f_002c1638__generated,
         a_t_wpigd_weather_get60_002c1638,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get68_002c1640_boundary,
-        old_002c1640,
         new_002c1640,
         0x002c_1640,
-        f_002c1640__generated,
         a_t_wpigd_weather_get68_002c1640,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get70_002c1648_boundary,
-        old_002c1648,
         new_002c1648,
         0x002c_1648,
-        f_002c1648__generated,
         a_t_wpigd_weather_get70_002c1648,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get78_002c1650_boundary,
-        old_002c1650,
         new_002c1650,
         0x002c_1650,
-        f_002c1650__generated,
         a_t_wpigd_weather_get78_002c1650,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get80_002c1658_boundary,
-        old_002c1658,
         new_002c1658,
         0x002c_1658,
-        f_002c1658__generated,
         a_t_wpigd_weather_get80_002c1658,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get88_002c1660_boundary,
-        old_002c1660,
         new_002c1660,
         0x002c_1660,
-        f_002c1660__generated,
         a_t_wpigd_weather_get88_002c1660,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get90_002c1668_boundary,
-        old_002c1668,
         new_002c1668,
         0x002c_1668,
-        f_002c1668__generated,
         a_t_wpigd_weather_get90_002c1668,
         leaf_args
     );
     leaf_case!(
         t_wpigd_weather_get98_002c1670_boundary,
-        old_002c1670,
         new_002c1670,
         0x002c_1670,
-        f_002c1670__generated,
         a_t_wpigd_weather_get98_002c1670,
         leaf_args
     );
     leaf_case!(
         t_wpigd_danger_get08_002c1678_boundary,
-        old_002c1678,
         new_002c1678,
         0x002c_1678,
-        f_002c1678__generated,
         a_t_wpigd_danger_get08_002c1678,
         leaf_args
     );
     leaf_case!(
         t_wpigd_danger_get10_002c1680_boundary,
-        old_002c1680,
         new_002c1680,
         0x002c_1680,
-        f_002c1680__generated,
         a_t_wpigd_danger_get10_002c1680,
         leaf_args
     );

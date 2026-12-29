@@ -356,7 +356,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T3};
 
     const GATE: u32 = DATA + 0x3f078;
@@ -488,147 +487,183 @@ mod tests {
         ($name:ident, $generated:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 ($body)(c);
             }
         };
     }
 
-    fake!(visitor, ee::s13::f_003979f8__generated, |c: &mut Cpu| {
-        ee::s13::f_003979f8__generated(c);
-    });
-
-    fake!(dirty, ee::s13::f_003a4a08__generated, |c: &mut Cpu| {
-        let n = c.bus.read32(DIRTY_CALLS);
-        c.bus.write32(DIRTY_CALLS, n + 1);
-        record(c, DIRTY, 2, n == 0, false);
-        if c.bus.read32(MODE) & MUTATE_DIRTY != 0 {
-            let source = c.bus.read64(SOURCE_POINTER) as u32;
-            c.bus.write16(source, if n == 0 { 32 } else { 68 });
-            c.bus.write32(SELF + OBJECT_VTABLE, TABLE2);
+    fake!(
+        visitor,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            fall_back(c, prev_cell(visitor));
         }
-        finish(c, DIRTY, None);
-    });
+    );
 
-    fake!(get_font, ee::s13::f_003a04f0__generated, |c: &mut Cpu| {
-        record(c, GET_FONT, 1, true, false);
-        if c.bus.read32(MODE) & MUTATE_FONT != 0 {
-            let source = c.bus.read64(SOURCE_POINTER) as u32;
-            c.bus.write16(source + 2, u16::from(b'F'));
-            c.bus.write16(source + 6, 0);
-            c.bus.write32(SELF + OBJECT_SCALE_X, 1.5f32.to_bits());
+    fake!(
+        dirty,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            let n = c.bus.read32(DIRTY_CALLS);
+            c.bus.write32(DIRTY_CALLS, n + 1);
+            record(c, DIRTY, 2, n == 0, false);
+            if c.bus.read32(MODE) & MUTATE_DIRTY != 0 {
+                let source = c.bus.read64(SOURCE_POINTER) as u32;
+                c.bus.write16(source, if n == 0 { 32 } else { 68 });
+                c.bus.write32(SELF + OBJECT_VTABLE, TABLE2);
+            }
+            finish(c, DIRTY, None);
         }
-        let result = c.bus.read64(FONT_RESULT);
-        finish(c, GET_FONT, Some(result));
-    });
+    );
 
-    fake!(allocate, ee::s10::f_00317e30__generated, |c: &mut Cpu| {
-        if c.g[A1][0] as u32 == WRAP_LABEL {
-            // Only the old wrapper owns this allocation. No callback gets its
-            // pointer; no fake mutation or external journal is attached to it.
-            c.g[V0][0] = u64::from(WORKSPACE);
-            return abi::ret(c);
+    fake!(
+        get_font,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            record(c, GET_FONT, 1, true, false);
+            if c.bus.read32(MODE) & MUTATE_FONT != 0 {
+                let source = c.bus.read64(SOURCE_POINTER) as u32;
+                c.bus.write16(source + 2, u16::from(b'F'));
+                c.bus.write16(source + 6, 0);
+                c.bus.write32(SELF + OBJECT_SCALE_X, 1.5f32.to_bits());
+            }
+            let result = c.bus.read64(FONT_RESULT);
+            finish(c, GET_FONT, Some(result));
         }
-        let (args, at) = record(c, ALLOCATE, 4, false, false);
-        let text = c.bus.read32(SELF + TEXT_STRING);
-        let lines = c.bus.read32(SELF + TEXT_LINES);
-        c.bus.write32(at + 0x58, text);
-        c.bus.write32(at + 0x5c, lines);
-        let result = match args[1] as u32 {
-            TEXT_LABEL => {
-                if c.bus.read32(MODE) & MUTATE_ALLOCATE != 0 {
-                    let source = c.bus.read64(SOURCE_POINTER) as u32;
-                    c.bus.write16(source, u16::from(b'X'));
-                    c.bus.write16(source + 4, 0);
+    );
+
+    fake!(
+        allocate,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            if c.g[A1][0] as u32 == WRAP_LABEL {
+                // Only the old wrapper owns this allocation. No callback gets its
+                // pointer; no fake mutation or external journal is attached to it.
+                c.g[V0][0] = u64::from(WORKSPACE);
+                return abi::ret(c);
+            }
+            let (args, at) = record(c, ALLOCATE, 4, false, false);
+            let text = c.bus.read32(SELF + TEXT_STRING);
+            let lines = c.bus.read32(SELF + TEXT_LINES);
+            c.bus.write32(at + 0x58, text);
+            c.bus.write32(at + 0x5c, lines);
+            let result = match args[1] as u32 {
+                TEXT_LABEL => {
+                    if c.bus.read32(MODE) & MUTATE_ALLOCATE != 0 {
+                        let source = c.bus.read64(SOURCE_POINTER) as u32;
+                        c.bus.write16(source, u16::from(b'X'));
+                        c.bus.write16(source + 4, 0);
+                    }
+                    c.bus.read64(TEXT_RESULT)
                 }
-                c.bus.read64(TEXT_RESULT)
-            }
-            LINES_LABEL => {
-                if c.bus.read32(MODE) & MUTATE_LINES != 0 {
-                    c.bus.write32(SELF + TEXT_STRING, ALT_TEXT);
-                    c.bus.write32(SELF + TEXT_LINES, 0x1_0003);
+                LINES_LABEL => {
+                    if c.bus.read32(MODE) & MUTATE_LINES != 0 {
+                        c.bus.write32(SELF + TEXT_STRING, ALT_TEXT);
+                        c.bus.write32(SELF + TEXT_LINES, 0x1_0003);
+                    }
+                    c.bus.read64(LINE_ARRAY_RESULT)
                 }
-                c.bus.read64(LINE_ARRAY_RESULT)
+                other => panic!("unexpected persistent allocation label {other:#x}"),
+            };
+            finish(c, ALLOCATE, Some(result));
+        }
+    );
+
+    fake!(
+        width,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            let (args, at) = record(c, CHAR_WIDTH, 2, false, false);
+            let n = c.bus.read32(WIDTH_CALLS);
+            c.bus.write32(WIDTH_CALLS, n + 1);
+            let scale = c.bus.read32(SELF + OBJECT_SCALE_X);
+            let limit = c.bus.read32(SELF + OBJECT_WIDTH);
+            c.bus.write32(at + 0x58, scale);
+            c.bus.write32(at + 0x5c, limit);
+            if c.bus.read32(MODE) & MUTATE_WIDTH != 0 {
+                c.bus.write32(SELF + OBJECT_SCALE_X, 1.5f32.to_bits());
+                c.bus.write32(SELF + OBJECT_WIDTH, 2.0f32.to_bits());
+                let source = c.bus.read64(SOURCE_POINTER) as u32;
+                c.bus.write16(source, u16::from(b'Z'));
+                c.bus.write16(source + 4, 0);
+                if args[1] == u64::from(b'B') {
+                    c.bus.write16(LINE_BREAK, u16::from(b'&'));
+                }
             }
-            other => panic!("unexpected persistent allocation label {other:#x}"),
-        };
-        finish(c, ALLOCATE, Some(result));
-    });
+            let result = if args[1] == u64::from(b' ') {
+                0.75f32
+            } else {
+                1.25f32
+            };
+            finish(c, CHAR_WIDTH, None);
+            c.f[0] = result.to_bits();
+        }
+    );
 
-    fake!(width, ee::s13::f_00392c60__generated, |c: &mut Cpu| {
-        let (args, at) = record(c, CHAR_WIDTH, 2, false, false);
-        let n = c.bus.read32(WIDTH_CALLS);
-        c.bus.write32(WIDTH_CALLS, n + 1);
-        let scale = c.bus.read32(SELF + OBJECT_SCALE_X);
-        let limit = c.bus.read32(SELF + OBJECT_WIDTH);
-        c.bus.write32(at + 0x58, scale);
-        c.bus.write32(at + 0x5c, limit);
-        if c.bus.read32(MODE) & MUTATE_WIDTH != 0 {
-            c.bus.write32(SELF + OBJECT_SCALE_X, 1.5f32.to_bits());
-            c.bus.write32(SELF + OBJECT_WIDTH, 2.0f32.to_bits());
-            let source = c.bus.read64(SOURCE_POINTER) as u32;
-            c.bus.write16(source, u16::from(b'Z'));
-            c.bus.write16(source + 4, 0);
-            if args[1] == u64::from(b'B') {
-                c.bus.write16(LINE_BREAK, u16::from(b'&'));
+    fake!(
+        style,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            record(c, STYLE, 2, false, false);
+            if c.bus.read32(MODE) & MUTATE_DIRTY != 0 {
+                let source = c.bus.read64(SOURCE_POINTER) as u32;
+                c.bus.write16(source + 2, u16::from(b'S'));
             }
+            finish(c, STYLE, None);
         }
-        let result = if args[1] == u64::from(b' ') {
-            0.75f32
-        } else {
-            1.25f32
-        };
-        finish(c, CHAR_WIDTH, None);
-        c.f[0] = result.to_bits();
-    });
+    );
 
-    fake!(style, ee::s13::f_003a5e88__generated, |c: &mut Cpu| {
-        record(c, STYLE, 2, false, false);
-        if c.bus.read32(MODE) & MUTATE_DIRTY != 0 {
-            let source = c.bus.read64(SOURCE_POINTER) as u32;
-            c.bus.write16(source + 2, u16::from(b'S'));
+    fake!(
+        internal,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            fall_back(c, prev_cell(internal));
         }
-        finish(c, STYLE, None);
-    });
+    );
 
-    fake!(internal, ee::s13::f_003a0eb0__generated, |c: &mut Cpu| {
-        ee::s13::f_003a0eb0__generated(c);
-    });
+    fake!(
+        free_text,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            let (_, at) = record(c, FREE_TEXT, 1, false, false);
+            let text = c.bus.read32(SELF + TEXT_STRING);
+            let lines = c.bus.read32(SELF + TEXT_LINE_ARRAY);
+            c.bus.write32(at + 0x58, text);
+            c.bus.write32(at + 0x5c, lines);
+            let n = c.bus.read32(COUNT) - 1;
+            if n == c.bus.read32(UNWIND_AT) {
+                return finish(c, FREE_TEXT, None);
+            }
+            // Both setters execute the real deletion chain. Persistent frees below
+            // are observed by `free`; they are not mapped out with workspace free.
+            fall_back(c, prev_cell(free_text));
+        }
+    );
 
-    fake!(free_text, ee::s13::f_003a0b38__generated, |c: &mut Cpu| {
-        let (_, at) = record(c, FREE_TEXT, 1, false, false);
-        let text = c.bus.read32(SELF + TEXT_STRING);
-        let lines = c.bus.read32(SELF + TEXT_LINE_ARRAY);
-        c.bus.write32(at + 0x58, text);
-        c.bus.write32(at + 0x5c, lines);
-        let n = c.bus.read32(COUNT) - 1;
-        if n == c.bus.read32(UNWIND_AT) {
-            return finish(c, FREE_TEXT, None);
+    fake!(
+        free,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            if c.g[A0][0] as u32 == WORKSPACE {
+                return abi::ret(c);
+            }
+            let (args, at) = record(c, FREE, 1, false, false);
+            let n = c.bus.read32(PERSISTENT_FREES);
+            c.bus.write32(PERSISTENT_FREES, n + 1);
+            for i in 0..4 {
+                let word = c.bus.read32((args[0] as u32).wrapping_add(i * 4));
+                c.bus.write32(at + 0x58 + i * 4, word);
+            }
+            c.bus.write16(args[0] as u32, 0xdead);
+            finish(c, FREE, None);
         }
-        // Both setters execute the real deletion chain. Persistent frees below
-        // are observed by `free`; they are not mapped out with workspace free.
-        ee::s13::f_003a0b38__generated(c);
-    });
-
-    fake!(free, ee::s10::f_00317e98__generated, |c: &mut Cpu| {
-        if c.g[A0][0] as u32 == WORKSPACE {
-            return abi::ret(c);
-        }
-        let (args, at) = record(c, FREE, 1, false, false);
-        let n = c.bus.read32(PERSISTENT_FREES);
-        c.bus.write32(PERSISTENT_FREES, n + 1);
-        for i in 0..4 {
-            let word = c.bus.read32((args[0] as u32).wrapping_add(i * 4));
-            c.bus.write32(at + 0x58 + i * 4, word);
-        }
-        c.bus.write16(args[0] as u32, 0xdead);
-        finish(c, FREE, None);
-    });
+    );
 
     fake!(
         count_lines,
-        ee::s13::f_003a0b90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let (_, at) = record(c, COUNT_LINES, 1, false, false);
             let text = c.bus.read32(SELF + TEXT_STRING);
@@ -639,17 +674,25 @@ mod tests {
         }
     );
 
-    fake!(real_copy, ee::s14::f_003dbe20__generated, |c: &mut Cpu| {
-        ee::s14::f_003dbe20__generated(c);
-    });
-    fake!(real_ncopy, ee::s14::f_003dbe40__generated, |c: &mut Cpu| {
-        ee::s14::f_003dbe40__generated(c);
-    });
+    fake!(
+        real_copy,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            fall_back(c, prev_cell(real_copy));
+        }
+    );
+    fake!(
+        real_ncopy,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| {
+            fall_back(c, prev_cell(real_ncopy));
+        }
+    );
     fake!(
         real_length,
-        ee::s14::f_003dbca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s14::f_003dbca0__generated(c);
+            fall_back(c, prev_cell(real_length));
         }
     );
 
@@ -658,7 +701,11 @@ mod tests {
         fakes::machine(c, seed, u64::from(MAGIC ^ entry), 0);
         macro_rules! install {
             ($slot:path, $fake:ident) => {
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    prev_cell($fake),
+                );
             };
         }
         install!(ee::s13::OVERRIDE_003979F8, visitor);
@@ -698,10 +745,12 @@ mod tests {
             c.bus.write16(table + STYLE_SLOT, delta as u16);
             c.bus.write32(table + STYLE_SLOT + 4, STYLE);
         }
-        assert_eq!(c.bus.read32(0x0049_4588 + DIRTY_SLOT + 4), DIRTY);
-        assert_eq!(c.bus.read32(0x0049_4588 + STYLE_SLOT + 4), STYLE);
-        assert_eq!(c.bus.read16(INPUT_VISITOR_VTABLE + 0x10), 0);
-        assert_eq!(c.bus.read32(INPUT_VISITOR_VTABLE + 0x14), 0x003a_4d00);
+        // The real vtables' slots (the text vtable's dirty and style slots, the input visitor's
+        // slot at 0x10), written here: the synthetic image has hash words there.
+        c.bus.write32(0x0049_4588 + DIRTY_SLOT + 4, DIRTY);
+        c.bus.write32(0x0049_4588 + STYLE_SLOT + 4, STYLE);
+        c.bus.write16(INPUT_VISITOR_VTABLE + 0x10, 0);
+        c.bus.write32(INPUT_VISITOR_VTABLE + 0x14, 0x003a_4d00);
         let delimiter = (c.g[GP][0] as u32).wrapping_add(0x16b8);
         assert_eq!(delimiter, LINE_BREAK);
         c.bus.write16(delimiter, u16::from(b'\\'));
@@ -814,40 +863,72 @@ mod tests {
             };
         }
 
-        input_fake!(object_input, 0x003a_4bd8, ee::s13::f_003a4bd8__generated);
-        input_fake!(scroll_input, 0x003a_13e0, ee::s13::f_003a13e0__generated);
-        input_fake!(slider_input, 0x0039_dfe8, ee::s13::f_0039dfe8__generated);
-        input_fake!(list_box_input, 0x0039_9970, ee::s13::f_00399970__generated);
-        input_fake!(pair_input, 0x0039_bed8, ee::s13::f_0039bed8__generated);
-        input_fake!(menu_input, 0x0039_b000, ee::s13::f_0039b000__generated);
+        input_fake!(
+            object_input,
+            0x003a_4bd8,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
+        input_fake!(
+            scroll_input,
+            0x003a_13e0,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
+        input_fake!(
+            slider_input,
+            0x0039_dfe8,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
+        input_fake!(
+            list_box_input,
+            0x0039_9970,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
+        input_fake!(
+            pair_input,
+            0x0039_bed8,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
+        input_fake!(
+            menu_input,
+            0x0039_b000,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
 
-        fake!(real_node, ee::s13::f_00397788__generated, |c: &mut Cpu| {
-            ee::s13::f_00397788__generated(c);
-        });
+        fake!(
+            real_node,
+            ssx3_game_base::difftest::fakes::deleted_body,
+            |c: &mut Cpu| {
+                fall_back(c, prev_cell(real_node));
+            }
+        );
         fake!(
             real_flat_group,
-            ee::s13::f_003a51a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             |c: &mut Cpu| {
-                ee::s13::f_003a51a0__generated(c);
+                fall_back(c, prev_cell(real_flat_group));
             }
         );
         fake!(
             real_flat_pair,
-            ee::s13::f_0039bd38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             |c: &mut Cpu| {
-                ee::s13::f_0039bd38__generated(c);
+                fall_back(c, prev_cell(real_flat_pair));
             }
         );
         fake!(
             real_input_visit,
-            ee::s13::f_003a4d00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             |c: &mut Cpu| {
-                ee::s13::f_003a4d00__generated(c);
+                fall_back(c, prev_cell(real_input_visit));
             }
         );
-        fake!(real_group, ee::s13::f_00398798__generated, |c: &mut Cpu| {
-            ee::s13::f_00398798__generated(c);
-        });
+        fake!(
+            real_group,
+            ssx3_game_base::difftest::fakes::deleted_body,
+            |c: &mut Cpu| {
+                fall_back(c, prev_cell(real_group));
+            }
+        );
 
         fn extension(c: &mut Cpu, target: u32) {
             if c.bus.read32(GATE) != MAGIC
@@ -927,7 +1008,11 @@ mod tests {
             setup(c, seed, GROUP_INPUT);
             macro_rules! install {
                 ($slot:path, $fake:ident) => {
-                    hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!($slot)),
+                        $fake,
+                        prev_cell($fake),
+                    );
                 };
             }
             install!(ee::s13::OVERRIDE_00397788, real_node);
@@ -1033,11 +1118,6 @@ mod tests {
             }
         }
 
-        fn old(c: &mut Cpu) {
-            ee::s13::f_00398798__generated(c);
-            outcome(c);
-        }
-
         fn new(c: &mut Cpu) {
             group_input_a(c);
             outcome(c);
@@ -1066,7 +1146,7 @@ mod tests {
             // short circuit, cached-next/live future tables, nested Groups,
             // sentinel mutation, unknown node/input/operator context changes,
             // post-exposure sampling, cleanup and early/deep unwind.
-            fakes::boundary_mapped(old, new, 192, &setup_group, map, &[]);
+            fakes::boundary_mapped(new, 192, &setup_group, map, &[]);
 
             let mut c = difftest::fresh();
             setup_group(&mut c, 3);
@@ -1081,11 +1161,6 @@ mod tests {
             assert_eq!(c.state::<Observed>().leaf_stack, stack);
             assert_eq!(c.state::<Observed>().visitor, 0);
         }
-    }
-
-    fn old_wrapped(c: &mut Cpu) {
-        ee::s13::f_003a0d00__generated(c);
-        c.bus.write32(RESULT, c.pc);
     }
 
     fn new_wrapped(c: &mut Cpu) {
@@ -1221,7 +1296,6 @@ mod tests {
         // packed/null/wide persistent destinations, 800/801 cutoff, line-array
         // mutations, signed-wide line counts and surviving callee unwinds.
         fakes::boundary_mapped(
-            old_wrapped,
             new_wrapped,
             192,
             &wrapped_setup,

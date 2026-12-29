@@ -790,7 +790,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::atomic::AtomicUsize;
@@ -828,9 +827,9 @@ mod tests {
         r
     }
 
-    fn fake_common(c: &mut Cpu, fallback: fn(&mut Cpu), prev: &'static AtomicUsize) {
+    fn fake_common(c: &mut Cpu, prev: &'static AtomicUsize) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev, fallback);
+            return fall_back(c, prev);
         }
         let addr = c.bus.read32(CFG_MUT_ADDR);
         if addr != 0 {
@@ -851,84 +850,59 @@ mod tests {
     }
 
     fn fake_get_active_state(c: &mut Cpu) {
-        fake_common(
-            c,
-            ssx3_ee::s13::f_0039fa88__generated,
-            prev_cell(fake_get_active_state),
-        );
+        fake_common(c, prev_cell(fake_get_active_state));
     }
 
     fn fake_list_node_dtor_body(c: &mut Cpu) {
-        fake_common(
-            c,
-            ssx3_ee::s13::f_003a4868__generated,
-            prev_cell(fake_list_node_dtor_body),
-        );
+        fake_common(c, prev_cell(fake_list_node_dtor_body));
     }
 
     fn fake_uiobject_dtor(c: &mut Cpu) {
-        fake_common(
-            c,
-            ssx3_ee::s13::f_0039fc48__generated,
-            prev_cell(fake_uiobject_dtor),
-        );
+        fake_common(c, prev_cell(fake_uiobject_dtor));
     }
 
     fn fake_builtin_delete(c: &mut Cpu) {
-        fake_common(
-            c,
-            ssx3_ee::s10::f_00317e50__generated,
-            prev_cell(fake_builtin_delete),
-        );
+        fake_common(c, prev_cell(fake_builtin_delete));
     }
 
     fn fake_ui_anim_frame_count(c: &mut Cpu) {
-        fake_common(
-            c,
-            ssx3_ee::s13::f_00397458__generated,
-            prev_cell(fake_ui_anim_frame_count),
-        );
+        fake_common(c, prev_cell(fake_ui_anim_frame_count));
     }
 
     fn fake_ui_anim_is_done(c: &mut Cpu) {
-        fake_common(
-            c,
-            ssx3_ee::s13::f_00397440__generated,
-            prev_cell(fake_ui_anim_is_done),
-        );
+        fake_common(c, prev_cell(fake_ui_anim_is_done));
     }
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FA88),
+                0x0039_fa88,
                 fake_get_active_state,
                 prev_cell(fake_get_active_state),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A4868),
+                0x003a_4868,
                 fake_list_node_dtor_body,
                 prev_cell(fake_list_node_dtor_body),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FC48),
+                0x0039_fc48,
                 fake_uiobject_dtor,
                 prev_cell(fake_uiobject_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397458),
+                0x0039_7458,
                 fake_ui_anim_frame_count,
                 prev_cell(fake_ui_anim_frame_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397440),
+                0x0039_7440,
                 fake_ui_anim_is_done,
                 prev_cell(fake_ui_anim_is_done),
             );
@@ -937,12 +911,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -979,62 +948,52 @@ mod tests {
     // clear/set; whole-64-bit cur==0 check with nonzero high word and low 0; high garbage in
     // mgr/st/a2/a3 lanes forwarded to the callees.
 
-    pair!(
-        old_switch_immediate,
-        new_switch_immediate,
-        ssx3_ee::s13::f_0039f320__generated,
-        a_ui_state_mgr_switch_state_immediate
-    );
+    pair!(new_switch_immediate, a_ui_state_mgr_switch_state_immediate);
 
     #[test]
     fn ui_state_mgr_switch_state_immediate_boundary() {
-        fakes::boundary(
-            old_switch_immediate,
-            new_switch_immediate,
-            20,
-            &|c, seed| {
-                c.pc = 0x0039_f320;
-                let mut r = setup_machine(c, seed, 0x39f320);
-                let mgr = BASE + 0x1000;
-                let st = BASE + 0x1200;
-                let cur = BASE + 0x1400;
-                let old_head = BASE + 0x1300;
-                w32(c, mgr + 4, old_head);
-                w32(c, old_head, BASE + 0x1380);
-                w32(c, st + 0x1c, r.next_u32());
-                let mode = seed % 5;
-                let cur_word = match mode {
-                    2 => r.next_u32() & !0x20,
-                    3 => (r.next_u32() & !0x3f00) | (3 << 8) | 0x20,
-                    4 => (r.next_u32() & !0x3f00) | (5 << 8) | 0x20,
-                    _ => r.next_u32(),
-                };
-                if mode >= 2 {
-                    w32(c, cur + 0x1c, cur_word);
-                }
-                let ret_cur: u64 = match mode {
-                    0 => 0,
-                    1 => 0x0000_0001_0000_0000,
-                    _ => cur as u64,
-                };
-                w64(c, CFG_RET, ret_cur);
-                let hi_mgr = if seed % 4 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                let hi_st = if seed % 5 == 0 {
-                    0x8000_0002_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi_mgr | mgr as u64;
-                c.g[A1][0] = hi_st | st as u64;
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | seed as u64;
-                c.g[A3][0] = ((r.next_u32() as u64) << 32) | (seed >> 1) as u64;
-                arm(c);
-            },
-        );
+        fakes::boundary(new_switch_immediate, 20, &|c, seed| {
+            c.pc = 0x0039_f320;
+            let mut r = setup_machine(c, seed, 0x39f320);
+            let mgr = BASE + 0x1000;
+            let st = BASE + 0x1200;
+            let cur = BASE + 0x1400;
+            let old_head = BASE + 0x1300;
+            w32(c, mgr + 4, old_head);
+            w32(c, old_head, BASE + 0x1380);
+            w32(c, st + 0x1c, r.next_u32());
+            let mode = seed % 5;
+            let cur_word = match mode {
+                2 => r.next_u32() & !0x20,
+                3 => (r.next_u32() & !0x3f00) | (3 << 8) | 0x20,
+                4 => (r.next_u32() & !0x3f00) | (5 << 8) | 0x20,
+                _ => r.next_u32(),
+            };
+            if mode >= 2 {
+                w32(c, cur + 0x1c, cur_word);
+            }
+            let ret_cur: u64 = match mode {
+                0 => 0,
+                1 => 0x0000_0001_0000_0000,
+                _ => cur as u64,
+            };
+            w64(c, CFG_RET, ret_cur);
+            let hi_mgr = if seed % 4 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            let hi_st = if seed % 5 == 0 {
+                0x8000_0002_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi_mgr | mgr as u64;
+            c.g[A1][0] = hi_st | st as u64;
+            c.g[A2][0] = ((r.next_u32() as u64) << 32) | seed as u64;
+            c.g[A3][0] = ((r.next_u32() as u64) << 32) | (seed >> 1) as u64;
+            arm(c);
+        });
     }
 
     // --- UIStateMgr_SwitchStateClosePopups. ----------------------------------------------------
@@ -1046,93 +1005,88 @@ mod tests {
     // The final UIList_PushFront returns void. Its caller observes the list and flags.
     #[test]
     fn ui_state_mgr_switch_state_close_popups_boundary() {
-        fakes::boundary(
-            ssx3_ee::s13::f_0039f4c0__generated,
-            a_ui_state_mgr_switch_state_close_popups,
-            24,
-            &|c, seed| {
-                c.pc = 0x0039_f4c0;
-                let mut r = setup_machine(c, seed, 0x39f4c0);
-                let this = BASE + 0x1000;
-                let st = BASE + 0x1200;
-                let n0 = BASE + 0x1400;
-                let n1 = BASE + 0x1440;
-                let n2 = BASE + 0x1480;
-                let sentinel = BASE + 0x1500;
-                let case = seed % 12;
-                w32(c, st + 0x1c, r.next_u32());
-                match case {
-                    0 => chain(c, this, &[], sentinel, this),
-                    1 => {
-                        chain(c, this, &[n0], sentinel, this);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, false, 2, 0));
-                    }
-                    2 => {
-                        chain(c, this, &[n0], sentinel, this);
-                        w32(
-                            c,
-                            n0 + 0x1c,
-                            state_flags(&mut r, false, 2, NODE_B5 | NODE_B6),
-                        );
-                    }
-                    3 => {
-                        chain(c, this, &[n0], sentinel, this);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, false, 7, NODE_B5));
-                    }
-                    4 => {
-                        chain(c, this, &[n0], sentinel, this);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, false, 2, NODE_B5));
-                    }
-                    5 => {
-                        chain(c, this, &[n0, n1], sentinel, this);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 2, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, false, 1, 0));
-                    }
-                    6 => {
-                        chain(c, this, &[n0, n1], sentinel, this);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 7, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, false, 2, NODE_B6));
-                    }
-                    7 => {
-                        chain(c, this, &[n0, n1, n2], sentinel, this);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 0, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, true, 6, 0));
-                        w32(c, n2 + 0x1c, state_flags(&mut r, false, 7, 0));
-                    }
-                    8 => {
-                        chain(c, this, &[n0, n1], sentinel, this);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 5, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, false, 0, NODE_B5));
-                    }
-                    9 => {
-                        chain(c, this, &[n0, n1], sentinel, this);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 3, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, false, 7, NODE_B6));
-                    }
-                    10 => {
-                        chain(c, this, &[n0], sentinel, this);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, false, 6, NODE_B5));
-                    }
-                    _ => {
-                        chain(c, this, &[n0, n1], sentinel, this);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 1, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, false, 6, 0));
-                    }
+        fakes::boundary(a_ui_state_mgr_switch_state_close_popups, 24, &|c, seed| {
+            c.pc = 0x0039_f4c0;
+            let mut r = setup_machine(c, seed, 0x39f4c0);
+            let this = BASE + 0x1000;
+            let st = BASE + 0x1200;
+            let n0 = BASE + 0x1400;
+            let n1 = BASE + 0x1440;
+            let n2 = BASE + 0x1480;
+            let sentinel = BASE + 0x1500;
+            let case = seed % 12;
+            w32(c, st + 0x1c, r.next_u32());
+            match case {
+                0 => chain(c, this, &[], sentinel, this),
+                1 => {
+                    chain(c, this, &[n0], sentinel, this);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, false, 2, 0));
                 }
-                let hi_a = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                let hi_b = if seed % 4 == 0 {
-                    0x0000_0001_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi_a | this as u64;
-                c.g[A1][0] = hi_b | st as u64;
-            },
-        );
+                2 => {
+                    chain(c, this, &[n0], sentinel, this);
+                    w32(
+                        c,
+                        n0 + 0x1c,
+                        state_flags(&mut r, false, 2, NODE_B5 | NODE_B6),
+                    );
+                }
+                3 => {
+                    chain(c, this, &[n0], sentinel, this);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, false, 7, NODE_B5));
+                }
+                4 => {
+                    chain(c, this, &[n0], sentinel, this);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, false, 2, NODE_B5));
+                }
+                5 => {
+                    chain(c, this, &[n0, n1], sentinel, this);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 2, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, false, 1, 0));
+                }
+                6 => {
+                    chain(c, this, &[n0, n1], sentinel, this);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 7, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, false, 2, NODE_B6));
+                }
+                7 => {
+                    chain(c, this, &[n0, n1, n2], sentinel, this);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 0, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, true, 6, 0));
+                    w32(c, n2 + 0x1c, state_flags(&mut r, false, 7, 0));
+                }
+                8 => {
+                    chain(c, this, &[n0, n1], sentinel, this);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 5, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, false, 0, NODE_B5));
+                }
+                9 => {
+                    chain(c, this, &[n0, n1], sentinel, this);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 3, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, false, 7, NODE_B6));
+                }
+                10 => {
+                    chain(c, this, &[n0], sentinel, this);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, false, 6, NODE_B5));
+                }
+                _ => {
+                    chain(c, this, &[n0, n1], sentinel, this);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 1, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, false, 6, 0));
+                }
+            }
+            let hi_a = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            let hi_b = if seed % 4 == 0 {
+                0x0000_0001_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi_a | this as u64;
+            c.g[A1][0] = hi_b | st as u64;
+        });
     }
 
     // --- UIStateMgr_CloseUnpinnedPopups. -------------------------------------------------------
@@ -1140,16 +1094,11 @@ mod tests {
     // or < 6; chains of unpinned popups ending at hidden, pinned, or a non-popup; return values
     // from UIList_First and from the next-link read.
 
-    pair!(
-        old_close_unpinned,
-        new_close_unpinned,
-        ssx3_ee::s13::f_0039f600__generated,
-        a_ui_state_mgr_close_unpinned_popups
-    );
+    pair!(new_close_unpinned, a_ui_state_mgr_close_unpinned_popups);
 
     #[test]
     fn ui_state_mgr_close_unpinned_popups_boundary() {
-        fakes::boundary(old_close_unpinned, new_close_unpinned, 20, &|c, seed| {
+        fakes::boundary(new_close_unpinned, 20, &|c, seed| {
             c.pc = 0x0039_f600;
             let mut r = setup_machine(c, seed, 0x39f600);
             let list = BASE + 0x1000;
@@ -1220,90 +1169,75 @@ mod tests {
     // Branches: empty list; first non-popup returned unchanged; popup with id < 6 or >= 6;
     // one and two popup chains ending at a non-popup node.
 
-    pair!(
-        old_close_all_popups,
-        new_close_all_popups,
-        ssx3_ee::s13::f_0039f698__generated,
-        a_uistatemgr_close_all_popups
-    );
+    pair!(new_close_all_popups, a_uistatemgr_close_all_popups);
 
     #[test]
     fn uistatemgr_close_all_popups_boundary() {
-        fakes::boundary(
-            old_close_all_popups,
-            new_close_all_popups,
-            16,
-            &|c, seed| {
-                c.pc = 0x0039_f698;
-                let mut r = setup_machine(c, seed, 0x39f698);
-                let list = BASE + 0x1000;
-                let n0 = BASE + 0x1400;
-                let n1 = BASE + 0x1440;
-                let n2 = BASE + 0x1480;
-                let sentinel = BASE + 0x1500;
-                match seed % 8 {
-                    0 => chain(c, list, &[], sentinel, list),
-                    1 => {
-                        chain(c, list, &[n0], sentinel, list);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, false, 2, 0));
-                    }
-                    2 => {
-                        chain(c, list, &[n0, n1], sentinel, list);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 2, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, false, 1, 0));
-                    }
-                    3 => {
-                        chain(c, list, &[n0, n1], sentinel, list);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 7, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, false, 1, 0));
-                    }
-                    4 => {
-                        chain(c, list, &[n0, n1, n2], sentinel, list);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 1, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, true, 6, 0));
-                        w32(c, n2 + 0x1c, state_flags(&mut r, false, 2, 0));
-                    }
-                    5 => {
-                        chain(c, list, &[n0, n1, n2], sentinel, list);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 6, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, true, 5, 0));
-                        w32(c, n2 + 0x1c, state_flags(&mut r, false, 7, 0));
-                    }
-                    6 => {
-                        chain(c, list, &[n0, n1], sentinel, list);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 2, 0));
-                        w32(c, n1 + 0x1c, state_flags(&mut r, false, 6, 0));
-                    }
-                    _ => {
-                        chain(c, list, &[n0], sentinel, list);
-                        w32(c, n0 + 0x1c, state_flags(&mut r, true, 7, 0));
-                        w32(c, sentinel + 0x1c, state_flags(&mut r, false, 0, 0));
-                    }
+        fakes::boundary(new_close_all_popups, 16, &|c, seed| {
+            c.pc = 0x0039_f698;
+            let mut r = setup_machine(c, seed, 0x39f698);
+            let list = BASE + 0x1000;
+            let n0 = BASE + 0x1400;
+            let n1 = BASE + 0x1440;
+            let n2 = BASE + 0x1480;
+            let sentinel = BASE + 0x1500;
+            match seed % 8 {
+                0 => chain(c, list, &[], sentinel, list),
+                1 => {
+                    chain(c, list, &[n0], sentinel, list);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, false, 2, 0));
                 }
-                let hi = if seed % 4 == 0 {
-                    0x8000_0001_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | list as u64;
-            },
-        );
+                2 => {
+                    chain(c, list, &[n0, n1], sentinel, list);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 2, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, false, 1, 0));
+                }
+                3 => {
+                    chain(c, list, &[n0, n1], sentinel, list);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 7, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, false, 1, 0));
+                }
+                4 => {
+                    chain(c, list, &[n0, n1, n2], sentinel, list);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 1, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, true, 6, 0));
+                    w32(c, n2 + 0x1c, state_flags(&mut r, false, 2, 0));
+                }
+                5 => {
+                    chain(c, list, &[n0, n1, n2], sentinel, list);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 6, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, true, 5, 0));
+                    w32(c, n2 + 0x1c, state_flags(&mut r, false, 7, 0));
+                }
+                6 => {
+                    chain(c, list, &[n0, n1], sentinel, list);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 2, 0));
+                    w32(c, n1 + 0x1c, state_flags(&mut r, false, 6, 0));
+                }
+                _ => {
+                    chain(c, list, &[n0], sentinel, list);
+                    w32(c, n0 + 0x1c, state_flags(&mut r, true, 7, 0));
+                    w32(c, sentinel + 0x1c, state_flags(&mut r, false, 0, 0));
+                }
+            }
+            let hi = if seed % 4 == 0 {
+                0x8000_0001_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | list as u64;
+        });
     }
 
     // --- UIStateMgr_CloseTopStateAndPopups. ----------------------------------------------------
     // Branches: empty list; clean first node id < 6 and id >= 6 (final promotion); popup chain
     // with id < 6 / >= 6; final stopping node id < 6 / >= 6; return link zero and non-zero.
 
-    pair!(
-        old_close_top,
-        new_close_top,
-        ssx3_ee::s13::f_0039f718__generated,
-        a_ui_state_mgr_close_top_state_and_popups
-    );
+    pair!(new_close_top, a_ui_state_mgr_close_top_state_and_popups);
 
     #[test]
     fn ui_state_mgr_close_top_state_and_popups_boundary() {
-        fakes::boundary(old_close_top, new_close_top, 16, &|c, seed| {
+        fakes::boundary(new_close_top, 16, &|c, seed| {
             c.pc = 0x0039_f718;
             let mut r = setup_machine(c, seed, 0x39f718);
             let list = BASE + 0x1000;
@@ -1363,63 +1297,48 @@ mod tests {
     // Branches: empty list (sentinel self-loop -> 0); non-empty list returning its first node;
     // first node with self next link -> 0; high garbage in the forwarded list lane.
 
-    pair!(
-        old_list_first_wrapper,
-        new_list_first_wrapper,
-        ssx3_ee::s13::f_0039fae8__generated,
-        a_ui_list_first_wrapper
-    );
+    pair!(new_list_first_wrapper, a_ui_list_first_wrapper);
 
     #[test]
     fn ui_list_first_wrapper_boundary() {
-        fakes::boundary(
-            old_list_first_wrapper,
-            new_list_first_wrapper,
-            12,
-            &|c, seed| {
-                c.pc = 0x0039_fae8;
-                let _ = setup_machine(c, seed, 0x39fae8);
-                let list = BASE + 0x1000;
-                let node = BASE + 0x1400;
-                let sentinel = BASE + 0x1500;
-                match seed % 3 {
-                    0 => {
-                        w32(c, list + 4, sentinel);
-                        w32(c, sentinel + 4, sentinel);
-                    }
-                    1 => {
-                        w32(c, list + 4, node);
-                        w32(c, node + 4, sentinel);
-                    }
-                    _ => {
-                        w32(c, list + 4, node);
-                        w32(c, node + 4, node);
-                    }
+        fakes::boundary(new_list_first_wrapper, 12, &|c, seed| {
+            c.pc = 0x0039_fae8;
+            let _ = setup_machine(c, seed, 0x39fae8);
+            let list = BASE + 0x1000;
+            let node = BASE + 0x1400;
+            let sentinel = BASE + 0x1500;
+            match seed % 3 {
+                0 => {
+                    w32(c, list + 4, sentinel);
+                    w32(c, sentinel + 4, sentinel);
                 }
-                let hi = if seed % 2 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | list as u64;
-            },
-        );
+                1 => {
+                    w32(c, list + 4, node);
+                    w32(c, node + 4, sentinel);
+                }
+                _ => {
+                    w32(c, list + 4, node);
+                    w32(c, node + 4, node);
+                }
+            }
+            let hi = if seed % 2 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | list as u64;
+        });
     }
 
     // --- UIObject_dtor. ------------------------------------------------------------------------
     // Branches: child pointer null and present with positive/negative slot deltas; flags bit 0
     // clear and set; high garbage in this/flags lanes; whole-64-bit delete result.
 
-    pair!(
-        old_uiobject_dtor,
-        new_uiobject_dtor,
-        ssx3_ee::s13::f_0039fc48__generated,
-        a_uiobject_dtor
-    );
+    pair!(new_uiobject_dtor, a_uiobject_dtor);
 
     #[test]
     fn uiobject_dtor_boundary() {
-        fakes::boundary(old_uiobject_dtor, new_uiobject_dtor, 16, &|c, seed| {
+        fakes::boundary(new_uiobject_dtor, 16, &|c, seed| {
             c.pc = 0x0039_fc48;
             let mut r = setup_machine(c, seed, 0x39fc48);
             let this = BASE + 0x1000;
@@ -1458,17 +1377,11 @@ mod tests {
     // Leaf. All 64 combinations of align bits 0..5; edge floats; aliased dst/size where the
     // horizontal size read happens after the vertical store.
 
-    pair!(
-        old_apply_alignment,
-        new_apply_alignment,
-        ssx3_ee::s13::f_0039feb8__generated,
-        a_uiobject_apply_alignment
-    );
+    pair!(new_apply_alignment, a_uiobject_apply_alignment);
 
     #[test]
     fn uiobject_apply_alignment_boundary() {
         fakes::boundary_mapped(
-            old_apply_alignment,
             new_apply_alignment,
             64,
             &|c, seed| {
@@ -1504,17 +1417,11 @@ mod tests {
     // Leaf. Branches: sign-extended id equal (returns whole this), high word differing, low
     // word differing, id sign bit cases; high garbage in this returned whole.
 
-    pair!(
-        old_find_by_id,
-        new_find_by_id,
-        ssx3_ee::s13::f_0039ff60__generated,
-        a_uiobject_find_by_id
-    );
+    pair!(new_find_by_id, a_uiobject_find_by_id);
 
     #[test]
     fn uiobject_find_by_id_boundary() {
         fakes::boundary_mapped(
-            old_find_by_id,
             new_find_by_id,
             16,
             &|c, seed| {
@@ -1551,17 +1458,11 @@ mod tests {
     // --- UIObject_GetStateData. ----------------------------------------------------------------
     // Leaf. The three pointer dereferences; random state words including sign-bit values.
 
-    pair!(
-        old_get_state_data,
-        new_get_state_data,
-        ssx3_ee::s13::f_0039ff50__generated,
-        a_ui_object_get_state_data
-    );
+    pair!(new_get_state_data, a_ui_object_get_state_data);
 
     #[test]
     fn ui_object_get_state_data_boundary() {
         fakes::boundary_mapped(
-            old_get_state_data,
             new_get_state_data,
             16,
             &|c, seed| {
@@ -1591,16 +1492,11 @@ mod tests {
     // and negative vtable deltas; high garbage in the incoming list lane. Event heads are
     // converted with the resumable frame but not reached at 60 Hz (no cycles charged natively).
 
-    pair!(
-        old_destroy_all,
-        new_destroy_all,
-        ssx3_ee::s13::f_0039f8c8__generated,
-        a_ui_state_mgr_destroy_all
-    );
+    pair!(new_destroy_all, a_ui_state_mgr_destroy_all);
 
     #[test]
     fn ui_state_mgr_destroy_all_boundary() {
-        fakes::boundary(old_destroy_all, new_destroy_all, 27, &|c, seed| {
+        fakes::boundary(new_destroy_all, 27, &|c, seed| {
             let mut r = setup_machine(c, seed, 0x39f8c8);
             c.pc = DESTROY_ENTRY;
             let this = BASE + 0x1000;
@@ -1668,71 +1564,56 @@ mod tests {
     // and truncated, the animation pointer reloaded after the call (mutated by the fake), high
     // bits of the callee's return word ignored, edge floats and signed frame counts.
 
-    pair!(
-        old_set_anim_progress,
-        new_set_anim_progress,
-        ssx3_ee::s13::f_0039fd80__generated,
-        a_ui_object_set_anim_progress
-    );
+    pair!(new_set_anim_progress, a_ui_object_set_anim_progress);
 
     #[test]
     fn ui_object_set_anim_progress_boundary() {
-        fakes::boundary(
-            old_set_anim_progress,
-            new_set_anim_progress,
-            24,
-            &|c, seed| {
-                c.pc = 0x0039_fd80;
-                let mut r = setup_machine(c, seed, 0x39fd80);
-                let this = BASE + 0x1000;
-                let anim = BASE + 0x1100;
-                let anim2 = BASE + 0x1200;
-                if seed % 4 == 0 {
-                    w32(c, this + 0xc, 0);
-                } else {
-                    w32(c, this + 0xc, anim);
-                    w16(c, anim + 0xa, r.next_u32() as u16);
-                    w16(c, anim2 + 0xa, r.next_u32() as u16);
-                    let frames: u32 = match seed % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0xffff_fffb,
-                        3 => 0x0000_7fff,
-                        _ => 0xffff_8000,
-                    };
-                    let ret = ((r.next_u32() as u64) << 32) | frames as u64;
-                    w64(c, CFG_RET, ret);
-                    if seed % 3 != 0 {
-                        w32(c, CFG_MUT_ADDR, this + 0xc);
-                        w32(c, CFG_MUT_VAL, anim2);
-                    }
-                }
-                c.f[12] = r.edge_f32();
-                let hi = if seed % 5 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
+        fakes::boundary(new_set_anim_progress, 24, &|c, seed| {
+            c.pc = 0x0039_fd80;
+            let mut r = setup_machine(c, seed, 0x39fd80);
+            let this = BASE + 0x1000;
+            let anim = BASE + 0x1100;
+            let anim2 = BASE + 0x1200;
+            if seed % 4 == 0 {
+                w32(c, this + 0xc, 0);
+            } else {
+                w32(c, this + 0xc, anim);
+                w16(c, anim + 0xa, r.next_u32() as u16);
+                w16(c, anim2 + 0xa, r.next_u32() as u16);
+                let frames: u32 = match seed % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0xffff_fffb,
+                    3 => 0x0000_7fff,
+                    _ => 0xffff_8000,
                 };
-                c.g[A0][0] = hi | this as u64;
-                arm(c);
-            },
-        );
+                let ret = ((r.next_u32() as u64) << 32) | frames as u64;
+                w64(c, CFG_RET, ret);
+                if seed % 3 != 0 {
+                    w32(c, CFG_MUT_ADDR, this + 0xc);
+                    w32(c, CFG_MUT_VAL, anim2);
+                }
+            }
+            c.f[12] = r.edge_f32();
+            let hi = if seed % 5 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | this as u64;
+            arm(c);
+        });
     }
 
     // --- UIObject_IsAnimDone. ------------------------------------------------------------------
     // Branches: null animation (returns 0, no call); non-null animation forwarding whole v0
     // from the callee, including nonzero high words.
 
-    pair!(
-        old_is_anim_done,
-        new_is_anim_done,
-        ssx3_ee::s13::f_0039fdd8__generated,
-        a_ui_object_is_anim_done
-    );
+    pair!(new_is_anim_done, a_ui_object_is_anim_done);
 
     #[test]
     fn ui_object_is_anim_done_boundary() {
-        fakes::boundary(old_is_anim_done, new_is_anim_done, 15, &|c, seed| {
+        fakes::boundary(new_is_anim_done, 15, &|c, seed| {
             c.pc = 0x0039_fdd8;
             let mut r = setup_machine(c, seed, 0x39fdd8);
             let this = BASE + 0x1000;
@@ -1763,62 +1644,57 @@ mod tests {
     // The final UIList_PushFront returns void. Its caller observes the list and flags.
     #[test]
     fn ui_state_mgr_push_popup_boundary() {
-        fakes::boundary(
-            ssx3_ee::s13::f_0039f290__generated,
-            a_ui_state_mgr_push_popup,
-            32,
-            &|c, seed| {
-                c.pc = 0x0039_f290;
-                let mut r = setup_machine(c, seed, 0x39f290);
-                let list = BASE + 0x1000;
-                let state = BASE + 0x1200;
-                let popup = BASE + 0x1400;
-                let sentinel = BASE + 0x1500;
-                let bits = (seed / 4) % 4;
-                let popup_word = (r.next_u32() & !(NODE_B5 | NODE_LAYER_MASK))
-                    | (bits << 1)
-                    | (if seed % 2 == 0 { NODE_B5 } else { 0 });
-                w32(
-                    c,
-                    state + 0x1c,
-                    if seed % 4 == 3 {
-                        popup_word
-                    } else {
-                        r.next_u32()
-                    },
-                );
-                w32(c, popup + 0x1c, popup_word);
-                match seed % 4 {
-                    0 => {
-                        w32(c, state + 0x20, 0);
-                        chain(c, list, &[], sentinel, list);
-                    }
-                    1 => {
-                        w32(c, state + 0x20, 0);
-                        chain(c, list, &[popup], sentinel, list);
-                    }
-                    2 => {
-                        w32(c, state + 0x20, popup);
-                        chain(c, list, &[popup], sentinel, list);
-                    }
-                    _ => {
-                        w32(c, state + 0x20, state);
-                        chain(c, list, &[popup], sentinel, list);
-                    }
+        fakes::boundary(a_ui_state_mgr_push_popup, 32, &|c, seed| {
+            c.pc = 0x0039_f290;
+            let mut r = setup_machine(c, seed, 0x39f290);
+            let list = BASE + 0x1000;
+            let state = BASE + 0x1200;
+            let popup = BASE + 0x1400;
+            let sentinel = BASE + 0x1500;
+            let bits = (seed / 4) % 4;
+            let popup_word = (r.next_u32() & !(NODE_B5 | NODE_LAYER_MASK))
+                | (bits << 1)
+                | (if seed % 2 == 0 { NODE_B5 } else { 0 });
+            w32(
+                c,
+                state + 0x1c,
+                if seed % 4 == 3 {
+                    popup_word
+                } else {
+                    r.next_u32()
+                },
+            );
+            w32(c, popup + 0x1c, popup_word);
+            match seed % 4 {
+                0 => {
+                    w32(c, state + 0x20, 0);
+                    chain(c, list, &[], sentinel, list);
                 }
-                let hi_a = if seed % 5 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                let hi_b = if seed % 3 == 0 {
-                    0x0000_0001_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi_a | list as u64;
-                c.g[A1][0] = hi_b | state as u64;
-            },
-        );
+                1 => {
+                    w32(c, state + 0x20, 0);
+                    chain(c, list, &[popup], sentinel, list);
+                }
+                2 => {
+                    w32(c, state + 0x20, popup);
+                    chain(c, list, &[popup], sentinel, list);
+                }
+                _ => {
+                    w32(c, state + 0x20, state);
+                    chain(c, list, &[popup], sentinel, list);
+                }
+            }
+            let hi_a = if seed % 5 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            let hi_b = if seed % 3 == 0 {
+                0x0000_0001_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi_a | list as u64;
+            c.g[A1][0] = hi_b | state as u64;
+        });
     }
 }

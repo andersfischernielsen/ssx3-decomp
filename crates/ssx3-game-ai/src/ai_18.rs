@@ -951,7 +951,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -962,7 +962,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1012,14 +1012,8 @@ mod tests {
     /// A scrambled machine at `entry`, the fakes armed, the image loaded (the `.lit4` pool, the
     /// data-segment vectors and the animation tables), the stack window zeroed, the script
     /// counter reset, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1065,7 +1059,6 @@ mod tests {
         put32(c, RIDER + R_METRIX, METRIX);
     }
 
-    wrapped!(old_check_spin, ssx3_ee::s00::f_001308d8__generated);
     wrapped!(typed_check_spin, a_rider_board_press_sub_check_spin);
 
     // Branches: the stick under the dead zone, the board moving against the press (negative
@@ -1080,103 +1073,98 @@ mod tests {
     // the wanted one or not, special or not: flip the stance).
     #[test]
     fn rider_board_press_sub_check_spin_boundary() {
-        run(
-            old_check_spin,
-            typed_check_spin,
-            0x0013_08d8,
-            &|c, r, seed| {
-                rider_fixture(c, r);
-                let lits = [
-                    (LIT_STICK_SCALE, 1.0 / 31.0),
-                    (LIT_DEAD_ZONE, 0.1),
-                    (LIT_SETTLE_LOW, 0.2),
-                    (LIT_SETTLE_HIGH, 0.8),
-                    (LIT_SETTLE_MIN, 0.1),
-                    (LIT_ATAN_NEG_HALF, -std::f32::consts::FRAC_PI_2),
-                    (LIT_ATAN_POS_HALF, std::f32::consts::FRAC_PI_2),
-                    (LIT_ATAN_PLUS_PI, std::f32::consts::PI),
-                    (LIT_ATAN_MINUS_PI, std::f32::consts::PI),
-                    (LIT_PI, std::f32::consts::PI),
-                    (LIT_INV_TWO_PI, 1.0 / std::f32::consts::TAU),
-                    (LIT_TWO_PI, std::f32::consts::TAU),
-                    (LIT_TURN_LIMIT, 0.47),
-                    (LIT_LEAN_HARD_NEG, -0.85),
-                    (LIT_LEAN_HARD_POS, 0.85),
-                    (LIT_LEAN_SOFT_NEG, -0.15),
-                    (LIT_LEAN_SOFT_POS, 0.15),
-                    (LIT_TICK, 1.0 / 60.0),
-                    (LIT_WRAP_A_TWO_PI, std::f32::consts::TAU),
-                    (LIT_WRAP_A_INV, 1.0 / std::f32::consts::TAU),
-                    (LIT_WRAP_C_TWO_PI, std::f32::consts::TAU),
-                    (LIT_WRAP_C_INV, 1.0 / std::f32::consts::TAU),
-                    (LIT_WRAP_B_TWO_PI, std::f32::consts::TAU),
-                    (LIT_WRAP_B_INV, 1.0 / std::f32::consts::TAU),
-                    (LIT_INV_PI, std::f32::consts::FRAC_1_PI),
-                    (LIT_PRESS_LOW, 0.15),
-                    (LIT_PRESS_HIGH, 0.85),
-                    (LIT_PRESS_SPEED, 1.0 / 60.0),
-                ];
-                let lits = lits.map(|(off, v)| (GP_BASE.wrapping_add_signed(off), v));
-                // The hard step takes the lean to an end of the press window: exactly, as in the
-                // game, in half of the seeds.
-                if seed.is_multiple_of(2) {
-                    put_floats(c, &lits);
-                } else {
-                    put_equal_floats(c, &lits);
-                }
-                put32(c, SELF + BP_RIDER, RIDER);
-                let id = pick(r, &[0, 0, 0, 0, 1, 7]);
-                put32(c, SELF + BP_ID, id);
-                // The stick: the y field (bits 6..11) and the x field (bits 0..5).
-                let y = stick_field(r);
-                let x = stick_field(r);
-                let word = (r.next_u32() & !0xfff) | (y << 6) | x;
-                put32(c, PAD + PAD_STICK, word);
-                // The velocity and the board direction: the sign of their dot product varies.
-                let signs = [1.0f32, -1.0, 2.0, 0.5, 0.0, -3.0];
-                for off in [R_VELOCITY, R_DIRECTION] {
-                    let v: [u32; 4] = std::array::from_fn(|_| fpick(r, &signs));
-                    put_vec(c, RIDER + off, v);
-                }
-                let lean = fpick(
-                    r,
-                    &[
-                        0.0, 0.1, 0.18, 0.2, 0.21, 0.5, 0.6, 0.79, 0.8, 0.81, 0.9, -0.1, -0.3,
-                        -0.5, -0.6, -0.85, -0.9, 0.15, 0.84, 0.86, -0.2,
-                    ],
-                );
-                put32(c, RIDER + R_LEAN, lean);
-                let speed = fpick(r, &[0.0, 10.0, 30.0, 80.0, 200.0, -50.0, 1000.0]);
-                put32(c, RIDER + R_SPEED, speed);
-                let mode = pick(r, &[1, 1, 0, 2, 3]);
-                put32(c, RIDER + R_PRESS_MODE, mode);
-                // The script: the animation id of layer 2.
-                let anim = pick(
-                    r,
-                    &[
-                        0x25,
-                        0x26,
-                        0x1d,
-                        0x1e,
-                        0,
-                        5,
-                        0x24,
-                        0x27,
-                        0x1c,
-                        0x1f,
-                        0x1d,
-                        0x1e,
-                        0x25,
-                        0x26,
-                        u32::MAX,
-                    ],
-                );
-                put32(c, SCRIPT, anim);
-                args(c, &[SELF, PAD]);
-                // Half the seeds: the part's virtual-base pointer is a live typed word.
-                maybe_stale::<VbPtr>(c, r, SELF + BP_RIDER);
-            },
-        );
+        run(typed_check_spin, 0x0013_08d8, &|c, r, seed| {
+            rider_fixture(c, r);
+            let lits = [
+                (LIT_STICK_SCALE, 1.0 / 31.0),
+                (LIT_DEAD_ZONE, 0.1),
+                (LIT_SETTLE_LOW, 0.2),
+                (LIT_SETTLE_HIGH, 0.8),
+                (LIT_SETTLE_MIN, 0.1),
+                (LIT_ATAN_NEG_HALF, -std::f32::consts::FRAC_PI_2),
+                (LIT_ATAN_POS_HALF, std::f32::consts::FRAC_PI_2),
+                (LIT_ATAN_PLUS_PI, std::f32::consts::PI),
+                (LIT_ATAN_MINUS_PI, std::f32::consts::PI),
+                (LIT_PI, std::f32::consts::PI),
+                (LIT_INV_TWO_PI, 1.0 / std::f32::consts::TAU),
+                (LIT_TWO_PI, std::f32::consts::TAU),
+                (LIT_TURN_LIMIT, 0.47),
+                (LIT_LEAN_HARD_NEG, -0.85),
+                (LIT_LEAN_HARD_POS, 0.85),
+                (LIT_LEAN_SOFT_NEG, -0.15),
+                (LIT_LEAN_SOFT_POS, 0.15),
+                (LIT_TICK, 1.0 / 60.0),
+                (LIT_WRAP_A_TWO_PI, std::f32::consts::TAU),
+                (LIT_WRAP_A_INV, 1.0 / std::f32::consts::TAU),
+                (LIT_WRAP_C_TWO_PI, std::f32::consts::TAU),
+                (LIT_WRAP_C_INV, 1.0 / std::f32::consts::TAU),
+                (LIT_WRAP_B_TWO_PI, std::f32::consts::TAU),
+                (LIT_WRAP_B_INV, 1.0 / std::f32::consts::TAU),
+                (LIT_INV_PI, std::f32::consts::FRAC_1_PI),
+                (LIT_PRESS_LOW, 0.15),
+                (LIT_PRESS_HIGH, 0.85),
+                (LIT_PRESS_SPEED, 1.0 / 60.0),
+            ];
+            let lits = lits.map(|(off, v)| (GP_BASE.wrapping_add_signed(off), v));
+            // The hard step takes the lean to an end of the press window: exactly, as in the
+            // game, in half of the seeds.
+            if seed.is_multiple_of(2) {
+                put_floats(c, &lits);
+            } else {
+                put_equal_floats(c, &lits);
+            }
+            put32(c, SELF + BP_RIDER, RIDER);
+            let id = pick(r, &[0, 0, 0, 0, 1, 7]);
+            put32(c, SELF + BP_ID, id);
+            // The stick: the y field (bits 6..11) and the x field (bits 0..5).
+            let y = stick_field(r);
+            let x = stick_field(r);
+            let word = (r.next_u32() & !0xfff) | (y << 6) | x;
+            put32(c, PAD + PAD_STICK, word);
+            // The velocity and the board direction: the sign of their dot product varies.
+            let signs = [1.0f32, -1.0, 2.0, 0.5, 0.0, -3.0];
+            for off in [R_VELOCITY, R_DIRECTION] {
+                let v: [u32; 4] = std::array::from_fn(|_| fpick(r, &signs));
+                put_vec(c, RIDER + off, v);
+            }
+            let lean = fpick(
+                r,
+                &[
+                    0.0, 0.1, 0.18, 0.2, 0.21, 0.5, 0.6, 0.79, 0.8, 0.81, 0.9, -0.1, -0.3, -0.5,
+                    -0.6, -0.85, -0.9, 0.15, 0.84, 0.86, -0.2,
+                ],
+            );
+            put32(c, RIDER + R_LEAN, lean);
+            let speed = fpick(r, &[0.0, 10.0, 30.0, 80.0, 200.0, -50.0, 1000.0]);
+            put32(c, RIDER + R_SPEED, speed);
+            let mode = pick(r, &[1, 1, 0, 2, 3]);
+            put32(c, RIDER + R_PRESS_MODE, mode);
+            // The script: the animation id of layer 2.
+            let anim = pick(
+                r,
+                &[
+                    0x25,
+                    0x26,
+                    0x1d,
+                    0x1e,
+                    0,
+                    5,
+                    0x24,
+                    0x27,
+                    0x1c,
+                    0x1f,
+                    0x1d,
+                    0x1e,
+                    0x25,
+                    0x26,
+                    u32::MAX,
+                ],
+            );
+            put32(c, SCRIPT, anim);
+            args(c, &[SELF, PAD]);
+            // Half the seeds: the part's virtual-base pointer is a live typed word.
+            maybe_stale::<VbPtr>(c, r, SELF + BP_RIDER);
+        });
     }
 
     // Branches: the animation 37..38 (the lean at or under 0.5: spin with mode 1; over: flip),
@@ -1184,7 +1172,6 @@ mod tests {
     #[test]
     fn rider_board_press_sub_finish_press_boundary() {
         run(
-            ssx3_ee::s00::f_00131428__generated,
             a_rider_board_press_sub_finish_press,
             0x0013_1428,
             &|c, r, _seed| {
@@ -1222,28 +1209,23 @@ mod tests {
     // cases; the three types of the mode 1 row.
     #[test]
     fn rider_handplant_sub_enter_boundary() {
-        run(
-            ssx3_ee::s01::f_001328b0__generated,
-            a_rider_handplant_sub_enter,
-            0x0013_28b0,
-            &|c, r, _seed| {
-                rider_fixture(c, r);
-                put32(c, SELF + HP_RIDER, RIDER);
-                let enter = fpick(r, &[0.0, 0.5, 1.0, 2.0, 3.5, -1.0, 0.01]);
-                put32(c, SELF + HP_ENTER_SEC, enter);
-                let ty = pick(r, &[0, 1, 2]);
-                put32(c, SELF + HP_TYPE, ty);
-                for t in 0..3u32 {
-                    let anim = r.next_u32() % 64;
-                    put32(c, handplant_row(1, t), anim);
-                    let flip = r.next_u32() % 2;
-                    put32(c, handplant_row(1, t) + 4, flip);
-                }
-                args(c, &[SELF]);
-                // Half the seeds: the part's virtual-base pointer is a live typed word.
-                maybe_stale::<VbPtr>(c, r, SELF + HP_RIDER);
-            },
-        );
+        run(a_rider_handplant_sub_enter, 0x0013_28b0, &|c, r, _seed| {
+            rider_fixture(c, r);
+            put32(c, SELF + HP_RIDER, RIDER);
+            let enter = fpick(r, &[0.0, 0.5, 1.0, 2.0, 3.5, -1.0, 0.01]);
+            put32(c, SELF + HP_ENTER_SEC, enter);
+            let ty = pick(r, &[0, 1, 2]);
+            put32(c, SELF + HP_TYPE, ty);
+            for t in 0..3u32 {
+                let anim = r.next_u32() % 64;
+                put32(c, handplant_row(1, t), anim);
+                let flip = r.next_u32() % 2;
+                put32(c, handplant_row(1, t) + 4, flip);
+            }
+            args(c, &[SELF]);
+            // Half the seeds: the part's virtual-base pointer is a live typed word.
+            maybe_stale::<VbPtr>(c, r, SELF + HP_RIDER);
+        });
     }
 
     // Leaf (the VU0 length and the flag words): the velocity length under, at and over the
@@ -1252,7 +1234,6 @@ mod tests {
     #[test]
     fn rider_handplant_control_init_boundary() {
         run(
-            ssx3_ee::s01::f_001329b0__generated,
             a_rider_handplant_control_init,
             0x0013_29b0,
             &|c, r, _seed| {
@@ -1295,7 +1276,6 @@ mod tests {
     #[test]
     fn rider_handplant_sub_play_anim_boundary() {
         run(
-            ssx3_ee::s01::f_00132fb8__generated,
             a_rider_handplant_sub_play_anim,
             0x0013_2fb8,
             &|c, r, _seed| {
@@ -1325,30 +1305,25 @@ mod tests {
     // image.
     #[test]
     fn rider_uber_grind_sub_enter_boundary() {
-        run(
-            ssx3_ee::s01::f_00136268__generated,
-            a_rider_uber_grind_sub_enter,
-            0x0013_6268,
-            &|c, r, _seed| {
-                rider_fixture(c, r);
-                put32(c, SELF + UG_RIDER, RIDER);
-                let index = pick(r, &[0, 1, 2, 3, 5]);
-                put32(c, SELF + UG_INDEX, index);
-                let stance = pick(r, &[4, 3, 2, 0, 1, 5, u32::MAX, 4, 3, 2]);
-                put32(c, RIDER + R_STANCE, stance);
-                for i in 0..9u32 {
-                    let v = r.next_u32() % 64;
-                    put32(c, UBER_TABLE + UBER_STRIDE * index + 4 * i, v);
-                }
-                let base: [u32; 4] = std::array::from_fn(|_| r.next_u32());
-                put_vec(c, ROT_BASE, base);
-                for (i, v) in [0.25f32, -1.0, 0.75].into_iter().enumerate() {
-                    put32(c, ROT_AXIS + 4 * i as u32, v.to_bits());
-                }
-                args(c, &[SELF]);
-                // Half the seeds: the part's virtual-base pointer is a live typed word.
-                maybe_stale::<VbPtr>(c, r, SELF + UG_RIDER);
-            },
-        );
+        run(a_rider_uber_grind_sub_enter, 0x0013_6268, &|c, r, _seed| {
+            rider_fixture(c, r);
+            put32(c, SELF + UG_RIDER, RIDER);
+            let index = pick(r, &[0, 1, 2, 3, 5]);
+            put32(c, SELF + UG_INDEX, index);
+            let stance = pick(r, &[4, 3, 2, 0, 1, 5, u32::MAX, 4, 3, 2]);
+            put32(c, RIDER + R_STANCE, stance);
+            for i in 0..9u32 {
+                let v = r.next_u32() % 64;
+                put32(c, UBER_TABLE + UBER_STRIDE * index + 4 * i, v);
+            }
+            let base: [u32; 4] = std::array::from_fn(|_| r.next_u32());
+            put_vec(c, ROT_BASE, base);
+            for (i, v) in [0.25f32, -1.0, 0.75].into_iter().enumerate() {
+                put32(c, ROT_AXIS + 4 * i as u32, v.to_bits());
+            }
+            args(c, &[SELF]);
+            // Half the seeds: the part's virtual-base pointer is a live typed word.
+            maybe_stale::<VbPtr>(c, r, SELF + UG_RIDER);
+        });
     }
 }

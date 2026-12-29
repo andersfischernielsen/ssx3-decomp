@@ -720,7 +720,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -729,7 +729,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -764,15 +764,8 @@ mod tests {
 
     /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed
     /// with the scripts, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -857,7 +850,7 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident, |$c:ident, $r:ident, $seed:ident| $fix:expr) => {
             #[test]
             fn $test() {
-                run(ssx3_ee::s00::$gen, $adapter, $addr, SEEDS, &|$c, $r| {
+                run($adapter, $addr, SEEDS, &|$c, $r| {
                     let $seed = $r.next_u32();
                     $fix
                 });

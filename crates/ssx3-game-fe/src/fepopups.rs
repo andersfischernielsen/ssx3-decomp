@@ -3989,7 +3989,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     // Fixture map (this unit's assigned range 0x0120_0000.., gate 0x0120_f000). Every callee is
     // a gated fake: static callees through their override slot, virtual ones through the
@@ -4119,7 +4118,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     match callee_mode(c, $address) {
                         // The old body's callee runs as the real generated body (its own
@@ -4138,7 +4137,7 @@ mod tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }
@@ -4147,553 +4146,553 @@ mod tests {
         (
             fake_001c55f8,
             ssx3_ee::s03::OVERRIDE_001C55F8,
-            ssx3_ee::s03::f_001c55f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_55f8
         ),
         (
             fake_001c5750,
             ssx3_ee::s03::OVERRIDE_001C5750,
-            ssx3_ee::s03::f_001c5750__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_5750
         ),
         (
             fake_001c57c0,
             ssx3_ee::s03::OVERRIDE_001C57C0,
-            ssx3_ee::s03::f_001c57c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_57c0
         ),
         (
             fake_001c5800,
             ssx3_ee::s03::OVERRIDE_001C5800,
-            ssx3_ee::s03::f_001c5800__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_5800
         ),
         (
             fake_001c58d0,
             ssx3_ee::s03::OVERRIDE_001C58D0,
-            ssx3_ee::s03::f_001c58d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_58d0
         ),
         (
             fake_001c58e8,
             ssx3_ee::s03::OVERRIDE_001C58E8,
-            ssx3_ee::s03::f_001c58e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_58e8
         ),
         (
             fake_001c5f20,
             ssx3_ee::s03::OVERRIDE_001C5F20,
-            ssx3_ee::s03::f_001c5f20__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_5f20
         ),
         (
             fake_001c6230,
             ssx3_ee::s03::OVERRIDE_001C6230,
-            ssx3_ee::s03::f_001c6230__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_6230
         ),
         (
             fake_001c66e8,
             ssx3_ee::s03::OVERRIDE_001C66E8,
-            ssx3_ee::s03::f_001c66e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_66e8
         ),
         (
             fake_001c6b08,
             ssx3_ee::s03::OVERRIDE_001C6B08,
-            ssx3_ee::s03::f_001c6b08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_6b08
         ),
         (
             fake_001c6d30,
             ssx3_ee::s03::OVERRIDE_001C6D30,
-            ssx3_ee::s03::f_001c6d30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_6d30
         ),
         (
             fake_001c7040,
             ssx3_ee::s03::OVERRIDE_001C7040,
-            ssx3_ee::s03::f_001c7040__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_7040
         ),
         (
             fake_001c70f0,
             ssx3_ee::s03::OVERRIDE_001C70F0,
-            ssx3_ee::s03::f_001c70f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_70f0
         ),
         (
             fake_001c7258,
             ssx3_ee::s03::OVERRIDE_001C7258,
-            ssx3_ee::s03::f_001c7258__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_7258
         ),
         (
             fake_001c7388,
             ssx3_ee::s03::OVERRIDE_001C7388,
-            ssx3_ee::s03::f_001c7388__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_7388
         ),
         (
             fake_001c75c8,
             ssx3_ee::s03::OVERRIDE_001C75C8,
-            ssx3_ee::s03::f_001c75c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_75c8
         ),
         (
             fake_001c7620,
             ssx3_ee::s03::OVERRIDE_001C7620,
-            ssx3_ee::s03::f_001c7620__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_7620
         ),
         (
             fake_001c7738,
             ssx3_ee::s03::OVERRIDE_001C7738,
-            ssx3_ee::s03::f_001c7738__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_7738
         ),
         (
             fake_001c78c0,
             ssx3_ee::s03::OVERRIDE_001C78C0,
-            ssx3_ee::s03::f_001c78c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_78c0
         ),
         (
             fake_001c7be0,
             ssx3_ee::s03::OVERRIDE_001C7BE0,
-            ssx3_ee::s03::f_001c7be0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_7be0
         ),
         (
             fake_001c7c20,
             ssx3_ee::s03::OVERRIDE_001C7C20,
-            ssx3_ee::s03::f_001c7c20__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_7c20
         ),
         (
             fake_001c7eb0,
             ssx3_ee::s03::OVERRIDE_001C7EB0,
-            ssx3_ee::s03::f_001c7eb0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_7eb0
         ),
         (
             fake_001c8050,
             ssx3_ee::s03::OVERRIDE_001C8050,
-            ssx3_ee::s03::f_001c8050__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_8050
         ),
         (
             fake_001c80e8,
             ssx3_ee::s03::OVERRIDE_001C80E8,
-            ssx3_ee::s03::f_001c80e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_80e8
         ),
         (
             fake_001c8258,
             ssx3_ee::s03::OVERRIDE_001C8258,
-            ssx3_ee::s03::f_001c8258__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_8258
         ),
         (
             fake_001c8320,
             ssx3_ee::s03::OVERRIDE_001C8320,
-            ssx3_ee::s03::f_001c8320__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_8320
         ),
         (
             fake_001c84a8,
             ssx3_ee::s03::OVERRIDE_001C84A8,
-            ssx3_ee::s03::f_001c84a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_84a8
         ),
         (
             fake_001c8568,
             ssx3_ee::s03::OVERRIDE_001C8568,
-            ssx3_ee::s03::f_001c8568__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_8568
         ),
         (
             fake_001c8628,
             ssx3_ee::s03::OVERRIDE_001C8628,
-            ssx3_ee::s03::f_001c8628__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_8628
         ),
         (
             fake_001c8678,
             ssx3_ee::s03::OVERRIDE_001C8678,
-            ssx3_ee::s03::f_001c8678__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_8678
         ),
         (
             fake_001c8758,
             ssx3_ee::s03::OVERRIDE_001C8758,
-            ssx3_ee::s03::f_001c8758__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_8758
         ),
         (
             fake_001c88c8,
             ssx3_ee::s03::OVERRIDE_001C88C8,
-            ssx3_ee::s03::f_001c88c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_88c8
         ),
         (
             fake_001c8930,
             ssx3_ee::s03::OVERRIDE_001C8930,
-            ssx3_ee::s03::f_001c8930__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_8930
         ),
         (
             fake_001c9038,
             ssx3_ee::s03::OVERRIDE_001C9038,
-            ssx3_ee::s03::f_001c9038__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_9038
         ),
         (
             fake_001c9210,
             ssx3_ee::s03::OVERRIDE_001C9210,
-            ssx3_ee::s03::f_001c9210__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_9210
         ),
         (
             fake_001c93b0,
             ssx3_ee::s03::OVERRIDE_001C93B0,
-            ssx3_ee::s03::f_001c93b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_93b0
         ),
         (
             fake_001c94b0,
             ssx3_ee::s03::OVERRIDE_001C94B0,
-            ssx3_ee::s03::f_001c94b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_94b0
         ),
         (
             fake_001c9648,
             ssx3_ee::s03::OVERRIDE_001C9648,
-            ssx3_ee::s03::f_001c9648__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_9648
         ),
         (
             fake_001c97e0,
             ssx3_ee::s03::OVERRIDE_001C97E0,
-            ssx3_ee::s03::f_001c97e0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_97e0
         ),
         (
             fake_001c9938,
             ssx3_ee::s03::OVERRIDE_001C9938,
-            ssx3_ee::s03::f_001c9938__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_9938
         ),
         (
             fake_001c9b28,
             ssx3_ee::s03::OVERRIDE_001C9B28,
-            ssx3_ee::s03::f_001c9b28__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_9b28
         ),
         (
             fake_001c9b68,
             ssx3_ee::s03::OVERRIDE_001C9B68,
-            ssx3_ee::s03::f_001c9b68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_9b68
         ),
         (
             fake_001c9b98,
             ssx3_ee::s03::OVERRIDE_001C9B98,
-            ssx3_ee::s03::f_001c9b98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_9b98
         ),
         (
             fake_001c9cd0,
             ssx3_ee::s03::OVERRIDE_001C9CD0,
-            ssx3_ee::s03::f_001c9cd0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_9cd0
         ),
         (
             fake_001ca488,
             ssx3_ee::s03::OVERRIDE_001CA488,
-            ssx3_ee::s03::f_001ca488__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_a488
         ),
         (
             fake_001ca4c0,
             ssx3_ee::s03::OVERRIDE_001CA4C0,
-            ssx3_ee::s03::f_001ca4c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_a4c0
         ),
         (
             fake_001ca6a0,
             ssx3_ee::s03::OVERRIDE_001CA6A0,
-            ssx3_ee::s03::f_001ca6a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_a6a0
         ),
         (
             fake_001cb030,
             ssx3_ee::s04::OVERRIDE_001CB030,
-            ssx3_ee::s04::f_001cb030__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_b030
         ),
         (
             fake_001cb418,
             ssx3_ee::s04::OVERRIDE_001CB418,
-            ssx3_ee::s04::f_001cb418__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_b418
         ),
         (
             fake_001ccf00,
             ssx3_ee::s04::OVERRIDE_001CCF00,
-            ssx3_ee::s04::f_001ccf00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_cf00
         ),
         (
             fake_001cd088,
             ssx3_ee::s04::OVERRIDE_001CD088,
-            ssx3_ee::s04::f_001cd088__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_d088
         ),
         (
             fake_002c2580,
             ssx3_ee::s08::OVERRIDE_002C2580,
-            ssx3_ee::s08::f_002c2580__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002c_2580
         ),
         (
             fake_00317670,
             ssx3_ee::s10::OVERRIDE_00317670,
-            ssx3_ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7670
         ),
         (
             fake_00317d70,
             ssx3_ee::s10::OVERRIDE_00317D70,
-            ssx3_ee::s10::f_00317d70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7d70
         ),
         (
             fake_00317e30,
             ssx3_ee::s10::OVERRIDE_00317E30,
-            ssx3_ee::s10::f_00317e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7e30
         ),
         (
             fake_00317e98,
             ssx3_ee::s10::OVERRIDE_00317E98,
-            ssx3_ee::s10::f_00317e98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7e98
         ),
         (
             fake_00318260,
             ssx3_ee::s10::OVERRIDE_00318260,
-            ssx3_ee::s10::f_00318260__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_8260
         ),
         (
             fake_003184e8,
             ssx3_ee::s10::OVERRIDE_003184E8,
-            ssx3_ee::s10::f_003184e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_84e8
         ),
         (
             fake_00391fb0,
             ssx3_ee::s12::OVERRIDE_00391FB0,
-            ssx3_ee::s12::f_00391fb0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_1fb0
         ),
         (
             fake_003921f0,
             ssx3_ee::s12::OVERRIDE_003921F0,
-            ssx3_ee::s12::f_003921f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_21f0
         ),
         (
             fake_00392ba8,
             ssx3_ee::s13::OVERRIDE_00392BA8,
-            ssx3_ee::s13::f_00392ba8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_2ba8
         ),
         (
             fake_00392c60,
             ssx3_ee::s13::OVERRIDE_00392C60,
-            ssx3_ee::s13::f_00392c60__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_2c60
         ),
         (
             fake_00397870,
             ssx3_ee::s13::OVERRIDE_00397870,
-            ssx3_ee::s13::f_00397870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_7870
         ),
         (
             fake_00397cc0,
             ssx3_ee::s13::OVERRIDE_00397CC0,
-            ssx3_ee::s13::f_00397cc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_7cc0
         ),
         (
             fake_0039b960,
             ssx3_ee::s13::OVERRIDE_0039B960,
-            ssx3_ee::s13::f_0039b960__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_b960
         ),
         (
             fake_0039c778,
             ssx3_ee::s13::OVERRIDE_0039C778,
-            ssx3_ee::s13::f_0039c778__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_c778
         ),
         (
             fake_0039c870,
             ssx3_ee::s13::OVERRIDE_0039C870,
-            ssx3_ee::s13::f_0039c870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_c870
         ),
         (
             fake_0039d860,
             ssx3_ee::s13::OVERRIDE_0039D860,
-            ssx3_ee::s13::f_0039d860__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_d860
         ),
         (
             fake_0039e318,
             ssx3_ee::s13::OVERRIDE_0039E318,
-            ssx3_ee::s13::f_0039e318__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_e318
         ),
         (
             fake_0039e390,
             ssx3_ee::s13::OVERRIDE_0039E390,
-            ssx3_ee::s13::f_0039e390__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_e390
         ),
         (
             fake_0039e4a0,
             ssx3_ee::s13::OVERRIDE_0039E4A0,
-            ssx3_ee::s13::f_0039e4a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_e4a0
         ),
         (
             fake_0039e510,
             ssx3_ee::s13::OVERRIDE_0039E510,
-            ssx3_ee::s13::f_0039e510__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_e510
         ),
         (
             fake_0039e6b8,
             ssx3_ee::s13::OVERRIDE_0039E6B8,
-            ssx3_ee::s13::f_0039e6b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_e6b8
         ),
         (
             fake_0039f190,
             ssx3_ee::s13::OVERRIDE_0039F190,
-            ssx3_ee::s13::f_0039f190__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_f190
         ),
         (
             fake_0039f290,
             ssx3_ee::s13::OVERRIDE_0039F290,
-            ssx3_ee::s13::f_0039f290__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_f290
         ),
         (
             fake_003a04f0,
             ssx3_ee::s13::OVERRIDE_003A04F0,
-            ssx3_ee::s13::f_003a04f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_04f0
         ),
         (
             fake_003a0c00,
             ssx3_ee::s13::OVERRIDE_003A0C00,
-            ssx3_ee::s13::f_003a0c00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0c00
         ),
         (
             fake_003a0c28,
             ssx3_ee::s13::OVERRIDE_003A0C28,
-            ssx3_ee::s13::f_003a0c28__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0c28
         ),
         (
             fake_003a0c50,
             ssx3_ee::s13::OVERRIDE_003A0C50,
-            ssx3_ee::s13::f_003a0c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0c50
         ),
         (
             fake_003a0e90,
             ssx3_ee::s13::OVERRIDE_003A0E90,
-            ssx3_ee::s13::f_003a0e90__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0e90
         ),
         (
             fake_003a1000,
             ssx3_ee::s13::OVERRIDE_003A1000,
-            ssx3_ee::s13::f_003a1000__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_1000
         ),
         (
             fake_003dbca0,
             ssx3_ee::s14::OVERRIDE_003DBCA0,
-            ssx3_ee::s14::f_003dbca0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003d_bca0
         ),
         (
             fake_003dbe20,
             ssx3_ee::s14::OVERRIDE_003DBE20,
-            ssx3_ee::s14::f_003dbe20__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003d_be20
         ),
         (
             fake_00411f70,
             ssx3_ee::s15::OVERRIDE_00411F70,
-            ssx3_ee::s15::f_00411f70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_1f70
         ),
         (
             fake_00411fd8,
             ssx3_ee::s15::OVERRIDE_00411FD8,
-            ssx3_ee::s15::f_00411fd8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_1fd8
         ),
         (
             fake_004127a8,
             ssx3_ee::s15::OVERRIDE_004127A8,
-            ssx3_ee::s15::f_004127a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_27a8
         ),
         (
             fake_00413af8,
             ssx3_ee::s15::OVERRIDE_00413AF8,
-            ssx3_ee::s15::f_00413af8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_3af8
         ),
         (
             fake_00416210,
             ssx3_ee::s15::OVERRIDE_00416210,
-            ssx3_ee::s15::f_00416210__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_6210
         ),
         (
             fake_004162d0,
             ssx3_ee::s15::OVERRIDE_004162D0,
-            ssx3_ee::s15::f_004162d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_62d0
         ),
         (
             fake_004166f4,
             ssx3_ee::s15::OVERRIDE_004166F4,
-            ssx3_ee::s15::f_004166f4__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_66f4
         ),
         (
             fake_00416810,
             ssx3_ee::s15::OVERRIDE_00416810,
-            ssx3_ee::s15::f_00416810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_6810
         ),
         (
             fake_00417828,
             ssx3_ee::s15::OVERRIDE_00417828,
-            ssx3_ee::s15::f_00417828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_7828
         ),
     );
@@ -5566,31 +5565,29 @@ mod tests {
                     [(r.next_u32() % 10) as usize];
             }
             0x001c_a6a0 => {
+                // The "..." the entry text is cut to (rodata): on hash bytes the dots measure
+                // wider than the widget and the cut loop never ends.
+                difftest::put_c_str(c, DOTS, "...");
                 c.g[A1][0] = widget(1 + seed % 8);
                 c.g[A2][0] = sx(STRINGS + 0x80 * (seed % 4));
             }
+            // The old body's "Option%d" format (rodata; on hash bytes its text overruns the stack
+            // buffer). The typed side hashes the same "Option<i>" names.
+            0x001c_6230 => difftest::put_c_str(c, 0x0046_6080, "Option%d"),
             _ => {}
         }
     }
 
-    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    fn boundary(new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary(new, seeds, &|c, seed| setup(c, seed, entry));
     }
 
-    fn boundary_find(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        fakes::boundary_mapped(
-            old,
-            new,
-            seeds,
-            &|c, seed| setup(c, seed, entry),
-            find_map,
-            &[],
-        );
+    fn boundary_find(new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary_mapped(new, seeds, &|c, seed| setup(c, seed, entry), find_map, &[]);
     }
 
-    fn boundary_leaf(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+    fn boundary_leaf(new: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             new,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -5600,11 +5597,7 @@ mod tests {
     }
 
     macro_rules! return_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -5613,11 +5606,7 @@ mod tests {
     }
 
     macro_rules! float_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                c.bus.write32(RESULT, c.f[0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write32(RESULT, c.f[0]);
@@ -5625,141 +5614,51 @@ mod tests {
         };
     }
 
-    return_pair!(
-        old_001c58e8,
-        new_001c58e8,
-        ssx3_ee::s03::f_001c58e8__generated,
-        popup_confirm_base_ctor_a
-    );
-    return_pair!(
-        old_001c5a90,
-        new_001c5a90,
-        ssx3_ee::s03::f_001c5a90__generated,
-        popup_confirm_base_dtor_a
-    );
-    return_pair!(
-        old_001c5b68,
-        new_001c5b68,
-        ssx3_ee::s03::f_001c5b68__generated,
-        popup_confirm_v05_a
-    );
-    return_pair!(
-        old_001c5c30,
-        new_001c5c30,
-        ssx3_ee::s03::f_001c5c30__generated,
-        popup_confirm_transition_in_a
-    );
-    return_pair!(
-        old_001c5dd0,
-        new_001c5dd0,
-        ssx3_ee::s03::f_001c5dd0__generated,
-        popup_confirm_transition_out_a
-    );
-    return_pair!(
-        old_001c6d30,
-        new_001c6d30,
-        ssx3_ee::s03::f_001c6d30__generated,
-        popup_confirm_layout_text_entry_a
-    );
-    return_pair!(
-        old_001c75c8,
-        new_001c75c8,
-        ssx3_ee::s03::f_001c75c8__generated,
-        popup_confirm_select_option_a
-    );
-    float_pair!(
-        old_001c7be0,
-        new_001c7be0,
-        ssx3_ee::s03::f_001c7be0__generated,
-        popup_confirm_get_centered_x_a
-    );
-    return_pair!(
-        old_001ca150,
-        new_001ca150,
-        ssx3_ee::s03::f_001ca150__generated,
-        popup_confirm_get_selection_a
-    );
-    return_pair!(
-        old_001ca180,
-        new_001ca180,
-        ssx3_ee::s03::f_001ca180__generated,
-        popup_confirm_on_widget_notify_a
-    );
-    return_pair!(
-        old_001ca4f8,
-        new_001ca4f8,
-        ssx3_ee::s03::f_001ca4f8__generated,
-        popup_confirm_v24_a
-    );
-    return_pair!(
-        old_001ca528,
-        new_001ca528,
-        ssx3_ee::s03::f_001ca528__generated,
-        popup_confirm_update_a
-    );
-    return_pair!(
-        old_001ca578,
-        new_001ca578,
-        ssx3_ee::s03::f_001ca578__generated,
-        popup_confirm_render_a
-    );
-    return_pair!(
-        old_001ddbd0,
-        new_001ddbd0,
-        ssx3_ee::s04::f_001ddbd0__generated,
-        popup_confirm_base_ctor_2_a
-    );
-    return_pair!(
-        old_001dde78,
-        new_001dde78,
-        ssx3_ee::s04::f_001dde78__generated,
-        popup_confirm_ctor_2_a
-    );
-    return_pair!(
-        old_001ddeb8,
-        new_001ddeb8,
-        ssx3_ee::s04::f_001ddeb8__generated,
-        popup_confirm_dtor_a
-    );
+    return_pair!(new_001c58e8, popup_confirm_base_ctor_a);
+    return_pair!(new_001c5a90, popup_confirm_base_dtor_a);
+    return_pair!(new_001c5b68, popup_confirm_v05_a);
+    return_pair!(new_001c5c30, popup_confirm_transition_in_a);
+    return_pair!(new_001c5dd0, popup_confirm_transition_out_a);
+    return_pair!(new_001c6d30, popup_confirm_layout_text_entry_a);
+    return_pair!(new_001c75c8, popup_confirm_select_option_a);
+    float_pair!(new_001c7be0, popup_confirm_get_centered_x_a);
+    return_pair!(new_001ca150, popup_confirm_get_selection_a);
+    return_pair!(new_001ca180, popup_confirm_on_widget_notify_a);
+    return_pair!(new_001ca4f8, popup_confirm_v24_a);
+    return_pair!(new_001ca528, popup_confirm_update_a);
+    return_pair!(new_001ca578, popup_confirm_render_a);
+    return_pair!(new_001ddbd0, popup_confirm_base_ctor_2_a);
+    return_pair!(new_001dde78, popup_confirm_ctor_2_a);
+    return_pair!(new_001ddeb8, popup_confirm_dtor_a);
 
     #[test]
     fn t_001c58e8_cfepopupconfirmbasector() {
-        boundary(old_001c58e8, new_001c58e8, 0x001c_58e8, 32);
+        boundary(new_001c58e8, 0x001c_58e8, 32);
     }
 
     #[test]
     fn t_001c5a90_cfepopupconfirmbasedtor() {
-        boundary(old_001c5a90, new_001c5a90, 0x001c_5a90, 32);
+        boundary(new_001c5a90, 0x001c_5a90, 32);
     }
 
     #[test]
     fn t_001c5af8_cfepopupconfirmv04() {
-        boundary(
-            ssx3_ee::s03::f_001c5af8__generated,
-            popup_confirm_v04_a,
-            0x001c_5af8,
-            48,
-        );
+        boundary(popup_confirm_v04_a, 0x001c_5af8, 48);
     }
 
     #[test]
     fn t_001c5b68_cfepopupconfirmv05() {
-        boundary(old_001c5b68, new_001c5b68, 0x001c_5b68, 32);
+        boundary(new_001c5b68, 0x001c_5b68, 32);
     }
 
     #[test]
     fn t_001c5b88_cfepopupconfirmv06() {
-        boundary(
-            ssx3_ee::s03::f_001c5b88__generated,
-            popup_confirm_v06_a,
-            0x001c_5b88,
-            48,
-        );
+        boundary(popup_confirm_v06_a, 0x001c_5b88, 48);
     }
 
     #[test]
     fn t_001c5c30_cfepopupconfirmv07() {
-        boundary(old_001c5c30, new_001c5c30, 0x001c_5c30, 64);
+        boundary(new_001c5c30, 0x001c_5c30, 64);
     }
 
     /// The grow-in takes as long at any rate: 25 calls at 60 (24 steps and the last), about
@@ -5794,328 +5693,177 @@ mod tests {
 
     #[test]
     fn t_001c5dd0_cfepopupconfirmtransitionout() {
-        boundary_leaf(old_001c5dd0, new_001c5dd0, 0x001c_5dd0, 8);
+        boundary_leaf(new_001c5dd0, 0x001c_5dd0, 8);
     }
 
     #[test]
     fn t_001c5e58_cfepopupconfirmsetcontentvisible() {
-        boundary(
-            ssx3_ee::s03::f_001c5e58__generated,
-            popup_confirm_set_content_visible_a,
-            0x001c_5e58,
-            48,
-        );
+        boundary(popup_confirm_set_content_visible_a, 0x001c_5e58, 48);
     }
 
     #[test]
     fn t_001c5f20_cfepopupconfirmsetfade() {
-        boundary(
-            ssx3_ee::s03::f_001c5f20__generated,
-            popup_confirm_set_fade_a,
-            0x001c_5f20,
-            48,
-        );
+        boundary(popup_confirm_set_fade_a, 0x001c_5f20, 48);
     }
 
     #[test]
     fn t_001c6230_cfepopupconfirmfindwidgets() {
-        boundary_find(
-            ssx3_ee::s03::f_001c6230__generated,
-            popup_confirm_find_widgets_a,
-            0x001c_6230,
-            48,
-        );
+        boundary_find(popup_confirm_find_widgets_a, 0x001c_6230, 48);
     }
 
     #[test]
     fn t_001c66e8_cfepopupconfirmapplybackgroundstyle() {
-        boundary(
-            ssx3_ee::s03::f_001c66e8__generated,
-            popup_confirm_apply_background_style_a,
-            0x001c_66e8,
-            64,
-        );
+        boundary(popup_confirm_apply_background_style_a, 0x001c_66e8, 64);
     }
 
     #[test]
     fn t_001c6b08_cfepopupconfirmapplyconfig() {
-        boundary(
-            ssx3_ee::s03::f_001c6b08__generated,
-            popup_confirm_apply_config_a,
-            0x001c_6b08,
-            64,
-        );
+        boundary(popup_confirm_apply_config_a, 0x001c_6b08, 64);
     }
 
     #[test]
     fn t_001c6d30_cfepopupconfirmlayouttextentry() {
-        boundary_find(old_001c6d30, new_001c6d30, 0x001c_6d30, 96);
+        boundary_find(new_001c6d30, 0x001c_6d30, 96);
     }
 
     #[test]
     fn t_001c7040_cfepopupconfirmlayoutposttext() {
-        boundary(
-            ssx3_ee::s03::f_001c7040__generated,
-            popup_confirm_layout_post_text_a,
-            0x001c_7040,
-            48,
-        );
+        boundary(popup_confirm_layout_post_text_a, 0x001c_7040, 48);
     }
 
     #[test]
     fn t_001c70f0_cfepopupconfirmresizetextwidgets() {
-        boundary(
-            ssx3_ee::s03::f_001c70f0__generated,
-            popup_confirm_resize_text_widgets_a,
-            0x001c_70f0,
-            48,
-        );
+        boundary(popup_confirm_resize_text_widgets_a, 0x001c_70f0, 48);
     }
 
     #[test]
     fn t_001c7258_cfepopupconfirmlayoutbodytext() {
-        boundary_find(
-            ssx3_ee::s03::f_001c7258__generated,
-            popup_confirm_layout_body_text_a,
-            0x001c_7258,
-            64,
-        );
+        boundary_find(popup_confirm_layout_body_text_a, 0x001c_7258, 64);
     }
 
     #[test]
     fn t_001c7388_cfepopupconfirmlayoutoptions() {
-        boundary_find(
-            ssx3_ee::s03::f_001c7388__generated,
-            popup_confirm_layout_options_a,
-            0x001c_7388,
-            96,
-        );
+        boundary_find(popup_confirm_layout_options_a, 0x001c_7388, 96);
     }
 
     #[test]
     fn t_001c75c8_cfepopupconfirmselectoption() {
-        boundary(old_001c75c8, new_001c75c8, 0x001c_75c8, 64);
+        boundary(new_001c75c8, 0x001c_75c8, 64);
     }
 
     #[test]
     fn t_001c7620_cfepopupconfirmcomputebackgroundscale() {
-        boundary(
-            ssx3_ee::s03::f_001c7620__generated,
-            popup_confirm_compute_background_scale_a,
-            0x001c_7620,
-            48,
-        );
+        boundary(popup_confirm_compute_background_scale_a, 0x001c_7620, 48);
     }
 
     #[test]
     fn t_001c7738_cfepopupconfirmapplybackgroundscale() {
-        boundary_leaf(
-            ssx3_ee::s03::f_001c7738__generated,
-            popup_confirm_apply_background_scale_a,
-            0x001c_7738,
-            64,
-        );
+        boundary_leaf(popup_confirm_apply_background_scale_a, 0x001c_7738, 64);
     }
 
     #[test]
     fn t_001c78c0_cfepopupconfirmpositionbackground() {
-        boundary(
-            ssx3_ee::s03::f_001c78c0__generated,
-            popup_confirm_position_background_a,
-            0x001c_78c0,
-            64,
-        );
+        boundary(popup_confirm_position_background_a, 0x001c_78c0, 64);
     }
 
     #[test]
     fn t_001c7be0_cfepopupconfirmgetcenteredx() {
-        boundary_leaf(old_001c7be0, new_001c7be0, 0x001c_7be0, 32);
+        boundary_leaf(new_001c7be0, 0x001c_7be0, 32);
     }
 
     #[test]
     fn t_001c7c20_cfepopupconfirmlayoutframe() {
-        boundary(
-            ssx3_ee::s03::f_001c7c20__generated,
-            popup_confirm_layout_frame_a,
-            0x001c_7c20,
-            48,
-        );
+        boundary(popup_confirm_layout_frame_a, 0x001c_7c20, 48);
     }
 
     #[test]
     fn t_001c7eb0_cfepopupconfirmlayouttextentrybox() {
-        boundary(
-            ssx3_ee::s03::f_001c7eb0__generated,
-            popup_confirm_layout_text_entry_box_a,
-            0x001c_7eb0,
-            48,
-        );
+        boundary(popup_confirm_layout_text_entry_box_a, 0x001c_7eb0, 48);
     }
 
     #[test]
     fn t_001c8050_cfepopupconfirmsettextfromdesc() {
-        boundary(
-            ssx3_ee::s03::f_001c8050__generated,
-            popup_confirm_set_text_from_desc_a,
-            0x001c_8050,
-            48,
-        );
+        boundary(popup_confirm_set_text_from_desc_a, 0x001c_8050, 48);
     }
 
     #[test]
     fn t_001c80e8_cfepopupconfirmdesctostring() {
-        boundary_find(
-            ssx3_ee::s03::f_001c80e8__generated,
-            popup_confirm_desc_to_string_a,
-            0x001c_80e8,
-            64,
-        );
+        boundary_find(popup_confirm_desc_to_string_a, 0x001c_80e8, 64);
     }
 
     #[test]
     fn t_001c8258_cfepopupconfirmgetwidgettext() {
-        boundary(
-            ssx3_ee::s03::f_001c8258__generated,
-            popup_confirm_get_widget_text_a,
-            0x001c_8258,
-            48,
-        );
+        boundary(popup_confirm_get_widget_text_a, 0x001c_8258, 48);
     }
 
     #[test]
     fn t_001c8320_cfepopupconfirmmeasuredesc() {
-        boundary_find(
-            ssx3_ee::s03::f_001c8320__generated,
-            popup_confirm_measure_desc_a,
-            0x001c_8320,
-            64,
-        );
+        boundary_find(popup_confirm_measure_desc_a, 0x001c_8320, 64);
     }
 
     #[test]
     fn t_001c84a8_cfepopupconfirmmeasureline() {
-        boundary_find(
-            ssx3_ee::s03::f_001c84a8__generated,
-            popup_confirm_measure_line_a,
-            0x001c_84a8,
-            32,
-        );
+        boundary_find(popup_confirm_measure_line_a, 0x001c_84a8, 32);
     }
 
     #[test]
     fn t_001c8568_cfepopupconfirmmeasurelinew() {
-        boundary_find(
-            ssx3_ee::s03::f_001c8568__generated,
-            popup_confirm_measure_line_w_a,
-            0x001c_8568,
-            32,
-        );
+        boundary_find(popup_confirm_measure_line_w_a, 0x001c_8568, 32);
     }
 
     #[test]
     fn t_001c8628_cfepopupconfirmgetwidgetsize() {
-        boundary(
-            ssx3_ee::s03::f_001c8628__generated,
-            popup_confirm_get_widget_size_a,
-            0x001c_8628,
-            32,
-        );
+        boundary(popup_confirm_get_widget_size_a, 0x001c_8628, 32);
     }
 
     #[test]
     fn t_001c8678_cfepopupconfirmlayouttitle() {
-        boundary_find(
-            ssx3_ee::s03::f_001c8678__generated,
-            popup_confirm_layout_title_a,
-            0x001c_8678,
-            48,
-        );
+        boundary_find(popup_confirm_layout_title_a, 0x001c_8678, 48);
     }
 
     #[test]
     fn t_001c8758_cfepopupconfirmlayoutmenu() {
-        boundary(
-            ssx3_ee::s03::f_001c8758__generated,
-            popup_confirm_layout_menu_a,
-            0x001c_8758,
-            48,
-        );
+        boundary(popup_confirm_layout_menu_a, 0x001c_8758, 48);
     }
 
     #[test]
     fn t_001c88c8_cfepopupconfirmpositionbuttons() {
-        boundary_leaf(
-            ssx3_ee::s03::f_001c88c8__generated,
-            popup_confirm_position_buttons_a,
-            0x001c_88c8,
-            32,
-        );
+        boundary_leaf(popup_confirm_position_buttons_a, 0x001c_88c8, 32);
     }
 
     #[test]
     fn t_001c8930_cfepopupconfirmsetwidgetalign() {
-        boundary(
-            ssx3_ee::s03::f_001c8930__generated,
-            popup_confirm_set_widget_align_a,
-            0x001c_8930,
-            64,
-        );
+        boundary(popup_confirm_set_widget_align_a, 0x001c_8930, 64);
     }
 
     #[test]
     fn t_001c8a38_cfepopupconfirmresetlayout() {
-        boundary(
-            ssx3_ee::s03::f_001c8a38__generated,
-            popup_confirm_reset_layout_a,
-            0x001c_8a38,
-            64,
-        );
+        boundary(popup_confirm_reset_layout_a, 0x001c_8a38, 64);
     }
 
     #[test]
     fn t_001c8ef0_cfepopupconfirmmeasuredescbox() {
-        boundary_find(
-            ssx3_ee::s03::f_001c8ef0__generated,
-            popup_confirm_measure_desc_box_a,
-            0x001c_8ef0,
-            64,
-        );
+        boundary_find(popup_confirm_measure_desc_box_a, 0x001c_8ef0, 64);
     }
 
     #[test]
     fn t_001c9038_cfepopupconfirmgettextboxsizew() {
-        boundary_find(
-            ssx3_ee::s03::f_001c9038__generated,
-            popup_confirm_get_text_box_size_w_a,
-            0x001c_9038,
-            48,
-        );
+        boundary_find(popup_confirm_get_text_box_size_w_a, 0x001c_9038, 48);
     }
 
     #[test]
     fn t_001c9210_cfepopupconfirmgettextboxsize() {
-        boundary_find(
-            ssx3_ee::s03::f_001c9210__generated,
-            popup_confirm_get_text_box_size_a,
-            0x001c_9210,
-            48,
-        );
+        boundary_find(popup_confirm_get_text_box_size_a, 0x001c_9210, 48);
     }
 
     #[test]
     fn t_001c93b0_cfepopupconfirmgetdesclinewrapsize() {
-        boundary_find(
-            ssx3_ee::s03::f_001c93b0__generated,
-            popup_confirm_get_desc_line_wrap_size_a,
-            0x001c_93b0,
-            64,
-        );
+        boundary_find(popup_confirm_get_desc_line_wrap_size_a, 0x001c_93b0, 64);
     }
 
     #[test]
     fn t_001c94b0_cfepopupconfirmgetmessagelinewrapsizew() {
         boundary(
-            ssx3_ee::s03::f_001c94b0__generated,
             popup_confirm_get_message_line_wrap_size_w_a,
             0x001c_94b0,
             48,
@@ -6124,171 +5872,106 @@ mod tests {
 
     #[test]
     fn t_001c9648_cfepopupconfirmgetmessagelinewrapsize() {
-        boundary(
-            ssx3_ee::s03::f_001c9648__generated,
-            popup_confirm_get_message_line_wrap_size_a,
-            0x001c_9648,
-            48,
-        );
+        boundary(popup_confirm_get_message_line_wrap_size_a, 0x001c_9648, 48);
     }
 
     #[test]
     fn t_001c97e0_cfepopupconfirmsetwrappedtext() {
-        boundary_find(
-            ssx3_ee::s03::f_001c97e0__generated,
-            popup_confirm_set_wrapped_text_a,
-            0x001c_97e0,
-            64,
-        );
+        boundary_find(popup_confirm_set_wrapped_text_a, 0x001c_97e0, 64);
     }
 
     #[test]
     fn t_001c9938_cfepopupconfirmwordwrapw() {
-        boundary(
-            ssx3_ee::s03::f_001c9938__generated,
-            popup_confirm_word_wrap_w_a,
-            0x001c_9938,
-            48,
-        );
+        boundary(popup_confirm_word_wrap_w_a, 0x001c_9938, 48);
     }
 
     #[test]
     fn t_001c9b28_cfepopupconfirmsettextmeasured() {
-        boundary(
-            ssx3_ee::s03::f_001c9b28__generated,
-            popup_confirm_set_text_measured_a,
-            0x001c_9b28,
-            32,
-        );
+        boundary(popup_confirm_set_text_measured_a, 0x001c_9b28, 32);
     }
 
     #[test]
     fn t_001c9b68_cfepopupconfirmaccumulatesize() {
-        boundary_leaf(
-            ssx3_ee::s03::f_001c9b68__generated,
-            popup_confirm_accumulate_size_a,
-            0x001c_9b68,
-            32,
-        );
+        boundary_leaf(popup_confirm_accumulate_size_a, 0x001c_9b68, 32);
     }
 
     #[test]
     fn t_001c9b98_cfepopupconfirmopenconfirmpopup() {
-        boundary(
-            ssx3_ee::s03::f_001c9b98__generated,
-            popup_confirm_open_confirm_popup_a,
-            0x001c_9b98,
-            48,
-        );
+        boundary(popup_confirm_open_confirm_popup_a, 0x001c_9b98, 48);
     }
 
     #[test]
     fn t_001c9cd0_cfepopupconfirmadjustdrawlayer() {
-        boundary(
-            ssx3_ee::s03::f_001c9cd0__generated,
-            popup_confirm_adjust_draw_layer_a,
-            0x001c_9cd0,
-            48,
-        );
+        boundary(popup_confirm_adjust_draw_layer_a, 0x001c_9cd0, 48);
     }
 
     #[test]
     fn t_001ca0f0_cfepopupconfirmsetoptionenabled() {
-        boundary(
-            ssx3_ee::s03::f_001ca0f0__generated,
-            popup_confirm_set_option_enabled_a,
-            0x001c_a0f0,
-            48,
-        );
+        boundary(popup_confirm_set_option_enabled_a, 0x001c_a0f0, 48);
     }
 
     #[test]
     fn t_001ca150_cfepopupconfirmgetselection() {
-        boundary_leaf(old_001ca150, new_001ca150, 0x001c_a150, 48);
+        boundary_leaf(new_001ca150, 0x001c_a150, 48);
     }
 
     #[test]
     fn t_001ca180_cfepopupconfirmonwidgetnotify() {
-        boundary(old_001ca180, new_001ca180, 0x001c_a180, 64);
+        boundary(new_001ca180, 0x001c_a180, 64);
     }
 
     #[test]
     fn t_001ca298_cfepopupconfirmonwidgetaction() {
-        boundary(
-            ssx3_ee::s03::f_001ca298__generated,
-            popup_confirm_on_widget_action_a,
-            0x001c_a298,
-            96,
-        );
+        boundary(popup_confirm_on_widget_action_a, 0x001c_a298, 96);
     }
 
     #[test]
     fn t_001ca488_cfepopupconfirmhidewidget() {
-        boundary(
-            ssx3_ee::s03::f_001ca488__generated,
-            popup_confirm_hide_widget_a,
-            0x001c_a488,
-            32,
-        );
+        boundary(popup_confirm_hide_widget_a, 0x001c_a488, 32);
     }
 
     #[test]
     fn t_001ca4c0_cfepopupconfirmshowwidget() {
-        boundary(
-            ssx3_ee::s03::f_001ca4c0__generated,
-            popup_confirm_show_widget_a,
-            0x001c_a4c0,
-            32,
-        );
+        boundary(popup_confirm_show_widget_a, 0x001c_a4c0, 32);
     }
 
     #[test]
     fn t_001ca4f8_cfepopupconfirmv24() {
-        boundary(old_001ca4f8, new_001ca4f8, 0x001c_a4f8, 32);
+        boundary(new_001ca4f8, 0x001c_a4f8, 32);
     }
 
     #[test]
     fn t_001ca528_cfepopupconfirmupdate() {
-        boundary(old_001ca528, new_001ca528, 0x001c_a528, 32);
+        boundary(new_001ca528, 0x001c_a528, 32);
     }
 
     #[test]
     fn t_001ca578_cfepopupconfirmrender() {
-        boundary(old_001ca578, new_001ca578, 0x001c_a578, 32);
+        boundary(new_001ca578, 0x001c_a578, 32);
     }
 
     #[test]
     fn t_001ca598_cfepopupconfirmonchildevent() {
-        boundary(
-            ssx3_ee::s03::f_001ca598__generated,
-            popup_confirm_on_child_event_a,
-            0x001c_a598,
-            64,
-        );
+        boundary(popup_confirm_on_child_event_a, 0x001c_a598, 64);
     }
 
     #[test]
     fn t_001ca6a0_cfepopupconfirmcheckandfixtextentry() {
-        boundary(
-            ssx3_ee::s03::f_001ca6a0__generated,
-            popup_confirm_check_and_fix_text_entry_a,
-            0x001c_a6a0,
-            64,
-        );
+        boundary(popup_confirm_check_and_fix_text_entry_a, 0x001c_a6a0, 64);
     }
 
     #[test]
     fn t_001ddbd0_cfepopupconfirmbasector2() {
-        boundary(old_001ddbd0, new_001ddbd0, 0x001d_dbd0, 32);
+        boundary(new_001ddbd0, 0x001d_dbd0, 32);
     }
 
     #[test]
     fn t_001dde78_cfepopupconfirmctor2() {
-        boundary(old_001dde78, new_001dde78, 0x001d_de78, 32);
+        boundary(new_001dde78, 0x001d_de78, 32);
     }
 
     #[test]
     fn t_001ddeb8_cfepopupconfirmdtor() {
-        boundary(old_001ddeb8, new_001ddeb8, 0x001d_deb8, 32);
+        boundary(new_001ddeb8, 0x001d_deb8, 32);
     }
 }

@@ -111,7 +111,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::{DATA, RA as CALLER, fakes, fill};
-    use crate::ssx3_ee::s00;
 
     const MESSAGES: u32 = 0x1b0;
     const MESSAGE_COUNT: u32 = 0x1b4;
@@ -199,7 +198,6 @@ mod tests {
     #[test]
     fn rider_metrix_is_hud_message_active_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s00::f_00117400__generated),
             |c| run(c, a_is_active),
             96,
             &|c, seed| {
@@ -241,7 +239,6 @@ mod tests {
     #[test]
     fn rider_metrix_is_hud_message_active_events_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s00::f_00117400__generated),
             |c| run(c, a_is_active),
             40,
             &|c, seed| {

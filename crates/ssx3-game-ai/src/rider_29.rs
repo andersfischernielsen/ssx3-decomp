@@ -384,7 +384,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -395,7 +395,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate
             // for this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -463,10 +463,6 @@ mod tests {
         }
     }
 
-    fn old_align(c: &mut Cpu) {
-        ssx3_ee::s00::f_00115358__generated(c);
-    }
-
     fn new_align(c: &mut Cpu) {
         a_rider_align_stance_to_rail(c);
     }
@@ -481,7 +477,6 @@ mod tests {
     #[test]
     fn rider_align_stance_to_rail_boundary() {
         fakes::boundary_mapped(
-            old_align,
             new_align,
             360,
             &|c, seed| {
@@ -528,12 +523,6 @@ mod tests {
         );
     }
 
-    fn old_gate(c: &mut Cpu) {
-        ssx3_ee::s00::f_00115ab0__generated(c);
-        let f0 = c.f[0];
-        c.bus.write32(RES, f0);
-    }
-
     fn new_gate(c: &mut Cpu) {
         a_rider_get_gate_charge_angle(c);
         let f0 = c.f[0];
@@ -546,7 +535,6 @@ mod tests {
     #[test]
     fn rider_get_gate_charge_angle_boundary() {
         fakes::boundary_mapped(
-            old_gate,
             new_gate,
             300,
             &|c, seed| {
@@ -579,10 +567,6 @@ mod tests {
         );
     }
 
-    fn old_reset(c: &mut Cpu) {
-        ssx3_ee::s00::f_001278c0__generated(c);
-    }
-
     fn new_reset(c: &mut Cpu) {
         a_player_reset_rumble(c);
     }
@@ -591,7 +575,6 @@ mod tests {
     #[test]
     fn player_reset_rumble_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             120,
             &|c, seed| {
@@ -609,10 +592,6 @@ mod tests {
         );
     }
 
-    fn old_level(c: &mut Cpu) {
-        ssx3_ee::s00::f_001278e0__generated(c);
-    }
-
     fn new_level(c: &mut Cpu) {
         a_player_set_rumble_level(c);
     }
@@ -621,7 +600,6 @@ mod tests {
     #[test]
     fn player_set_rumble_level_boundary() {
         fakes::boundary_mapped(
-            old_level,
             new_level,
             120,
             &|c, seed| {

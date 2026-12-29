@@ -480,14 +480,16 @@ pub struct Cpu {
     /// nothing.
     pub cycles: u64,
     /// The time when charges do not count as time: the game ([`Cpu::start_clock`]). `None`:
-    /// charges are the time, for unit tests and for runs of generated code (`SSX3_CHARGES`, with
-    /// `ee-reference`).
+    /// charges are the time, for unit tests.
     pub clock: Option<Time>,
     /// The time of the next event, in EE cycles: when `cycles` reaches it generated code calls
     /// [`Cpu::event`]; typed code compares [`Cpu::now`] ([`Cpu::event_due`]).
     pub next_event: u64,
     /// Host call depth; capped so deep guest recursion unwinds to the trampoline.
     pub depth: u32,
+    /// The start of the function the last table call entered ([`crate::funcs::call_indirect`]):
+    /// the game's table entries run the slot of the function it names.
+    pub entered: u32,
     /// RAM, scratchpad, and the hardware model (`bus.plat`).
     pub bus: Bus,
     pub hooks: Hooks,
@@ -514,6 +516,7 @@ impl Cpu {
             clock: None,
             next_event: 0,
             depth: 0,
+            entered: 0,
             bus: Bus::new(plat),
             hooks,
             state: Default::default(),

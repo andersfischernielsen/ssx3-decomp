@@ -147,7 +147,6 @@ mod tests {
     use super::wp_fixture::getter_boundary;
     use super::*;
     use crate::difftest::{DATA, GAME_GP, fakes};
-    use ssx3_ee::s09;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP};
 
     const GATE: u32 = DATA + 0x67_1000;
@@ -168,16 +167,11 @@ mod tests {
     // reading the just-written first colour, and both inputs sharing storage.
     #[test]
     fn world_painter_blend_view_colours_boundary() {
-        fn old(c: &mut Cpu) {
-            s09::f_002ed1d0__generated(c);
-            journal(c, EXIT);
-        }
         fn typed(c: &mut Cpu) {
             a_blend_view_colours(c);
             journal(c, EXIT);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             72,
             &|c, seed| {
@@ -215,7 +209,7 @@ mod tests {
         world_painter_get_sun_texture_boundary,
         WpSun,
         entry 0x002e_e220,
-        old s09::f_002ee220__generated,
+        old ssx3_game_base::difftest::fakes::deleted_body,
         typed a_sun_texture,
         holder SUN,
         slot 0x108,
@@ -227,7 +221,7 @@ mod tests {
         world_painter_get_camera08_boundary,
         WpCamera,
         entry 0x002e_e3b8,
-        old s09::f_002ee3b8__generated,
+        old ssx3_game_base::difftest::fakes::deleted_body,
         typed a_camera08,
         holder CAMERA,
         slot 0x30,
@@ -239,7 +233,7 @@ mod tests {
         world_painter_get_sky_box08_boundary,
         WpSkyBox,
         entry 0x002e_e400,
-        old s09::f_002ee400__generated,
+        old ssx3_game_base::difftest::fakes::deleted_body,
         typed a_sky_box08,
         holder SKY_BOX,
         slot 0xd0,
@@ -251,7 +245,7 @@ mod tests {
         world_painter_get_weather68_boundary,
         WpWeather,
         entry 0x002e_e7c8,
-        old s09::f_002ee7c8__generated,
+        old ssx3_game_base::difftest::fakes::deleted_body,
         typed a_weather68,
         holder WEATHER,
         slot 0x1b8,
@@ -263,7 +257,7 @@ mod tests {
         world_painter_get_weather70_boundary,
         WpWeather,
         entry 0x002e_e810,
-        old s09::f_002ee810__generated,
+        old ssx3_game_base::difftest::fakes::deleted_body,
         typed a_weather70,
         holder WEATHER,
         slot 0x1c0,
@@ -275,7 +269,7 @@ mod tests {
         world_painter_get_weather78_boundary,
         WpWeather,
         entry 0x002e_e858,
-        old s09::f_002ee858__generated,
+        old ssx3_game_base::difftest::fakes::deleted_body,
         typed a_weather78,
         holder WEATHER,
         slot 0x1c8,
@@ -287,7 +281,7 @@ mod tests {
         world_painter_get_fog08_boundary,
         WpFog,
         entry 0x002e_e9c0,
-        old s09::f_002ee9c0__generated,
+        old ssx3_game_base::difftest::fakes::deleted_body,
         typed a_fog08,
         holder FOG,
         slot 0x38,
@@ -299,7 +293,7 @@ mod tests {
         world_painter_get_fog10_boundary,
         WpFog,
         entry 0x002e_ea08,
-        old s09::f_002eea08__generated,
+        old ssx3_game_base::difftest::fakes::deleted_body,
         typed a_fog10,
         holder FOG,
         slot 0x40,
@@ -311,7 +305,7 @@ mod tests {
         world_painter_get_light_glow28_boundary,
         WpLightGlow,
         entry 0x002e_eed0,
-        old s09::f_002eeed0__generated,
+        old ssx3_game_base::difftest::fakes::deleted_body,
         typed a_light_glow28,
         holder LIGHT_GLOW,
         slot 0x88,
@@ -454,16 +448,11 @@ pub(crate) mod wp_fixture {
         ) => {
             #[test]
             fn $test() {
-                fn old(c: &mut ssx3_ee_rt::Cpu) {
-                    $old(c);
-                    $crate::view_colours::wp_fixture::$result(c);
-                }
                 fn typed(c: &mut ssx3_ee_rt::Cpu) {
                     $typed(c);
                     $crate::view_colours::wp_fixture::$result(c);
                 }
                 $crate::difftest::fakes::boundary_mapped(
-                    old,
                     typed,
                     60,
                     &|c, seed| {

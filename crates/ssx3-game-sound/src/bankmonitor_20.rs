@@ -1053,9 +1053,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{self, BASE, Returns, Row, Script};
+    use crate::driver_fakes::{self, BASE, Row, Script};
     use crate::path_fakes;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1094,14 +1093,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1145,14 +1144,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1168,13 +1165,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1200,29 +1196,22 @@ mod tests {
     // (return -1 after the halfword store); unaligned input buffers; random float source bits
     // through each div.s bracket.
 
-    wrapped!(old_func_003bed30, ssx3_ee::s13::f_003bed30__generated);
     wrapped!(new_func_003bed30, a_func_003bed30);
 
     #[test]
     fn func_003bed30_boundary() {
-        run_leaf(
-            old_func_003bed30,
-            new_func_003bed30,
-            0x003b_ed30,
-            144,
-            &|c, r, seed| {
-                c.g[A0][0] = [1u64, 2, 0, 3, (1u64 << 32) | 1, 2][(seed % 6) as usize];
-                let quality: i64 =
-                    [-5, 0, 10, 33, 34, 50, 66, 67, 90, 100, 101, 200][(seed / 6 % 12) as usize];
-                c.g[A1][0] = quality as u64;
-                let buf = FIX + r.next_u32() % 32;
-                c.g[A2][0] = sx(buf);
-                for i in 0..MIX_SLOTS {
-                    c.bus.write32(MIX_SRC + 4 * i, r.next_u32());
-                    c.bus.write32(MIX_DST + 4 * i, r.next_u32());
-                }
-            },
-        );
+        run_leaf(new_func_003bed30, 0x003b_ed30, 144, &|c, r, seed| {
+            c.g[A0][0] = [1u64, 2, 0, 3, (1u64 << 32) | 1, 2][(seed % 6) as usize];
+            let quality: i64 =
+                [-5, 0, 10, 33, 34, 50, 66, 67, 90, 100, 101, 200][(seed / 6 % 12) as usize];
+            c.g[A1][0] = quality as u64;
+            let buf = FIX + r.next_u32() % 32;
+            c.g[A2][0] = sx(buf);
+            for i in 0..MIX_SLOTS {
+                c.bus.write32(MIX_SRC + 4 * i, r.next_u32());
+                c.bus.write32(MIX_DST + 4 * i, r.next_u32());
+            }
+        });
     }
 
     // --- PATH_SetFlagBit26IfReached. -----------------------------------------------------------
@@ -1232,7 +1221,6 @@ mod tests {
     #[test]
     fn path_set_flag_bit26_if_reached_boundary() {
         run_leaf(
-            ssx3_ee::s14::f_003d0c78__generated,
             a_path_set_flag_bit26_if_reached,
             0x003d_0c78,
             80,
@@ -1255,47 +1243,33 @@ mod tests {
     // Branches: no channel (-8, no store) and a channel (stores value & 0xffff at +0x24,
     // returns 0); random full 64-bit value exercises the 16-bit mask.
 
-    wrapped!(old_lookahead, ssx3_ee::s14::f_003d15c8__generated);
     wrapped!(new_lookahead, a_path_set_track_lookahead);
 
     #[test]
     fn path_set_track_lookahead_boundary() {
-        run_calls(
-            old_lookahead,
-            new_lookahead,
-            0x003d_15c8,
-            120,
-            &|c, r, seed| {
-                let channel = FIX + 0x14000 + (seed % 4) * 0x20;
-                fill(c, r, channel, 0x40 / 4);
-                let ptr = if seed % 3 == 0 { 0 } else { channel };
-                put32(c, CFG + CFG_TRACK, ptr);
-                put32(c, CFG + CFG_MUTATE, 0);
-                let value = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                let mask = r.next_u32();
-                c.g[A0][0] = sx(mask);
-                c.g[A1][0] = value;
-            },
-        );
+        run_calls(new_lookahead, 0x003d_15c8, 120, &|c, r, seed| {
+            let channel = FIX + 0x14000 + (seed % 4) * 0x20;
+            fill(c, r, channel, 0x40 / 4);
+            let ptr = if seed % 3 == 0 { 0 } else { channel };
+            put32(c, CFG + CFG_TRACK, ptr);
+            put32(c, CFG + CFG_MUTATE, 0);
+            let value = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            let mask = r.next_u32();
+            c.g[A0][0] = sx(mask);
+            c.g[A1][0] = value;
+        });
     }
 
     // --- PATH_ReturnArg. -----------------------------------------------------------------------
     // One branch: returns the full 64-bit a0 (including noncanonical high words).
 
-    wrapped!(old_return_arg, ssx3_ee::s14::f_003d16e0__generated);
     wrapped!(new_return_arg, a_path_return_arg);
 
     #[test]
     fn path_return_arg_003d16e0_boundary() {
-        run_leaf(
-            old_return_arg,
-            new_return_arg,
-            0x003d_16e0,
-            40,
-            &|c, r, _| {
-                c.g[A0][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-            },
-        );
+        run_leaf(new_return_arg, 0x003d_16e0, 40, &|c, r, _| {
+            c.g[A0][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+        });
     }
 
     // --- PATH_NopStub2 / PATH_NopStub3. --------------------------------------------------------
@@ -1303,24 +1277,12 @@ mod tests {
 
     #[test]
     fn path_nop_stub2_003d16e8_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003d16e8__generated,
-            a_path_nop_stub2,
-            0x003d_16e8,
-            24,
-            &|_, _, _| {},
-        );
+        run_leaf(a_path_nop_stub2, 0x003d_16e8, 24, &|_, _, _| {});
     }
 
     #[test]
     fn path_nop_stub3_003d3010_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003d3010__generated,
-            a_path_nop_stub3,
-            0x003d_3010,
-            24,
-            &|_, _, _| {},
-        );
+        run_leaf(a_path_nop_stub3, 0x003d_3010, 24, &|_, _, _| {});
     }
 
     // --- PATH_TrackPrepare. --------------------------------------------------------------------
@@ -1331,196 +1293,174 @@ mod tests {
     // unload call with best index and the changed handle loaded after it, and the finisher's
     // four arguments; cleanup clears the busy word and player pointer except on return-zero.
 
-    wrapped!(old_track_prepare, ssx3_ee::s14::f_003d2df8__generated);
     wrapped!(new_track_prepare, a_path_track_prepare);
 
     #[test]
     fn path_track_prepare_boundary() {
-        run_calls(
-            old_track_prepare,
-            new_track_prepare,
-            0x003d_2df8,
-            240,
-            &|c, r, seed| {
-                let sc = seed % 16;
-                let path_id = (seed % 7) as u32;
-                let handle = r.next_u32();
-                let idx: u64 = if sc == 11 {
-                    if (seed / 16) % 3 == 0 {
-                        u64::MAX
-                    } else {
-                        ((seed / 16) % 3) as u64
-                    }
-                } else if sc == 12 {
-                    2
-                } else if sc == 9 {
-                    if (seed / 16) % 2 == 0 { 1 } else { 0 }
-                } else if sc == 10 || sc == 13 {
-                    0
+        run_calls(new_track_prepare, 0x003d_2df8, 240, &|c, r, seed| {
+            let sc = seed % 16;
+            let path_id = (seed % 7) as u32;
+            let handle = r.next_u32();
+            let idx: u64 = if sc == 11 {
+                if (seed / 16) % 3 == 0 {
+                    u64::MAX
                 } else {
                     ((seed / 16) % 3) as u64
-                };
-                let track = FIX + 0x8000;
-                let info = FIX + 0xa000;
-                let f54_init = r.next_u32();
-                fill(c, r, track, 0x140 / 4);
-                put32(c, track + TRACK_HANDLE, f54_init);
-                put32(c, track + TRACK_START, r.next_u32());
-                put32(c, track + TRACK_COUNTER_F104, 0);
-                put32(c, track + TRACK_COUNTER_F108, 0);
-                for i in 0..(0x80u32 / 4) {
-                    put32(c, info + 4 * i, 0);
                 }
-                // PATH globals.
-                let on = sc != 0;
-                c.bus.write8(PATH_ENABLED, on as u8);
-                put32(c, PATH_BUSY, (sc == 1) as u32);
-                put32(c, PATH_PLAYER, FIX + 0x1d000);
-                // Fake answers.
-                let select = if sc == 2 { 0 } else { 1 + r.next_u32() % 100 };
-                let track_answer = if sc == 3 { 0 } else { track };
-                let info_answer = if sc == 4 { 0 } else { info };
-                put32(c, CFG + CFG_SELECT, select);
-                put32(c, CFG + CFG_TRACK, track_answer);
-                put32(c, CFG + CFG_INFO, info_answer);
-                put32(c, CFG + CFG_FINISH, r.next_u32());
-                put32(c, CFG + CFG_UNLOAD_RET, r.next_u32());
-                put32(c, CFG + CFG_UNLOCK_RET, r.next_u32());
-                let f54_new = r.next_u32();
-                let mutate = sc == 10 || sc == 13 || sc == 6;
-                write_config(c, mutate, track_answer, f54_new);
-                // Request table type and counters.
-                let ty: u16 = match sc {
-                    5 => 2,
-                    6 => 0,
-                    7 => 3,
-                    8 | 9 | 10 | 11 | 12 | 13 => 1,
-                    14 => 0,
-                    15 => 4,
-                    _ => 2,
-                };
-                c.bus.write16(info + INFO_TYPE, ty);
-                let first_behind =
-                    sc == 6 || sc == 7 || sc == 10 || sc == 11 || sc == 12 || sc == 13 || sc == 15;
-                let second_behind = sc == 9;
-                if first_behind {
-                    put32(c, track + TRACK_COUNTER_F104, 1);
-                    put32(c, info + INFO_COUNTER_F4, 0);
-                    put32(c, info + INFO_COUNTER_F8, 5);
-                } else if second_behind {
-                    put32(c, track + TRACK_COUNTER_F108, 1);
-                    put32(c, info + INFO_COUNTER_F4, 5);
-                    put32(c, info + INFO_COUNTER_F8, 0);
-                } else {
-                    put32(c, info + INFO_COUNTER_F4, 5);
-                    put32(c, info + INFO_COUNTER_F8, 5);
-                }
-                let (count, entries): (u16, [u32; 4]) = match sc {
-                    11 => (0, [0; 4]),
-                    12 => (3, [1, 1, 1, 0]),
-                    9 => (2, [3, 3, 0, 0]),
-                    10 => (2, [4, 4, 0, 0]),
-                    13 => (4, [5, 2, 0xffff_ffff, 2]),
-                    _ => (0, [0; 4]),
-                };
-                c.bus.write16(info + INFO_COUNT, count);
-                for k in 0..count as u32 {
-                    let e = info + INFO_ENTRIES + k * INFO_ENTRY_SIZE;
-                    put32(c, e, entries[k as usize]);
-                    put32(c, e + INFO_COUNTER_F4, 0);
-                    put32(c, e + INFO_COUNTER_F8, 0);
-                }
-                c.g[A0][0] = sx(path_id);
-                c.g[A1][0] = sx(idx as u32) as u64;
-                c.g[A2][0] = sx(handle);
-            },
-        );
+            } else if sc == 12 {
+                2
+            } else if sc == 9 {
+                if (seed / 16) % 2 == 0 { 1 } else { 0 }
+            } else if sc == 10 || sc == 13 {
+                0
+            } else {
+                ((seed / 16) % 3) as u64
+            };
+            let track = FIX + 0x8000;
+            let info = FIX + 0xa000;
+            let f54_init = r.next_u32();
+            fill(c, r, track, 0x140 / 4);
+            put32(c, track + TRACK_HANDLE, f54_init);
+            put32(c, track + TRACK_START, r.next_u32());
+            put32(c, track + TRACK_COUNTER_F104, 0);
+            put32(c, track + TRACK_COUNTER_F108, 0);
+            for i in 0..(0x80u32 / 4) {
+                put32(c, info + 4 * i, 0);
+            }
+            // PATH globals.
+            let on = sc != 0;
+            c.bus.write8(PATH_ENABLED, on as u8);
+            put32(c, PATH_BUSY, (sc == 1) as u32);
+            put32(c, PATH_PLAYER, FIX + 0x1d000);
+            // Fake answers.
+            let select = if sc == 2 { 0 } else { 1 + r.next_u32() % 100 };
+            let track_answer = if sc == 3 { 0 } else { track };
+            let info_answer = if sc == 4 { 0 } else { info };
+            put32(c, CFG + CFG_SELECT, select);
+            put32(c, CFG + CFG_TRACK, track_answer);
+            put32(c, CFG + CFG_INFO, info_answer);
+            put32(c, CFG + CFG_FINISH, r.next_u32());
+            put32(c, CFG + CFG_UNLOAD_RET, r.next_u32());
+            put32(c, CFG + CFG_UNLOCK_RET, r.next_u32());
+            let f54_new = r.next_u32();
+            let mutate = sc == 10 || sc == 13 || sc == 6;
+            write_config(c, mutate, track_answer, f54_new);
+            // Request table type and counters.
+            let ty: u16 = match sc {
+                5 => 2,
+                6 => 0,
+                7 => 3,
+                8 | 9 | 10 | 11 | 12 | 13 => 1,
+                14 => 0,
+                15 => 4,
+                _ => 2,
+            };
+            c.bus.write16(info + INFO_TYPE, ty);
+            let first_behind =
+                sc == 6 || sc == 7 || sc == 10 || sc == 11 || sc == 12 || sc == 13 || sc == 15;
+            let second_behind = sc == 9;
+            if first_behind {
+                put32(c, track + TRACK_COUNTER_F104, 1);
+                put32(c, info + INFO_COUNTER_F4, 0);
+                put32(c, info + INFO_COUNTER_F8, 5);
+            } else if second_behind {
+                put32(c, track + TRACK_COUNTER_F108, 1);
+                put32(c, info + INFO_COUNTER_F4, 5);
+                put32(c, info + INFO_COUNTER_F8, 0);
+            } else {
+                put32(c, info + INFO_COUNTER_F4, 5);
+                put32(c, info + INFO_COUNTER_F8, 5);
+            }
+            let (count, entries): (u16, [u32; 4]) = match sc {
+                11 => (0, [0; 4]),
+                12 => (3, [1, 1, 1, 0]),
+                9 => (2, [3, 3, 0, 0]),
+                10 => (2, [4, 4, 0, 0]),
+                13 => (4, [5, 2, 0xffff_ffff, 2]),
+                _ => (0, [0; 4]),
+            };
+            c.bus.write16(info + INFO_COUNT, count);
+            for k in 0..count as u32 {
+                let e = info + INFO_ENTRIES + k * INFO_ENTRY_SIZE;
+                put32(c, e, entries[k as usize]);
+                put32(c, e + INFO_COUNTER_F4, 0);
+                put32(c, e + INFO_COUNTER_F8, 0);
+            }
+            c.g[A0][0] = sx(path_id);
+            c.g[A1][0] = sx(idx as u32) as u64;
+            c.g[A2][0] = sx(handle);
+        });
     }
 
     // --- PATH_SetUserCallback / PATH_GetVersionString. -----------------------------------------
 
     #[test]
     fn path_set_user_callback_003d3018_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003d3018__generated,
-            a_path_set_user_callback,
-            0x003d_3018,
-            24,
-            &|c, r, _| {
-                for i in 0..4u32 {
-                    put32(c, PATH_PLAYER + 4 * i, r.next_u32());
-                }
-                let a = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                let b = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                c.g[A0][0] = a;
-                c.g[A1][0] = b;
-            },
-        );
+        run_leaf(a_path_set_user_callback, 0x003d_3018, 24, &|c, r, _| {
+            for i in 0..4u32 {
+                put32(c, PATH_PLAYER + 4 * i, r.next_u32());
+            }
+            let a = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            let b = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            c.g[A0][0] = a;
+            c.g[A1][0] = b;
+        });
     }
 
-    wrapped!(old_version, ssx3_ee::s14::f_003d32a8__generated);
     wrapped!(new_version, a_path_get_version_string);
 
     #[test]
     fn path_get_version_string_003d32a8_boundary() {
-        run_leaf(old_version, new_version, 0x003d_32a8, 16, &|_, _, _| {});
+        run_leaf(new_version, 0x003d_32a8, 16, &|_, _, _| {});
     }
 
     // --- func_003D4898. ------------------------------------------------------------------------
     // Branches: negative node, node past the count, zero count, selector v <= 0 (zero and
     // negative) and a positive v indexing the value array; selector table with several values.
 
-    wrapped!(old_node_value, ssx3_ee::s14::f_003d4898__generated);
     wrapped!(new_node_value, a_func_003d4898);
 
     #[test]
     fn func_003d4898_boundary() {
-        run_leaf(
-            old_node_value,
-            new_node_value,
-            0x003d_4898,
-            160,
-            &|c, r, seed| {
-                let player = FIX + 0x3000;
-                let data = FIX + 0x3100;
-                let nodes = FIX + 0x3300;
-                let values = FIX + 0x3400;
-                put32(c, PATH_PLAYER, player);
-                put32(c, player + PLAYER_DATA, data);
-                put32(c, player + PLAYER_NODES, nodes);
-                put32(c, player + PLAYER_VALUES, values);
-                fill(c, r, values, 0x100 / 4);
-                let count = (seed % 6) as u16;
-                c.bus.write16(data + DATA_NODE_COUNT, count);
-                let vvals: [i16; 8] = [-1, 0, 1, 2, 5, 3, 4, 2];
-                for k in 0..8u32 {
-                    c.bus.write16(nodes + 2 * k, k as u16);
-                    c.bus.write16(data + 4 * k, vvals[k as usize] as u16);
-                }
-                let node: i64 = match seed % 7 {
-                    0 => -1,
-                    1 => count as i64 + 2,
-                    2 => 0,
-                    3 => 1,
-                    4 => 2,
-                    5 => 3,
-                    _ => (r.next_u32() % 8) as i64,
-                };
-                c.g[A0][0] = node as u64;
-            },
-        );
+        run_leaf(new_node_value, 0x003d_4898, 160, &|c, r, seed| {
+            let player = FIX + 0x3000;
+            let data = FIX + 0x3100;
+            let nodes = FIX + 0x3300;
+            let values = FIX + 0x3400;
+            put32(c, PATH_PLAYER, player);
+            put32(c, player + PLAYER_DATA, data);
+            put32(c, player + PLAYER_NODES, nodes);
+            put32(c, player + PLAYER_VALUES, values);
+            fill(c, r, values, 0x100 / 4);
+            let count = (seed % 6) as u16;
+            c.bus.write16(data + DATA_NODE_COUNT, count);
+            let vvals: [i16; 8] = [-1, 0, 1, 2, 5, 3, 4, 2];
+            for k in 0..8u32 {
+                c.bus.write16(nodes + 2 * k, k as u16);
+                c.bus.write16(data + 4 * k, vvals[k as usize] as u16);
+            }
+            let node: i64 = match seed % 7 {
+                0 => -1,
+                1 => count as i64 + 2,
+                2 => 0,
+                3 => 1,
+                4 => 2,
+                5 => 3,
+                _ => (r.next_u32() % 8) as i64,
+            };
+            c.g[A0][0] = node as u64;
+        });
     }
 
     // --- func_003D49D0. ------------------------------------------------------------------------
     // Branches: n <= 0 (0 and negative -> -1), positive n with closer and non-closer entries,
     // negative and positive byte targets, full signed-byte a/b range and the first-entry fallback.
 
-    wrapped!(old_nearest, ssx3_ee::s14::f_003d49d0__generated);
     wrapped!(new_nearest, a_func_003d49d0);
 
     #[test]
     fn func_003d49d0_boundary() {
-        run_leaf(old_nearest, new_nearest, 0x003d_49d0, 120, &|c, r, seed| {
+        run_leaf(new_nearest, 0x003d_49d0, 120, &|c, r, seed| {
             let n: i32 = match seed % 7 {
                 0 => 0,
                 1 => -1,
@@ -1544,34 +1484,27 @@ mod tests {
     // Branches: first count zero/positive/negative, second count zero/positive/negative, the
     // byte copy loops (several lengths), and the returned negative second count vs zero.
 
-    wrapped!(old_fixup_copy, ssx3_ee::s15::f_0040a000__generated);
     wrapped!(new_fixup_copy, a_func_0040a000);
 
     #[test]
     fn func_0040a000_boundary() {
-        run_leaf(
-            old_fixup_copy,
-            new_fixup_copy,
-            0x0040_a000,
-            120,
-            &|c, r, seed| {
-                let p = FIX + 0x2000;
-                fill(c, r, p, 0x90 / 4);
-                fill(c, r, p + 0x10, 0x20 / 4);
-                fill(c, r, p + 0x50, 0x20 / 4);
-                let dst1 = FIX + 0x3000;
-                let dst2 = FIX + 0x3200;
-                fill(c, r, dst1, 0x40 / 4);
-                fill(c, r, dst2, 0x40 / 4);
-                let count1 = [0i32, 1, 4, -1, 2][seed as usize % 5];
-                let count2 = [0i32, 2, -1, 3, -2][(seed / 5) as usize % 5];
-                put32(c, p + FIXUP_COUNT1, count1 as u32);
-                put32(c, p + FIXUP_COUNT2, count2 as u32);
-                put32(c, p + FIXUP_DST1, dst1);
-                put32(c, p + FIXUP_DST2, dst2);
-                c.g[A0][0] = sx(p);
-            },
-        );
+        run_leaf(new_fixup_copy, 0x0040_a000, 120, &|c, r, seed| {
+            let p = FIX + 0x2000;
+            fill(c, r, p, 0x90 / 4);
+            fill(c, r, p + 0x10, 0x20 / 4);
+            fill(c, r, p + 0x50, 0x20 / 4);
+            let dst1 = FIX + 0x3000;
+            let dst2 = FIX + 0x3200;
+            fill(c, r, dst1, 0x40 / 4);
+            fill(c, r, dst2, 0x40 / 4);
+            let count1 = [0i32, 1, 4, -1, 2][seed as usize % 5];
+            let count2 = [0i32, 2, -1, 3, -2][(seed / 5) as usize % 5];
+            put32(c, p + FIXUP_COUNT1, count1 as u32);
+            put32(c, p + FIXUP_COUNT2, count2 as u32);
+            put32(c, p + FIXUP_DST1, dst1);
+            put32(c, p + FIXUP_DST2, dst2);
+            c.g[A0][0] = sx(p);
+        });
     }
 
     // --- func_0040A440. ------------------------------------------------------------------------
@@ -1580,70 +1513,55 @@ mod tests {
 
     #[test]
     fn func_0040a440_boundary() {
-        run_leaf(
-            ssx3_ee::s15::f_0040a440__generated,
-            a_func_0040a440,
-            0x0040_a440,
-            64,
-            &|c, r, seed| {
-                let block = FIX + 0x4000;
-                fill(c, r, block, 0x100 / 4);
-                c.g[A0][0] = sx(block);
-                for (i, &g) in COPY_TARGETS.iter().enumerate() {
-                    let dst = if (seed >> i) & 1 != 0 {
-                        FIX + 0x5000 + 0x40 * i as u32
-                    } else {
-                        0
-                    };
-                    put32(c, g, dst);
-                }
-            },
-        );
+        run_leaf(a_func_0040a440, 0x0040_a440, 64, &|c, r, seed| {
+            let block = FIX + 0x4000;
+            fill(c, r, block, 0x100 / 4);
+            c.g[A0][0] = sx(block);
+            for (i, &g) in COPY_TARGETS.iter().enumerate() {
+                let dst = if (seed >> i) & 1 != 0 {
+                    FIX + 0x5000 + 0x40 * i as u32
+                } else {
+                    0
+                };
+                put32(c, g, dst);
+            }
+        });
     }
 
     // --- func_0040C928. ------------------------------------------------------------------------
     // Branches: n = 0 (header words only), n = 1, n = 255 and small n (data copy loop with the
     // count reloaded from the destination each round).
 
-    wrapped!(old_recv_info, ssx3_ee::s15::f_0040c928__generated);
     wrapped!(new_recv_info, a_func_0040c928);
 
     #[test]
     fn func_0040c928_boundary() {
-        run_leaf(
-            old_recv_info,
-            new_recv_info,
-            0x0040_c928,
-            120,
-            &|c, r, seed| {
-                let dest = FIX + 0x6000;
-                put32(c, RECV_INFO_DEST_PTR, dest);
-                fill(c, r, dest, 0x180 / 4);
-                let n: u8 = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 255,
-                    _ => (r.next_u32() % 40) as u8,
-                };
-                c.bus.write8(RECV_INFO_BLOCK, n);
-                c.bus.write8(RECV_INFO_BLOCK + 1, r.next_u32() as u8);
-                for i in 0..n as u32 {
-                    c.bus.write8(
-                        RECV_INFO_BLOCK + RECV_INFO_DATA_OFFSET + i,
-                        r.next_u32() as u8,
-                    );
-                }
-            },
-        );
+        run_leaf(new_recv_info, 0x0040_c928, 120, &|c, r, seed| {
+            let dest = FIX + 0x6000;
+            put32(c, RECV_INFO_DEST_PTR, dest);
+            fill(c, r, dest, 0x180 / 4);
+            let n: u8 = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 255,
+                _ => (r.next_u32() % 40) as u8,
+            };
+            c.bus.write8(RECV_INFO_BLOCK, n);
+            c.bus.write8(RECV_INFO_BLOCK + 1, r.next_u32() as u8);
+            for i in 0..n as u32 {
+                c.bus.write8(
+                    RECV_INFO_BLOCK + RECV_INFO_DATA_OFFSET + i,
+                    r.next_u32() as u8,
+                );
+            }
+        });
     }
 
     // --- func_0042C130 / func_0042C360. --------------------------------------------------------
     // Branches: size < 4 (no words) and sizes up to 40 bytes including non-multiples of four,
     // written over a pre-filled destination; the two copies differ only in their event head.
 
-    wrapped!(old_word_copy130, ssx3_ee::s15::f_0042c130__generated);
     wrapped!(new_word_copy130, a_func_0042c130);
-    wrapped!(old_word_copy360, ssx3_ee::s15::f_0042c360__generated);
     wrapped!(new_word_copy360, a_func_0042c360);
 
     fn word_copy_setup(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1658,24 +1576,16 @@ mod tests {
 
     #[test]
     fn func_0042c130_boundary() {
-        run_leaf(
-            old_word_copy130,
-            new_word_copy130,
-            0x0042_c130,
-            82,
-            &|c, r, seed| word_copy_setup(c, r, seed),
-        );
+        run_leaf(new_word_copy130, 0x0042_c130, 82, &|c, r, seed| {
+            word_copy_setup(c, r, seed)
+        });
     }
 
     #[test]
     fn func_0042c360_boundary() {
-        run_leaf(
-            old_word_copy360,
-            new_word_copy360,
-            0x0042_c360,
-            82,
-            &|c, r, seed| word_copy_setup(c, r, seed),
-        );
+        run_leaf(new_word_copy360, 0x0042_c360, 82, &|c, r, seed| {
+            word_copy_setup(c, r, seed)
+        });
     }
 
     // --- func_0042C168. ------------------------------------------------------------------------
@@ -1683,38 +1593,31 @@ mod tests {
     // past the end; word equal to the searched value at/after end returns 0; whole 64-bit value
     // compare with a high-word search value.
 
-    wrapped!(old_scan_words, ssx3_ee::s15::f_0042c168__generated);
     wrapped!(new_scan_words, a_func_0042c168);
 
     #[test]
     fn func_0042c168_boundary() {
-        run_leaf(
-            old_scan_words,
-            new_scan_words,
-            0x0042_c168,
-            120,
-            &|c, r, seed| {
-                let base = FIX + 0x7800;
-                for i in 0..16u32 {
-                    put32(c, base + 4 * i, r.next_u32() % 8);
-                }
-                let start = seed % 5;
-                let end = 1 + seed % 12;
-                let cursor = base + 4 * start;
-                let limit = base + 4 * end;
-                c.g[A0][0] = sx(cursor);
-                c.g[A1][0] = sx(limit);
-                let value: u64 = if seed % 7 == 0 {
-                    (1u64 << 32) | (r.next_u32() % 8) as u64
-                } else if seed % 3 == 0 {
-                    9
-                } else {
-                    let k = r.next_u32() % 16;
-                    c.bus.read32(base + 4 * k) as u64
-                };
-                c.g[A2][0] = value;
-            },
-        );
+        run_leaf(new_scan_words, 0x0042_c168, 120, &|c, r, seed| {
+            let base = FIX + 0x7800;
+            for i in 0..16u32 {
+                put32(c, base + 4 * i, r.next_u32() % 8);
+            }
+            let start = seed % 5;
+            let end = 1 + seed % 12;
+            let cursor = base + 4 * start;
+            let limit = base + 4 * end;
+            c.g[A0][0] = sx(cursor);
+            c.g[A1][0] = sx(limit);
+            let value: u64 = if seed % 7 == 0 {
+                (1u64 << 32) | (r.next_u32() % 8) as u64
+            } else if seed % 3 == 0 {
+                9
+            } else {
+                let k = r.next_u32() % 16;
+                c.bus.read32(base + 4 * k) as u64
+            };
+            c.g[A2][0] = value;
+        });
     }
 
     // --- PATH_status. --------------------------------------------------------------------------
@@ -1756,9 +1659,7 @@ mod tests {
 
     const STATUS: Row = Row {
         entry: 0x003d_11b8,
-        old: ssx3_ee::s14::f_003d11b8__generated,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 4800,
         unwind_seeds: 120,
         fixture: path_status_fixture,

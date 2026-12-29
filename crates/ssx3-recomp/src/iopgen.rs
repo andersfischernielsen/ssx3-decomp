@@ -1,7 +1,7 @@
 //! IOP code generator: R3000A (MIPS I) machine code of IRX modules → Rust,
 //! against `ssx3_iop::Iop`.
 //!
-//! Same shape as the EE generator (`eegen.rs`): every function is a block
+//! Every function is a block
 //! dispatcher over its labels (entry, branch targets, return points after
 //! calls, code addresses that data or `%hi/%lo` pairs refer to, and targets of
 //! branches from other functions), so any label can be (re-)entered by the

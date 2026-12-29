@@ -184,7 +184,6 @@ mod tests {
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f010;
     const MAGIC: u32 = 0x6e11_0005;
@@ -212,7 +211,7 @@ mod tests {
         ($name:ident, $old:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $old);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -241,41 +240,53 @@ mod tests {
         c.f[15] = 0xc000_0000;
     }
 
-    gated!(fake_hash, ssx3_ee::s10::f_00317670__generated, |c| {
-        let name = c.g[A0][0] as u32;
-        let answer = c.bus.read64(if name == SECOND_PLAYER_WIDGET_NAME {
-            SECOND_HASH_ANSWER
-        } else {
-            HASH_ANSWER
-        });
-        record(c, STR_HASH, &[A0]);
-        if name == MULTIPLAYER_SCREEN_NAME {
-            c.bus.write32(STATE + STATE_ENGINE, OTHER_ENGINE);
-        } else {
-            assert!(name == FIRST_PLAYER_WIDGET_NAME || name == SECOND_PLAYER_WIDGET_NAME);
-            let hash = c.bus.read32(if name == FIRST_PLAYER_WIDGET_NAME {
-                NEXT_WIDGET_HASH
+    gated!(
+        fake_hash,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let name = c.g[A0][0] as u32;
+            let answer = c.bus.read64(if name == SECOND_PLAYER_WIDGET_NAME {
+                SECOND_HASH_ANSWER
             } else {
-                FINAL_WIDGET_HASH
+                HASH_ANSWER
             });
-            c.bus.write32(ITEM + WIDGET_HASH, hash);
+            record(c, STR_HASH, &[A0]);
+            if name == MULTIPLAYER_SCREEN_NAME {
+                c.bus.write32(STATE + STATE_ENGINE, OTHER_ENGINE);
+            } else {
+                assert!(name == FIRST_PLAYER_WIDGET_NAME || name == SECOND_PLAYER_WIDGET_NAME);
+                let hash = c.bus.read32(if name == FIRST_PLAYER_WIDGET_NAME {
+                    NEXT_WIDGET_HASH
+                } else {
+                    FINAL_WIDGET_HASH
+                });
+                c.bus.write32(ITEM + WIDGET_HASH, hash);
+            }
+            clobber(c);
+            c.g[V0][0] = answer;
         }
-        clobber(c);
-        c.g[V0][0] = answer;
-    });
+    );
 
-    gated!(fake_add_screen, ssx3_ee::s13::f_00397cc0__generated, |c| {
-        let answer = c.bus.read64(SCREEN_ANSWER);
-        record(c, ADD_SCREEN, &[A0, A1, A2, A3]);
-        c.bus.write32(STATE + STATE_SCREEN, 0xfeed_1234);
-        clobber(c);
-        c.g[V0][0] = answer;
-    });
+    gated!(
+        fake_add_screen,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let answer = c.bus.read64(SCREEN_ANSWER);
+            record(c, ADD_SCREEN, &[A0, A1, A2, A3]);
+            c.bus.write32(STATE + STATE_SCREEN, 0xfeed_1234);
+            clobber(c);
+            c.g[V0][0] = answer;
+        }
+    );
 
-    gated!(fake_play_frame, ssx3_ee::s13::f_0039c870__generated, |c| {
-        record(c, PLAY_FRAME, &[A0, A1, A2]);
-        clobber(c);
-    });
+    gated!(
+        fake_play_frame,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, PLAY_FRAME, &[A0, A1, A2]);
+            clobber(c);
+        }
+    );
 
     fn custom_state(c: &mut Cpu, target: u32) {
         let answer = c.bus.read64(STATE_ANSWER);
@@ -289,19 +300,23 @@ mod tests {
 
     gated!(
         fake_create_state,
-        ssx3_ee::s03::f_001a0830__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             custom_state(c, CREATE_STATE);
         }
     );
 
-    gated!(fake_back_state, ssx3_ee::s03::f_001a16c0__generated, |c| {
-        custom_state(c, BACK_STATE);
-    });
+    gated!(
+        fake_back_state,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            custom_state(c, BACK_STATE);
+        }
+    );
 
     gated!(
         fake_switch_state,
-        ssx3_ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let stack = c.g[A0][0] as u32;
             let next = c.g[A1][0];
@@ -313,7 +328,7 @@ mod tests {
 
     gated!(
         fake_ui_state_ctor,
-        ssx3_ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let this = c.g[A0][0] as u32;
             let owner = c.g[A1][0];
@@ -330,38 +345,14 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
+        hook(0x0031_7670, fake_hash, prev_cell(fake_hash));
+        hook(0x0039_7cc0, fake_add_screen, prev_cell(fake_add_screen));
+        hook(0x0039_c870, fake_play_frame, prev_cell(fake_play_frame));
+        hook(0x001a_0830, fake_create_state, prev_cell(fake_create_state));
+        hook(0x001a_16c0, fake_back_state, prev_cell(fake_back_state));
+        hook(0x0039_f400, fake_switch_state, prev_cell(fake_switch_state));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-            fake_hash,
-            prev_cell(fake_hash),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397CC0),
-            fake_add_screen,
-            prev_cell(fake_add_screen),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C870),
-            fake_play_frame,
-            prev_cell(fake_play_frame),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A0830),
-            fake_create_state,
-            prev_cell(fake_create_state),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A16C0),
-            fake_back_state,
-            prev_cell(fake_back_state),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F400),
-            fake_switch_state,
-            prev_cell(fake_switch_state),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039E2A0),
+            0x0039_e2a0,
             fake_ui_state_ctor,
             prev_cell(fake_ui_state_ctor),
         );
@@ -383,30 +374,25 @@ mod tests {
     // at full width; none of these interfaces consumes t0-t3 or f14-f15.
     #[test]
     fn fe_screen_sel_multi_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a3090__generated,
-            fe_screen_sel_multi_init_a,
-            48,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x6e11_0005_001a_3090, 0);
-                c.pc = 0x001a_3090;
-                arm(c);
-                c.g[A0][0] = wide_pointer(seed, STATE);
-                c.bus.write32(STATE + STATE_ENGINE, ENGINE);
-                c.bus.write32(STATE + STATE_SCREEN, r.next_u32());
-                c.bus.write64(
-                    HASH_ANSWER,
-                    wide_pointer(seed / 3, 0x8000_0000 | r.next_u32()),
-                );
-                let screen = match seed % 4 {
-                    0 => 0,
-                    1 => SCREEN as u64,
-                    2 => wide_pointer(seed, SCREEN),
-                    _ => 0x1234_5678_0000_0000,
-                };
-                c.bus.write64(SCREEN_ANSWER, screen);
-            },
-        );
+        fakes::boundary(fe_screen_sel_multi_init_a, 48, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x6e11_0005_001a_3090, 0);
+            c.pc = 0x001a_3090;
+            arm(c);
+            c.g[A0][0] = wide_pointer(seed, STATE);
+            c.bus.write32(STATE + STATE_ENGINE, ENGINE);
+            c.bus.write32(STATE + STATE_SCREEN, r.next_u32());
+            c.bus.write64(
+                HASH_ANSWER,
+                wide_pointer(seed / 3, 0x8000_0000 | r.next_u32()),
+            );
+            let screen = match seed % 4 {
+                0 => 0,
+                1 => SCREEN as u64,
+                2 => wide_pointer(seed, SCREEN),
+                _ => 0x1234_5678_0000_0000,
+            };
+            c.bus.write64(SCREEN_ANSWER, screen);
+        });
     }
 
     // First match, second match and neither, including signed hashes and noncanonical high
@@ -414,52 +400,47 @@ mod tests {
     // must use the old id and the second must reload it before (not after) its hash call.
     #[test]
     fn fe_screen_sel_multi_on_widget_created_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a30f8__generated,
-            fe_screen_sel_multi_on_widget_created_a,
-            64,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x6e11_0005_001a_30f8, 0);
-                c.pc = 0x001a_30f8;
-                arm(c);
-                c.g[A0][0] = wide_pointer(seed, STATE);
-                c.g[A1][0] = wide_pointer(seed / 3, ITEM);
-                let first = match (seed / 8) % 4 {
-                    0 => r.next_u32(),
-                    1 => 0,
-                    2 => u32::MAX,
-                    _ => 0x8000_0000,
-                };
-                let second = first ^ 0x7fff_ffff;
-                let neither = first ^ 0x1234_5678;
-                let (initial, next, first_answer, second_answer) = match seed % 8 {
-                    0 => (first, neither, sx(first), sx(second)),
-                    1 => (neither, second, sx(first), sx(second)),
-                    2 => (neither, neither, sx(first), sx(second)),
-                    3 => (
-                        first,
-                        second,
-                        0x1234_5678_0000_0000 | first as u64,
-                        0x1234_5678_0000_0000 | second as u64,
-                    ),
-                    4 => (first, second, sx(first), sx(second)),
-                    5 => (neither, second, sx(second), sx(second)),
-                    6 => (second, neither, sx(first), sx(second)),
-                    _ => (
-                        neither,
-                        second,
-                        sx(first),
-                        0x1234_5678_0000_0000 | second as u64,
-                    ),
-                };
-                c.bus.write32(ITEM + WIDGET_HASH, initial);
-                c.bus.write32(ITEM + WIDGET_ACTION, r.next_u32() | 0x100);
-                c.bus.write32(NEXT_WIDGET_HASH, next);
-                c.bus.write32(FINAL_WIDGET_HASH, first);
-                c.bus.write64(HASH_ANSWER, first_answer);
-                c.bus.write64(SECOND_HASH_ANSWER, second_answer);
-            },
-        );
+        fakes::boundary(fe_screen_sel_multi_on_widget_created_a, 64, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x6e11_0005_001a_30f8, 0);
+            c.pc = 0x001a_30f8;
+            arm(c);
+            c.g[A0][0] = wide_pointer(seed, STATE);
+            c.g[A1][0] = wide_pointer(seed / 3, ITEM);
+            let first = match (seed / 8) % 4 {
+                0 => r.next_u32(),
+                1 => 0,
+                2 => u32::MAX,
+                _ => 0x8000_0000,
+            };
+            let second = first ^ 0x7fff_ffff;
+            let neither = first ^ 0x1234_5678;
+            let (initial, next, first_answer, second_answer) = match seed % 8 {
+                0 => (first, neither, sx(first), sx(second)),
+                1 => (neither, second, sx(first), sx(second)),
+                2 => (neither, neither, sx(first), sx(second)),
+                3 => (
+                    first,
+                    second,
+                    0x1234_5678_0000_0000 | first as u64,
+                    0x1234_5678_0000_0000 | second as u64,
+                ),
+                4 => (first, second, sx(first), sx(second)),
+                5 => (neither, second, sx(second), sx(second)),
+                6 => (second, neither, sx(first), sx(second)),
+                _ => (
+                    neither,
+                    second,
+                    sx(first),
+                    0x1234_5678_0000_0000 | second as u64,
+                ),
+            };
+            c.bus.write32(ITEM + WIDGET_HASH, initial);
+            c.bus.write32(ITEM + WIDGET_ACTION, r.next_u32() | 0x100);
+            c.bus.write32(NEXT_WIDGET_HASH, next);
+            c.bus.write32(FINAL_WIDGET_HASH, first);
+            c.bus.write64(HASH_ANSWER, first_answer);
+            c.bus.write64(SECOND_HASH_ANSWER, second_answer);
+        });
     }
 
     // Null and nonzero-with-zero-low-word widgets, unhandled messages (including noncanonical
@@ -469,66 +450,54 @@ mod tests {
     // the engine and forward the whole returned state, not the action or a cached engine.
     #[test]
     fn fescreen_sel_multi_on_widget_action_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a3160__generated,
-            fescreen_sel_multi_on_widget_action_a,
-            96,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x6e11_0005_001a_3160, 0);
-                crate::difftest::elf_image(c);
-                c.pc = 0x001a_3160;
-                arm(c);
-                assert_eq!(
-                    c.bus
-                        .read32(FE_CUSTOM_VTABLE + CUSTOM_CREATE_STATE_SLOT + 4),
-                    CREATE_STATE
-                );
-                assert_eq!(
-                    c.bus.read32(FE_CUSTOM_VTABLE + CUSTOM_BACK_STATE_SLOT + 4),
-                    BACK_STATE
-                );
-                let case = seed % 16;
-                let message = match case {
-                    0 | 1 | 8..=11 => 5,
-                    2 | 3 | 12..=15 => 6,
-                    4 => 4,
-                    5 => 7,
-                    6 => 0x1_0000_0005,
-                    _ => 0x1_0000_0006,
-                };
-                c.g[A0][0] = wide_pointer(seed / 3, STATE);
-                c.g[A1][0] = match case {
-                    0 | 2 => 0,
-                    1 | 3 => 0x1234_5678_0000_0000,
-                    _ => wide_pointer(seed, ITEM),
-                };
-                c.g[A2][0] = message;
-                c.bus.write32(STATE + STATE_ENGINE, ENGINE);
-                c.bus.write32(ENGINE + ENGINE_CUSTOM, CUSTOM);
-                c.bus.write32(CUSTOM + CUSTOM_VTABLE, VTABLE);
-                c.bus.write32(ITEM + WIDGET_ACTION, r.next_u32());
-                let delta = [0i16, -0x20, 0x18][(seed / 16) as usize % 3];
-                for (slot, target) in [
-                    (CUSTOM_CREATE_STATE_SLOT, CREATE_STATE),
-                    (CUSTOM_BACK_STATE_SLOT, BACK_STATE),
-                ] {
-                    c.bus.write16(VTABLE + slot, delta as u16);
-                    c.bus.write32(VTABLE + slot + 4, target);
-                }
-                let answer = match case % 4 {
-                    0 => 0,
-                    1 => SCREEN as u64,
-                    2 => wide_pointer(seed / 3, SCREEN),
-                    _ => 0x1234_5678_0000_0000,
-                };
-                c.bus.write64(STATE_ANSWER, answer);
-            },
-        );
-    }
-
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s03::f_001a3218__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        fakes::boundary(fescreen_sel_multi_on_widget_action_a, 96, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x6e11_0005_001a_3160, 0);
+            crate::difftest::elf_image(c);
+            c.pc = 0x001a_3160;
+            arm(c);
+            // The real cFEUICustom slots (the synthetic image has hash words there).
+            c.bus.write32(
+                FE_CUSTOM_VTABLE + CUSTOM_CREATE_STATE_SLOT + 4,
+                CREATE_STATE,
+            );
+            c.bus
+                .write32(FE_CUSTOM_VTABLE + CUSTOM_BACK_STATE_SLOT + 4, BACK_STATE);
+            let case = seed % 16;
+            let message = match case {
+                0 | 1 | 8..=11 => 5,
+                2 | 3 | 12..=15 => 6,
+                4 => 4,
+                5 => 7,
+                6 => 0x1_0000_0005,
+                _ => 0x1_0000_0006,
+            };
+            c.g[A0][0] = wide_pointer(seed / 3, STATE);
+            c.g[A1][0] = match case {
+                0 | 2 => 0,
+                1 | 3 => 0x1234_5678_0000_0000,
+                _ => wide_pointer(seed, ITEM),
+            };
+            c.g[A2][0] = message;
+            c.bus.write32(STATE + STATE_ENGINE, ENGINE);
+            c.bus.write32(ENGINE + ENGINE_CUSTOM, CUSTOM);
+            c.bus.write32(CUSTOM + CUSTOM_VTABLE, VTABLE);
+            c.bus.write32(ITEM + WIDGET_ACTION, r.next_u32());
+            let delta = [0i16, -0x20, 0x18][(seed / 16) as usize % 3];
+            for (slot, target) in [
+                (CUSTOM_CREATE_STATE_SLOT, CREATE_STATE),
+                (CUSTOM_BACK_STATE_SLOT, BACK_STATE),
+            ] {
+                c.bus.write16(VTABLE + slot, delta as u16);
+                c.bus.write32(VTABLE + slot + 4, target);
+            }
+            let answer = match case % 4 {
+                0 => 0,
+                1 => SCREEN as u64,
+                2 => wide_pointer(seed / 3, SCREEN),
+                _ => 0x1234_5678_0000_0000,
+            };
+            c.bus.write64(STATE_ANSWER, answer);
+        });
     }
 
     fn new_ctor(c: &mut Cpu) {
@@ -542,7 +511,7 @@ mod tests {
     // whole, with canonical, noncanonical and null owner values.
     #[test]
     fn fe_state_mp_circuit_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 48, &|c, seed| {
+        fakes::boundary(new_ctor, 48, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x6e11_0005_001a_3218, 0);
             c.pc = 0x001a_3218;
             arm(c);

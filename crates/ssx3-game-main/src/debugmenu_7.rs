@@ -660,7 +660,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, T0, T1, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `debugmenu_7`).
@@ -707,7 +706,7 @@ mod tests {
         ($fake:ident, $target:expr, $generated:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 finish_fake(c, $target);
             }
@@ -717,38 +716,34 @@ mod tests {
     gated!(
         fake_page_ctor,
         PAGE_CTOR,
-        ssx3_ee::s09::f_002caa58__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_label_item_ctor,
         LABEL_ITEM_CTOR,
-        ssx3_ee::s09::f_002cd2a0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_spacer_item_ctor,
         SPACER_ITEM_CTOR,
-        ssx3_ee::s09::f_002cd350__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_float_item_ctor,
         FLOAT_ITEM_CTOR,
-        ssx3_ee::s09::f_002cdce8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_page_insert_item,
         PAGE_INSERT_ITEM,
-        ssx3_ee::s09::f_002cbcc8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The int item constructor reads `t0` (max) and `t1` (label), which the call log does not
     /// carry: journal both words so a dropped lane shows in the RAM comparison.
     fn fake_int_item_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_int_item_ctor),
-                ssx3_ee::s09::f_002cd8f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_int_item_ctor));
         }
         let n = c.bus.read32(INT_COUNT);
         let at = INT_JOURNAL + 16 * n;
@@ -761,34 +756,29 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x002c_aa58, fake_page_ctor, prev_cell(fake_page_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA58),
-                fake_page_ctor,
-                prev_cell(fake_page_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD2A0),
+                0x002c_d2a0,
                 fake_label_item_ctor,
                 prev_cell(fake_label_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD350),
+                0x002c_d350,
                 fake_spacer_item_ctor,
                 prev_cell(fake_spacer_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD8F8),
+                0x002c_d8f8,
                 fake_int_item_ctor,
                 prev_cell(fake_int_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CDCE8),
+                0x002c_dce8,
                 fake_float_item_ctor,
                 prev_cell(fake_float_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CBCC8),
+                0x002c_bcc8,
                 fake_page_insert_item,
                 prev_cell(fake_page_insert_item),
             );
@@ -797,11 +787,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -818,36 +804,26 @@ mod tests {
     // call's unwind check); odd seeds run all 85 calls. Branches: every `pc != ret` early return
     // (all 85 call sites) and the complete path.
 
-    pair!(
-        old_screen_tint_menu_ctor,
-        new_screen_tint_menu_ctor,
-        ssx3_ee::s06::f_0024a228__generated,
-        a_screen_tint_menu_ctor
-    );
+    pair!(new_screen_tint_menu_ctor, a_screen_tint_menu_ctor);
 
     #[test]
     fn screen_tint_menu_ctor_boundary() {
-        fakes::boundary(
-            old_screen_tint_menu_ctor,
-            new_screen_tint_menu_ctor,
-            170,
-            &|c, seed| {
-                let mut r = prepare(c, seed);
-                fill(c, &mut r, SELF, 0x1000 / 4);
-                let high = match seed % 4 {
-                    0 => 0,
-                    1 => 0xdead_beef_0000_0000,
-                    2 => 0xffff_ffff_0000_0000,
-                    _ => (r.next_u32() as u64) << 32,
-                };
-                c.g[A0][0] = (SELF as u64) | high;
-                let unwind_at = if seed % 2 == 0 {
-                    (seed / 2) % TOTAL_CALLS
-                } else {
-                    u32::MAX
-                };
-                c.bus.write32(UNWIND_AT, unwind_at);
-            },
-        );
+        fakes::boundary(new_screen_tint_menu_ctor, 170, &|c, seed| {
+            let mut r = prepare(c, seed);
+            fill(c, &mut r, SELF, 0x1000 / 4);
+            let high = match seed % 4 {
+                0 => 0,
+                1 => 0xdead_beef_0000_0000,
+                2 => 0xffff_ffff_0000_0000,
+                _ => (r.next_u32() as u64) << 32,
+            };
+            c.g[A0][0] = (SELF as u64) | high;
+            let unwind_at = if seed % 2 == 0 {
+                (seed / 2) % TOTAL_CALLS
+            } else {
+                u32::MAX
+            };
+            c.bus.write32(UNWIND_AT, unwind_at);
+        });
     }
 }

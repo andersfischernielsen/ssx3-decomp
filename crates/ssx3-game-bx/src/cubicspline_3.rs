@@ -892,7 +892,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -950,7 +949,7 @@ mod tests {
         ($name:ident, $gen:path, $c:ident, $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -958,51 +957,48 @@ mod tests {
         };
     }
 
-    gated_fake!(fake_spline_alloc, ssx3_ee::s10::f_0031d660__generated, c, {
-        put64(c, CFG_J0, c.g[A0][0]);
-        put64(c, CFG_J1, c.g[A1][0]);
-        c.g[V0][0] = c.bus.read64(CFG_RET);
-    });
-    gated_fake!(fake_ea_mem_free, ssx3_ee::s10::f_00317e98__generated, c, {
-        put64(c, CFG_J0, c.g[A0][0]);
-        c.g[V0][0] = c.bus.read64(CFG_RET);
-    });
-    gated_fake!(fake_pool_alloc, ssx3_ee::s10::f_00319e48__generated, c, {
-        put64(c, CFG_J0, c.g[A0][0]);
-        put64(c, CFG_J1, c.g[A1][0]);
-        c.g[V0][0] = c.bus.read64(CFG_RET);
-    });
+    gated_fake!(
+        fake_spline_alloc,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        c,
+        {
+            put64(c, CFG_J0, c.g[A0][0]);
+            put64(c, CFG_J1, c.g[A1][0]);
+            c.g[V0][0] = c.bus.read64(CFG_RET);
+        }
+    );
+    gated_fake!(
+        fake_ea_mem_free,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        c,
+        {
+            put64(c, CFG_J0, c.g[A0][0]);
+            c.g[V0][0] = c.bus.read64(CFG_RET);
+        }
+    );
+    gated_fake!(
+        fake_pool_alloc,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        c,
+        {
+            put64(c, CFG_J0, c.g[A0][0]);
+            put64(c, CFG_J1, c.g[A1][0]);
+            c.g[V0][0] = c.bus.read64(CFG_RET);
+        }
+    );
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031D660),
-                fake_spline_alloc,
-                prev_cell(fake_spline_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ea_mem_free,
-                prev_cell(fake_ea_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319E48),
-                fake_pool_alloc,
-                prev_cell(fake_pool_alloc),
-            );
+            hook(0x0031_d660, fake_spline_alloc, prev_cell(fake_spline_alloc));
+            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+            hook(0x0031_9e48, fake_pool_alloc, prev_cell(fake_pool_alloc));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:path, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1011,9 +1007,12 @@ mod tests {
         };
     }
 
-    /// Run a generated setup body directly at `addr` with `args`, checking it returns.
-    fn run_generated(c: &mut Cpu, addr: u32, f: fn(&mut Cpu), args: &[u64]) -> u64 {
+    /// Run the setup body at `addr` with `args`, checking it returns: the port in its override
+    /// slot (the game's slot table), so that the fixture builds the same heap with and without
+    /// the oracle.
+    fn run_port(c: &mut Cpu, addr: u32, args: &[u64]) -> u64 {
         const BACK: u32 = 0x0000_7770;
+        let f = ssx3_game_base::ports::get(addr).expect("a function with an override slot");
         for (i, a) in args.iter().enumerate() {
             c.g[[A0, A1, A2, A3][i]][0] = *a;
         }
@@ -1029,17 +1028,11 @@ mod tests {
     // word) moves list+8 back; positive increment stores new offset and returns old; limit check
     // over and under (including sign-extended sum values).
 
-    pair!(
-        old_more_core,
-        new_more_core,
-        ssx3_ee::s10::f_0031ffd8__generated,
-        a_dlheap_more_core
-    );
+    pair!(new_more_core, a_dlheap_more_core);
 
     #[test]
     fn dlheap_more_core_boundary() {
         fakes::boundary_mapped(
-            old_more_core,
             new_more_core,
             48,
             &|c, seed| {
@@ -1075,31 +1068,20 @@ mod tests {
     // break below old end; request beyond arena (ENOMEM); second MoreCore failure; old top size
     // 16 or 0; small final request; zero old top; alignment zero/nonzero.
 
-    pair!(
-        old_sys_alloc,
-        new_sys_alloc,
-        ssx3_ee::s10::f_0031e2d8__generated,
-        a_dlheap_sys_alloc
-    );
+    pair!(new_sys_alloc, a_dlheap_sys_alloc);
 
     #[test]
     fn dlheap_sys_alloc_boundary() {
-        fakes::boundary(old_sys_alloc, new_sys_alloc, 270, &|c, seed| {
+        fakes::boundary(new_sys_alloc, 270, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_e2d8, 0x31_e2d8);
             c.bus.write32(GAME_GP + 0xdd8, 0);
-            run_generated(
+            run_port(
                 c,
                 0x0031_ff60,
-                ssx3_ee::s10::f_0031ff60__generated,
                 &[HEAP as u64, ARENA as u64, ARENA_SIZE as u64],
             );
             for size in [0x40u64, 0x100 + (r.next_u32() % 0x400) as u64] {
-                let _ = run_generated(
-                    c,
-                    0x0031_e818,
-                    ssx3_ee::s10::f_0031e818__generated,
-                    &[HEAP as u64, size],
-                );
+                let _ = run_port(c, 0x0031_e818, &[HEAP as u64, size]);
             }
             let av = c.bus.read32(HEAP);
             let mut nb = 0x10 * (1 + r.next_u32() % 0x200);
@@ -1164,12 +1146,7 @@ mod tests {
     // or too-small remainder, last remainder for small requests); top split and `DLHeap_SysAlloc`
     // growth; too-large ENOMEM; sign-extended pointer/size lanes.
 
-    pair!(
-        old_malloc,
-        new_malloc,
-        ssx3_ee::s10::f_0031e818__generated,
-        a_dlheap_malloc
-    );
+    pair!(new_malloc, a_dlheap_malloc);
 
     #[test]
     fn dlheap_malloc_boundary() {
@@ -1182,12 +1159,11 @@ mod tests {
                 _ => 0x2800 + r.next_u32() % 0x6000,
             }
         }
-        fakes::boundary(old_malloc, new_malloc, 300, &|c, seed| {
+        fakes::boundary(new_malloc, 300, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_e818, 0x31_e818);
-            let _ = run_generated(
+            let _ = run_port(
                 c,
                 0x0031_ff60,
-                ssx3_ee::s10::f_0031ff60__generated,
                 &[HEAP as u64, ARENA as u64, ARENA_SIZE as u64],
             );
             let ops = match seed % 10 {
@@ -1203,20 +1179,10 @@ mod tests {
                     let i = (r.next_u32() as usize) % live.len();
                     let (p, size) = live.swap_remove(i);
                     freed.push(size);
-                    let _ = run_generated(
-                        c,
-                        0x0031_ed60,
-                        ssx3_ee::s10::f_0031ed60__generated,
-                        &[HEAP as u64, p],
-                    );
+                    let _ = run_port(c, 0x0031_ed60, &[HEAP as u64, p]);
                 } else {
                     let size = pick_size(&mut r);
-                    let p = run_generated(
-                        c,
-                        0x0031_e818,
-                        ssx3_ee::s10::f_0031e818__generated,
-                        &[HEAP as u64, size as u64],
-                    );
+                    let p = run_port(c, 0x0031_e818, &[HEAP as u64, size as u64]);
                     if p != 0 {
                         live.push((p, size));
                     }
@@ -1245,16 +1211,11 @@ mod tests {
     // Branches: non-empty free list (pop head, store next) and empty list (MEM_PoolAlloc(0x24,
     // a1) fallback with a1 journaled and whole v0 returned).
 
-    pair!(
-        old_pool32_alloc,
-        new_pool32_alloc,
-        ssx3_ee::s10::f_00320330__generated,
-        a_mem_pool32_alloc
-    );
+    pair!(new_pool32_alloc, a_mem_pool32_alloc);
 
     #[test]
     fn mem_pool32_alloc_boundary() {
-        fakes::boundary(old_pool32_alloc, new_pool32_alloc, 48, &|c, seed| {
+        fakes::boundary(new_pool32_alloc, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0032_0330, 0x32_0330);
             arm(c);
             let pool = BUF;
@@ -1276,16 +1237,11 @@ mod tests {
     // Branches: cCSICubicSpline_Alloc called with both lanes (including high bits), flags word
     // bit 0 set/clear and high bits preserved; returns flags & ~1.
 
-    pair!(
-        old_spline_init,
-        new_spline_init,
-        ssx3_ee::s10::f_0031d700__generated,
-        a_c_csi_cubic_spline_init
-    );
+    pair!(new_spline_init, a_c_csi_cubic_spline_init);
 
     #[test]
     fn c_csi_cubic_spline_init_boundary() {
-        fakes::boundary(old_spline_init, new_spline_init, 32, &|c, seed| {
+        fakes::boundary(new_spline_init, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_d700, 0x31_d700);
             arm(c);
             let spline = BUF + 4 * (seed % 8);
@@ -1301,16 +1257,11 @@ mod tests {
     // Branches: non-empty free list (pop head, store next) and empty list (MEM_PoolAlloc(0x204,
     // a1) fallback with a1 journaled and whole v0 returned).
 
-    pair!(
-        old_pool512_alloc,
-        new_pool512_alloc,
-        ssx3_ee::s10::f_00320448__generated,
-        a_mem_pool512_alloc
-    );
+    pair!(new_pool512_alloc, a_mem_pool512_alloc);
 
     #[test]
     fn mem_pool512_alloc_boundary() {
-        fakes::boundary(old_pool512_alloc, new_pool512_alloc, 48, &|c, seed| {
+        fakes::boundary(new_pool512_alloc, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0032_0448, 0x32_0448);
             arm(c);
             let pool = BUF;
@@ -1332,16 +1283,11 @@ mod tests {
     // Branches: null data pointer (no EA_MemFree) and non-null data pointer (freed, pointer
     // cleared); flags bits 1/2 cleared while other bits stay; return word includes high bits.
 
-    pair!(
-        old_spline_free,
-        new_spline_free,
-        ssx3_ee::s10::f_0031d790__generated,
-        a_csi_cubic_spline_free
-    );
+    pair!(new_spline_free, a_csi_cubic_spline_free);
 
     #[test]
     fn csi_cubic_spline_free_boundary() {
-        fakes::boundary(old_spline_free, new_spline_free, 40, &|c, seed| {
+        fakes::boundary(new_spline_free, 40, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_d790, 0x31_d790);
             arm(c);
             let spline = BUF + 4 * (seed % 8);
@@ -1363,25 +1309,15 @@ mod tests {
     // --- MEM_ClearHeapTable. -------------------------------------------------------------------
     // Leaf call to EA_MemSet(table, 0, 0x100): fills all 64 table words, then zeroes them.
 
-    pair!(
-        old_clear_heap_table,
-        new_clear_heap_table,
-        ssx3_ee::s06::f_002516f0__generated,
-        a_mem_clear_heap_table
-    );
+    pair!(new_clear_heap_table, a_mem_clear_heap_table);
 
     #[test]
     fn mem_clear_heap_table_boundary() {
-        fakes::boundary(
-            old_clear_heap_table,
-            new_clear_heap_table,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_16f0, 0x25_16f0);
-                for w in 0..0x40u32 {
-                    put32(c, MEM_HEAP_TABLE + 4 * w, r.next_u32());
-                }
-            },
-        );
+        fakes::boundary(new_clear_heap_table, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_16f0, 0x25_16f0);
+            for w in 0..0x40u32 {
+                put32(c, MEM_HEAP_TABLE + 4 * w, r.next_u32());
+            }
+        });
     }
 }

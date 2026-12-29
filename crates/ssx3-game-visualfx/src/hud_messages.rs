@@ -116,7 +116,6 @@ mod tests {
     use super::*;
     const TEXT: u32 = HudFx::TEXT;
     use crate::difftest::fakes::{fall_back, hook, prev_cell};
-    use ssx3_ee::s15;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 
@@ -141,12 +140,12 @@ mod tests {
 
     fn sprintf_with_lanes(c: &mut Cpu) {
         log_lanes(c);
-        fall_back(c, prev_cell(sprintf_with_lanes), s15::f_00417828__generated);
+        fall_back(c, prev_cell(sprintf_with_lanes));
     }
 
     fn arm_with_lanes() {
         arm();
-        let slot = std::ptr::addr_of_mut!(s15::OVERRIDE_00417828);
+        let slot = 0x0041_7828;
         hook(slot, sprintf_with_lanes, prev_cell(sprintf_with_lanes));
     }
 
@@ -181,42 +180,35 @@ mod tests {
     #[test]
     fn set_text_boundary() {
         let texts: [&[u8]; 5] = [b"", b"A", b"\x01\x7f\x80\xff!", b"540 INDY", b"\xff"];
-        compare(
-            old_set_text,
-            new_set_text,
-            80,
-            (0, 0),
-            &[0x0011_7020],
-            &|c, seed| {
-                machine(c, GATE, seed, 0x0011_7008, 0);
-                c.bus.write32(MESSAGE + TEXT, 0x5a5a_5a5a);
-                c.bus.write32(MESSAGE + TEXT + 4, 0x5a5a_5a5a);
-                let text = texts[seed as usize / 8 % 5];
-                c.g[A0][0] = 0x7777_0000_0000_0000 | MESSAGE as u64;
-                c.g[A1][0] = match seed % 8 {
-                    0 => 0,
-                    // Not null: the original tests all 64 bits.
-                    1 => {
-                        put_text(c, 0, text);
-                        1 << 32
-                    }
-                    2 => {
-                        put_text(c, MESSAGE + TEXT + 2, text);
-                        (MESSAGE + TEXT + 2) as u64
-                    }
-                    _ => {
-                        put_text(c, SOURCE, text);
-                        0xffff_ffff_0000_0000 | SOURCE as u64
-                    }
-                };
-                if seed % 8 == 5 {
-                    store_in_event(c, 0, SOURCE, 0x0042_4344);
+        compare(new_set_text, 80, (0, 0), &[0x0011_7020], &|c, seed| {
+            machine(c, GATE, seed, 0x0011_7008, 0);
+            c.bus.write32(MESSAGE + TEXT, 0x5a5a_5a5a);
+            c.bus.write32(MESSAGE + TEXT + 4, 0x5a5a_5a5a);
+            let text = texts[seed as usize / 8 % 5];
+            c.g[A0][0] = 0x7777_0000_0000_0000 | MESSAGE as u64;
+            c.g[A1][0] = match seed % 8 {
+                0 => 0,
+                // Not null: the original tests all 64 bits.
+                1 => {
+                    put_text(c, 0, text);
+                    1 << 32
                 }
-                if seed % 8 == 4 {
-                    store_in_event(c, 1, SOURCE, 0x4500_4344);
+                2 => {
+                    put_text(c, MESSAGE + TEXT + 2, text);
+                    (MESSAGE + TEXT + 2) as u64
                 }
-            },
-        );
+                _ => {
+                    put_text(c, SOURCE, text);
+                    0xffff_ffff_0000_0000 | SOURCE as u64
+                }
+            };
+            if seed % 8 == 5 {
+                store_in_event(c, 0, SOURCE, 0x0042_4344);
+            }
+            if seed % 8 == 4 {
+                store_in_event(c, 1, SOURCE, 0x4500_4344);
+            }
+        });
     }
 
     fn message_fixture(c: &mut Cpu, seed: u32, entry: u32, calls: u32) {
@@ -233,14 +225,14 @@ mod tests {
 
     #[test]
     fn show_boundary() {
-        compare(old_show, new_show, 80, (1, 0), &[], &|c, seed| {
+        compare(new_show, 80, (1, 0), &[], &|c, seed| {
             message_fixture(c, seed, 0x0011_7048, 1);
         });
     }
 
     #[test]
     fn show_number_delayed_boundary() {
-        compare(old_delayed, new_delayed, 120, (2, 0), &[], &|c, seed| {
+        compare(new_delayed, 120, (2, 0), &[], &|c, seed| {
             message_fixture(c, seed, 0x0011_71a8, 2);
         });
     }

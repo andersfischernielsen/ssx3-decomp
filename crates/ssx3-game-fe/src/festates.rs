@@ -902,9 +902,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 1).
     const DATA: u32 = 0x0140_0000;
@@ -939,7 +937,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -947,7 +945,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -1069,22 +1067,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[ssx3_ee_rt::cpu::reg::V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[ssx3_ee_rt::cpu::reg::V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    keep,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), keep, &[]);
             }
         };
     }
@@ -1096,49 +1083,49 @@ mod tests {
     boundary_test!(
         ov_state_overlay_render_boundary,
         0x0020_e8e0,
-        ee::s05::f_0020e8e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_render_a,
         24
     );
     boundary_test!(
         ov_state_overlay_update_boundary,
         0x0020_e900,
-        ee::s05::f_0020e900__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_update_a,
         48
     );
     boundary_test!(
         ov_state_overlay_ctor_boundary,
         0x0021_c640,
-        ee::s05::f_0021c640__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_ctor_a,
         32
     );
     boundary_test!(
         ov_state_overlay_ctor_2_boundary,
         0x0021_c678,
-        ee::s05::f_0021c678__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_ctor_2_a,
         48
     );
     boundary_test!(
         ov_state_overlay_dtor_boundary,
         0x0021_c6d8,
-        ee::s05::f_0021c6d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_dtor_a,
         32
     );
     boundary_test!(
         ov_state_overlay_v25_boundary,
         0x0021_c700,
-        ee::s05::f_0021c700__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_v25_a,
         24
     );
     boundary_test!(
         ov_state_overlay_global_ctors_boundary,
         0x0022_2428,
-        ee::s05::f_00222428__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_global_ctors_a,
         24
     );
@@ -1206,22 +1193,10 @@ mod tests {
 
     #[test]
     fn static_init_destroy_boundary() {
-        fn old(c: &mut Cpu) {
-            let (initialize, priority) = (c.g[A0][0], c.g[A1][0]);
-            ee::s05::f_002127e8__generated(c);
-            // The full path really ran on the old side (message 0's `groupIndex`).
-            let ran = initialize != 0 && priority == 0xffff;
-            assert_eq!(
-                c.bus.read32(MESSAGE_TABLE + 4) == 1,
-                ran,
-                "old body path for {initialize:#x}, {priority:#x}"
-            );
-        }
         fn new(c: &mut Cpu) {
             static_init_destroy_a(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             40,
             &|c, seed| static_setup(c, seed),

@@ -98,10 +98,8 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes};
     use fakes::{Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use ssx3_game_base::input::Input;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f220;
     const MAGIC: u32 = 0x6e13_0013;
@@ -191,25 +189,33 @@ mod tests {
         ($name:ident, $generated:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 ($body)(c);
             }
         };
     }
 
-    gated!(map_bool, ee::s10::f_00321108__generated, |c| {
-        map_input(c, INPUT_MAP_BOOL)
-    });
-    gated!(map_float, ee::s10::f_00320fa8__generated, |c| {
-        map_input(c, INPUT_MAP_FLOAT)
-    });
-    gated!(old_bool_producer, ee::s10::f_00320c48__generated, |c| {
-        ee::s10::f_00320c48__generated(c)
-    });
-    gated!(old_float_producer, ee::s10::f_00320bf0__generated, |c| {
-        ee::s10::f_00320bf0__generated(c)
-    });
+    gated!(
+        map_bool,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { map_input(c, INPUT_MAP_BOOL) }
+    );
+    gated!(
+        map_float,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { map_input(c, INPUT_MAP_FLOAT) }
+    );
+    gated!(
+        old_bool_producer,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { ssx3_game_base::difftest::fakes::deleted_body(c) }
+    );
+    gated!(
+        old_float_producer,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { ssx3_game_base::difftest::fakes::deleted_body(c) }
+    );
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         fakes::machine(c, seed, u64::from(MAGIC ^ entry), 0);
@@ -236,23 +242,11 @@ mod tests {
         for i in 0..4 {
             c.f[12 + i] = 0x3e80_0000 ^ seed.rotate_left(9) ^ i as u32;
         }
+        hook(0x0032_1108, map_bool, prev_cell(map_bool));
+        hook(0x0032_0fa8, map_float, prev_cell(map_float));
+        hook(0x0032_0c48, old_bool_producer, prev_cell(old_bool_producer));
         hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00321108),
-            map_bool,
-            prev_cell(map_bool),
-        );
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00320FA8),
-            map_float,
-            prev_cell(map_float),
-        );
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00320C48),
-            old_bool_producer,
-            prev_cell(old_bool_producer),
-        );
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00320BF0),
+            0x0032_0bf0,
             old_float_producer,
             prev_cell(old_float_producer),
         );
@@ -308,10 +302,7 @@ mod tests {
     }
 
     macro_rules! query_test {
-        ($test:ident, $old:ident, $new:ident, $entry:expr, $generated:path, $adapter:ident, $float:expr) => {
-            fn $old(c: &mut Cpu) {
-                run_query(c, $generated, $entry, $float);
-            }
+        ($test:ident, $new:ident, $entry:expr, $adapter:ident, $float:expr) => {
             fn $new(c: &mut Cpu) {
                 run_query(c, $adapter, $entry, $float);
             }
@@ -321,7 +312,6 @@ mod tests {
                 // second call; preserving/clobbering callbacks; first/second-call
                 // unwind; full result bits, including signed zero for floats.
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     96,
                     &|c, seed| {
@@ -346,62 +336,47 @@ mod tests {
 
     query_test!(
         feui_input_is_cam_zoom_boundary,
-        old_is_zoom,
         new_is_zoom,
         0x0018_0240,
-        ee::s02::f_00180240__generated,
         is_zoom_adapter,
         false
     );
     query_test!(
         feui_input_is_cam_pan_boundary,
-        old_is_pan,
         new_is_pan,
         0x0018_0260,
-        ee::s02::f_00180260__generated,
         is_pan_adapter,
         false
     );
     query_test!(
         feui_input_is_cam_rotate_boundary,
-        old_is_rotate,
         new_is_rotate,
         0x0018_0280,
-        ee::s02::f_00180280__generated,
         is_rotate_adapter,
         false
     );
     query_test!(
         feui_input_get_cam_zoom_boundary,
-        old_get_zoom,
         new_get_zoom,
         0x0018_02a0,
-        ee::s02::f_001802a0__generated,
         get_zoom_adapter,
         true
     );
     query_test!(
         feui_input_get_cam_pan_boundary,
-        old_get_pan,
         new_get_pan,
         0x0018_02c0,
-        ee::s02::f_001802c0__generated,
         get_pan_adapter,
         true
     );
     query_test!(
         feui_input_get_cam_rotate_boundary,
-        old_get_rotate,
         new_get_rotate,
         0x0018_02e0,
-        ee::s02::f_001802e0__generated,
         get_rotate_adapter,
         true
     );
 
-    fn old_binding(c: &mut Cpu) {
-        run_query(c, ee::s10::f_00320c48__generated, BINDING_BOOL, false);
-    }
     fn new_binding(c: &mut Cpu) {
         run_query(c, binding_bool_adapter, BINDING_BOOL, false);
     }
@@ -411,7 +386,6 @@ mod tests {
         // Null/high-bit pad/map words; wide states/results; first/second
         // map-call unwind; repeated evaluation after a live binding edit.
         fakes::boundary_mapped(
-            old_binding,
             new_binding,
             96,
             &|c, seed| {

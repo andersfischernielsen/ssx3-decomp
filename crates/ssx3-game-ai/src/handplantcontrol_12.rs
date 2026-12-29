@@ -269,7 +269,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE_WORD) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -278,7 +278,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE_WORD, MAGIC);
             }
         };
@@ -329,11 +329,7 @@ mod tests {
             $(
                 #[test]
                 fn $test() {
-                    fn old(c: &mut Cpu) {
-                        ssx3_ee::$shard::$gen(c);
-                    }
                     fakes::boundary_mapped(
-                        old,
                         $adapter,
                         SEEDS,
                         &|c, seed| setup(c, seed, $pc, &$layout),

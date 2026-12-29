@@ -893,9 +893,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{self, LOCK, Returns, Row, Script, UNLOCK};
+    use crate::driver_fakes::{self, LOCK, Row, Script, UNLOCK};
     use crate::path_fakes::{self, TRACK};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv`).
@@ -951,7 +950,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $word:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read32($word);
                 answer(c, v);
@@ -963,7 +962,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 answer(c, 0);
             }
@@ -989,11 +988,7 @@ mod tests {
 
     fn fake_003d5450(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003d5450),
-                ssx3_ee::s14::f_003d5450__generated,
-            );
+            return fall_back(c, prev_cell(fake_003d5450));
         }
         let a0 = c.g[A0][0] as u32;
         let ans = if a0 == 0xffff_ffff {
@@ -1013,11 +1008,7 @@ mod tests {
 
     fn fake_00416210(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00416210),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_00416210));
         }
         let dst = c.g[A0][0] as u32;
         let n = c.g[A2][0] as u32;
@@ -1030,11 +1021,7 @@ mod tests {
 
     fn fake_003d2a68(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003d2a68),
-                ssx3_ee::s14::f_003d2a68__generated,
-            );
+            return fall_back(c, prev_cell(fake_003d2a68));
         }
         // Mutate the state after the call so the caller's clears must happen afterwards.
         c.bus.write8(PATH_STARTED, 1);
@@ -1045,111 +1032,32 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B48B8),
-                fake_002b48b8,
-                prev_cell(fake_002b48b8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B9F88),
-                fake_002b9f88,
-                prev_cell(fake_002b9f88),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B65D0),
-                fake_003b65d0,
-                prev_cell(fake_003b65d0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D5290),
-                fake_003d5290,
-                prev_cell(fake_003d5290),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D0CC8),
-                fake_003d0cc8,
-                prev_cell(fake_003d0cc8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D2068),
-                fake_003d2068,
-                prev_cell(fake_003d2068),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF370),
-                fake_002af370,
-                prev_cell(fake_002af370),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AE328),
-                fake_002ae328,
-                prev_cell(fake_002ae328),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58A0),
-                fake_003b58a0,
-                prev_cell(fake_003b58a0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58D8),
-                fake_003b58d8,
-                prev_cell(fake_003b58d8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B89E0),
-                fake_003b89e0,
-                prev_cell(fake_003b89e0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B78F8),
-                fake_003b78f8,
-                prev_cell(fake_003b78f8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D0B18),
-                fake_003d0b18,
-                prev_cell(fake_003d0b18),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D1F80),
-                fake_003d1f80,
-                prev_cell(fake_003d1f80),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AE768),
-                fake_002ae768,
-                prev_cell(fake_002ae768),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D5450),
-                fake_003d5450,
-                prev_cell(fake_003d5450),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_00416210,
-                prev_cell(fake_00416210),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D2A68),
-                fake_003d2a68,
-                prev_cell(fake_003d2a68),
-            );
+            hook(0x002b_48b8, fake_002b48b8, prev_cell(fake_002b48b8));
+            hook(0x002b_9f88, fake_002b9f88, prev_cell(fake_002b9f88));
+            hook(0x003b_65d0, fake_003b65d0, prev_cell(fake_003b65d0));
+            hook(0x003d_5290, fake_003d5290, prev_cell(fake_003d5290));
+            hook(0x003d_0cc8, fake_003d0cc8, prev_cell(fake_003d0cc8));
+            hook(0x003d_2068, fake_003d2068, prev_cell(fake_003d2068));
+            hook(0x002a_f370, fake_002af370, prev_cell(fake_002af370));
+            hook(0x002a_e328, fake_002ae328, prev_cell(fake_002ae328));
+            hook(0x003b_58a0, fake_003b58a0, prev_cell(fake_003b58a0));
+            hook(0x003b_58d8, fake_003b58d8, prev_cell(fake_003b58d8));
+            hook(0x003b_89e0, fake_003b89e0, prev_cell(fake_003b89e0));
+            hook(0x003b_78f8, fake_003b78f8, prev_cell(fake_003b78f8));
+            hook(0x003d_0b18, fake_003d0b18, prev_cell(fake_003d0b18));
+            hook(0x003d_1f80, fake_003d1f80, prev_cell(fake_003d1f80));
+            hook(0x002a_e768, fake_002ae768, prev_cell(fake_002ae768));
+            hook(0x003d_5450, fake_003d5450, prev_cell(fake_003d5450));
+            hook(0x0041_6210, fake_00416210, prev_cell(fake_00416210));
+            hook(0x003d_2a68, fake_003d2a68, prev_cell(fake_003d2a68));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     // --- Harness helpers. ----------------------------------------------------------------------
 
-    fn run_leaf(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_leaf(typed: fn(&mut Cpu), seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1168,27 +1076,25 @@ mod tests {
 
     /// The comparison with every call coming back.
     fn run_whole(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| prepare(c, seed, entry, fix));
+        fakes::boundary(typed, seeds, &|c, seed| prepare(c, seed, entry, fix));
     }
 
     /// [`run_whole`], and again with one of the first seven faked calls not coming back.
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        run_whole(old, typed, entry, seeds, fix);
+        run_whole(typed, entry, seeds, fix);
         let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
         let all = |_: &mut Cpu, _: &[u64; 7]| fakes::Map::Keep;
-        fakes::boundary_mapped_unwinding(old, typed, 3 * seeds, 7, &setup, all, &[]);
+        fakes::boundary_mapped_unwinding(typed, 3 * seeds, 7, &setup, all, &[]);
     }
 
     /// A scrambled machine at `entry` with the fakes armed, then `fix`.
@@ -1205,12 +1111,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1229,71 +1130,55 @@ mod tests {
     // Branches: bank state word != 1 (not idle, clears loops); state 1 with the bank in use
     // (idle, keeps loops); state 1 with the bank not in use (clears loops). Result v0 0/1.
 
-    v0_pair!(
-        old_loop_bank_idle,
-        new_loop_bank_idle,
-        ssx3_ee::s08::f_002b47c0__generated,
-        a_music_player_loop_bank_idle_callback
-    );
+    v0_pair!(new_loop_bank_idle, a_music_player_loop_bank_idle_callback);
 
     #[test]
     fn music_player_loop_bank_idle_callback_boundary() {
-        run_calls(
-            old_loop_bank_idle,
-            new_loop_bank_idle,
-            0x002b_47c0,
-            100,
-            &|c, r, seed| {
-                let music = FIX + 0x1000;
-                let holder = FIX + 0x1500;
-                let bman = FIX + 0x1800;
-                let song = FIX + 0x2400;
-                let table = FIX + 0x3000;
-                fill(c, r, music, 0x420 / 4);
-                fill(c, r, song, 0x80 / 4);
-                fill(c, r, bman, 0xad0 / 4);
-                fill(c, r, table, 4 * BANK_RECORD_SIZE / 4);
-                put32(c, music, holder);
-                put32(c, holder, bman);
-                put32(c, bman + BANK_TABLE, table);
-                put32(c, music + MP_SONG, song);
-                let index = pick(r, &[0, 1, 2, 3]);
-                put32(c, song + SONG_LOOP_INDEX, index);
-                let mode = seed % 5;
-                let state = if mode == 0 {
-                    pick(r, &[0, 2, 3, 0x8000_0001])
-                } else {
-                    1
-                };
-                put32(c, table + index * BANK_RECORD_SIZE, state);
-                put32(c, F_HANDLE, r.next_u32());
-                put32(
-                    c,
-                    F_INUSE,
-                    match mode {
-                        1 | 2 => 1,
-                        3 => pick(r, &[0, 2, 0xffff_ffff]),
-                        _ => r.next_u32() & !1,
-                    },
-                );
-                c.g[A0][0] = sx(music);
-            },
-        );
+        run_calls(new_loop_bank_idle, 0x002b_47c0, 100, &|c, r, seed| {
+            let music = FIX + 0x1000;
+            let holder = FIX + 0x1500;
+            let bman = FIX + 0x1800;
+            let song = FIX + 0x2400;
+            let table = FIX + 0x3000;
+            fill(c, r, music, 0x420 / 4);
+            fill(c, r, song, 0x80 / 4);
+            fill(c, r, bman, 0xad0 / 4);
+            fill(c, r, table, 4 * BANK_RECORD_SIZE / 4);
+            put32(c, music, holder);
+            put32(c, holder, bman);
+            put32(c, bman + BANK_TABLE, table);
+            put32(c, music + MP_SONG, song);
+            let index = pick(r, &[0, 1, 2, 3]);
+            put32(c, song + SONG_LOOP_INDEX, index);
+            let mode = seed % 5;
+            let state = if mode == 0 {
+                pick(r, &[0, 2, 3, 0x8000_0001])
+            } else {
+                1
+            };
+            put32(c, table + index * BANK_RECORD_SIZE, state);
+            put32(c, F_HANDLE, r.next_u32());
+            put32(
+                c,
+                F_INUSE,
+                match mode {
+                    1 | 2 => 1,
+                    3 => pick(r, &[0, 2, 0xffff_ffff]),
+                    _ => r.next_u32() & !1,
+                },
+            );
+            c.g[A0][0] = sx(music);
+        });
     }
 
     // --- 2. MusicPlayer_GetSedValue. -----------------------------------------------------------
     // Branches: inactive (-1); active without song (-1); active with song (callee's sed value).
 
-    v0_pair!(
-        old_get_sed,
-        new_get_sed,
-        ssx3_ee::s08::f_002b48c8__generated,
-        a_music_player_get_sed_value
-    );
+    v0_pair!(new_get_sed, a_music_player_get_sed_value);
 
     #[test]
     fn music_player_get_sed_value_boundary() {
-        run_calls(old_get_sed, new_get_sed, 0x002b_48c8, 80, &|c, r, seed| {
+        run_calls(new_get_sed, 0x002b_48c8, 80, &|c, r, seed| {
             let music = FIX + 0x1000;
             let song = FIX + 0x1400;
             fill(c, r, music, 0x420 / 4);
@@ -1308,35 +1193,24 @@ mod tests {
     // Branches: track sound flag set (SND_Stop on sound+4); clear (SNDSTRM_Stop on track+0);
     // slot index 0..3; always marks +0x65 = 1 and returns 0.
 
-    v0_pair!(
-        old_stop_track,
-        new_stop_track,
-        ssx3_ee::s08::f_002af838__generated,
-        a_path_plat_stop_track_sound
-    );
+    v0_pair!(new_stop_track, a_path_plat_stop_track_sound);
 
     #[test]
     fn path_plat_stop_track_sound_boundary() {
-        run_calls(
-            old_stop_track,
-            new_stop_track,
-            0x002a_f838,
-            80,
-            &|c, r, seed| {
-                let track = FIX + 0x1000;
-                let sound = FIX + 0x1400;
-                fill(c, r, track, 0x80 / 4);
-                fill(c, r, sound, 0x10 / 4);
-                put8(c, track + TRACK_SOUND_FLAG, (seed % 2) as u8);
-                put32(c, track + TRACK_STREAM, r.next_u32());
-                put32(c, track + TRACK_SOUND, sound);
-                put32(c, sound + 4, r.next_u32());
-                let index = (seed % 4) as u32;
-                put32(c, PLAT_TRACKS + 4 * index, track);
-                put8(c, track + TRACK_STOPPED, (r.next_u32() & 0x7f) as u8);
-                c.g[A0][0] = sx(index);
-            },
-        );
+        run_calls(new_stop_track, 0x002a_f838, 80, &|c, r, seed| {
+            let track = FIX + 0x1000;
+            let sound = FIX + 0x1400;
+            fill(c, r, track, 0x80 / 4);
+            fill(c, r, sound, 0x10 / 4);
+            put8(c, track + TRACK_SOUND_FLAG, (seed % 2) as u8);
+            put32(c, track + TRACK_STREAM, r.next_u32());
+            put32(c, track + TRACK_SOUND, sound);
+            put32(c, sound + 4, r.next_u32());
+            let index = (seed % 4) as u32;
+            put32(c, PLAT_TRACKS + 4 * index, track);
+            put8(c, track + TRACK_STOPPED, (r.next_u32() & 0x7f) as u8);
+            c.g[A0][0] = sx(index);
+        });
     }
 
     // --- 4. PATH_SkipCondBlock. ----------------------------------------------------------------
@@ -1346,9 +1220,8 @@ mod tests {
 
     #[test]
     fn path_skip_cond_block_boundary() {
-        let old = ssx3_ee::s14::f_003d0b78__generated;
         let new = a_path_skip_cond_block;
-        run_leaf(old, new, 120, &|c, r, seed| {
+        run_leaf(new, 120, &|c, r, seed| {
             c.pc = 0x003d_0b78;
             let rec = FIX + 0x1000;
             fill(c, r, rec, 0x400 / 4);
@@ -1424,32 +1297,21 @@ mod tests {
     // Branches: PATH_FindTrack returns 0 or a track pointer; PATH_TrackGetStatus's scripted
     // signed result; id forwarded in all 64 bits (including a noncanonical high word).
 
-    v0_pair!(
-        old_get_track_status,
-        new_get_track_status,
-        ssx3_ee::s14::f_003d0ca0__generated,
-        a_path_get_track_status
-    );
+    v0_pair!(new_get_track_status, a_path_get_track_status);
 
     #[test]
     fn path_get_track_status_boundary() {
-        run_calls(
-            old_get_track_status,
-            new_get_track_status,
-            0x003d_0ca0,
-            80,
-            &|c, r, seed| {
-                let track = FIX + 0x1000;
-                put32(c, F_FIND_TRACK, if seed % 3 == 0 { 0 } else { track });
-                put32(c, F_GET_STATUS, pick(r, &[0, 1, 2, 5, 7, 0xffff_ffff]));
-                let id: u64 = if seed % 4 == 0 {
-                    (r.next_u32() as u64) << 32 | (r.next_u32() | 1) as u64
-                } else {
-                    sx(r.next_u32())
-                };
-                c.g[A0][0] = id;
-            },
-        );
+        run_calls(new_get_track_status, 0x003d_0ca0, 80, &|c, r, seed| {
+            let track = FIX + 0x1000;
+            put32(c, F_FIND_TRACK, if seed % 3 == 0 { 0 } else { track });
+            put32(c, F_GET_STATUS, pick(r, &[0, 1, 2, 5, 7, 0xffff_ffff]));
+            let id: u64 = if seed % 4 == 0 {
+                (r.next_u32() as u64) << 32 | (r.next_u32() | 1) as u64
+            } else {
+                sx(r.next_u32())
+            };
+            c.g[A0][0] = id;
+        });
     }
 
     // --- 7. PATH_BroadcastEvent. ---------------------------------------------------------------
@@ -1458,69 +1320,58 @@ mod tests {
     // SelectMap success with copyevent+AddEventToMaps; negative map flags with a high-word mask
     // bit; final selection clear. Returns -18 or 0.
 
-    v0_pair!(
-        old_broadcast,
-        new_broadcast,
-        ssx3_ee::s14::f_003d0ed0__generated,
-        a_path_broadcast_event
-    );
+    v0_pair!(new_broadcast, a_path_broadcast_event);
 
     #[test]
     fn path_broadcast_event_boundary() {
-        run_calls(
-            old_broadcast,
-            new_broadcast,
-            0x003d_0ed0,
-            160,
-            &|c, r, seed| {
-                let mode = seed % 8;
-                put8(c, PATH_STARTED, if mode == 0 { 0 } else { 1 });
+        run_calls(new_broadcast, 0x003d_0ed0, 160, &|c, r, seed| {
+            let mode = seed % 8;
+            put8(c, PATH_STARTED, if mode == 0 { 0 } else { 1 });
+            put32(
+                c,
+                PATH_SELECTED_ID,
+                if mode == 1 { r.next_u32() | 1 } else { 0 },
+            );
+            put32(c, PATH_SELECTED_MAP, r.next_u32());
+            put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
+            let masks = [
+                0x0000_0000_1100_0000u64,
+                0x0000_0000_9100_0000,
+                0x0000_0001_1100_0000,
+                0x0000_0001_f100_0000,
+                0xffff_ffff_1100_0000,
+            ];
+            let mask = masks[(seed / 8) as usize % masks.len()];
+            let val: u64 = if seed % 5 == 0 {
+                0x0000_0001_0000_0000u64 | r.next_u32() as u64
+            } else {
+                r.next_u32() as u64
+            };
+            let m32 = mask as u32;
+            let hi = m32 & 0xf000_0000;
+            let lo = m32 & 0x0f00_0000;
+            let base = (seed / 8) % 5;
+            for i in 0..4u32 {
+                let cat = (base + i) % 5;
+                let (loaded, flags) = match cat {
+                    0 => (false, r.next_u32()),
+                    1 => (true, lo), // top-nibble check fails
+                    2 => (true, hi), // second-nibble check fails
+                    3 => (true, hi | lo | (r.next_u32() & 0x0000_ffff)),
+                    _ => (true, 0xff10_0000), // both nibbles match, negative sign
+                };
+                set_map(c, i, loaded, flags);
                 put32(
                     c,
-                    PATH_SELECTED_ID,
-                    if mode == 1 { r.next_u32() | 1 } else { 0 },
+                    F_SEL_MAPS + 4 * i,
+                    if (seed / 3 + i) % 2 == 0 { 1 } else { 0 },
                 );
-                put32(c, PATH_SELECTED_MAP, r.next_u32());
-                put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
-                let masks = [
-                    0x0000_0000_1100_0000u64,
-                    0x0000_0000_9100_0000,
-                    0x0000_0001_1100_0000,
-                    0x0000_0001_f100_0000,
-                    0xffff_ffff_1100_0000,
-                ];
-                let mask = masks[(seed / 8) as usize % masks.len()];
-                let val: u64 = if seed % 5 == 0 {
-                    0x0000_0001_0000_0000u64 | r.next_u32() as u64
-                } else {
-                    r.next_u32() as u64
-                };
-                let m32 = mask as u32;
-                let hi = m32 & 0xf000_0000;
-                let lo = m32 & 0x0f00_0000;
-                let base = (seed / 8) % 5;
-                for i in 0..4u32 {
-                    let cat = (base + i) % 5;
-                    let (loaded, flags) = match cat {
-                        0 => (false, r.next_u32()),
-                        1 => (true, lo), // top-nibble check fails
-                        2 => (true, hi), // second-nibble check fails
-                        3 => (true, hi | lo | (r.next_u32() & 0x0000_ffff)),
-                        _ => (true, 0xff10_0000), // both nibbles match, negative sign
-                    };
-                    set_map(c, i, loaded, flags);
-                    put32(
-                        c,
-                        F_SEL_MAPS + 4 * i,
-                        if (seed / 3 + i) % 2 == 0 { 1 } else { 0 },
-                    );
-                    put32(c, F_SEL_MAP_PTR + 4 * i, 0);
-                }
-                put32(c, F_EV_COPY, FIX + 0x5000 + 4 * (r.next_u32() & 0xf));
-                c.g[A0][0] = mask;
-                c.g[A1][0] = val;
-            },
-        );
+                put32(c, F_SEL_MAP_PTR + 4 * i, 0);
+            }
+            put32(c, F_EV_COPY, FIX + 0x5000 + 4 * (r.next_u32() & 0xf));
+            c.g[A0][0] = mask;
+            c.g[A1][0] = val;
+        });
     }
 
     // --- 8/9. PATH_DebugPrintf and PATH_DebugStub. ---------------------------------------------
@@ -1528,22 +1379,12 @@ mod tests {
 
     #[test]
     fn path_debug_printf_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003d1658__generated,
-            a_path_debug_printf,
-            40,
-            &|c, _r, _seed| c.pc = 0x003d_1658,
-        );
+        run_leaf(a_path_debug_printf, 40, &|c, _r, _seed| c.pc = 0x003d_1658);
     }
 
     #[test]
     fn path_debug_stub_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003d1690__generated,
-            a_path_debug_stub,
-            40,
-            &|c, _r, _seed| c.pc = 0x003d_1690,
-        );
+        run_leaf(a_path_debug_stub, 40, &|c, _r, _seed| c.pc = 0x003d_1690);
     }
 
     // --- 10. PATH_NopStub. ---------------------------------------------------------------------
@@ -1551,27 +1392,17 @@ mod tests {
 
     #[test]
     fn path_nop_stub_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003d16c8__generated,
-            a_path_nop_stub,
-            40,
-            &|c, _r, _seed| c.pc = 0x003d_16c8,
-        );
+        run_leaf(a_path_nop_stub, 40, &|c, _r, _seed| c.pc = 0x003d_16c8);
     }
 
     // --- 11. PATH_GetTimeValue. ----------------------------------------------------------------
     // One branch: returns the signed word at 0x44f43c.
 
-    v0_pair!(
-        old_get_time,
-        new_get_time,
-        ssx3_ee::s14::f_003d16d0__generated,
-        a_path_get_time_value
-    );
+    v0_pair!(new_get_time, a_path_get_time_value);
 
     #[test]
     fn path_get_time_value_boundary() {
-        run_leaf(old_get_time, new_get_time, 40, &|c, r, seed| {
+        run_leaf(new_get_time, 40, &|c, r, seed| {
             c.pc = 0x003d_16d0;
             let at = 0x0044_f43c;
             let mut v = r.next_u32();
@@ -1589,64 +1420,52 @@ mod tests {
     // group mismatch, SelectMap(i) fails, queue 16 slots zero/non-zero, selected map read, loop
     // exhaustion; clears selected id and map. Returns -18 or the count.
 
-    v0_pair!(
-        old_count_events,
-        new_count_events,
-        ssx3_ee::s14::f_003d1a88__generated,
-        a_path_count_events
-    );
+    v0_pair!(new_count_events, a_path_count_events);
 
     #[test]
     fn path_count_events_boundary() {
-        run_calls(
-            old_count_events,
-            new_count_events,
-            0x003d_1a88,
-            160,
-            &|c, r, seed| {
-                let mode = seed % 8;
-                let selected_map = FIX + 0x8000;
-                put8(c, PATH_STARTED, if mode == 0 { 0 } else { 1 });
-                put32(
-                    c,
-                    PATH_SELECTED_ID,
-                    if mode == 1 { r.next_u32() | 1 } else { 0 },
-                );
-                put32(c, PATH_SELECTED_MAP, r.next_u32());
-                put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
-                let low =
-                    [0x0f00_0000u32, 0x0100_0000, 0x0500_0000, 0x0200_0000][(seed % 4) as usize];
-                let mask: u64 = ((r.next_u32() as u64) << 32) | low as u64;
-                fill(c, r, selected_map, 0x100 / 4);
-                for i in 0..16u32 {
-                    let pattern = match (seed / 8 + i) % 6 {
-                        0 => 0,
-                        _ => 1 + r.next_u32(),
-                    };
-                    put32(c, selected_map + MAP_QUEUES + 4 * i, pattern);
-                }
-                let group = low & 0x0f00_0000;
-                let cat = (seed / 8) % 5;
-                for i in 0..4u32 {
-                    let c_i = (cat + i) % 5;
-                    match c_i {
-                        0 => set_map(c, i, false, group),
-                        1 => set_map(c, i, true, 0),
-                        2 => {
-                            set_map(c, i, true, group);
-                            put32(c, F_SEL_MAPS + 4 * i, 0);
-                        }
-                        3 => {
-                            set_map(c, i, true, group);
-                            put32(c, F_SEL_MAPS + 4 * i, 1);
-                            put32(c, F_SEL_MAP_PTR + 4 * i, selected_map);
-                        }
-                        _ => set_map(c, i, true, 0xffff_ffff),
+        run_calls(new_count_events, 0x003d_1a88, 160, &|c, r, seed| {
+            let mode = seed % 8;
+            let selected_map = FIX + 0x8000;
+            put8(c, PATH_STARTED, if mode == 0 { 0 } else { 1 });
+            put32(
+                c,
+                PATH_SELECTED_ID,
+                if mode == 1 { r.next_u32() | 1 } else { 0 },
+            );
+            put32(c, PATH_SELECTED_MAP, r.next_u32());
+            put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
+            let low = [0x0f00_0000u32, 0x0100_0000, 0x0500_0000, 0x0200_0000][(seed % 4) as usize];
+            let mask: u64 = ((r.next_u32() as u64) << 32) | low as u64;
+            fill(c, r, selected_map, 0x100 / 4);
+            for i in 0..16u32 {
+                let pattern = match (seed / 8 + i) % 6 {
+                    0 => 0,
+                    _ => 1 + r.next_u32(),
+                };
+                put32(c, selected_map + MAP_QUEUES + 4 * i, pattern);
+            }
+            let group = low & 0x0f00_0000;
+            let cat = (seed / 8) % 5;
+            for i in 0..4u32 {
+                let c_i = (cat + i) % 5;
+                match c_i {
+                    0 => set_map(c, i, false, group),
+                    1 => set_map(c, i, true, 0),
+                    2 => {
+                        set_map(c, i, true, group);
+                        put32(c, F_SEL_MAPS + 4 * i, 0);
                     }
+                    3 => {
+                        set_map(c, i, true, group);
+                        put32(c, F_SEL_MAPS + 4 * i, 1);
+                        put32(c, F_SEL_MAP_PTR + 4 * i, selected_map);
+                    }
+                    _ => set_map(c, i, true, 0xffff_ffff),
                 }
-                c.g[A0][0] = mask;
-            },
-        );
+            }
+            c.g[A0][0] = mask;
+        });
     }
 
     // --- 13. PATH_AddEventToMaps. --------------------------------------------------------------
@@ -1654,63 +1473,52 @@ mod tests {
     // (stamps event+0/+8, writes slot pointer, increments count, calls PATH_PlatGetTimeMs with the
     // full mask); no match (-8); negative count appends at wrapped offset; 64-bit mask compares.
 
-    v0_pair!(
-        old_add_event,
-        new_add_event,
-        ssx3_ee::s14::f_003d1f80__generated,
-        a_path_add_event_to_maps
-    );
+    v0_pair!(new_add_event, a_path_add_event_to_maps);
 
     #[test]
     fn path_add_event_to_maps_boundary() {
-        run_calls(
-            old_add_event,
-            new_add_event,
-            0x003d_1f80,
-            140,
-            &|c, r, seed| {
-                let ev = FIX + 0x3000;
-                fill(c, r, ev, 0x20 / 4);
-                let masks = [
-                    0x0000_0000_ff00_0000u64,
-                    0xffff_ffff_ff00_0000,
-                    0x0000_0001_ff00_0000,
-                    0x0000_0000_7f00_0000,
-                    0x0000_0000_ff12_3456,
-                ];
-                let mask = masks[(seed / 6) as usize % masks.len()];
-                let filtered = mask & 0xffff_ffff_ff00_0000;
-                put32(c, F_TIME, r.next_u32());
-                let no_match = seed % 11 == 0;
-                // Map 0 always matches and appends (unless no_match).
-                for i in 0..4u32 {
-                    let base = PATH_MAPS.wrapping_add(i.wrapping_mul(PATH_MAP_SIZE));
-                    let (loaded, flags, count): (bool, u32, u32) = if no_match {
-                        if i % 2 == 0 {
-                            (false, filtered as u32, 0)
-                        } else {
-                            (true, 0, 0)
-                        }
-                    } else if i == 0 {
-                        (true, filtered as u32, (seed % 16) as u32)
+        run_calls(new_add_event, 0x003d_1f80, 140, &|c, r, seed| {
+            let ev = FIX + 0x3000;
+            fill(c, r, ev, 0x20 / 4);
+            let masks = [
+                0x0000_0000_ff00_0000u64,
+                0xffff_ffff_ff00_0000,
+                0x0000_0001_ff00_0000,
+                0x0000_0000_7f00_0000,
+                0x0000_0000_ff12_3456,
+            ];
+            let mask = masks[(seed / 6) as usize % masks.len()];
+            let filtered = mask & 0xffff_ffff_ff00_0000;
+            put32(c, F_TIME, r.next_u32());
+            let no_match = seed % 11 == 0;
+            // Map 0 always matches and appends (unless no_match).
+            for i in 0..4u32 {
+                let base = PATH_MAPS.wrapping_add(i.wrapping_mul(PATH_MAP_SIZE));
+                let (loaded, flags, count): (bool, u32, u32) = if no_match {
+                    if i % 2 == 0 {
+                        (false, filtered as u32, 0)
                     } else {
-                        match ((seed / 6) + i) % 5 {
-                            0 => (false, filtered as u32, 0),
-                            1 => (true, 0, 0),
-                            2 => (true, filtered as u32, 16 + (r.next_u32() % 3)),
-                            3 => (true, filtered as u32, r.next_u32() % 16),
-                            _ => (true, filtered as u32, 0xffff_ffff - (r.next_u32() % 3)),
-                        }
-                    };
-                    put32(c, base + MAP_FLAGS, flags);
-                    put32(c, base + MAP_LOADED, if loaded { 1 } else { 0 });
-                    put32(c, base + MAP_COUNT, count);
-                }
-                c.g[A0][0] = mask;
-                let ev_arg: u64 = ((r.next_u32() as u64) << 32) | (ev as u64);
-                c.g[A1][0] = ev_arg;
-            },
-        );
+                        (true, 0, 0)
+                    }
+                } else if i == 0 {
+                    (true, filtered as u32, (seed % 16) as u32)
+                } else {
+                    match ((seed / 6) + i) % 5 {
+                        0 => (false, filtered as u32, 0),
+                        1 => (true, 0, 0),
+                        2 => (true, filtered as u32, 16 + (r.next_u32() % 3)),
+                        3 => (true, filtered as u32, r.next_u32() % 16),
+                        _ => (true, filtered as u32, 0xffff_ffff - (r.next_u32() % 3)),
+                    }
+                };
+                put32(c, base + MAP_FLAGS, flags);
+                put32(c, base + MAP_LOADED, if loaded { 1 } else { 0 });
+                put32(c, base + MAP_COUNT, count);
+            }
+            c.g[A0][0] = mask;
+            let ev_arg: u64 = ((r.next_u32() as u64) << 32) | (ev as u64);
+            c.g[A1][0] = ev_arg;
+        });
     }
 
     // --- 14. PATH_SetEventMarkBit. -------------------------------------------------------------
@@ -1720,9 +1528,8 @@ mod tests {
 
     #[test]
     fn path_set_event_mark_bit_boundary() {
-        let old = ssx3_ee::s14::f_003d21c0__generated;
         let new = a_path_set_event_mark_bit;
-        run_leaf(old, new, 100, &|c, r, seed| {
+        run_leaf(new, 100, &|c, r, seed| {
             c.pc = 0x003d_21c0;
             let ev = FIX + 0x2000;
             let map = FIX + 0x3000;
@@ -1781,9 +1588,8 @@ mod tests {
 
     #[test]
     fn path_clear_event_mark_bits_boundary() {
-        let old = ssx3_ee::s14::f_003d2218__generated;
         let new = a_path_clear_event_mark_bits;
-        run_leaf(old, new, 100, &|c, r, seed| {
+        run_leaf(new, 100, &|c, r, seed| {
             c.pc = 0x003d_2218;
             let map = FIX + 0x3000;
             let table = FIX + 0x4400;
@@ -1823,83 +1629,50 @@ mod tests {
     // One branch: forwards all four argument lanes (including noncanonical high words) to
     // PATH_NopStub and passes its v0 through; forward passes f12/f13 untouched too.
 
-    v0_pair!(
-        old_nop_wrapper,
-        new_nop_wrapper,
-        ssx3_ee::s14::f_003d2fa0__generated,
-        a_path_nop_stub_wrapper
-    );
+    v0_pair!(new_nop_wrapper, a_path_nop_stub_wrapper);
 
     #[test]
     fn path_nop_stub_wrapper_boundary() {
-        run_whole(
-            old_nop_wrapper,
-            new_nop_wrapper,
-            0x003d_2fa0,
-            48,
-            &|c, r, _seed| {
-                c.g[A0][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-                c.g[A1][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-                c.g[A2][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-                c.g[A3][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-            },
-        );
+        run_whole(new_nop_wrapper, 0x003d_2fa0, 48, &|c, r, _seed| {
+            c.g[A0][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+            c.g[A1][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+            c.g[A2][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+            c.g[A3][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+        });
     }
 
     // --- 17. PATH_GetTimeValue_Wrapper. --------------------------------------------------------
     // One branch: forwards all four argument lanes to PATH_GetTimeValue and returns its value.
 
-    v0_pair!(
-        old_time_wrapper,
-        new_time_wrapper,
-        ssx3_ee::s14::f_003d2fc0__generated,
-        a_path_get_time_value_wrapper
-    );
+    v0_pair!(new_time_wrapper, a_path_get_time_value_wrapper);
 
     #[test]
     fn path_get_time_value_wrapper_boundary() {
-        run_whole(
-            old_time_wrapper,
-            new_time_wrapper,
-            0x003d_2fc0,
-            48,
-            &|c, r, seed| {
-                put32(
-                    c,
-                    PATH_TIME_VALUE,
-                    r.next_u32() | (seed as u32 & 0x8000_0000),
-                );
-                c.g[A0][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-                c.g[A1][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-                c.g[A2][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-                c.g[A3][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-            },
-        );
+        run_whole(new_time_wrapper, 0x003d_2fc0, 48, &|c, r, seed| {
+            put32(
+                c,
+                PATH_TIME_VALUE,
+                r.next_u32() | (seed as u32 & 0x8000_0000),
+            );
+            c.g[A0][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+            c.g[A1][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+            c.g[A2][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+            c.g[A3][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+        });
     }
 
     // --- 18. PATH_Shutdown. --------------------------------------------------------------------
     // One branch: PATH_StopTracks(-1) (whose fake mutates the globals so the clears must be
     // after the call), clear started flag and selected id, return v0 = 0.
 
-    v0_pair!(
-        old_shutdown,
-        new_shutdown,
-        ssx3_ee::s14::f_003d2fe0__generated,
-        a_path_shutdown
-    );
+    v0_pair!(new_shutdown, a_path_shutdown);
 
     #[test]
     fn path_shutdown_boundary() {
-        run_calls(
-            old_shutdown,
-            new_shutdown,
-            0x003d_2fe0,
-            48,
-            &|c, r, _seed| {
-                put8(c, PATH_STARTED, (r.next_u32() & 1) as u8);
-                put32(c, PATH_SELECTED_ID, r.next_u32());
-            },
-        );
+        run_calls(new_shutdown, 0x003d_2fe0, 48, &|c, r, _seed| {
+            put8(c, PATH_STARTED, (r.next_u32() & 1) as u8);
+            put32(c, PATH_SELECTED_ID, r.next_u32());
+        });
     }
 
     // --- 19. PATH_TrackCallStream. -------------------------------------------------------------
@@ -1908,9 +1681,8 @@ mod tests {
 
     #[test]
     fn path_track_call_stream_boundary() {
-        let old = ssx3_ee::s14::f_003d30a8__generated;
         let new = a_path_track_call_stream;
-        run_calls(old, new, 0x003d_30a8, 140, &|c, r, seed| {
+        run_calls(new, 0x003d_30a8, 140, &|c, r, seed| {
             let track = FIX + 0x3000;
             fill(c, r, track, 0x80 / 4);
             put32(c, track + 0x54, r.next_u32());
@@ -1934,44 +1706,33 @@ mod tests {
     // Branches: started flag clear (-18); selected id non-zero (-18); SelectMap(-1) fails (-18);
     // FindTrack null (returns 0); found (PATH_PlatRemoveBank result, signed); clears selection.
 
-    v0_pair!(
-        old_unload_bank,
-        new_unload_bank,
-        ssx3_ee::s14::f_003d3140__generated,
-        a_path_track_unload_bank
-    );
+    v0_pair!(new_unload_bank, a_path_track_unload_bank);
 
     #[test]
     fn path_track_unload_bank_boundary() {
-        run_calls(
-            old_unload_bank,
-            new_unload_bank,
-            0x003d_3140,
-            140,
-            &|c, r, seed| {
-                let track = FIX + 0x3000;
-                fill(c, r, track, 0x80 / 4);
-                put32(c, track + 0x54, r.next_u32());
-                let mode = seed % 5;
-                put8(c, PATH_STARTED, if mode == 0 { 0 } else { 1 });
-                put32(
-                    c,
-                    PATH_SELECTED_ID,
-                    if mode == 1 { r.next_u32() | 1 } else { 0 },
-                );
-                put32(c, PATH_SELECTED_MAP, r.next_u32());
-                put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
-                put32(c, F_FIND_TRACK, if mode == 3 { 0 } else { track });
-                let rb = if seed % 5 == 0 {
-                    r.next_u32()
-                } else {
-                    pick(r, &[0, 1, 2, 0xffff_ffff])
-                };
-                put32(c, F_REMOVE_BANK, rb);
-                c.g[A0][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-                c.g[A1][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-            },
-        );
+        run_calls(new_unload_bank, 0x003d_3140, 140, &|c, r, seed| {
+            let track = FIX + 0x3000;
+            fill(c, r, track, 0x80 / 4);
+            put32(c, track + 0x54, r.next_u32());
+            let mode = seed % 5;
+            put8(c, PATH_STARTED, if mode == 0 { 0 } else { 1 });
+            put32(
+                c,
+                PATH_SELECTED_ID,
+                if mode == 1 { r.next_u32() | 1 } else { 0 },
+            );
+            put32(c, PATH_SELECTED_MAP, r.next_u32());
+            put32(c, F_SEL_NEG, if mode == 2 { 0 } else { 1 });
+            put32(c, F_FIND_TRACK, if mode == 3 { 0 } else { track });
+            let rb = if seed % 5 == 0 {
+                r.next_u32()
+            } else {
+                pick(r, &[0, 1, 2, 0xffff_ffff])
+            };
+            put32(c, F_REMOVE_BANK, rb);
+            c.g[A0][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+            c.g[A1][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+        });
     }
 
     // --- 21. PATH_SetMapCallbacks. -------------------------------------------------------------
@@ -1980,9 +1741,8 @@ mod tests {
 
     #[test]
     fn path_set_map_callbacks_boundary() {
-        let old = ssx3_ee::s14::f_003d31e8__generated;
         let new = a_path_set_map_callbacks;
-        run_calls(old, new, 0x003d_31e8, 160, &|c, r, seed| {
+        run_calls(new, 0x003d_31e8, 160, &|c, r, seed| {
             let mode = seed % 4;
             put8(c, PATH_STARTED, if mode == 0 { 0 } else { 1 });
             put32(
@@ -2052,9 +1812,7 @@ mod tests {
     fn path_track_get_status_boundary() {
         driver_fakes::check(Row {
             entry: 0x003d_0cc8,
-            old: ssx3_ee::s14::f_003d0cc8__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 2700,
             unwind_seeds: 45,
             fixture: track_status_fixture,

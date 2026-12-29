@@ -642,7 +642,6 @@ mod tests {
     const TRAIL_HEAD: u32 = 0xb4;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_game_base::vbase::VbPtr;
 
@@ -709,11 +708,7 @@ mod tests {
     /// (call `n` at `LOG + 0x80 * n`), answers `CTL_RET`, or unwinds at call `CTL_SPAWN_UNWIND_AT`.
     fn fake_spawn_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spawn_at),
-                ssx3_ee::s12::f_003717c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spawn_at));
         }
         let n = c.bus.read32(CTL + CTL_SPAWNS);
         put32(c, CTL + CTL_SPAWNS, n + 1);
@@ -745,11 +740,7 @@ mod tests {
     /// body must re-read after the call.
     fn fake_get_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_velocity),
-                ssx3_ee::s01::f_00140910__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_velocity));
         }
         let n = c.bus.read32(CTL + CTL_VELS);
         put32(c, CTL + CTL_VELS, n + 1);
@@ -782,37 +773,16 @@ mod tests {
     /// The real scatter, folded: its calls and its subtree stay out of the old side's trace.
     fn fake_scatter_fold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_scatter_fold),
-                ssx3_ee::s09::f_002de398__generated,
-            );
+            return fall_back(c, prev_cell(fake_scatter_fold));
         }
-        fakes::fold(c, ssx3_ee::s09::f_002de398__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
-            fake_spawn_at,
-            prev_cell(fake_spawn_at),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140910),
-            fake_get_velocity,
-            prev_cell(fake_get_velocity),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DE398),
-            fake_scatter_fold,
-            prev_cell(fake_scatter_fold),
-        );
+        hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
+        hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
+        hook(0x002d_e398, fake_scatter_fold, prev_cell(fake_scatter_fold));
         put32(c, GATE, MAGIC);
-    }
-
-    fn old_emitter1(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e02b8__generated(c);
     }
 
     fn new_emitter1(c: &mut Cpu) {
@@ -831,7 +801,7 @@ mod tests {
     // velocity scale; the two emitter indices are distinct and equal, high words in `fx`.
     #[test]
     fn dynamic_spray_fx_update_emitter1_boundary() {
-        fakes::boundary(old_emitter1, new_emitter1, 384, &|c, seed| {
+        fakes::boundary(new_emitter1, 384, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002e_02b8, 0);
             c.pc = 0x002e_02b8;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

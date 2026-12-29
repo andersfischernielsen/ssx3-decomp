@@ -232,7 +232,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill, fresh};
     use ssx3_ee_rt::cpu::sx;
-    use std::collections::BTreeSet;
 
     const SEEDS: u32 = 400;
 
@@ -277,11 +276,7 @@ mod tests {
     /// off it runs what the slot held.
     fn fake_queue_request(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_queue_request),
-                ssx3_ee::s13::f_003b76e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_queue_request));
         }
         let n = c.bus.read32(FAKE_N);
         c.bus.write32(FAKE_N, n + 1);
@@ -308,7 +303,7 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B76E8),
+                0x003b_76e8,
                 fake_queue_request,
                 prev_cell(fake_queue_request),
             );
@@ -339,59 +334,23 @@ mod tests {
         };
     }
 
-    with_v0!(old_bank_validate, ssx3_ee::s13::f_003b64d8__generated);
     with_v0!(new_bank_validate, a_bank_validate);
-    with_v0!(old_bank_get_size, ssx3_ee::s13::f_003b6528__generated);
     with_v0!(new_bank_get_size, a_bank_get_size);
-    with_v0!(old_get_stream, ssx3_ee::s13::f_003b6a38__generated);
     with_v0!(new_get_stream, a_get_stream);
-    with_v0!(old_queue, ssx3_ee::s13::f_003b78d8__generated);
     with_v0!(new_queue, a_queue);
-    with_v0!(old_midi_get_slot, ssx3_ee::s13::f_003b8d98__generated);
     with_v0!(new_midi_get_slot, a_midi_get_slot);
-    with_v0!(old_bank_get_patch, ssx3_ee::s13::f_003c6540__generated);
     with_v0!(new_bank_get_patch, a_bank_get_patch);
-    with_v0!(old_make_id, ssx3_ee::s14::f_003d8008__generated);
     with_v0!(new_make_id, a_make_id);
 
-    /// The boundary run; besides, the old body must take every path in `paths` (told apart by
-    /// their cycle cost) and give every answer in `answers` on some seed.
-    fn check(
-        entry: u32,
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        paths: &[u64],
-        answers: &[i64],
-        fix: &Fix,
-    ) {
+    /// The boundary run.
+    fn check(entry: u32, typed: fn(&mut Cpu), fix: &Fix) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| setup(c, seed, entry, fix),
             fakes::kernel_map,
             &[],
         );
-        // Each answer is already in the boundary journal. Only the original has
-        // the cycle costs that distinguish its paths.
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let (mut costs, mut given) = (BTreeSet::new(), BTreeSet::new());
-        for seed in 0..SEEDS {
-            let mut c = fresh();
-            setup(&mut c, seed, entry, fix);
-            let before = c.cycles;
-            old(&mut c);
-            costs.insert(c.cycles - before);
-            given.insert(c.g[V0][0] as i64);
-        }
-        for p in paths {
-            assert!(costs.contains(p), "path of {p} cycles not taken: {costs:?}");
-        }
-        for a in answers {
-            assert!(given.contains(a), "answer {a} not given");
-        }
     }
 
     /// An index into a table of `count` entries, by `kind` (0 to 9): one below, at and one above
@@ -422,60 +381,46 @@ mod tests {
     /// zero.
     #[test]
     fn bank_validate_boundary() {
-        check(
-            0x003b_64d8,
-            old_bank_validate,
-            new_bank_validate,
-            &[4, 9, 14, 16],
-            &[0, -8, -18],
-            &|c, r, seed| {
-                let count = [0, 1, 12, 0x0103, 0x8001][(seed / 10 % 5) as usize];
-                c.bus.write16(STATE + ST_BANK_COUNT, count as u16);
-                c.bus.write16(STATE + ST_BANK_COUNT + 2, 0x7a5a);
-                c.bus.write32(STATE + ST_BANKS, BANKS);
-                for i in 0..0x110 {
-                    let slot = BANKS - 0x80 + BANK_SLOT_SIZE * i;
-                    let any = r.next_u32() | 1;
-                    let header = pick(r, &[0, any, 0x8000_0000, 0x0100_0000]);
-                    c.bus.write32(slot, header);
-                    c.bus.write32(slot + 4, r.next_u32() | 1);
-                    c.bus.write32(slot + 8, r.next_u32() | 0x0101_0101);
-                    c.bus.write32(slot + 0xc, r.next_u32() | 0x0101_0101);
-                    let lock = pick(r, &[0, 0, 1, 0x7f, 0x80]);
-                    c.bus.write8(slot + BANK_SLOT_LOCKED, lock);
-                }
-                c.g[A0][0] = index(r, seed % 10, count);
-            },
-        );
+        check(0x003b_64d8, new_bank_validate, &|c, r, seed| {
+            let count = [0, 1, 12, 0x0103, 0x8001][(seed / 10 % 5) as usize];
+            c.bus.write16(STATE + ST_BANK_COUNT, count as u16);
+            c.bus.write16(STATE + ST_BANK_COUNT + 2, 0x7a5a);
+            c.bus.write32(STATE + ST_BANKS, BANKS);
+            for i in 0..0x110 {
+                let slot = BANKS - 0x80 + BANK_SLOT_SIZE * i;
+                let any = r.next_u32() | 1;
+                let header = pick(r, &[0, any, 0x8000_0000, 0x0100_0000]);
+                c.bus.write32(slot, header);
+                c.bus.write32(slot + 4, r.next_u32() | 1);
+                c.bus.write32(slot + 8, r.next_u32() | 0x0101_0101);
+                c.bus.write32(slot + 0xc, r.next_u32() | 0x0101_0101);
+                let lock = pick(r, &[0, 0, 1, 0x7f, 0x80]);
+                c.bus.write8(slot + BANK_SLOT_LOCKED, lock);
+            }
+            c.g[A0][0] = index(r, seed % 10, count);
+        });
     }
 
     /// The one path (7 cycles): ids from -8 to 23, some with set bits above the ones that count
     /// (bits 28 to 31 and the upper word), sizes with and without the sign bit.
     #[test]
     fn bank_get_size_boundary() {
-        check(
-            0x003b_6528,
-            old_bank_get_size,
-            new_bank_get_size,
-            &[7],
-            &[],
-            &|c, r, seed| {
-                c.bus.write32(STATE + ST_BANKS, BANKS);
-                fill(c, r, HEADERS, 32 * 0x20 / 4);
-                for i in 0..32 {
-                    let slot = BANKS - 0x80 + BANK_SLOT_SIZE * i;
-                    fill(c, r, slot, 4);
-                    c.bus.write32(slot, HEADERS + 0x20 * i);
-                }
-                let id = (seed % 32).wrapping_sub(8);
-                let id = if seed / 32 % 2 == 0 {
-                    id
-                } else {
-                    id ^ (1 + r.next_u32() % 15) << 28
-                };
-                c.g[A0][0] = whole(r, id);
-            },
-        );
+        check(0x003b_6528, new_bank_get_size, &|c, r, seed| {
+            c.bus.write32(STATE + ST_BANKS, BANKS);
+            fill(c, r, HEADERS, 32 * 0x20 / 4);
+            for i in 0..32 {
+                let slot = BANKS - 0x80 + BANK_SLOT_SIZE * i;
+                fill(c, r, slot, 4);
+                c.bus.write32(slot, HEADERS + 0x20 * i);
+            }
+            let id = (seed % 32).wrapping_sub(8);
+            let id = if seed / 32 % 2 == 0 {
+                id
+            } else {
+                id ^ (1 + r.next_u32() % 15) << 28
+            };
+            c.g[A0][0] = whole(r, id);
+        });
     }
 
     /// Paths: id at or past the count (7 cycles), negative id (9), in range (12). The counts tell
@@ -483,22 +428,15 @@ mod tests {
     /// are never zero.
     #[test]
     fn get_stream_boundary() {
-        check(
-            0x003b_6a38,
-            old_get_stream,
-            new_get_stream,
-            &[7, 9, 12],
-            &[0],
-            &|c, r, seed| {
-                for i in 0..0x108 {
-                    c.bus.write32(STREAMS - 0x10 + 4 * i, r.next_u32() | 1);
-                }
-                let count = [0, 1, 8, 0x7f, 0x80, 0xff][(seed / 10 % 6) as usize];
-                c.bus.write32(STATE + ST_STREAM_COUNT - 2, 0x5a5a_5a5a);
-                c.bus.write8(STATE + ST_STREAM_COUNT, count as u8);
-                c.g[A0][0] = index(r, seed % 10, count);
-            },
-        );
+        check(0x003b_6a38, new_get_stream, &|c, r, seed| {
+            for i in 0..0x108 {
+                c.bus.write32(STREAMS - 0x10 + 4 * i, r.next_u32() | 1);
+            }
+            let count = [0, 1, 8, 0x7f, 0x80, 0xff][(seed / 10 % 6) as usize];
+            c.bus.write32(STATE + ST_STREAM_COUNT - 2, 0x5a5a_5a5a);
+            c.bus.write8(STATE + ST_STREAM_COUNT, count as u8);
+            c.g[A0][0] = index(r, seed % 10, count);
+        });
     }
 
     /// One call, mode 0 whatever `t0` held, whole arguments and a whole answer.
@@ -514,12 +452,11 @@ mod tests {
 
     #[test]
     fn queue_boundary() {
-        check(0x003b_78d8, old_queue, new_queue, &[7], &[], &queue_fix);
+        check(0x003b_78d8, new_queue, &queue_fix);
     }
 
-    /// The one call unwinds: `pc` is the unwind address, and `v0`, the journal and the fixture
-    /// range are as the old body leaves them (`sp` is not compared: the old body leaves its frame
-    /// open, the typed one has none).
+    /// The one call unwinds: one call made, `pc` the unwind address, and the fixture range (the
+    /// journal included) the recorded outcome. `sp` is not compared.
     #[test]
     fn queue_unwinds() {
         for seed in 0..SEEDS / 8 {
@@ -534,7 +471,15 @@ mod tests {
                     .map(|i| c.bus.read32(BASE + 4 * i))
                     .collect::<Vec<u32>>()
             };
-            assert!(end(old_queue) == end(new_queue), "seed {seed}");
+            let typed = end(new_queue);
+            {
+                use crate::difftest::vectors::{Digest, check_outcome};
+                let mut d = Digest::default();
+                for &w in &typed {
+                    d.u64(w.into());
+                }
+                check_outcome(seed, &d);
+            }
         }
     }
 
@@ -543,21 +488,14 @@ mod tests {
     /// stream without a free request.
     #[test]
     fn queue_reaches_the_real_callee() {
-        check(
-            0x003b_78d8,
-            old_queue,
-            new_queue,
-            &[],
-            &[-8, -13],
-            &|c, r, seed| {
-                queue_fix(c, r, seed);
-                c.bus.write32(GATE, 0);
-                c.bus.write8(STATE + ST_STREAM_COUNT, 2);
-                c.bus.write32(STREAMS, STREAM);
-                c.bus.write32(STREAMS + 4, STREAM);
-                c.g[A0][0] = index(r, seed % 10, 2);
-            },
-        );
+        check(0x003b_78d8, new_queue, &|c, r, seed| {
+            queue_fix(c, r, seed);
+            c.bus.write32(GATE, 0);
+            c.bus.write8(STATE + ST_STREAM_COUNT, 2);
+            c.bus.write32(STREAMS, STREAM);
+            c.bus.write32(STREAMS + 4, STREAM);
+            c.g[A0][0] = index(r, seed % 10, 2);
+        });
     }
 
     /// Paths: negative handle (5 cycles), slot bits 16 to 31 (8), a slot compared (15) with and
@@ -567,34 +505,27 @@ mod tests {
     /// and in the slot 16 below, so only the slot test refuses those.
     #[test]
     fn midi_get_slot_boundary() {
-        check(
-            0x003b_8d98,
-            old_midi_get_slot,
-            new_midi_get_slot,
-            &[5, 8, 15],
-            &[-8, 0, 15],
-            &|c, r, seed| {
-                fill(c, r, MIDI_SLOTS, 32 * MIDI_SLOT_SIZE / 4);
-                let slot = seed / 6 % 32;
-                let owner = r.next_u32() & 0x7fff_ffe0 | slot;
-                let (stored, handle) = match seed % 6 {
-                    0 => (owner, owner as u64),
-                    1 => (owner ^ 1 << (r.next_u32() % 32), owner as u64),
-                    2 => (owner | 0x8000_0000, sx(owner | 0x8000_0000)),
-                    3 => (owner | 0x8000_0000, (owner | 0x8000_0000) as u64),
-                    4 => {
-                        let upper = 1 + (r.next_u32() >> 2);
-                        (owner, (upper as u64) << 32 | owner as u64)
-                    }
-                    _ => (slot, slot as u64),
-                };
-                for s in [slot, slot % 16] {
-                    let at = MIDI_SLOTS + s * MIDI_SLOT_SIZE + MIDI_SLOT_HANDLE;
-                    c.bus.write32(at, stored);
+        check(0x003b_8d98, new_midi_get_slot, &|c, r, seed| {
+            fill(c, r, MIDI_SLOTS, 32 * MIDI_SLOT_SIZE / 4);
+            let slot = seed / 6 % 32;
+            let owner = r.next_u32() & 0x7fff_ffe0 | slot;
+            let (stored, handle) = match seed % 6 {
+                0 => (owner, owner as u64),
+                1 => (owner ^ 1 << (r.next_u32() % 32), owner as u64),
+                2 => (owner | 0x8000_0000, sx(owner | 0x8000_0000)),
+                3 => (owner | 0x8000_0000, (owner | 0x8000_0000) as u64),
+                4 => {
+                    let upper = 1 + (r.next_u32() >> 2);
+                    (owner, (upper as u64) << 32 | owner as u64)
                 }
-                c.g[A0][0] = handle;
-            },
-        );
+                _ => (slot, slot as u64),
+            };
+            for s in [slot, slot % 16] {
+                let at = MIDI_SLOTS + s * MIDI_SLOT_SIZE + MIDI_SLOT_HANDLE;
+                c.bus.write32(at, stored);
+            }
+            c.g[A0][0] = handle;
+        });
     }
 
     /// Paths: index at or past the count (6 cycles), a zero offset (10), a patch (11). Negative
@@ -602,47 +533,33 @@ mod tests {
     /// counts tell the unsigned halfword from a byte and from a signed one; offsets run both ways.
     #[test]
     fn bank_get_patch_boundary() {
-        check(
-            0x003c_6540,
-            old_bank_get_patch,
-            new_bank_get_patch,
-            &[6, 10, 11],
-            &[0],
-            &|c, r, seed| {
-                for i in 0..0x118 {
-                    let any = r.next_u32();
-                    let offset = pick(r, &[0, any, any & 0xffff, any | 0xffff_0000, 1]);
-                    c.bus.write32(BANK - 0x20 + 4 * i, offset);
-                }
-                let count = [0, 1, 9, 0x0103, 0x8001][(seed / 10 % 5) as usize];
-                c.bus.write16(BANK + 4, r.next_u32() as u16);
-                c.bus.write16(BANK + BANK_PATCH_COUNT, count as u16);
-                c.g[A0][0] = whole(r, BANK);
-                c.g[A1][0] = index(r, seed % 10, count);
-            },
-        );
+        check(0x003c_6540, new_bank_get_patch, &|c, r, seed| {
+            for i in 0..0x118 {
+                let any = r.next_u32();
+                let offset = pick(r, &[0, any, any & 0xffff, any | 0xffff_0000, 1]);
+                c.bus.write32(BANK - 0x20 + 4 * i, offset);
+            }
+            let count = [0, 1, 9, 0x0103, 0x8001][(seed / 10 % 5) as usize];
+            c.bus.write16(BANK + 4, r.next_u32() as u16);
+            c.bus.write16(BANK + BANK_PATCH_COUNT, count as u16);
+            c.g[A0][0] = whole(r, BANK);
+            c.g[A1][0] = index(r, seed % 10, count);
+        });
     }
 
     /// The one path (7 cycles): ids as the game makes them (1, 0, an event number), and whole
     /// random registers, whose bits above the two bytes and the halfword must not show.
     #[test]
     fn make_id_boundary() {
-        check(
-            0x003d_8008,
-            old_make_id,
-            new_make_id,
-            &[7],
-            &[0x0100_209a],
-            &|c, r, seed| {
-                let args = if seed % 4 == 0 {
-                    [1, 0, 0x209a + seed / 4]
-                } else {
-                    [r.next_u32(), r.next_u32(), r.next_u32()]
-                };
-                for (reg, v) in [A0, A1, A2].into_iter().zip(args) {
-                    c.g[reg][0] = whole(r, v);
-                }
-            },
-        );
+        check(0x003d_8008, new_make_id, &|c, r, seed| {
+            let args = if seed % 4 == 0 {
+                [1, 0, 0x209a + seed / 4]
+            } else {
+                [r.next_u32(), r.next_u32(), r.next_u32()]
+            };
+            for (reg, v) in [A0, A1, A2].into_iter().zip(args) {
+                c.g[reg][0] = whole(r, v);
+            }
+        });
     }
 }

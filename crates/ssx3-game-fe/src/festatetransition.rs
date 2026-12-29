@@ -237,7 +237,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f014;
     const MAGIC: u32 = 0x6e11_0006;
@@ -285,7 +284,7 @@ mod tests {
         ($fake:ident, $generated:path, $body:expr) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 ($body)(c);
             }
@@ -294,7 +293,7 @@ mod tests {
 
     gated!(
         fake_hash,
-        ssx3_ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let n = c.bus.read32(HASH_COUNT);
             assert!(n < 2);
@@ -325,7 +324,7 @@ mod tests {
 
     gated!(
         fake_create,
-        ssx3_ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let n = c.bus.read32(CREATE_COUNT);
             assert!(n < 2);
@@ -344,7 +343,7 @@ mod tests {
 
     gated!(
         fake_play,
-        ssx3_ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let n = c.bus.read32(PLAY_COUNT);
             assert_eq!(n, 0);
@@ -358,7 +357,7 @@ mod tests {
 
     gated!(
         fake_audio_instance,
-        ssx3_ee::s07::f_0028b180__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let answer = c.bus.read64(AUDIO_SCRIPT);
             fakes::fake_call(c, AUDIO_INSTANCE);
@@ -369,7 +368,7 @@ mod tests {
 
     gated!(
         fake_audio,
-        ssx3_ee::s08::f_00294f78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, AUDIO_ARGS, &[A0, A1]);
             fakes::fake_call(c, PLAY_FE_SOUND);
@@ -379,7 +378,7 @@ mod tests {
 
     gated!(
         fake_ctor,
-        ssx3_ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CTOR_ARGS, &[A0, A1]);
             let this = c.g[A0][0] as u32;
@@ -395,7 +394,7 @@ mod tests {
 
     gated!(
         fake_dtor,
-        ssx3_ee::s13::f_0039e390__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, DTOR_ARGS, &[A0, A1]);
             let this = c.g[A0][0] as u32;
@@ -410,7 +409,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! install {
             ($slot:path, $fake:ident) => {
-                hook(addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    prev_cell($fake),
+                );
             };
         }
         install!(ssx3_ee::s10::OVERRIDE_00317670, fake_hash);
@@ -574,19 +577,13 @@ mod tests {
         ($test:ident, $old:path, $new:ident, $entry:literal, $seeds:literal, $setup:ident, $value:literal) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    if $value {
-                        c.bus.write64(RESULT, c.g[V0][0]);
-                    }
-                }
                 fn native(c: &mut Cpu) {
                     $new(c);
                     if $value {
                         c.bus.write64(RESULT, c.g[V0][0]);
                     }
                 }
-                fakes::boundary(old, native, $seeds, &|c, seed| {
+                fakes::boundary(native, $seeds, &|c, seed| {
                     $setup(c, seed, $entry);
                 });
             }
@@ -597,7 +594,7 @@ mod tests {
     // hash, and volatile register/FPU clobbers. Every real callee has a gated fake.
     boundary!(
         background_init_boundary,
-        ssx3_ee::s02::f_00194528__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         background_init_a,
         0x00194528,
         40,
@@ -609,7 +606,7 @@ mod tests {
     // second hash; its callback mutation is not overwritten. Engine reads straddle calls.
     boundary!(
         transition_init_boundary,
-        ssx3_ee::s02::f_00194588__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         transition_init_a,
         0x00194588,
         40,
@@ -621,7 +618,7 @@ mod tests {
     // wide matching hashes, callback flag changes, and aliased state/screen flag words.
     boundary!(
         transition_event_boundary,
-        ssx3_ee::s02::f_00194600__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         transition_event_a,
         0x00194600,
         100,
@@ -634,7 +631,7 @@ mod tests {
     // Direction zero alone calls audio; its wide singleton is journaled by the audio fake.
     boundary!(
         transition_start_fade_boundary,
-        ssx3_ee::s02::f_001946a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         transition_start_fade_a,
         0x001946a8,
         60,
@@ -646,7 +643,7 @@ mod tests {
     // the base constructor's deliberately different result. Preexisting fields are nonzero.
     boundary!(
         title_ctor_boundary,
-        ssx3_ee::s02::f_00194738__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         title_ctor_a,
         0x00194738,
         40,
@@ -658,7 +655,7 @@ mod tests {
     // subsequent vtable write is retained. The wrapper does not invent a void return value.
     boundary!(
         background_dtor_boundary,
-        ssx3_ee::s04::f_001de5c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         background_dtor_a,
         0x001de5c8,
         40,
@@ -667,7 +664,7 @@ mod tests {
     );
     boundary!(
         transition_dtor_boundary,
-        ssx3_ee::s04::f_001de668__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         transition_dtor_a,
         0x001de668,
         40,
@@ -677,7 +674,7 @@ mod tests {
 
     boundary!(
         background_ctor_boundary,
-        ssx3_ee::s04::f_001de590__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         background_ctor_a,
         0x001de590,
         40,
@@ -686,7 +683,7 @@ mod tests {
     );
     boundary!(
         transition_ctor_boundary,
-        ssx3_ee::s04::f_001de628__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         transition_ctor_a,
         0x001de628,
         40,
@@ -698,7 +695,7 @@ mod tests {
     // default transition overload leaves the screen words unchanged (unlike ctor_3).
     boundary!(
         background_default_ctor_boundary,
-        ssx3_ee::s04::f_001de558__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         background_default_ctor_a,
         0x001de558,
         40,
@@ -707,7 +704,7 @@ mod tests {
     );
     boundary!(
         transition_default_ctor_boundary,
-        ssx3_ee::s04::f_001de5f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         transition_default_ctor_a,
         0x001de5f0,
         40,

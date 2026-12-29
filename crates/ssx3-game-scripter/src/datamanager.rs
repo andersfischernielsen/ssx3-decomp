@@ -3094,7 +3094,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, adopt_stale, maybe_stale};
     use ssx3_game_base::inseq_state::{NODE_PLAYER, ScriptMainNode};
     use ssx3_game_base::script_engine::{DataManager, ScriptBankInfo, ScriptEngine, VidEngine};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 300;
@@ -3212,15 +3211,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -3356,7 +3348,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -3364,105 +3356,105 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gate_fakes! {
-        (fk_queue_ctor, PV_QUEUE_CTOR, QUEUE_CTOR, ssx3_ee::s07::OVERRIDE_00283C30, ssx3_ee::s07::f_00283c30__generated),
-        (fk_queue_clear, PV_QUEUE_CLEAR, QUEUE_CLEAR, ssx3_ee::s07::OVERRIDE_00283C20, ssx3_ee::s07::f_00283c20__generated),
-        (fk_queue_is_full, PV_QUEUE_IS_FULL, QUEUE_IS_FULL, ssx3_ee::s07::OVERRIDE_00283C58, ssx3_ee::s07::f_00283c58__generated),
-        (fk_queue_push, PV_QUEUE_PUSH, QUEUE_PUSH, ssx3_ee::s07::OVERRIDE_00283C80, ssx3_ee::s07::f_00283c80__generated),
-        (fk_queue_count, PV_QUEUE_COUNT, QUEUE_COUNT, ssx3_ee::s07::OVERRIDE_00283D28, ssx3_ee::s07::f_00283d28__generated),
-        (fk_queue_at, PV_QUEUE_AT, QUEUE_AT, ssx3_ee::s07::OVERRIDE_00283D70, ssx3_ee::s07::f_00283d70__generated),
-        (fk_engine_get_process_in_seq, PV_ENGINE_GET_PROCESS_IN_SEQ, ENGINE_GET_PROCESS_IN_SEQ, ssx3_ee::s07::OVERRIDE_00282BF0, ssx3_ee::s07::f_00282bf0__generated),
-        (fk_engine_get_process_state, PV_ENGINE_GET_PROCESS_STATE, ENGINE_GET_PROCESS_STATE, ssx3_ee::s07::OVERRIDE_00282798, ssx3_ee::s07::f_00282798__generated),
-        (fk_engine_resume_process, PV_ENGINE_RESUME_PROCESS, ENGINE_RESUME_PROCESS, ssx3_ee::s07::OVERRIDE_00282720, ssx3_ee::s07::f_00282720__generated),
-        (fk_engine_pause_process, PV_ENGINE_PAUSE_PROCESS, ENGINE_PAUSE_PROCESS, ssx3_ee::s07::OVERRIDE_002826D8, ssx3_ee::s07::f_002826d8__generated),
-        (fk_engine_is_process_finished, PV_ENGINE_IS_PROCESS_FINISHED, ENGINE_IS_PROCESS_FINISHED, ssx3_ee::s07::OVERRIDE_00282838, ssx3_ee::s07::f_00282838__generated),
-        (fk_movie_start, PV_MOVIE_START, MOVIE_START, ssx3_ee::s07::OVERRIDE_002839A8, ssx3_ee::s07::f_002839a8__generated),
-        (fk_movie_get_id, PV_MOVIE_GET_ID, MOVIE_GET_ID, ssx3_ee::s07::OVERRIDE_00283BB8, ssx3_ee::s07::f_00283bb8__generated),
-        (fk_list_start_transition, PV_LIST_START_TRANSITION, LIST_START_TRANSITION, ssx3_ee::s07::OVERRIDE_00277980, ssx3_ee::s07::f_00277980__generated),
-        (fk_list_try_advance, PV_LIST_TRY_ADVANCE, LIST_TRY_ADVANCE, ssx3_ee::s07::OVERRIDE_00277800, ssx3_ee::s07::f_00277800__generated),
-        (fk_list_next_entry, PV_LIST_NEXT_ENTRY, LIST_NEXT_ENTRY, ssx3_ee::s07::OVERRIDE_00277838, ssx3_ee::s07::f_00277838__generated),
-        (fk_list_set_paused, PV_LIST_SET_PAUSED, LIST_SET_PAUSED, ssx3_ee::s07::OVERRIDE_00277C08, ssx3_ee::s07::f_00277c08__generated),
-        (fk_list_start, PV_LIST_START, LIST_START, ssx3_ee::s07::OVERRIDE_00276388, ssx3_ee::s07::f_00276388__generated),
-        (fk_list_prepare_entry, PV_LIST_PREPARE_ENTRY, LIST_PREPARE_ENTRY, ssx3_ee::s07::OVERRIDE_00277450, ssx3_ee::s07::f_00277450__generated),
-        (fk_list_check_next_ready, PV_LIST_CHECK_NEXT_READY, LIST_CHECK_NEXT_READY, ssx3_ee::s07::OVERRIDE_002776E0, ssx3_ee::s07::f_002776e0__generated),
-        (fk_list_poll_loading, PV_LIST_POLL_LOADING, LIST_POLL_LOADING, ssx3_ee::s07::OVERRIDE_00277778, ssx3_ee::s07::f_00277778__generated),
-        (fk_list_is_movie_entry, PV_LIST_IS_MOVIE_ENTRY, LIST_IS_MOVIE_ENTRY, ssx3_ee::s07::OVERRIDE_00277DD8, ssx3_ee::s07::f_00277dd8__generated),
-        (fk_list_is_playing_script, PV_LIST_IS_PLAYING_SCRIPT, LIST_IS_PLAYING_SCRIPT, ssx3_ee::s07::OVERRIDE_002771C8, ssx3_ee::s07::f_002771c8__generated),
-        (fk_list_stop, PV_LIST_STOP, LIST_STOP, ssx3_ee::s07::OVERRIDE_00276868, ssx3_ee::s07::f_00276868__generated),
-        (fk_script_data_get_info, PV_SCRIPT_DATA_GET_INFO, SCRIPT_DATA_GET_INFO, ssx3_ee::s07::OVERRIDE_0027C070, ssx3_ee::s07::f_0027c070__generated),
-        (fk_in_seq_remaining_steps, PV_IN_SEQ_REMAINING_STEPS, IN_SEQ_REMAINING_STEPS, ssx3_ee::s07::OVERRIDE_00274D08, ssx3_ee::s07::f_00274d08__generated),
-        (fk_instance_remove_data, PV_INSTANCE_REMOVE_DATA, INSTANCE_REMOVE_DATA, ssx3_ee::s07::OVERRIDE_00275A20, ssx3_ee::s07::f_00275a20__generated),
-        (fk_instance_free_info, PV_INSTANCE_FREE_INFO, INSTANCE_FREE_INFO, ssx3_ee::s07::OVERRIDE_00275CD0, ssx3_ee::s07::f_00275cd0__generated),
-        (fk_instance_alloc_info, PV_INSTANCE_ALLOC_INFO, INSTANCE_ALLOC_INFO, ssx3_ee::s07::OVERRIDE_00275CF8, ssx3_ee::s07::f_00275cf8__generated),
-        (fk_instance_add_big_entries, PV_INSTANCE_ADD_BIG_ENTRIES, INSTANCE_ADD_BIG_ENTRIES, ssx3_ee::s07::OVERRIDE_00275B98, ssx3_ee::s07::f_00275b98__generated),
-        (fk_operator_new_named, PV_OPERATOR_NEW_NAMED, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
-        (fk_mem_free, PV_MEM_FREE, MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
-        (fk_operator_delete, PV_OPERATOR_DELETE, OPERATOR_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
-        (fk_message_center_message, PV_MESSAGE_CENTER_MESSAGE, MESSAGE_CENTER_MESSAGE, ssx3_ee::s09::OVERRIDE_002EF378, ssx3_ee::s09::f_002ef378__generated),
-        (fk_transition_stop, PV_TRANSITION_STOP, TRANSITION_STOP, ssx3_ee::s09::OVERRIDE_002E4578, ssx3_ee::s09::f_002e4578__generated),
-        (fk_get_transition_man, PV_GET_TRANSITION_MAN, GET_TRANSITION_MAN, ssx3_ee::s06::OVERRIDE_00230698, ssx3_ee::s06::f_00230698__generated),
-        (fk_big_locate_entry, PV_BIG_LOCATE_ENTRY, BIG_LOCATE_ENTRY, ssx3_ee::s14::OVERRIDE_003E2768, ssx3_ee::s14::f_003e2768__generated),
-        (fk_big_sizeof_header, PV_BIG_SIZEOF_HEADER, BIG_SIZEOF_HEADER, ssx3_ee::s14::OVERRIDE_003E2580, ssx3_ee::s14::f_003e2580__generated),
-        (fk2_queue_is_empty, PV2_QUEUE_IS_EMPTY, QUEUE_IS_EMPTY, ssx3_ee::s07::OVERRIDE_00283DA0, ssx3_ee::s07::f_00283da0__generated),
-        (fk2_queue_pop, PV2_QUEUE_POP, QUEUE_POP, ssx3_ee::s07::OVERRIDE_00283DC0, ssx3_ee::s07::f_00283dc0__generated),
-        (fk2_engine_kill_process, PV2_ENGINE_KILL_PROCESS, ENGINE_KILL_PROCESS, ssx3_ee::s07::OVERRIDE_00282540, ssx3_ee::s07::f_00282540__generated),
-        (fk2_list_get_movie_info, PV2_LIST_GET_MOVIE_INFO, LIST_GET_MOVIE_INFO, ssx3_ee::s07::OVERRIDE_00277DE8, ssx3_ee::s07::f_00277de8__generated),
-        (fk2_audio_get_instance, PV2_AUDIO_GET_INSTANCE, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_ee::s07::f_0028b180__generated),
-        (fk2_movie_stop, PV2_MOVIE_STOP, MOVIE_STOP, ssx3_ee::s07::OVERRIDE_00283818, ssx3_ee::s07::f_00283818__generated),
-        (fk2_vid_player_dtor, PV2_VID_PLAYER_DTOR, VID_PLAYER_DTOR, ssx3_ee::s06::OVERRIDE_00253418, ssx3_ee::s06::f_00253418__generated),
-        (fk2_audio_resume_sfx, PV2_AUDIO_RESUME_SFX, AUDIO_RESUME_SFX, ssx3_ee::s08::OVERRIDE_0029CE70, ssx3_ee::s08::f_0029ce70__generated),
-        (fk2_cutscene_force_on, PV2_CUTSCENE_FORCE_ON, CUTSCENE_FORCE_ON, ssx3_ee::s09::OVERRIDE_002EA860, ssx3_ee::s09::f_002ea860__generated),
-        (fk2_cutscene_force_off, PV2_CUTSCENE_FORCE_OFF, CUTSCENE_FORCE_OFF, ssx3_ee::s09::OVERRIDE_002EA820, ssx3_ee::s09::f_002ea820__generated),
-        (fk2_cutscene_start_in, PV2_CUTSCENE_START_IN, CUTSCENE_START_IN, ssx3_ee::s09::OVERRIDE_002EA6B8, ssx3_ee::s09::f_002ea6b8__generated),
-        (fk2_cutscene_start_out, PV2_CUTSCENE_START_OUT, CUTSCENE_START_OUT, ssx3_ee::s09::OVERRIDE_002EA780, ssx3_ee::s09::f_002ea780__generated),
-        (fk2_str_hash, PV2_STR_HASH, STR_HASH, ssx3_ee::s10::OVERRIDE_00317670, ssx3_ee::s10::f_00317670__generated),
-        (fk2_ui_find_state, PV2_UI_FIND_STATE, UI_FIND_STATE, ssx3_ee::s13::OVERRIDE_0039F9D8, ssx3_ee::s13::f_0039f9d8__generated),
-        (fk2_play_script_instance, PV2_PLAY_SCRIPT_INSTANCE, PLAY_SCRIPT_INSTANCE, ssx3_ee::s07::OVERRIDE_00279720, ssx3_ee::s07::f_00279720__generated),
-        (fk2_make_transition, PV2_MAKE_TRANSITION, MAKE_TRANSITION, ssx3_ee::s07::OVERRIDE_0027A4A0, ssx3_ee::s07::f_0027a4a0__generated),
-        (fk2_transition_start, PV2_TRANSITION_START, TRANSITION_START, ssx3_ee::s09::OVERRIDE_002E4370, ssx3_ee::s09::f_002e4370__generated),
-        (fk2_transition_screen_grab, PV2_TRANSITION_SCREEN_GRAB, TRANSITION_SCREEN_GRAB, ssx3_ee::s09::OVERRIDE_002E4540, ssx3_ee::s09::f_002e4540__generated),
-        (fk2_transition_time_left, PV2_TRANSITION_TIME_LEFT, TRANSITION_TIME_LEFT, ssx3_ee::s09::OVERRIDE_002E4678, ssx3_ee::s09::f_002e4678__generated),
-        (fk2_movie_update, PV2_MOVIE_UPDATE, MOVIE_UPDATE, ssx3_ee::s07::OVERRIDE_00283AA0, ssx3_ee::s07::f_00283aa0__generated),
-        (fk2_movie_open, PV2_MOVIE_OPEN, MOVIE_OPEN, ssx3_ee::s07::OVERRIDE_002838E8, ssx3_ee::s07::f_002838e8__generated),
-        (fk2_spawn_script, PV2_SPAWN_SCRIPT, SPAWN_SCRIPT, ssx3_ee::s07::OVERRIDE_002795D0, ssx3_ee::s07::f_002795d0__generated),
-        (fk2_spawn_chosen_script, PV2_SPAWN_CHOSEN_SCRIPT, SPAWN_CHOSEN_SCRIPT, ssx3_ee::s07::OVERRIDE_00279528, ssx3_ee::s07::f_00279528__generated),
-        (fk2_find_script_index, PV2_FIND_SCRIPT_INDEX, FIND_SCRIPT_INDEX, ssx3_ee::s07::OVERRIDE_002797A0, ssx3_ee::s07::f_002797a0__generated),
-        (fk2_script_db_ctor, PV2_SCRIPT_DB_CTOR, SCRIPT_DB_CTOR, ssx3_ee::s07::OVERRIDE_00281E80, ssx3_ee::s07::f_00281e80__generated),
-        (fk2_movie_ctor, PV2_MOVIE_CTOR, MOVIE_CTOR, ssx3_ee::s07::OVERRIDE_00283798, ssx3_ee::s07::f_00283798__generated),
-        (fk2_instance_ctor, PV2_INSTANCE_CTOR, INSTANCE_CTOR, ssx3_ee::s07::OVERRIDE_00275828, ssx3_ee::s07::f_00275828__generated),
-        (fk2_view_ctor, PV2_VIEW_CTOR, VIEW_CTOR, ssx3_ee::s07::OVERRIDE_00281018, ssx3_ee::s07::f_00281018__generated),
-        (fk2_dummy_ctor, PV2_DUMMY_CTOR, DUMMY_CTOR, ssx3_ee::s07::OVERRIDE_0027BFD0, ssx3_ee::s07::f_0027bfd0__generated),
-        (fk2_audio_obj_ctor, PV2_AUDIO_OBJ_CTOR, AUDIO_OBJ_CTOR, ssx3_ee::s07::OVERRIDE_002805B8, ssx3_ee::s07::f_002805b8__generated),
-        (fk2_anim_bank_ctor, PV2_ANIM_BANK_CTOR, ANIM_BANK_CTOR, ssx3_ee::s07::OVERRIDE_002753B8, ssx3_ee::s07::f_002753b8__generated),
-        (fk2_sound_bank_ctor, PV2_SOUND_BANK_CTOR, SOUND_BANK_CTOR, ssx3_ee::s07::OVERRIDE_00283450, ssx3_ee::s07::f_00283450__generated),
-        (fk2_bank_slot_clear, PV2_BANK_SLOT_CLEAR, BANK_SLOT_CLEAR, ssx3_ee::s07::OVERRIDE_00277F08, ssx3_ee::s07::f_00277f08__generated),
-        (fk2_view_set_index, PV2_VIEW_SET_INDEX, VIEW_SET_INDEX, ssx3_ee::s07::OVERRIDE_00281160, ssx3_ee::s07::f_00281160__generated),
-        (fk2_file_load, PV2_FILE_LOAD, FILE_LOAD, ssx3_ee::s14::OVERRIDE_003E1908, ssx3_ee::s14::f_003e1908__generated),
-        (fk2_create_script_db, PV2_CREATE_SCRIPT_DB, CREATE_SCRIPT_DB, ssx3_ee::s07::OVERRIDE_00281F30, ssx3_ee::s07::f_00281f30__generated),
-        (fk2_destroy_script_db, PV2_DESTROY_SCRIPT_DB, DESTROY_SCRIPT_DB, ssx3_ee::s07::OVERRIDE_00282020, ssx3_ee::s07::f_00282020__generated),
-        (fk2_memory_free, PV2_MEMORY_FREE, MEMORY_FREE, ssx3_ee::s06::OVERRIDE_002523A8, ssx3_ee::s06::f_002523a8__generated),
-        (fk2_sound_bank_dtor, PV2_SOUND_BANK_DTOR, SOUND_BANK_DTOR, ssx3_ee::s07::OVERRIDE_00283518, ssx3_ee::s07::f_00283518__generated),
-        (fk2_anim_bank_dtor, PV2_ANIM_BANK_DTOR, ANIM_BANK_DTOR, ssx3_ee::s07::OVERRIDE_00275498, ssx3_ee::s07::f_00275498__generated),
-        (fk2_object_dtor, PV2_OBJECT_DTOR, OBJECT_DTOR, ssx3_ee::s07::OVERRIDE_00283228, ssx3_ee::s07::f_00283228__generated),
-        (fk2_instance_dtor, PV2_INSTANCE_DTOR, INSTANCE_DTOR, ssx3_ee::s07::OVERRIDE_002758C0, ssx3_ee::s07::f_002758c0__generated),
-        (fk2_movie_dtor, PV2_MOVIE_DTOR, MOVIE_DTOR, ssx3_ee::s07::OVERRIDE_002837C8, ssx3_ee::s07::f_002837c8__generated),
-        (fk2_script_db_dtor, PV2_SCRIPT_DB_DTOR, SCRIPT_DB_DTOR, ssx3_ee::s07::OVERRIDE_00281ED8, ssx3_ee::s07::f_00281ed8__generated),
-        (fk2_unload_master, PV2_UNLOAD_MASTER, UNLOAD_MASTER, ssx3_ee::s07::OVERRIDE_00278308, ssx3_ee::s07::f_00278308__generated),
-        (fk2_list_pop_entries, PV2_LIST_POP_ENTRIES, LIST_POP_ENTRIES, ssx3_ee::s07::OVERRIDE_00277598, ssx3_ee::s07::f_00277598__generated),
-        (fk3_list_prepare, PV3_LIST_PREPARE, LIST_PREPARE, ssx3_ee::s07::OVERRIDE_00276270, ssx3_ee::s07::f_00276270__generated),
-        (fk3_process_script_id, PV3_PROCESS_SCRIPT_ID, PROCESS_SCRIPT_ID, ssx3_ee::s07::OVERRIDE_002827F8, ssx3_ee::s07::f_002827f8__generated),
-        (fk3_movie_set_paused, PV3_MOVIE_SET_PAUSED, MOVIE_SET_PAUSED, ssx3_ee::s07::OVERRIDE_00283B78, ssx3_ee::s07::f_00283b78__generated),
-        (fk3_cutscene_set_paused, PV3_CUTSCENE_SET_PAUSED, CUTSCENE_SET_PAUSED, ssx3_ee::s09::OVERRIDE_002EA8B8, ssx3_ee::s09::f_002ea8b8__generated),
-        (fk3_transition_set_paused, PV3_TRANSITION_SET_PAUSED, TRANSITION_SET_PAUSED, ssx3_ee::s09::OVERRIDE_002E4638, ssx3_ee::s09::f_002e4638__generated),
-        (fk3_transition_start_out, PV3_TRANSITION_START_OUT, TRANSITION_START_OUT, ssx3_ee::s09::OVERRIDE_002E44F0, ssx3_ee::s09::f_002e44f0__generated),
-        (fk3_be_get_instance, PV3_BE_GET_INSTANCE, BE_GET_INSTANCE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_ee::s01::f_0014dc80__generated),
-        (fk3_be_get_interface, PV3_BE_GET_INTERFACE, BE_GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_ee::s01::f_0014dd58__generated),
+        (fk_queue_ctor, PV_QUEUE_CTOR, QUEUE_CTOR, ssx3_ee::s07::OVERRIDE_00283C30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_queue_clear, PV_QUEUE_CLEAR, QUEUE_CLEAR, ssx3_ee::s07::OVERRIDE_00283C20, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_queue_is_full, PV_QUEUE_IS_FULL, QUEUE_IS_FULL, ssx3_ee::s07::OVERRIDE_00283C58, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_queue_push, PV_QUEUE_PUSH, QUEUE_PUSH, ssx3_ee::s07::OVERRIDE_00283C80, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_queue_count, PV_QUEUE_COUNT, QUEUE_COUNT, ssx3_ee::s07::OVERRIDE_00283D28, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_queue_at, PV_QUEUE_AT, QUEUE_AT, ssx3_ee::s07::OVERRIDE_00283D70, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_engine_get_process_in_seq, PV_ENGINE_GET_PROCESS_IN_SEQ, ENGINE_GET_PROCESS_IN_SEQ, ssx3_ee::s07::OVERRIDE_00282BF0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_engine_get_process_state, PV_ENGINE_GET_PROCESS_STATE, ENGINE_GET_PROCESS_STATE, ssx3_ee::s07::OVERRIDE_00282798, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_engine_resume_process, PV_ENGINE_RESUME_PROCESS, ENGINE_RESUME_PROCESS, ssx3_ee::s07::OVERRIDE_00282720, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_engine_pause_process, PV_ENGINE_PAUSE_PROCESS, ENGINE_PAUSE_PROCESS, ssx3_ee::s07::OVERRIDE_002826D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_engine_is_process_finished, PV_ENGINE_IS_PROCESS_FINISHED, ENGINE_IS_PROCESS_FINISHED, ssx3_ee::s07::OVERRIDE_00282838, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_movie_start, PV_MOVIE_START, MOVIE_START, ssx3_ee::s07::OVERRIDE_002839A8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_movie_get_id, PV_MOVIE_GET_ID, MOVIE_GET_ID, ssx3_ee::s07::OVERRIDE_00283BB8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_start_transition, PV_LIST_START_TRANSITION, LIST_START_TRANSITION, ssx3_ee::s07::OVERRIDE_00277980, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_try_advance, PV_LIST_TRY_ADVANCE, LIST_TRY_ADVANCE, ssx3_ee::s07::OVERRIDE_00277800, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_next_entry, PV_LIST_NEXT_ENTRY, LIST_NEXT_ENTRY, ssx3_ee::s07::OVERRIDE_00277838, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_set_paused, PV_LIST_SET_PAUSED, LIST_SET_PAUSED, ssx3_ee::s07::OVERRIDE_00277C08, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_start, PV_LIST_START, LIST_START, ssx3_ee::s07::OVERRIDE_00276388, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_prepare_entry, PV_LIST_PREPARE_ENTRY, LIST_PREPARE_ENTRY, ssx3_ee::s07::OVERRIDE_00277450, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_check_next_ready, PV_LIST_CHECK_NEXT_READY, LIST_CHECK_NEXT_READY, ssx3_ee::s07::OVERRIDE_002776E0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_poll_loading, PV_LIST_POLL_LOADING, LIST_POLL_LOADING, ssx3_ee::s07::OVERRIDE_00277778, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_is_movie_entry, PV_LIST_IS_MOVIE_ENTRY, LIST_IS_MOVIE_ENTRY, ssx3_ee::s07::OVERRIDE_00277DD8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_is_playing_script, PV_LIST_IS_PLAYING_SCRIPT, LIST_IS_PLAYING_SCRIPT, ssx3_ee::s07::OVERRIDE_002771C8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_stop, PV_LIST_STOP, LIST_STOP, ssx3_ee::s07::OVERRIDE_00276868, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_script_data_get_info, PV_SCRIPT_DATA_GET_INFO, SCRIPT_DATA_GET_INFO, ssx3_ee::s07::OVERRIDE_0027C070, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_in_seq_remaining_steps, PV_IN_SEQ_REMAINING_STEPS, IN_SEQ_REMAINING_STEPS, ssx3_ee::s07::OVERRIDE_00274D08, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_instance_remove_data, PV_INSTANCE_REMOVE_DATA, INSTANCE_REMOVE_DATA, ssx3_ee::s07::OVERRIDE_00275A20, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_instance_free_info, PV_INSTANCE_FREE_INFO, INSTANCE_FREE_INFO, ssx3_ee::s07::OVERRIDE_00275CD0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_instance_alloc_info, PV_INSTANCE_ALLOC_INFO, INSTANCE_ALLOC_INFO, ssx3_ee::s07::OVERRIDE_00275CF8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_instance_add_big_entries, PV_INSTANCE_ADD_BIG_ENTRIES, INSTANCE_ADD_BIG_ENTRIES, ssx3_ee::s07::OVERRIDE_00275B98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_operator_new_named, PV_OPERATOR_NEW_NAMED, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_mem_free, PV_MEM_FREE, MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_operator_delete, PV_OPERATOR_DELETE, OPERATOR_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_message_center_message, PV_MESSAGE_CENTER_MESSAGE, MESSAGE_CENTER_MESSAGE, ssx3_ee::s09::OVERRIDE_002EF378, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_transition_stop, PV_TRANSITION_STOP, TRANSITION_STOP, ssx3_ee::s09::OVERRIDE_002E4578, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_transition_man, PV_GET_TRANSITION_MAN, GET_TRANSITION_MAN, ssx3_ee::s06::OVERRIDE_00230698, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_big_locate_entry, PV_BIG_LOCATE_ENTRY, BIG_LOCATE_ENTRY, ssx3_ee::s14::OVERRIDE_003E2768, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_big_sizeof_header, PV_BIG_SIZEOF_HEADER, BIG_SIZEOF_HEADER, ssx3_ee::s14::OVERRIDE_003E2580, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_queue_is_empty, PV2_QUEUE_IS_EMPTY, QUEUE_IS_EMPTY, ssx3_ee::s07::OVERRIDE_00283DA0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_queue_pop, PV2_QUEUE_POP, QUEUE_POP, ssx3_ee::s07::OVERRIDE_00283DC0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_engine_kill_process, PV2_ENGINE_KILL_PROCESS, ENGINE_KILL_PROCESS, ssx3_ee::s07::OVERRIDE_00282540, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_list_get_movie_info, PV2_LIST_GET_MOVIE_INFO, LIST_GET_MOVIE_INFO, ssx3_ee::s07::OVERRIDE_00277DE8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_audio_get_instance, PV2_AUDIO_GET_INSTANCE, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_movie_stop, PV2_MOVIE_STOP, MOVIE_STOP, ssx3_ee::s07::OVERRIDE_00283818, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_vid_player_dtor, PV2_VID_PLAYER_DTOR, VID_PLAYER_DTOR, ssx3_ee::s06::OVERRIDE_00253418, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_audio_resume_sfx, PV2_AUDIO_RESUME_SFX, AUDIO_RESUME_SFX, ssx3_ee::s08::OVERRIDE_0029CE70, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_cutscene_force_on, PV2_CUTSCENE_FORCE_ON, CUTSCENE_FORCE_ON, ssx3_ee::s09::OVERRIDE_002EA860, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_cutscene_force_off, PV2_CUTSCENE_FORCE_OFF, CUTSCENE_FORCE_OFF, ssx3_ee::s09::OVERRIDE_002EA820, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_cutscene_start_in, PV2_CUTSCENE_START_IN, CUTSCENE_START_IN, ssx3_ee::s09::OVERRIDE_002EA6B8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_cutscene_start_out, PV2_CUTSCENE_START_OUT, CUTSCENE_START_OUT, ssx3_ee::s09::OVERRIDE_002EA780, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_str_hash, PV2_STR_HASH, STR_HASH, ssx3_ee::s10::OVERRIDE_00317670, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_ui_find_state, PV2_UI_FIND_STATE, UI_FIND_STATE, ssx3_ee::s13::OVERRIDE_0039F9D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_play_script_instance, PV2_PLAY_SCRIPT_INSTANCE, PLAY_SCRIPT_INSTANCE, ssx3_ee::s07::OVERRIDE_00279720, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_make_transition, PV2_MAKE_TRANSITION, MAKE_TRANSITION, ssx3_ee::s07::OVERRIDE_0027A4A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_transition_start, PV2_TRANSITION_START, TRANSITION_START, ssx3_ee::s09::OVERRIDE_002E4370, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_transition_screen_grab, PV2_TRANSITION_SCREEN_GRAB, TRANSITION_SCREEN_GRAB, ssx3_ee::s09::OVERRIDE_002E4540, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_transition_time_left, PV2_TRANSITION_TIME_LEFT, TRANSITION_TIME_LEFT, ssx3_ee::s09::OVERRIDE_002E4678, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_movie_update, PV2_MOVIE_UPDATE, MOVIE_UPDATE, ssx3_ee::s07::OVERRIDE_00283AA0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_movie_open, PV2_MOVIE_OPEN, MOVIE_OPEN, ssx3_ee::s07::OVERRIDE_002838E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_spawn_script, PV2_SPAWN_SCRIPT, SPAWN_SCRIPT, ssx3_ee::s07::OVERRIDE_002795D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_spawn_chosen_script, PV2_SPAWN_CHOSEN_SCRIPT, SPAWN_CHOSEN_SCRIPT, ssx3_ee::s07::OVERRIDE_00279528, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_find_script_index, PV2_FIND_SCRIPT_INDEX, FIND_SCRIPT_INDEX, ssx3_ee::s07::OVERRIDE_002797A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_script_db_ctor, PV2_SCRIPT_DB_CTOR, SCRIPT_DB_CTOR, ssx3_ee::s07::OVERRIDE_00281E80, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_movie_ctor, PV2_MOVIE_CTOR, MOVIE_CTOR, ssx3_ee::s07::OVERRIDE_00283798, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_instance_ctor, PV2_INSTANCE_CTOR, INSTANCE_CTOR, ssx3_ee::s07::OVERRIDE_00275828, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_view_ctor, PV2_VIEW_CTOR, VIEW_CTOR, ssx3_ee::s07::OVERRIDE_00281018, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_dummy_ctor, PV2_DUMMY_CTOR, DUMMY_CTOR, ssx3_ee::s07::OVERRIDE_0027BFD0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_audio_obj_ctor, PV2_AUDIO_OBJ_CTOR, AUDIO_OBJ_CTOR, ssx3_ee::s07::OVERRIDE_002805B8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_anim_bank_ctor, PV2_ANIM_BANK_CTOR, ANIM_BANK_CTOR, ssx3_ee::s07::OVERRIDE_002753B8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_sound_bank_ctor, PV2_SOUND_BANK_CTOR, SOUND_BANK_CTOR, ssx3_ee::s07::OVERRIDE_00283450, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_bank_slot_clear, PV2_BANK_SLOT_CLEAR, BANK_SLOT_CLEAR, ssx3_ee::s07::OVERRIDE_00277F08, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_view_set_index, PV2_VIEW_SET_INDEX, VIEW_SET_INDEX, ssx3_ee::s07::OVERRIDE_00281160, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_file_load, PV2_FILE_LOAD, FILE_LOAD, ssx3_ee::s14::OVERRIDE_003E1908, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_create_script_db, PV2_CREATE_SCRIPT_DB, CREATE_SCRIPT_DB, ssx3_ee::s07::OVERRIDE_00281F30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_destroy_script_db, PV2_DESTROY_SCRIPT_DB, DESTROY_SCRIPT_DB, ssx3_ee::s07::OVERRIDE_00282020, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_memory_free, PV2_MEMORY_FREE, MEMORY_FREE, ssx3_ee::s06::OVERRIDE_002523A8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_sound_bank_dtor, PV2_SOUND_BANK_DTOR, SOUND_BANK_DTOR, ssx3_ee::s07::OVERRIDE_00283518, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_anim_bank_dtor, PV2_ANIM_BANK_DTOR, ANIM_BANK_DTOR, ssx3_ee::s07::OVERRIDE_00275498, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_object_dtor, PV2_OBJECT_DTOR, OBJECT_DTOR, ssx3_ee::s07::OVERRIDE_00283228, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_instance_dtor, PV2_INSTANCE_DTOR, INSTANCE_DTOR, ssx3_ee::s07::OVERRIDE_002758C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_movie_dtor, PV2_MOVIE_DTOR, MOVIE_DTOR, ssx3_ee::s07::OVERRIDE_002837C8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_script_db_dtor, PV2_SCRIPT_DB_DTOR, SCRIPT_DB_DTOR, ssx3_ee::s07::OVERRIDE_00281ED8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_unload_master, PV2_UNLOAD_MASTER, UNLOAD_MASTER, ssx3_ee::s07::OVERRIDE_00278308, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_list_pop_entries, PV2_LIST_POP_ENTRIES, LIST_POP_ENTRIES, ssx3_ee::s07::OVERRIDE_00277598, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_list_prepare, PV3_LIST_PREPARE, LIST_PREPARE, ssx3_ee::s07::OVERRIDE_00276270, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_process_script_id, PV3_PROCESS_SCRIPT_ID, PROCESS_SCRIPT_ID, ssx3_ee::s07::OVERRIDE_002827F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_movie_set_paused, PV3_MOVIE_SET_PAUSED, MOVIE_SET_PAUSED, ssx3_ee::s07::OVERRIDE_00283B78, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_cutscene_set_paused, PV3_CUTSCENE_SET_PAUSED, CUTSCENE_SET_PAUSED, ssx3_ee::s09::OVERRIDE_002EA8B8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_transition_set_paused, PV3_TRANSITION_SET_PAUSED, TRANSITION_SET_PAUSED, ssx3_ee::s09::OVERRIDE_002E4638, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_transition_start_out, PV3_TRANSITION_START_OUT, TRANSITION_START_OUT, ssx3_ee::s09::OVERRIDE_002E44F0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_be_get_instance, PV3_BE_GET_INSTANCE, BE_GET_INSTANCE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_be_get_interface, PV3_BE_GET_INTERFACE, BE_GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------
@@ -3624,9 +3616,8 @@ mod tests {
     /// Counts of none, one, a few, sixteen, negative and the minimum; any memory flags.
     #[test]
     fn data_instance_man_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275828__generated);
         store_v0!(t, a_data_instance_man_ctor);
-        run(o, t, 0x0027_5828, SEEDS, &|c, r, _| {
+        run(t, 0x0027_5828, SEEDS, &|c, r, _| {
             base(c, r);
             manager(c, r);
             let flags = r.next_u32();
@@ -3638,28 +3629,21 @@ mod tests {
     /// With and without a heap; flags with bit 0 clear and set (and others).
     #[test]
     fn data_instance_man_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_002758c0__generated,
-            a_data_instance_man_dtor,
-            0x0027_58c0,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                manager(c, r);
-                let heap = pick(r, &[0, HEAP]);
-                put32(c, THIS + DM_HEAP, heap);
-                let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
-                args(c, &[THIS, flags]);
-                maybe_stale::<DataManager>(c, r, THIS);
-            },
-        );
+        run(a_data_instance_man_dtor, 0x0027_58c0, SEEDS, &|c, r, _| {
+            base(c, r);
+            manager(c, r);
+            let heap = pick(r, &[0, HEAP]);
+            put32(c, THIS + DM_HEAP, heap);
+            let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
+            args(c, &[THIS, flags]);
+            maybe_stale::<DataManager>(c, r, THIS);
+        });
     }
 
     /// No records, negative counts, and up to four records with the root flag set or clear.
     #[test]
     fn data_instance_man_remove_all_boundary() {
         run(
-            ssx3_ee::s07::f_00275b08__generated,
             a_data_instance_man_remove_all,
             0x0027_5b08,
             SEEDS,
@@ -3683,9 +3667,8 @@ mod tests {
     /// vtable deltas of both signs.
     #[test]
     fn data_instance_man_add_big_entries_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275b98__generated);
         store_v0!(t, a_data_instance_man_add_big_entries);
-        run(o, t, 0x0027_5b98, SEEDS, &|c, r, _| {
+        run(t, 0x0027_5b98, SEEDS, &|c, r, _| {
             base(c, r);
             manager(c, r);
             for w in 0..8u32 {
@@ -3702,7 +3685,6 @@ mod tests {
     #[test]
     fn data_instance_man_free_info_boundary() {
         run(
-            ssx3_ee::s07::f_00275cd0__generated,
             a_data_instance_man_free_info,
             0x0027_5cd0,
             40,
@@ -3717,9 +3699,8 @@ mod tests {
     /// A free list of records with random next words.
     #[test]
     fn data_instance_man_alloc_info_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275cf8__generated);
         store_v0!(t, a_data_instance_man_alloc_info);
-        run(o, t, 0x0027_5cf8, 40, &|c, r, _| {
+        run(t, 0x0027_5cf8, 40, &|c, r, _| {
             manager(c, r);
             put32(c, THIS + DM_FREE, HEAP + 0x30);
             args(c, &[THIS]);
@@ -3731,9 +3712,8 @@ mod tests {
 
     #[test]
     fn script_list_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275d10__generated);
         store_v0!(t, a_script_list_ctor);
-        run(o, t, 0x0027_5d10, 40, &|c, r, _| {
+        run(t, 0x0027_5d10, 40, &|c, r, _| {
             base(c, r);
             list(c, r);
             args(c, &[THIS]);
@@ -3743,18 +3723,12 @@ mod tests {
     /// Flags with bit 0 clear and set.
     #[test]
     fn script_list_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00275d90__generated,
-            a_script_list_dtor,
-            0x0027_5d90,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
-                args(c, &[THIS, flags]);
-            },
-        );
+        run(a_script_list_dtor, 0x0027_5d90, SEEDS, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
+            args(c, &[THIS, flags]);
+        });
     }
 
     /// A full queue (a bit of the script), an idle list, a list with a pending entry, and
@@ -3762,9 +3736,8 @@ mod tests {
     /// process or not.
     #[test]
     fn script_list_add_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275dd8__generated);
         store_v0!(t, a_scriptlist_add);
-        run(o, t, 0x0027_5dd8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_5dd8, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let state = pick(r, &[0, 1, 3, 3]);
@@ -3782,9 +3755,8 @@ mod tests {
     /// categories.
     #[test]
     fn script_list_get_entry_type_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276998__generated);
         store_v0!(t, a_script_list_get_entry_type);
-        run(o, t, 0x0027_6998, SEEDS, &|c, r, _| {
+        run(t, 0x0027_6998, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let i = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
@@ -3795,9 +3767,8 @@ mod tests {
     /// Every state; the poll leaves the list ready.
     #[test]
     fn script_list_get_state_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276b98__generated);
         store_v0!(t, a_script_list_get_state);
-        run(o, t, 0x0027_6b98, SEEDS, &|c, r, _| {
+        run(t, 0x0027_6b98, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let state = pick(r, &[0, 1, 2, 3, 0x77]);
@@ -3814,33 +3785,27 @@ mod tests {
     /// in state 2, finished or not).
     #[test]
     fn script_list_update_boundary() {
-        run(
-            ssx3_ee::s07::f_00276cc8__generated,
-            a_script_list_update,
-            0x0027_6cc8,
-            800,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                let fields: [(u32, &[u32]); 10] = [
-                    (NL_STATE, &[1, 2, 2, 3, 3, 3, 3, 3, 0]),
-                    (NL_PLAY_ON_READY, &[0, 1, 2]),
-                    (NL_NUM_PAUSE, &[0, 0, 0, 0, 1]),
-                    (NL_IN_TRANSITION, &[0, 1, 1]),
-                    (NL_WAIT_FRAMES, &[0, 1, 2]),
-                    (NL_START_TRANSITION, &[0, 1]),
-                    (NL_PAUSED_ON_LOADING, &[0, 0, 1]),
-                    (NL_NEXT_PENDING, &[0xffff_ffff, 0, 1, 2, 3]),
-                    (NL_DO_SKIP, &[0, 1, 2]),
-                    (NL_ENGINE, &[ENGINE]),
-                ];
-                for (off, of) in fields {
-                    let v = pick(r, of);
-                    put32(c, THIS + off, v);
-                }
-                args(c, &[THIS]);
-            },
-        );
+        run(a_script_list_update, 0x0027_6cc8, 800, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            let fields: [(u32, &[u32]); 10] = [
+                (NL_STATE, &[1, 2, 2, 3, 3, 3, 3, 3, 0]),
+                (NL_PLAY_ON_READY, &[0, 1, 2]),
+                (NL_NUM_PAUSE, &[0, 0, 0, 0, 1]),
+                (NL_IN_TRANSITION, &[0, 1, 1]),
+                (NL_WAIT_FRAMES, &[0, 1, 2]),
+                (NL_START_TRANSITION, &[0, 1]),
+                (NL_PAUSED_ON_LOADING, &[0, 0, 1]),
+                (NL_NEXT_PENDING, &[0xffff_ffff, 0, 1, 2, 3]),
+                (NL_DO_SKIP, &[0, 1, 2]),
+                (NL_ENGINE, &[ENGINE]),
+            ];
+            for (off, of) in fields {
+                let v = pick(r, of);
+                put32(c, THIS + off, v);
+            }
+            args(c, &[THIS]);
+        });
     }
 
     /// Updates of a playing list until the countdown at `field` (+0xb8 the transition wait, +0xc8
@@ -3908,9 +3873,8 @@ mod tests {
     /// and negative.
     #[test]
     fn script_list_can_skip_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277060__generated);
         store_v0!(t, a_script_list_can_skip);
-        run(o, t, 0x0027_7060, SEEDS, &|c, r, _| {
+        run(t, 0x0027_7060, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let state = pick(r, &[3, 3, 3, 0]);
@@ -3924,9 +3888,8 @@ mod tests {
     /// Playing and not; every control word (bit 2 set or clear, either sign).
     #[test]
     fn script_list_is_current_skippable_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002770c0__generated);
         store_v0!(t, a_script_list_is_current_skippable);
-        run(o, t, 0x0027_70c0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_70c0, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let state = pick(r, &[3, 3, 3, 0]);
@@ -3939,9 +3902,8 @@ mod tests {
     /// asked-for one (one of the two processes the engine answers) or not.
     #[test]
     fn script_list_is_playing_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002771c8__generated);
         store_v0!(t, a_scriptlist_is_playing_script);
-        run(o, t, 0x0027_71c8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_71c8, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let state = pick(r, &[3, 3, 3, 1]);
@@ -3954,9 +3916,8 @@ mod tests {
     /// Every state and pause flag (zero, positive, negative).
     #[test]
     fn script_list_is_paused_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277298__generated);
         store_v0!(t, a_script_list_is_paused);
-        run(o, t, 0x0027_7298, SEEDS, &|c, r, _| {
+        run(t, 0x0027_7298, SEEDS, &|c, r, _| {
             list(c, r);
             let state = pick(r, &[3, 3, 0, 1]);
             put32(c, THIS + NL_STATE, state);
@@ -3970,7 +3931,6 @@ mod tests {
     #[test]
     fn script_list_on_seq_start_boundary() {
         run(
-            ssx3_ee::s07::f_002772c0__generated,
             a_script_list_on_seq_start,
             0x0027_72c0,
             SEEDS,
@@ -3988,7 +3948,6 @@ mod tests {
     #[test]
     fn script_list_on_seq_advance_boundary() {
         run(
-            ssx3_ee::s07::f_00277310__generated,
             a_script_list_on_seq_advance,
             0x0027_7310,
             SEEDS,
@@ -4010,27 +3969,20 @@ mod tests {
     /// pause call with `a1`, then the next-ready check with either `a1`).
     #[test]
     fn script_list_on_seq_end_boundary() {
-        run(
-            ssx3_ee::s07::f_002773a0__generated,
-            a_script_list_on_seq_end,
-            0x0027_73a0,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                let wait = pick(r, &[0, 0, 1, 3]);
-                put32(c, THIS + NL_WAIT_FRAMES, wait);
-                let a1 = r.next_u32();
-                args(c, &[THIS, a1, OBJ]);
-            },
-        );
+        run(a_script_list_on_seq_end, 0x0027_73a0, SEEDS, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            let wait = pick(r, &[0, 0, 1, 3]);
+            put32(c, THIS + NL_WAIT_FRAMES, wait);
+            let a1 = r.next_u32();
+            args(c, &[THIS, a1, OBJ]);
+        });
     }
 
     /// As `OnSeqStart`, with the message 0.
     #[test]
     fn script_list_on_seq_stopped_boundary() {
         run(
-            ssx3_ee::s07::f_00277400__generated,
             a_script_list_on_seq_stopped,
             0x0027_7400,
             SEEDS,
@@ -4051,7 +4003,6 @@ mod tests {
     #[test]
     fn script_list_check_next_ready_boundary() {
         run(
-            ssx3_ee::s07::f_002776e0__generated,
             a_script_list_check_next_ready,
             0x0027_76e0,
             SEEDS,
@@ -4071,7 +4022,6 @@ mod tests {
     #[test]
     fn script_list_poll_loading_boundary() {
         run(
-            ssx3_ee::s07::f_00277778__generated,
             a_script_list_poll_loading,
             0x0027_7778,
             SEEDS,
@@ -4089,9 +4039,8 @@ mod tests {
     /// Categories either side of 29 (and negative).
     #[test]
     fn script_list_is_movie_entry_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277dd8__generated);
         store_v0!(t, a_script_list_is_movie_entry);
-        run(o, t, 0x0027_7dd8, 60, &|c, r, _| {
+        run(t, 0x0027_7dd8, 60, &|c, r, _| {
             let category = pick(r, &[0, 28, 29, 30, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff]);
             put32(c, ENTRIES, category);
             args(c, &[THIS, ENTRIES]);
@@ -4100,51 +4049,38 @@ mod tests {
 
     #[test]
     fn script_bank_slot_clear_boundary() {
-        run(
-            ssx3_ee::s07::f_00277f08__generated,
-            a_script_bank_slot_clear,
-            0x0027_7f08,
-            40,
-            &|c, r, _| {
-                for w in 0..6u32 {
-                    let v = r.next_u32();
-                    put32(c, THIS + 4 * w, v);
-                }
-                args(c, &[THIS]);
-                maybe_stale::<ScriptBankInfo>(c, r, THIS);
-            },
-        );
+        run(a_script_bank_slot_clear, 0x0027_7f08, 40, &|c, r, _| {
+            for w in 0..6u32 {
+                let v = r.next_u32();
+                put32(c, THIS + 4 * w, v);
+            }
+            args(c, &[THIS]);
+            maybe_stale::<ScriptBankInfo>(c, r, THIS);
+        });
     }
 
     /// A master table loaded or not (the unload), flags of both bit 0 states.
     #[test]
     fn script_engine_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_002780b8__generated,
-            a_script_engine_dtor,
-            0x0027_80b8,
-            200,
-            &|c, r, _| {
-                base(c, r);
-                world2(c, r);
-                engine(c, r);
-                let header = pick(r, &[0, HDR]);
-                put32(c, ENG + SE_MASTER_HDR, header);
-                for view in 0..2u32 {
-                    put32(c, ENG + SE_VIEW0 + SE_VIEW_SIZE * view + 0xc, VT_VIEW);
-                }
-                let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
-                args(c, &[ENG, flags]);
-                maybe_stale::<ScriptEngine>(c, r, ENG);
-            },
-        );
+        run(a_script_engine_dtor, 0x0027_80b8, 200, &|c, r, _| {
+            base(c, r);
+            world2(c, r);
+            engine(c, r);
+            let header = pick(r, &[0, HDR]);
+            put32(c, ENG + SE_MASTER_HDR, header);
+            for view in 0..2u32 {
+                put32(c, ENG + SE_VIEW0 + SE_VIEW_SIZE * view + 0xc, VT_VIEW);
+            }
+            let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
+            args(c, &[ENG, flags]);
+            maybe_stale::<ScriptEngine>(c, r, ENG);
+        });
     }
 
     /// A debug block or none (`a1`..`a3` random: passed to every callee).
     #[test]
     fn script_engine_unload_master_boundary() {
         run(
-            ssx3_ee::s07::f_00278308__generated,
             a_script_engine_unload_master,
             0x0027_8308,
             SEEDS,
@@ -4165,36 +4101,30 @@ mod tests {
     /// words random); a forced cut scene or not; `a2` / `a3` random.
     #[test]
     fn script_movie_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_00283818__generated,
-            a_script_movie_stop,
-            0x0028_3818,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                world2(c, r);
-                for w in 0..8u32 {
-                    let v = r.next_u32();
-                    put32(c, MOVIE + 4 * w, v);
-                }
-                let player = pick(r, &[0, 0x0012_3450]);
-                put32(c, MOVIE + MOVIE_PLAYER, player);
-                let sound = pick(r, &[0, 1, 1]);
-                put32(c, MOVIE + MOVIE_SOUND_ON, sound);
-                let forced = pick(r, &[0, 1]);
-                put32(c, MOVIE + MOVIE_FORCED, forced);
-                let depth = pick(r, &[1, 2, 3]);
-                put32(c, MOVIE_STACK_DEPTH, depth);
-                for w in 0..4u32 {
-                    let index = pick(r, &[0, 1, 2]);
-                    put32(c, MOVIE_STACK_BASE + 4 * w, index);
-                    let word = r.next_u32();
-                    put32(c, MOVIE_SLOT_TABLE + 4 * w, word);
-                }
-                args_rand(c, r, MOVIE);
-                maybe_stale::<VidEngine>(c, r, MOVIE);
-            },
-        );
+        run(a_script_movie_stop, 0x0028_3818, SEEDS, &|c, r, _| {
+            base(c, r);
+            world2(c, r);
+            for w in 0..8u32 {
+                let v = r.next_u32();
+                put32(c, MOVIE + 4 * w, v);
+            }
+            let player = pick(r, &[0, 0x0012_3450]);
+            put32(c, MOVIE + MOVIE_PLAYER, player);
+            let sound = pick(r, &[0, 1, 1]);
+            put32(c, MOVIE + MOVIE_SOUND_ON, sound);
+            let forced = pick(r, &[0, 1]);
+            put32(c, MOVIE + MOVIE_FORCED, forced);
+            let depth = pick(r, &[1, 2, 3]);
+            put32(c, MOVIE_STACK_DEPTH, depth);
+            for w in 0..4u32 {
+                let index = pick(r, &[0, 1, 2]);
+                put32(c, MOVIE_STACK_BASE + 4 * w, index);
+                let word = r.next_u32();
+                put32(c, MOVIE_SLOT_TABLE + 4 * w, word);
+            }
+            args_rand(c, r, MOVIE);
+            maybe_stale::<VidEngine>(c, r, MOVIE);
+        });
     }
 
     /// Every state; paused (a pause count), skipping, a head with control bit 3 (a transition
@@ -4202,9 +4132,8 @@ mod tests {
     /// not; a pending entry or none.
     #[test]
     fn script_list_get_play_status_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276bd8__generated);
         store_v0!(t, a_script_list_get_play_status);
-        run(o, t, 0x0027_6bd8, 400, &|c, r, _| {
+        run(t, 0x0027_6bd8, 400, &|c, r, _| {
             base(c, r);
             list(c, r);
             world2(c, r);
@@ -4231,9 +4160,8 @@ mod tests {
     /// transition object made or not.
     #[test]
     fn script_list_start_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276388__generated);
         store_v0!(t, a_script_list_start);
-        run(o, t, 0x0027_6388, 1200, &|c, r, _| {
+        run(t, 0x0027_6388, 1200, &|c, r, _| {
             base(c, r);
             list(c, r);
             world2(c, r);
@@ -4254,9 +4182,8 @@ mod tests {
     /// category, movies with an idle or busy player (opened or not).
     #[test]
     fn script_list_prepare_entry_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277450__generated);
         store_v0!(t, a_script_list_prepare_entry);
-        run(o, t, 0x0027_7450, 800, &|c, r, _| {
+        run(t, 0x0027_7450, 800, &|c, r, _| {
             base(c, r);
             list(c, r);
             world2(c, r);
@@ -4275,31 +4202,24 @@ mod tests {
     /// not, through the audio system) or not.
     #[test]
     fn script_list_pop_entries_boundary() {
-        run(
-            ssx3_ee::s07::f_00277598__generated,
-            a_script_list_pop_entries,
-            0x0027_7598,
-            600,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                world2(c, r);
-                let playing = pick(r, &[0, 1, 1]);
-                put32(c, ENGINE + ENGINE_MOVIE_PLAYING, playing);
-                let n = pick(r, &[0, 1, 2, 3, 5]);
-                let (a2, a3) = (r.next_u32(), r.next_u32());
-                args(c, &[THIS, n, a2, a3]);
-                maybe_stale::<VidEngine>(c, r, ENGINE + ENGINE_MOVIE);
-            },
-        );
+        run(a_script_list_pop_entries, 0x0027_7598, 600, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            world2(c, r);
+            let playing = pick(r, &[0, 1, 1]);
+            put32(c, ENGINE + ENGINE_MOVIE_PLAYING, playing);
+            let n = pick(r, &[0, 1, 2, 3, 5]);
+            let (a2, a3) = (r.next_u32(), r.next_u32());
+            args(c, &[THIS, n, a2, a3]);
+            maybe_stale::<VidEngine>(c, r, ENGINE + ENGINE_MOVIE);
+        });
     }
 
     /// A BIG archive (the bit of the fake) or not; any abort flag; the vtable slots 2 and 4.
     #[test]
     fn data_instance_man_add_data_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275920__generated);
         store_v0!(t, a_data_instance_man_add_data);
-        run(o, t, 0x0027_5920, SEEDS, &|c, r, _| {
+        run(t, 0x0027_5920, SEEDS, &|c, r, _| {
             base(c, r);
             manager(c, r);
             let delta = pick(r, &[0, 8, 0xfff8, 0x20]);
@@ -4318,9 +4238,8 @@ mod tests {
     /// movie head on its last frame or not, a script head ending or not).
     #[test]
     fn script_list_add_choice_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275ed0__generated);
         store_v0!(t, a_script_list_add_choice);
-        run(o, t, 0x0027_5ed0, 900, &|c, r, _| {
+        run(t, 0x0027_5ed0, 900, &|c, r, _| {
             base(c, r);
             list(c, r);
             world2(c, r);
@@ -4344,38 +4263,31 @@ mod tests {
     /// running transition stopped or not), the HUD state up or not.
     #[test]
     fn script_list_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_00276868__generated,
-            a_script_list_stop,
-            0x0027_6868,
-            600,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                world2(c, r);
-                let fields: [(u32, &[u32]); 5] = [
-                    (NL_PAUSED_ON_LOADING, &[0, 1]),
-                    (NL_NUM_PAUSE, &[0, 1, 3]),
-                    (NL_IS_CUT_SCENE_HANDLER, &[0, 1, 1]),
-                    (NL_STATE, &[3, 3, 3, 0, 2]),
-                    (NL_IN_TRANSITION, &[0, 1]),
-                ];
-                for (off, of) in fields {
-                    let v = pick(r, of);
-                    put32(c, THIS + off, v);
-                }
-                let reset = pick(r, &[0, 1, 5]);
-                let (a2, a3) = (r.next_u32(), r.next_u32());
-                args(c, &[THIS, reset, a2, a3]);
-            },
-        );
+        run(a_script_list_stop, 0x0027_6868, 600, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            world2(c, r);
+            let fields: [(u32, &[u32]); 5] = [
+                (NL_PAUSED_ON_LOADING, &[0, 1]),
+                (NL_NUM_PAUSE, &[0, 1, 3]),
+                (NL_IS_CUT_SCENE_HANDLER, &[0, 1, 1]),
+                (NL_STATE, &[3, 3, 3, 0, 2]),
+                (NL_IN_TRANSITION, &[0, 1]),
+            ];
+            for (off, of) in fields {
+                let v = pick(r, of);
+                put32(c, THIS + off, v);
+            }
+            let reset = pick(r, &[0, 1, 5]);
+            let (a2, a3) = (r.next_u32(), r.next_u32());
+            args(c, &[THIS, reset, a2, a3]);
+        });
     }
 
     #[test]
     fn script_engine_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277f20__generated);
         store_v0!(t, a_script_engine_ctor);
-        run(o, t, 0x0027_7f20, 40, &|c, r, _| {
+        run(t, 0x0027_7f20, 40, &|c, r, _| {
             base(c, r);
             engine(c, r);
             args_rand(c, r, ENG);
@@ -4386,9 +4298,8 @@ mod tests {
     /// plain one without); delta words either way.
     #[test]
     fn data_instance_man_remove_data_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275a20__generated);
         store_v0!(t, a_data_instance_man_remove_data);
-        run(o, t, 0x0027_5a20, 200, &|c, r, _| {
+        run(t, 0x0027_5a20, 200, &|c, r, _| {
             base(c, r);
             manager(c, r);
             for slot in [0x18u32, 0x28] {
@@ -4417,9 +4328,8 @@ mod tests {
     /// process is loading or not.
     #[test]
     fn script_list_prepare_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276270__generated);
         store_v0!(t, a_script_list_prepare);
-        run(o, t, 0x0027_6270, 800, &|c, r, _| {
+        run(t, 0x0027_6270, 800, &|c, r, _| {
             base(c, r);
             list(c, r);
             world2(c, r);
@@ -4437,24 +4347,18 @@ mod tests {
     /// killed, a movie with a handle stopped, one without not), with the new one negative or not.
     #[test]
     fn script_list_skip_current_boundary() {
-        run(
-            ssx3_ee::s07::f_00276f48__generated,
-            a_script_list_skip_current,
-            0x0027_6f48,
-            900,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                world2(c, r);
-                let state = pick(r, &[3, 3, 3, 2]);
-                put32(c, THIS + NL_STATE, state);
-                let skip = pick(r, &[0, 0, 1]);
-                put32(c, THIS + NL_DO_SKIP, skip);
-                let pending = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
-                put32(c, THIS + NL_NEXT_PENDING, pending);
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_script_list_skip_current, 0x0027_6f48, 900, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            world2(c, r);
+            let state = pick(r, &[3, 3, 3, 2]);
+            put32(c, THIS + NL_STATE, state);
+            let skip = pick(r, &[0, 0, 1]);
+            put32(c, THIS + NL_DO_SKIP, skip);
+            let pending = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
+            put32(c, THIS + NL_NEXT_PENDING, pending);
+            args_rand(c, r, THIS);
+        });
     }
 
     /// A pending entry (above 0: the new head a script or a movie, a transition running or not)
@@ -4462,51 +4366,39 @@ mod tests {
     /// not).
     #[test]
     fn script_list_next_entry_boundary() {
-        run(
-            ssx3_ee::s07::f_00277838__generated,
-            a_script_list_next_entry,
-            0x0027_7838,
-            900,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                world2(c, r);
-                let fields: [(u32, &[u32]); 3] = [
-                    (NL_NEXT_PENDING, &[0xffff_ffff, 0, 1, 2, 3]),
-                    (NL_IN_TRANSITION, &[0, 1]),
-                    (NL_IS_CUT_SCENE_HANDLER, &[0, 1, 1]),
-                ];
-                for (off, of) in fields {
-                    let v = pick(r, of);
-                    put32(c, THIS + off, v);
-                }
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_script_list_next_entry, 0x0027_7838, 900, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            world2(c, r);
+            let fields: [(u32, &[u32]); 3] = [
+                (NL_NEXT_PENDING, &[0xffff_ffff, 0, 1, 2, 3]),
+                (NL_IN_TRANSITION, &[0, 1]),
+                (NL_IS_CUT_SCENE_HANDLER, &[0, 1, 1]),
+            ];
+            for (off, of) in fields {
+                let v = pick(r, of);
+                put32(c, THIS + off, v);
+            }
+            args_rand(c, r, THIS);
+        });
     }
 
     /// A table of none to three entries (or a negative count) with a debug file or without.
     #[test]
     fn script_engine_load_master_boundary() {
-        run(
-            ssx3_ee::s07::f_00278210__generated,
-            a_script_engine_load_master,
-            0x0027_8210,
-            200,
-            &|c, r, _| {
-                base(c, r);
-                world2(c, r);
-                engine(c, r);
-                for w in 0..0x20u32 {
-                    let v = r.next_u32();
-                    put32(c, HDR + 4 * w, v);
-                }
-                let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                put32(c, HDR, count);
-                args_rand(c, r, ENG);
-                maybe_stale::<ScriptEngine>(c, r, ENG);
-            },
-        );
+        run(a_script_engine_load_master, 0x0027_8210, 200, &|c, r, _| {
+            base(c, r);
+            world2(c, r);
+            engine(c, r);
+            for w in 0..0x20u32 {
+                let v = r.next_u32();
+                put32(c, HDR + 4 * w, v);
+            }
+            let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            put32(c, HDR, count);
+            args_rand(c, r, ENG);
+            maybe_stale::<ScriptEngine>(c, r, ENG);
+        });
     }
 
     // --- List 3: fixtures and tests. ---------------------------------------------------------------
@@ -4572,9 +4464,8 @@ mod tests {
 
     #[test]
     fn script_list_get_field_b0_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002772b8__generated);
         store_v0!(t, a_script_list_get_field_b0);
-        run(o, t, 0x0027_72b8, 100, &|c, r, _| {
+        run(t, 0x0027_72b8, 100, &|c, r, _| {
             list(c, r);
             args(c, &[THIS]);
         });
@@ -4583,16 +4474,10 @@ mod tests {
     /// The list paused on loading (flag set: only the check) or not (the next entry too).
     #[test]
     fn script_list_try_advance_boundary() {
-        run(
-            ssx3_ee::s07::f_00277800__generated,
-            a_script_list_try_advance,
-            0x0027_7800,
-            200,
-            &|c, r, _| {
-                list3(c, r, &[3]);
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_script_list_try_advance, 0x0027_7800, 200, &|c, r, _| {
+            list3(c, r, &[3]);
+            args_rand(c, r, THIS);
+        });
     }
 
     /// Queue full (answer) or not; state 0 (done), a pending entry (done), none: prepared; not
@@ -4600,9 +4485,8 @@ mod tests {
     /// ending or not, the check called or not).
     #[test]
     fn script_list_add_movie_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276048__generated);
         store_v0!(t, a_script_list_add_movie);
-        run(o, t, 0x0027_6048, 1200, &|c, r, _| {
+        run(t, 0x0027_6048, 1200, &|c, r, _| {
             list3(c, r, &[0, 1, 2, 3, 3, 3, 3]);
             let words = [
                 r.next_u32(),
@@ -4622,9 +4506,8 @@ mod tests {
     /// pending entry (1) or without (prepared).
     #[test]
     fn script_list_take_from_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276198__generated);
         store_v0!(t, a_script_list_take_from);
-        run(o, t, 0x0027_6198, 1200, &|c, r, _| {
+        run(t, 0x0027_6198, 1200, &|c, r, _| {
             list3(c, r, &[0, 1, 2, 3]);
             for w in 0..0x34u32 {
                 let v = r.next_u32();
@@ -4640,7 +4523,6 @@ mod tests {
     #[test]
     fn script_list_set_paused_nested_boundary() {
         run(
-            ssx3_ee::s07::f_002766b0__generated,
             a_script_list_set_paused_nested,
             0x0027_66b0,
             100,
@@ -4655,9 +4537,8 @@ mod tests {
     /// Indices in and out of range (count word 0, 1, 2, 5, -1), categories below, at and above 29.
     #[test]
     fn script_list_get_entry_ext_type_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276a08__generated);
         store_v0!(t, a_script_list_get_entry_ext_type);
-        run(o, t, 0x0027_6a08, 600, &|c, r, _| {
+        run(t, 0x0027_6a08, 600, &|c, r, _| {
             base(c, r);
             list(c, r);
             let i = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
@@ -4670,9 +4551,8 @@ mod tests {
     /// handle (negative: -1; else its process's script id).
     #[test]
     fn script_list_get_entry_script_index_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276a78__generated);
         store_v0!(t, a_script_list_get_entry_script_index);
-        run(o, t, 0x0027_6a78, 800, &|c, r, _| {
+        run(t, 0x0027_6a78, 800, &|c, r, _| {
             base(c, r);
             list(c, r);
             let i = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
@@ -4684,9 +4564,8 @@ mod tests {
     /// Out of range, a movie entry, no handle, a handle (the process).
     #[test]
     fn script_list_get_entry_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276b08__generated);
         store_v0!(t, a_script_list_get_entry_script);
-        run(o, t, 0x0027_6b08, 800, &|c, r, _| {
+        run(t, 0x0027_6b08, 800, &|c, r, _| {
             base(c, r);
             list(c, r);
             let i = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
@@ -4697,9 +4576,8 @@ mod tests {
 
     #[test]
     fn script_list_count_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276ca8__generated);
         store_v0!(t, a_script_list_count);
-        run(o, t, 0x0027_6ca8, 100, &|c, r, _| {
+        run(t, 0x0027_6ca8, 100, &|c, r, _| {
             base(c, r);
             list(c, r);
             args_rand(c, r, THIS);
@@ -4710,9 +4588,8 @@ mod tests {
     /// script whose process is in state 2 or not.
     #[test]
     fn script_list_is_next_ready_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277100__generated);
         store_v0!(t, a_script_list_is_next_ready);
-        run(o, t, 0x0027_7100, 800, &|c, r, _| {
+        run(t, 0x0027_7100, 800, &|c, r, _| {
             list3(c, r, &[1, 2, 3, 0]);
             args_rand(c, r, THIS);
         });
@@ -4720,9 +4597,8 @@ mod tests {
 
     #[test]
     fn script_list_is_full_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002771a8__generated);
         store_v0!(t, a_script_list_is_full);
-        run(o, t, 0x0027_71a8, 100, &|c, r, _| {
+        run(t, 0x0027_71a8, 100, &|c, r, _| {
             base(c, r);
             list(c, r);
             args_rand(c, r, THIS);
@@ -4732,9 +4608,8 @@ mod tests {
     /// Playing (the head is a movie or not) and not playing.
     #[test]
     fn script_list_is_playing_movie_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277248__generated);
         store_v0!(t, a_script_list_is_playing_movie);
-        run(o, t, 0x0027_7248, 300, &|c, r, _| {
+        run(t, 0x0027_7248, 300, &|c, r, _| {
             list3(c, r, &[3, 3, 0, 1]);
             args_rand(c, r, THIS);
         });
@@ -4745,9 +4620,8 @@ mod tests {
     /// script head (the frames summing to nothing; kind 7 or another, the target made or not).
     #[test]
     fn script_list_start_transition_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277980__generated);
         store_v0!(t, a_script_list_start_transition);
-        run(o, t, 0x0027_7980, 2500, &|c, r, _| {
+        run(t, 0x0027_7980, 2500, &|c, r, _| {
             list3(c, r, &[3]);
             transition_records(c, r);
             args_rand(c, r, THIS);
@@ -4760,28 +4634,21 @@ mod tests {
     /// plays or not; pause and resume.
     #[test]
     fn script_list_set_paused_boundary() {
-        run(
-            ssx3_ee::s07::f_00277c08__generated,
-            a_script_list_set_paused,
-            0x0027_7c08,
-            3000,
-            &|c, r, _| {
-                list3(c, r, &[3, 3, 3, 2]);
-                put32(c, WIDE_PAUSE, 1);
-                let on = pick(r, &[0, 1, 1, 5]);
-                let hard = pick(r, &[0, 0, 1, 3]);
-                let a3 = r.next_u32();
-                args(c, &[THIS, on, hard, a3]);
-            },
-        );
+        run(a_script_list_set_paused, 0x0027_7c08, 3000, &|c, r, _| {
+            list3(c, r, &[3, 3, 3, 2]);
+            put32(c, WIDE_PAUSE, 1);
+            let on = pick(r, &[0, 1, 1, 5]);
+            let hard = pick(r, &[0, 0, 1, 3]);
+            let a3 = r.next_u32();
+            args(c, &[THIS, on, hard, a3]);
+        });
     }
 
     /// Both record arrays (the table word's mask equal to 0x200000 or not) and any video index.
     #[test]
     fn script_list_get_movie_info_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277de8__generated);
         store_v0!(t, a_script_list_get_movie_info);
-        run(o, t, 0x0027_7de8, 300, &|c, r, _| {
+        run(t, 0x0027_7de8, 300, &|c, r, _| {
             base(c, r);
             list(c, r);
             let word = pick(
@@ -4803,9 +4670,8 @@ mod tests {
     /// stopped.
     #[test]
     fn script_list_skip_2_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002766d0__generated);
         store_v0!(t, a_script_list_skip_2);
-        run(o, t, 0x0027_66d0, 3000, &|c, r, _| {
+        run(t, 0x0027_66d0, 3000, &|c, r, _| {
             list3(c, r, &[3, 3, 3, 0, 1, 2]);
             let pos = pick(r, &[0, 1, 2, 0xffff_ffff]);
             put32(c, THIS + NL_SKIP_POS, pos);
@@ -4820,53 +4686,29 @@ mod tests {
 
     #[test]
     fn data_instance_man_on_data_added_boundary() {
-        run(
-            ssx3_ee::s07::f_002847a8__generated,
-            a_data_instance_man_nop,
-            0x0028_47a8,
-            20,
-            &|c, r, _| {
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_data_instance_man_nop, 0x0028_47a8, 20, &|c, r, _| {
+            args_rand(c, r, THIS);
+        });
     }
 
     #[test]
     fn data_instance_man_on_data_removed_boundary() {
-        run(
-            ssx3_ee::s07::f_002847b0__generated,
-            a_data_instance_man_nop,
-            0x0028_47b0,
-            20,
-            &|c, r, _| {
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_data_instance_man_nop, 0x0028_47b0, 20, &|c, r, _| {
+            args_rand(c, r, THIS);
+        });
     }
 
     #[test]
     fn data_instance_man_v04_boundary() {
-        run(
-            ssx3_ee::s07::f_002847b8__generated,
-            a_data_instance_man_nop,
-            0x0028_47b8,
-            20,
-            &|c, r, _| {
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_data_instance_man_nop, 0x0028_47b8, 20, &|c, r, _| {
+            args_rand(c, r, THIS);
+        });
     }
 
     #[test]
     fn data_instance_man_v05_boundary() {
-        run(
-            ssx3_ee::s07::f_002847c0__generated,
-            a_data_instance_man_nop,
-            0x0028_47c0,
-            20,
-            &|c, r, _| {
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_data_instance_man_nop, 0x0028_47c0, 20, &|c, r, _| {
+            args_rand(c, r, THIS);
+        });
     }
 }

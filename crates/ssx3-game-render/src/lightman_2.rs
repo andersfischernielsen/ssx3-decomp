@@ -1044,7 +1044,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1114,11 +1113,6 @@ mod tests {
         }
     }
 
-    fn old_vfx_plants_update(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038ee78__generated(c);
-        capture_acc(c);
-    }
-
     fn new_vfx_plants_update(c: &mut Cpu) {
         a_vfx_plants_update(c);
         capture_acc(c);
@@ -1126,78 +1120,73 @@ mod tests {
 
     #[test]
     fn vfx_plants_update_boundary() {
-        fakes::boundary(
-            old_vfx_plants_update,
-            new_vfx_plants_update,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0038_ee78);
-                publish_acc(c, [1.0, 2.0, 3.0, 4.0].map(|x: f32| VuF32(x.to_bits())));
-                elf_image(c);
-                c.bus.write32(GAME_GP + GP_PLANTS_MANAGER, PLANT_MANAGER);
-                fill(c, &mut r, PLANT_MANAGER, 0x20 / 4);
-                clear(c, PLANT_VT, 0x400 / 4);
-                let delta = match seed % 4 {
-                    0 => 0u16,
-                    1 => 4,
-                    2 => (-4i16) as u16,
-                    _ => (r.next_u32() as i16 & !3) as u16,
+        fakes::boundary(new_vfx_plants_update, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0038_ee78);
+            publish_acc(c, [1.0, 2.0, 3.0, 4.0].map(|x: f32| VuF32(x.to_bits())));
+            elf_image(c);
+            c.bus.write32(GAME_GP + GP_PLANTS_MANAGER, PLANT_MANAGER);
+            fill(c, &mut r, PLANT_MANAGER, 0x20 / 4);
+            clear(c, PLANT_VT, 0x400 / 4);
+            let delta = match seed % 4 {
+                0 => 0u16,
+                1 => 4,
+                2 => (-4i16) as u16,
+                _ => (r.next_u32() as i16 & !3) as u16,
+            };
+            c.bus.write16(PLANT_VT + SLOT_CLOCK, delta);
+            put32(c, PLANT_VT + SLOT_CLOCK + 4, FAKE);
+            put32(c, PLANT_MANAGER + MANAGER_VTABLE, PLANT_VT);
+            for off in [
+                GP_SWAY_AMP,
+                GP_SWAY_BASE,
+                GP_WOBBLE_AMP,
+                GP_TWIST_AMP,
+                GP_SWAY_DIR,
+                GP_WOBBLE_DIR,
+            ] {
+                let v = if seed % 3 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(90.0)
                 };
-                c.bus.write16(PLANT_VT + SLOT_CLOCK, delta);
-                put32(c, PLANT_VT + SLOT_CLOCK + 4, FAKE);
-                put32(c, PLANT_MANAGER + MANAGER_VTABLE, PLANT_VT);
-                for off in [
-                    GP_SWAY_AMP,
-                    GP_SWAY_BASE,
-                    GP_WOBBLE_AMP,
-                    GP_TWIST_AMP,
-                    GP_SWAY_DIR,
-                    GP_WOBBLE_DIR,
-                ] {
-                    let v = if seed % 3 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(90.0)
-                    };
-                    put32(c, GAME_GP + off, v);
-                }
-                for (k, off) in [
-                    GP_SWAY_SPEED,
-                    GP_TWIST_SPEED,
-                    GP_WOBBLE_SPEED,
-                    GP_WOBBLE_PHASE,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let v = if (seed / 3 + k as u32) % 2 == 0 {
-                        r.next_u32() % 2000
-                    } else {
-                        r.f32(100.0)
-                    };
-                    put32(c, GAME_GP + off, v);
-                }
-                for k in 0..3u32 {
-                    let v = if seed % 5 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(1.0)
-                    };
-                    put32(c, PLANT_AXIS + 4 * k, v);
-                }
-                for k in 0..16u32 {
-                    let v = if seed % 5 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(10.0)
-                    };
-                    put32(c, PLANT_BASE + 4 * k, v);
-                }
-                for k in 0..128u32 {
-                    put32(c, PLANT_CELLS + 4 * k, r.next_u32());
-                }
-            },
-        );
+                put32(c, GAME_GP + off, v);
+            }
+            for (k, off) in [
+                GP_SWAY_SPEED,
+                GP_TWIST_SPEED,
+                GP_WOBBLE_SPEED,
+                GP_WOBBLE_PHASE,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let v = if (seed / 3 + k as u32) % 2 == 0 {
+                    r.next_u32() % 2000
+                } else {
+                    r.f32(100.0)
+                };
+                put32(c, GAME_GP + off, v);
+            }
+            for k in 0..3u32 {
+                let v = if seed % 5 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(1.0)
+                };
+                put32(c, PLANT_AXIS + 4 * k, v);
+            }
+            for k in 0..16u32 {
+                let v = if seed % 5 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(10.0)
+                };
+                put32(c, PLANT_BASE + 4 * k, v);
+            }
+            for k in 0..128u32 {
+                put32(c, PLANT_CELLS + 4 * k, r.next_u32());
+            }
+        });
     }
 
     // --- VfxScreenTint_Render. ----------------------------------------------------------------
@@ -1213,11 +1202,7 @@ mod tests {
 
     fn fake_tint_virtual(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tint_virtual),
-                ssx3_ee::s12::f_0038e0a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_tint_virtual));
         }
         let n = c.bus.read32(CFG_CALLS);
         c.bus.write32(CFG_CALLS, n.wrapping_add(1));
@@ -1235,99 +1220,86 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    fn old_vfx_screen_tint_render(c: &mut Cpu) {
-        ssx3_ee::s12::f_00390f20__generated(c);
-    }
-
     fn new_vfx_screen_tint_render(c: &mut Cpu) {
         a_vfx_screen_tint_render(c);
     }
 
     #[test]
     fn vfx_screen_tint_render_boundary() {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E0A8),
-            fake_tint_virtual,
-            prev_cell(fake_tint_virtual),
-        );
-        fakes::boundary(
-            old_vfx_screen_tint_render,
-            new_vfx_screen_tint_render,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_0f20);
-                // The vertices' `st` and pad words are never written: zero the stack below `sp`
-                // so both sides hand `DrawPrimitive` the same untouched bytes.
-                let sp = c.g[SP][0] as u32;
-                clear(c, sp.wrapping_sub(0x400), 0x400 / 4);
-                c.bus.write32(GATE, MAGIC);
-                let class = seed % 12;
-                let phase = seed / 12;
-                let unwind = match class {
-                    10 | 11 => (phase % 7) as u32,
-                    _ => u32::MAX,
-                };
-                put32(c, CFG_UNWIND, unwind);
+        hook(0x0038_e0a8, fake_tint_virtual, prev_cell(fake_tint_virtual));
+        fakes::boundary(new_vfx_screen_tint_render, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_0f20);
+            // The vertices' `st` and pad words are never written: zero the stack below `sp`
+            // so both sides hand `DrawPrimitive` the same untouched bytes.
+            let sp = c.g[SP][0] as u32;
+            clear(c, sp.wrapping_sub(0x400), 0x400 / 4);
+            c.bus.write32(GATE, MAGIC);
+            let class = seed % 12;
+            let phase = seed / 12;
+            let unwind = match class {
+                10 | 11 => (phase % 7) as u32,
+                _ => u32::MAX,
+            };
+            put32(c, CFG_UNWIND, unwind);
 
-                let enabled = class != 0;
-                put32(c, GAME_GP + GP_TINT_ENABLED, enabled as u32);
-                let alpha: u32 = match class {
-                    1 => 0,
-                    2 => 0x8000_0000,
-                    3 => 0x0000_0001,
-                    0 => 0,
-                    _ => {
-                        let v = r.f32(2.0);
-                        if v == 0 { 0x3f80_0000 } else { v }
-                    }
-                };
-                put32(c, GAME_GP + GP_TINT_ALPHA, alpha);
-                for off in [GP_TINT_RED, GP_TINT_GREEN, GP_TINT_BLUE] {
-                    let v = if seed % 7 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(1.0)
-                    };
-                    put32(c, GAME_GP + off, v);
+            let enabled = class != 0;
+            put32(c, GAME_GP + GP_TINT_ENABLED, enabled as u32);
+            let alpha: u32 = match class {
+                1 => 0,
+                2 => 0x8000_0000,
+                3 => 0x0000_0001,
+                0 => 0,
+                _ => {
+                    let v = r.f32(2.0);
+                    if v == 0 { 0x3f80_0000 } else { v }
                 }
-                put32(c, GAME_GP + GP_TINT_STATE_BITS, r.next_u32());
-                put32(c, GAME_GP + GP_GRAPHICS_MAN, TINT_GFX);
+            };
+            put32(c, GAME_GP + GP_TINT_ALPHA, alpha);
+            for off in [GP_TINT_RED, GP_TINT_GREEN, GP_TINT_BLUE] {
+                let v = if seed % 7 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(1.0)
+                };
+                put32(c, GAME_GP + off, v);
+            }
+            put32(c, GAME_GP + GP_TINT_STATE_BITS, r.next_u32());
+            put32(c, GAME_GP + GP_GRAPHICS_MAN, TINT_GFX);
 
-                fill(c, &mut r, TINT_GFX, 0x10e0 / 4);
-                fill(c, &mut r, TINT_TOP, 0x80 / 4);
-                fill(c, &mut r, TINT_VT, 0x300 / 4);
-                fill(c, &mut r, DEFAULT_DRAW_STATE, 5);
-                let top = TINT_TOP + (seed % 16) * 4;
-                put32(c, TINT_GFX + GFX_STATE_TOP, top);
-                let mode = match class {
-                    4 => 1,
-                    5 | 6 | 8 => 0,
-                    7 => 2,
-                    _ => r.next_u32() % 3,
-                };
-                put32(c, TINT_GFX + GFX_MODE, mode);
-                let interlace = match class {
-                    4 | 5 => 0,
-                    6 => 1,
-                    _ => r.next_u32() & 1,
-                };
-                put32(c, TINT_GFX + GFX_INTERLACE, interlace);
-                put32(c, TINT_GFX + GFX_VTABLE, TINT_VT);
-                for slot in [
-                    SLOT_BEGIN_SCENE,
-                    SLOT_BEGIN_2D,
-                    SLOT_BEGIN_2D_128,
-                    SLOT_SET_VIEWPORT,
-                    SLOT_DRAW_PRIMITIVE,
-                    SLOT_END_2D,
-                    SLOT_END_SCENE,
-                ] {
-                    let delta = (r.next_u32() as i16 & !3) as u16;
-                    c.bus.write16(TINT_VT + slot, delta);
-                    put32(c, TINT_VT + slot + 4, 0x0038_e0a8);
-                }
-            },
-        );
+            fill(c, &mut r, TINT_GFX, 0x10e0 / 4);
+            fill(c, &mut r, TINT_TOP, 0x80 / 4);
+            fill(c, &mut r, TINT_VT, 0x300 / 4);
+            fill(c, &mut r, DEFAULT_DRAW_STATE, 5);
+            let top = TINT_TOP + (seed % 16) * 4;
+            put32(c, TINT_GFX + GFX_STATE_TOP, top);
+            let mode = match class {
+                4 => 1,
+                5 | 6 | 8 => 0,
+                7 => 2,
+                _ => r.next_u32() % 3,
+            };
+            put32(c, TINT_GFX + GFX_MODE, mode);
+            let interlace = match class {
+                4 | 5 => 0,
+                6 => 1,
+                _ => r.next_u32() & 1,
+            };
+            put32(c, TINT_GFX + GFX_INTERLACE, interlace);
+            put32(c, TINT_GFX + GFX_VTABLE, TINT_VT);
+            for slot in [
+                SLOT_BEGIN_SCENE,
+                SLOT_BEGIN_2D,
+                SLOT_BEGIN_2D_128,
+                SLOT_SET_VIEWPORT,
+                SLOT_DRAW_PRIMITIVE,
+                SLOT_END_2D,
+                SLOT_END_SCENE,
+            ] {
+                let delta = (r.next_u32() as i16 & !3) as u16;
+                c.bus.write16(TINT_VT + slot, delta);
+                put32(c, TINT_VT + slot + 4, 0x0038_e0a8);
+            }
+        });
     }
 
     // --- VfxRenderToggles_Update. -------------------------------------------------------------
@@ -1337,39 +1309,30 @@ mod tests {
     const TOGGLES_GFX: u32 = F + 0x4000;
     const TOGGLES_VT: u32 = F + 0x7000;
 
-    fn old_vfx_render_toggles_update(c: &mut Cpu) {
-        ssx3_ee::s12::f_00390c20__generated(c);
-    }
-
     fn new_vfx_render_toggles_update(c: &mut Cpu) {
         a_vfx_render_toggles_update(c);
     }
 
     #[test]
     fn vfx_render_toggles_update_boundary() {
-        fakes::boundary(
-            old_vfx_render_toggles_update,
-            new_vfx_render_toggles_update,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_0c20);
-                fill(c, &mut r, TOGGLES_GFX, 0x10e0 / 4);
-                clear(c, TOGGLES_VT, 0x100 / 4);
-                let delta = match seed % 4 {
-                    0 => 0u16,
-                    1 => 4,
-                    2 => (-4i16) as u16,
-                    _ => (r.next_u32() as i16 & !3) as u16,
-                };
-                c.bus.write16(TOGGLES_VT + SLOT_SET_TOGGLES, delta);
-                put32(c, TOGGLES_VT + SLOT_SET_TOGGLES + 4, FAKE);
-                put32(c, TOGGLES_GFX + GFX_VTABLE, TOGGLES_VT);
-                put32(c, GAME_GP + GP_GRAPHICS_MAN, TOGGLES_GFX);
-                put32(c, GAME_GP + GP_TOGGLES_FLAGS, r.next_u32());
-                let latch = if seed % 2 == 0 { 0 } else { r.next_u32() | 1 };
-                put32(c, GAME_GP + GP_TOGGLES_LATCH, latch);
-            },
-        );
+        fakes::boundary(new_vfx_render_toggles_update, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_0c20);
+            fill(c, &mut r, TOGGLES_GFX, 0x10e0 / 4);
+            clear(c, TOGGLES_VT, 0x100 / 4);
+            let delta = match seed % 4 {
+                0 => 0u16,
+                1 => 4,
+                2 => (-4i16) as u16,
+                _ => (r.next_u32() as i16 & !3) as u16,
+            };
+            c.bus.write16(TOGGLES_VT + SLOT_SET_TOGGLES, delta);
+            put32(c, TOGGLES_VT + SLOT_SET_TOGGLES + 4, FAKE);
+            put32(c, TOGGLES_GFX + GFX_VTABLE, TOGGLES_VT);
+            put32(c, GAME_GP + GP_GRAPHICS_MAN, TOGGLES_GFX);
+            put32(c, GAME_GP + GP_TOGGLES_FLAGS, r.next_u32());
+            let latch = if seed % 2 == 0 { 0 } else { r.next_u32() | 1 };
+            put32(c, GAME_GP + GP_TOGGLES_LATCH, latch);
+        });
     }
 
     // --- VfxVisualEffectsTest_Render. ---------------------------------------------------------
@@ -1382,31 +1345,22 @@ mod tests {
     const VFX_PAINTER: u32 = F + 0x300;
     const VFX_CURRENT: u32 = F + 0x400;
 
-    fn old_vfx_visual_effects_test_render(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038f800__generated(c);
-    }
-
     fn new_vfx_visual_effects_test_render(c: &mut Cpu) {
         a_vfx_visual_effects_test_render(c);
     }
 
     #[test]
     fn vfx_visual_effects_test_render_boundary() {
-        fakes::boundary(
-            old_vfx_visual_effects_test_render,
-            new_vfx_visual_effects_test_render,
-            48,
-            &|c, seed| {
-                let _ = prepare(c, seed, 0x0038_f800);
-                put32(c, GAME_GP.wrapping_sub(0x848), VFX_WORLD);
-                put32(c, VFX_WORLD + 0x84, VFX_MAN);
-                put32(c, VFX_MAN + 0x10, VFX_PAINTER);
-                put32(c, VFX_PAINTER + 0x8, VFX_CURRENT);
-                put32(c, GAME_GP + 0x13c4, seed % 2);
-                put32(c, GAME_GP + 0x770, 0);
-                put32(c, VFX_CURRENT + 0x4, 0);
-            },
-        );
+        fakes::boundary(new_vfx_visual_effects_test_render, 48, &|c, seed| {
+            let _ = prepare(c, seed, 0x0038_f800);
+            put32(c, GAME_GP.wrapping_sub(0x848), VFX_WORLD);
+            put32(c, VFX_WORLD + 0x84, VFX_MAN);
+            put32(c, VFX_MAN + 0x10, VFX_PAINTER);
+            put32(c, VFX_PAINTER + 0x8, VFX_CURRENT);
+            put32(c, GAME_GP + 0x13c4, seed % 2);
+            put32(c, GAME_GP + 0x770, 0);
+            put32(c, VFX_CURRENT + 0x4, 0);
+        });
     }
 
     // --- Render2D_TransformPoint. -------------------------------------------------------------
@@ -1418,12 +1372,6 @@ mod tests {
     const XFORM_MAT: u32 = F + 0x11000;
     const XFORM_OUT: u32 = F + 0x12000;
 
-    fn old_render2d_transform_point(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038e0a8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_render2d_transform_point(c: &mut Cpu) {
         a_render2d_transform_point(c);
         let v = c.g[V0][0];
@@ -1433,7 +1381,6 @@ mod tests {
     #[test]
     fn render2d_transform_point_boundary() {
         fakes::boundary_mapped(
-            old_render2d_transform_point,
             new_render2d_transform_point,
             120,
             &|c, seed| {
@@ -1486,11 +1433,7 @@ mod tests {
 
     fn fake_create_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_create_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_create_alloc));
         }
         let n = c.bus.read32(CFG_CALLS);
         c.bus.write32(CFG_CALLS, n.wrapping_add(1));
@@ -1504,11 +1447,7 @@ mod tests {
 
     fn fake_create_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_create_ctor),
-                ssx3_ee::s12::f_0038ae10__generated,
-            );
+            return fall_back(c, prev_cell(fake_create_ctor));
         }
         let n = c.bus.read32(CFG_CALLS);
         c.bus.write32(CFG_CALLS, n.wrapping_add(1));
@@ -1519,12 +1458,6 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    fn old_light_man_create(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038dbd0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_light_man_create(c: &mut Cpu) {
         a_light_man_create(c);
         let v = c.g[V0][0];
@@ -1533,50 +1466,36 @@ mod tests {
 
     #[test]
     fn light_man_create_boundary() {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_create_alloc,
-            prev_cell(fake_create_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038AE10),
-            fake_create_ctor,
-            prev_cell(fake_create_ctor),
-        );
-        fakes::boundary(
-            old_light_man_create,
-            new_light_man_create,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0038_dbd0);
-                c.bus.write32(GATE, MAGIC);
-                let class = seed % 4;
-                let fake_ctor = matches!(class, 1 | 2);
-                if fake_ctor {
-                    c.bus.write32(GATE + 4, MAGIC);
-                }
-                let unwind = match class {
-                    0 => 0u32,
-                    1 => 1,
-                    _ => u32::MAX,
-                };
-                put32(c, CFG_UNWIND, unwind);
-                let ptr_full = high_bits(&mut r, seed / 4) | CREATE_PTR as u64;
-                put64(c, CFG_ALLOC_RET, ptr_full);
-                fill(c, &mut r, CREATE_PTR, 0x40 / 4);
-                put32(c, GAME_GP + 0x2a9c, r.next_u32());
-                put64(c, RESULT, 0);
-            },
-        );
+        hook(0x0031_7d70, fake_create_alloc, prev_cell(fake_create_alloc));
+        hook(0x0038_ae10, fake_create_ctor, prev_cell(fake_create_ctor));
+        fakes::boundary(new_light_man_create, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0038_dbd0);
+            c.bus.write32(GATE, MAGIC);
+            let class = seed % 4;
+            let fake_ctor = matches!(class, 1 | 2);
+            if fake_ctor {
+                c.bus.write32(GATE + 4, MAGIC);
+            }
+            let unwind = match class {
+                0 => 0u32,
+                1 => 1,
+                _ => u32::MAX,
+            };
+            put32(c, CFG_UNWIND, unwind);
+            let ptr_full = high_bits(&mut r, seed / 4) | CREATE_PTR as u64;
+            put64(c, CFG_ALLOC_RET, ptr_full);
+            fill(c, &mut r, CREATE_PTR, 0x40 / 4);
+            put32(c, GAME_GP + 0x2a9c, r.next_u32());
+            put64(c, RESULT, 0);
+        });
     }
 
     // --- LightMan empty hooks. ---------------------------------------------------------------
     // Leaves (no calls; boundary_mapped with the kernel map): random registers/object bytes,
     // v0 and all RAM unchanged.
 
-    fn empty_hook_boundary(entry: u32, old: fn(&mut Cpu), new: fn(&mut Cpu)) {
+    fn empty_hook_boundary(entry: u32, new: fn(&mut Cpu)) {
         fakes::boundary_mapped(
-            old,
             new,
             24,
             &|c, seed| {
@@ -1592,26 +1511,14 @@ mod tests {
         );
     }
 
-    fn old_empty_hook_a(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038dc50__generated(c);
-    }
     fn new_empty_hook_a(c: &mut Cpu) {
         a_light_man_empty_hook_a(c);
-    }
-    fn old_empty_hook_b(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038dc58__generated(c);
     }
     fn new_empty_hook_b(c: &mut Cpu) {
         a_light_man_empty_hook_b(c);
     }
-    fn old_empty_hook_c(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038dc60__generated(c);
-    }
     fn new_empty_hook_c(c: &mut Cpu) {
         a_light_man_empty_hook_c(c);
-    }
-    fn old_empty_hook_d(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038dc68__generated(c);
     }
     fn new_empty_hook_d(c: &mut Cpu) {
         a_light_man_empty_hook_d(c);
@@ -1619,22 +1526,22 @@ mod tests {
 
     #[test]
     fn light_man_empty_hook_a_boundary() {
-        empty_hook_boundary(0x0038_dc50, old_empty_hook_a, new_empty_hook_a);
+        empty_hook_boundary(0x0038_dc50, new_empty_hook_a);
     }
 
     #[test]
     fn light_man_empty_hook_b_boundary() {
-        empty_hook_boundary(0x0038_dc58, old_empty_hook_b, new_empty_hook_b);
+        empty_hook_boundary(0x0038_dc58, new_empty_hook_b);
     }
 
     #[test]
     fn light_man_empty_hook_c_boundary() {
-        empty_hook_boundary(0x0038_dc60, old_empty_hook_c, new_empty_hook_c);
+        empty_hook_boundary(0x0038_dc60, new_empty_hook_c);
     }
 
     #[test]
     fn light_man_empty_hook_d_boundary() {
-        empty_hook_boundary(0x0038_dc68, old_empty_hook_d, new_empty_hook_d);
+        empty_hook_boundary(0x0038_dc68, new_empty_hook_d);
     }
 
     // --- LightMan_v05. ------------------------------------------------------------------------
@@ -1704,11 +1611,7 @@ mod tests {
 
     fn fake_v05_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_v05_get_instance),
-                ssx3_ee::s13::f_00394c88__generated,
-            );
+            return fall_back(c, prev_cell(fake_v05_get_instance));
         }
         if let Some(_n) = v05_fake_begin(c) {
             let self_lo = c.g[A0][0] as u32;
@@ -1723,28 +1626,16 @@ mod tests {
 
     fn fake_v05_asin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_v05_asin),
-                ssx3_ee::s10::f_0031c128__generated,
-            );
+            return fall_back(c, prev_cell(fake_v05_asin));
         }
         if v05_fake_begin(c).is_some() {
-            fall_back(
-                c,
-                prev_cell(fake_v05_asin),
-                ssx3_ee::s10::f_0031c128__generated,
-            );
+            fall_back(c, prev_cell(fake_v05_asin));
         }
     }
 
     fn fake_v05_hook_a(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_v05_hook_a),
-                ssx3_ee::s12::f_0038dc50__generated,
-            );
+            return fall_back(c, prev_cell(fake_v05_hook_a));
         }
         if let Some(n) = v05_fake_begin(c) {
             v05_record(c, n, 0);
@@ -1754,11 +1645,7 @@ mod tests {
 
     fn fake_v05_hook_b(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_v05_hook_b),
-                ssx3_ee::s12::f_0038dc58__generated,
-            );
+            return fall_back(c, prev_cell(fake_v05_hook_b));
         }
         if let Some(n) = v05_fake_begin(c) {
             v05_record(c, n, 1);
@@ -1768,11 +1655,7 @@ mod tests {
 
     fn fake_v05_hook_c(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_v05_hook_c),
-                ssx3_ee::s12::f_0038dc60__generated,
-            );
+            return fall_back(c, prev_cell(fake_v05_hook_c));
         }
         if let Some(n) = v05_fake_begin(c) {
             v05_record(c, n, 2);
@@ -1782,11 +1665,7 @@ mod tests {
 
     fn fake_v05_hook_d(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_v05_hook_d),
-                ssx3_ee::s12::f_0038dc68__generated,
-            );
+            return fall_back(c, prev_cell(fake_v05_hook_d));
         }
         if let Some(n) = v05_fake_begin(c) {
             v05_record(c, n, 3);
@@ -1828,48 +1707,23 @@ mod tests {
         c.bus.write8(light + LIGHT_BYTE_65, b65);
     }
 
-    fn old_light_man_v05(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038dc70__generated(c);
-    }
-
     fn new_light_man_v05(c: &mut Cpu) {
         a_light_man_v05(c);
     }
 
     #[test]
     fn light_man_v05_boundary() {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00394C88),
+            0x0039_4c88,
             fake_v05_get_instance,
             prev_cell(fake_v05_get_instance),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C128),
-            fake_v05_asin,
-            prev_cell(fake_v05_asin),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038DC50),
-            fake_v05_hook_a,
-            prev_cell(fake_v05_hook_a),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038DC58),
-            fake_v05_hook_b,
-            prev_cell(fake_v05_hook_b),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038DC60),
-            fake_v05_hook_c,
-            prev_cell(fake_v05_hook_c),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038DC68),
-            fake_v05_hook_d,
-            prev_cell(fake_v05_hook_d),
-        );
-        fakes::boundary(old_light_man_v05, new_light_man_v05, 130, &|c, seed| {
+        hook(0x0031_c128, fake_v05_asin, prev_cell(fake_v05_asin));
+        hook(0x0038_dc50, fake_v05_hook_a, prev_cell(fake_v05_hook_a));
+        hook(0x0038_dc58, fake_v05_hook_b, prev_cell(fake_v05_hook_b));
+        hook(0x0038_dc60, fake_v05_hook_c, prev_cell(fake_v05_hook_c));
+        hook(0x0038_dc68, fake_v05_hook_d, prev_cell(fake_v05_hook_d));
+        fakes::boundary(new_light_man_v05, 130, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_dc70);
             elf_image(c);
             c.bus.write32(GATE, MAGIC);

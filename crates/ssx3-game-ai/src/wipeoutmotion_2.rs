@@ -718,15 +718,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -798,7 +791,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -807,7 +800,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -913,13 +906,6 @@ mod tests {
             sink(c, &regs);
             answer(c, 0x4321)
         };
-    }
-
-    /// Wrappers that leave `v0` where the oracle compares it (RAM).
-    fn old_save(c: &mut Cpu) {
-        ssx3_ee::s01::f_00138ad8__generated(c);
-        let v = c.g[V0][0] as u32;
-        c.bus.write32(RESULT, v);
     }
 
     fn typed_save(c: &mut Cpu) {
@@ -1045,17 +1031,11 @@ mod tests {
     /// random normals and velocities including edge values).
     #[test]
     fn enter_boundary() {
-        run(
-            ssx3_ee::s01::f_00136c40__generated,
-            a_enter,
-            0x0013_6c40,
-            SEEDS,
-            &|c, r, _| {
-                world(c, r);
-                let launched = pick(r, &[0, 1, 2, 0]);
-                args(c, &[STATE, launched]);
-            },
-        );
+        run(a_enter, 0x0013_6c40, SEEDS, &|c, r, _| {
+            world(c, r);
+            let launched = pick(r, &[0, 1, 2, 0]);
+            args(c, &[STATE, launched]);
+        });
     }
 
     // --- SetVelocity. ------------------------------------------------------------------------
@@ -1064,21 +1044,15 @@ mod tests {
     /// along the ground normal); random quads, with edge values now and then.
     #[test]
     fn set_velocity_boundary() {
-        run(
-            ssx3_ee::s01::f_00136de0__generated,
-            a_set_velocity,
-            0x0013_6de0,
-            SEEDS,
-            &|c, r, _| {
-                world(c, r);
-                mq(c, r, VEL_ARG, 300.0);
-                if r.next_u32() % 4 == 0 {
-                    rq(c, r, VEL_ARG);
-                }
-                mq(c, r, ANG_ARG, 10.0);
-                args(c, &[STATE, VEL_ARG, ANG_ARG]);
-            },
-        );
+        run(a_set_velocity, 0x0013_6de0, SEEDS, &|c, r, _| {
+            world(c, r);
+            mq(c, r, VEL_ARG, 300.0);
+            if r.next_u32() % 4 == 0 {
+                rq(c, r, VEL_ARG);
+            }
+            mq(c, r, ANG_ARG, 10.0);
+            args(c, &[STATE, VEL_ARG, ANG_ARG]);
+        });
     }
 
     // --- UpdateAir. --------------------------------------------------------------------------
@@ -1088,19 +1062,13 @@ mod tests {
     /// and ticks, random spins.
     #[test]
     fn update_air_boundary() {
-        run(
-            ssx3_ee::s01::f_00137750__generated,
-            a_update_air,
-            0x0013_7750,
-            SEEDS * 2,
-            &|c, r, _| {
-                world(c, r);
-                if r.next_u32() % 5 == 0 {
-                    rq(c, r, STATE + WS_SPIN);
-                }
-                args(c, &[STATE]);
-            },
-        );
+        run(a_update_air, 0x0013_7750, SEEDS * 2, &|c, r, _| {
+            world(c, r);
+            if r.next_u32() % 5 == 0 {
+                rq(c, r, STATE + WS_SPIN);
+            }
+            args(c, &[STATE]);
+        });
     }
 
     // --- SaveState. --------------------------------------------------------------------------
@@ -1108,7 +1076,7 @@ mod tests {
     /// The interface's vtable slot with a random `this` delta; the call's arguments and `v0`.
     #[test]
     fn save_state_boundary() {
-        run(old_save, typed_save, 0x0013_8ad8, SEEDS, &|c, r, _| {
+        run(typed_save, 0x0013_8ad8, SEEDS, &|c, r, _| {
             world(c, r);
             put32(c, IFACE, VT_OWNER);
             let d = delta(r);
@@ -1129,7 +1097,6 @@ mod tests {
     #[test]
     fn post_update_root_pose_boundary() {
         run(
-            ssx3_ee::s01::f_00137138__generated,
             a_post_update_root_pose,
             0x0013_7138,
             SEEDS * 4,

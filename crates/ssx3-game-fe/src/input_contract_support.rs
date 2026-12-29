@@ -163,10 +163,8 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use ssx3_ee_rt::funcs::call_indirect;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f0b0;
     const MAGIC: u32 = 0x6e12_001a;
@@ -254,7 +252,7 @@ mod tests {
 
     fn eval_bool(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(eval_bool), ee::s10::f_00320c48__generated);
+            return fall_back(c, prev_cell(eval_bool));
         }
         let (arguments, index) = record(c, EVAL_BOOL);
         let at = JOURNAL + index * 0x80;
@@ -323,13 +321,44 @@ mod tests {
         finish(c, ra as u32);
     }
 
-    fn old_input(c: &mut Cpu) {
-        run_input(c, ee::s02::f_0017fdf0__generated);
-    }
-
     fn new_input(c: &mut Cpu) {
         run_input(c, input_adapter);
     }
+
+    thread_local! {
+        /// Set by the get-state fixture: the jump-table fragments of the old body under test run
+        /// as generated code (their override slots hold the halting stub of
+        /// `docs/porting/fragments.tsv`, the owner being typed).
+        static INPUT_FRAGMENTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    macro_rules! input_fragments {
+        ($(($name:ident, $slot:ident, $generated:ident)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if INPUT_FRAGMENTS.with(|on| on.get()) {
+                        ssx3_game_base::difftest::fakes::deleted_body(c)
+                    } else {
+                        fall_back(c, prev_cell($name))
+                    }
+                }
+            )*
+            /// The fragments of `CFEInput_GetState` back in their slots (gated).
+            fn install_input_fragments() {
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s02::$slot)), $name, prev_cell($name));)*
+                INPUT_FRAGMENTS.with(|on| on.set(true));
+            }
+        };
+    }
+    input_fragments!(
+        (input_fragment_2c, OVERRIDE_0017FE2C, f_0017fe2c__generated),
+        (input_fragment_34, OVERRIDE_0017FE34, f_0017fe34__generated),
+        (input_fragment_3c, OVERRIDE_0017FE3C, f_0017fe3c__generated),
+        (input_fragment_44, OVERRIDE_0017FE44, f_0017fe44__generated),
+        (input_fragment_4c, OVERRIDE_0017FE4C, f_0017fe4c__generated),
+        (input_fragment_54, OVERRIDE_0017FE54, f_0017fe54__generated),
+        (input_fragment_5c, OVERRIDE_0017FE5C, f_0017fe5c__generated),
+        (input_fragment_64, OVERRIDE_0017FE64, f_0017fe64__generated),
+    );
 
     // The generator split the one listed source function's switch labels
     // into separate entries. Execute those real entries, without faking the
@@ -381,17 +410,18 @@ mod tests {
         // after a live binding mutation; preserving/clobbering callbacks;
         // unwind from the first or the second evaluator call.
         fakes::boundary_mapped(
-            old_input,
             new_input,
             128,
             &|c, seed| {
                 setup(c, seed, 0x0017_fdf0);
-                hook(
-                    addr_of_mut!(ee::s10::OVERRIDE_00320C48),
-                    eval_bool,
-                    prev_cell(eval_bool),
-                );
+                hook(0x0032_0c48, eval_bool, prev_cell(eval_bool));
                 c.hooks.jump_out = input_switch;
+                install_input_fragments();
+                // The old body's jump table over the key (`0x45d530`, eight words: key k loads
+                // state 0x72 + k at `0x17fe2c + 8k`). Its targets are function starts of the
+                // generated code, so the oracle does not lay them over the synthetic image.
+                let table: [u32; 8] = std::array::from_fn(|k| 0x0017_fe2c + 8 * k as u32);
+                difftest::put_words(c, 0x0045_d530, &table);
                 let keys: [i8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 127, -128, -1, -64, 64, 15, -2];
                 let key = keys[seed as usize % keys.len()];
                 c.g[A1][0] = wide(seed / 5, 0x1234_5600 | u32::from(key as u8));
@@ -477,14 +507,14 @@ mod tests {
 
     fn list_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(list_get_at), ee::s13::f_00397870__generated);
+            return fall_back(c, prev_cell(list_get_at));
         }
         menu_callback(c, LIST_GET_AT);
     }
 
     fn owner_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(owner_callback), ee::s13::f_003a5b20__generated);
+            return fall_back(c, prev_cell(owner_callback));
         }
         menu_callback(c, OWNER_CALLBACK);
     }
@@ -497,16 +527,8 @@ mod tests {
 
     fn menu_setup(c: &mut Cpu, seed: u32, entry: u32, forward: bool) {
         setup(c, seed, entry);
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_00397870),
-            list_get_at,
-            prev_cell(list_get_at),
-        );
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003A5B20),
-            owner_callback,
-            prev_cell(owner_callback),
-        );
+        hook(0x0039_7870, list_get_at, prev_cell(list_get_at));
+        hook(0x003a_5b20, owner_callback, prev_cell(owner_callback));
         let case = seed % 32;
         let variant = seed / 32;
         c.bus.write32(PRESERVE, u32::from(variant % 2 == 0));
@@ -707,10 +729,6 @@ mod tests {
         finish(c, ra);
     }
 
-    fn old_next(c: &mut Cpu) {
-        run_menu(c, ee::s13::f_0039ab50__generated);
-    }
-
     fn new_next(c: &mut Cpu) {
         run_menu(c, next_adapter);
     }
@@ -723,13 +741,9 @@ mod tests {
         // current, wrap, mode and owner-chain changes; widget/owner/menu
         // aliases; preserving/clobbering callbacks and unwinds at 0/1/2/250.
         // A byte retry budget bounds every fixture, including all-reject.
-        fakes::boundary(old_next, new_next, 192, &|c, seed| {
+        fakes::boundary(new_next, 192, &|c, seed| {
             menu_setup(c, seed, 0x0039_ab50, true);
         });
-    }
-
-    fn old_previous(c: &mut Cpu) {
-        run_menu(c, ee::s13::f_0039ac48__generated);
     }
 
     fn new_previous(c: &mut Cpu) {
@@ -741,7 +755,7 @@ mod tests {
         // The same cases exercise previous-row underflow and zero-count wrap
         // to 0xff, plus rows beyond the live count (no upper-bound check).
         // First/later/last retry unwinds cover both genuine call sites.
-        fakes::boundary(old_previous, new_previous, 192, &|c, seed| {
+        fakes::boundary(new_previous, 192, &|c, seed| {
             menu_setup(c, seed, 0x0039_ac48, false);
         });
     }

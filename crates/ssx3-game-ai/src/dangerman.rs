@@ -606,11 +606,7 @@ mod tests {
     /// `DangerMan_ReleaseDanger(man, source)`: does nothing.
     fn fake_release(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_release),
-                ssx3_ee::s01::f_001441a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_release));
         }
         answer(c, 0);
     }
@@ -618,11 +614,7 @@ mod tests {
     /// `DangerMan_GetRiderDangerLevel(man, rider)`: a small number from the rider.
     fn fake_level(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_level),
-                ssx3_ee::s01::f_001441b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_level));
         }
         let rider = c.g[A1][0] as u32;
         answer(c, rider.wrapping_mul(7) & 3);
@@ -631,11 +623,7 @@ mod tests {
     /// `DangerMan_Reset(man)`: does nothing (it has its own test).
     fn fake_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset),
-                ssx3_ee::s00::f_00101688__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset));
         }
         answer(c, 0);
     }
@@ -643,36 +631,16 @@ mod tests {
     /// `DangerMan_RemoveDanger(man, handle*)`: does nothing.
     fn fake_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_remove),
-                ssx3_ee::s00::f_00101888__generated,
-            );
+            return fall_back(c, prev_cell(fake_remove));
         }
         answer(c, 0);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001441A0),
-            fake_release,
-            prev_cell(fake_release),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001441B8),
-            fake_level,
-            prev_cell(fake_level),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_00101688),
-            fake_reset,
-            prev_cell(fake_reset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_00101888),
-            fake_remove,
-            prev_cell(fake_remove),
-        );
+        hook(0x0014_41a0, fake_release, prev_cell(fake_release));
+        hook(0x0014_41b8, fake_level, prev_cell(fake_level));
+        hook(0x0010_1688, fake_reset, prev_cell(fake_reset));
+        hook(0x0010_1888, fake_remove, prev_cell(fake_remove));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -691,14 +659,8 @@ mod tests {
         c.bus.write64(RES, v);
     }
 
-    fn rider_danger_old(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s00::f_00101a10__generated);
-    }
     fn rider_danger_typed(c: &mut Cpu) {
         store_v0(c, a_danger_man_get_rider_danger);
-    }
-    fn ctor_old(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s00::f_00101310__generated);
     }
     fn ctor_typed(c: &mut Cpu) {
         store_v0(c, a_danger_man_ctor);
@@ -706,15 +668,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -733,24 +688,18 @@ mod tests {
     /// A rider slot's danger word read for every rider index (including negative ones).
     #[test]
     fn danger_man_get_rider_danger_boundary() {
-        run(
-            rider_danger_old,
-            rider_danger_typed,
-            0x0010_1a10,
-            200,
-            &|c, r, seed| {
-                let rider = [0u32, 1, 3, 5, 0xffff_ffff][(seed % 5) as usize];
-                fill(c, r, MAN + 0x700, 0x40);
-                c.g[A0][0] = sx(MAN);
-                c.g[A1][0] = sx(rider);
-            },
-        );
+        run(rider_danger_typed, 0x0010_1a10, 200, &|c, r, seed| {
+            let rider = [0u32, 1, 3, 5, 0xffff_ffff][(seed % 5) as usize];
+            fill(c, r, MAN + 0x700, 0x40);
+            c.g[A0][0] = sx(MAN);
+            c.g[A1][0] = sx(rider);
+        });
     }
 
     /// The constructor (Reset is faked): the handles, the AI pointer and the result `this`.
     #[test]
     fn danger_man_ctor_boundary() {
-        run(ctor_old, ctor_typed, 0x0010_1310, 100, &|c, r, _| {
+        run(ctor_typed, 0x0010_1310, 100, &|c, r, _| {
             fill(c, r, MAN, 0xb60 / 4);
             c.g[A0][0] = sx(MAN);
             c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
@@ -760,18 +709,12 @@ mod tests {
     /// Reset on a manager full of junk (every word it clears, the chain of zones, the lists).
     #[test]
     fn danger_man_reset_boundary() {
-        run(
-            ssx3_ee::s00::f_00101688__generated,
-            a_danger_man_reset,
-            0x0010_1688,
-            100,
-            &|c, r, _| {
-                // The generated Reset is the old body: no fakes in its way (it makes no calls).
-                c.bus.write32(GATE, 0);
-                fill(c, r, MAN, 0xb60 / 4);
-                c.g[A0][0] = sx(MAN);
-            },
-        );
+        run(a_danger_man_reset, 0x0010_1688, 100, &|c, r, _| {
+            // The generated Reset is the old body: no fakes in its way (it makes no calls).
+            c.bus.write32(GATE, 0);
+            fill(c, r, MAN, 0xb60 / 4);
+            c.g[A0][0] = sx(MAN);
+        });
     }
 
     /// Sources for RemoveDanger/AddDanger: states 0..2 (some seeds with no free source),
@@ -804,7 +747,6 @@ mod tests {
     #[test]
     fn danger_man_remove_danger_boundary() {
         run(
-            ssx3_ee::s00::f_00101888__generated,
             a_danger_man_remove_danger,
             0x0010_1888,
             SEEDS,
@@ -874,7 +816,6 @@ mod tests {
     #[test]
     fn danger_man_add_danger_boundary() {
         run(
-            ssx3_ee::s00::f_00101728__generated,
             a_danger_man_add_danger,
             0x0010_1728,
             SEEDS,
@@ -918,7 +859,6 @@ mod tests {
     #[test]
     fn danger_man_acquire_zone_boundary() {
         run(
-            ssx3_ee::s00::f_00101900__generated,
             a_danger_man_acquire_zone,
             0x0010_1900,
             SEEDS,
@@ -935,7 +875,6 @@ mod tests {
     #[test]
     fn danger_man_release_zone_boundary() {
         run(
-            ssx3_ee::s00::f_00101970__generated,
             a_danger_man_release_zone,
             0x0010_1970,
             SEEDS,
@@ -1019,17 +958,11 @@ mod tests {
     /// are faked).
     #[test]
     fn danger_man_update_boundary() {
-        run(
-            ssx3_ee::s00::f_001013a8__generated,
-            a_danger_man_update,
-            0x0010_13a8,
-            SEEDS,
-            &|c, r, seed| {
-                c.g[A0][0] = sx(MAN);
-                let active = [0u32, 1, 2, 3, 9][(seed % 5) as usize];
-                danger_world(c, r, seed % 4 != 0, active);
-            },
-        );
+        run(a_danger_man_update, 0x0010_13a8, SEEDS, &|c, r, seed| {
+            c.g[A0][0] = sx(MAN);
+            let active = [0u32, 1, 2, 3, 9][(seed % 5) as usize];
+            danger_world(c, r, seed % 4 != 0, active);
+        });
     }
 
     /// Updates after a danger is seen (one update with the watch list, then none) until the

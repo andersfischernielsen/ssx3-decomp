@@ -177,7 +177,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `md5_2`).
@@ -212,10 +211,6 @@ mod tests {
         c.bus.write64(RESULT_PC, pc as u64);
     }
 
-    fn old_md5_transform(c: &mut Cpu) {
-        wrapped(c, ssx3_ee::s10::f_0031c350__generated)
-    }
-
     fn new_md5_transform(c: &mut Cpu) {
         wrapped(c, a_md5_transform)
     }
@@ -241,7 +236,6 @@ mod tests {
     #[test]
     fn md5_transform_boundary() {
         fakes::boundary_mapped(
-            old_md5_transform,
             new_md5_transform,
             128,
             &|c, seed| {

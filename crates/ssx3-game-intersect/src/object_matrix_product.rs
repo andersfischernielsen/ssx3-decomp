@@ -188,8 +188,8 @@ mod tests {
     const GATE: u32 = DATA + 0x8420;
     const MAGIC: u32 = 0x5e0a_0042;
 
-    // Scratch `DATA + 0x10000..0x20000`: the outcome the wrappers store (the oracle compares RAM,
-    // not registers or the VU0), then the VU0 state (VF1..VF31 as quadwords at
+    // Scratch `DATA + 0x10000..0x20000`: the outcome the wrappers store (the outcome is RAM, not
+    // registers or the VU0), then the VU0 state (VF1..VF31 as quadwords at
     // `VUOUT + 0x10 * n`, ACC, then the control registers).
     const RESULT: u32 = DATA + 0x1_0100;
     const VUOUT: u32 = DATA + 0x1_0400;
@@ -206,7 +206,7 @@ mod tests {
         (1..=15).chain([18, 20, 21, 22, 23])
     }
 
-    // What the fixtures reached (old side): bit 0 `m == dst`, 1 partial overlap with `m` above
+    // What the fixtures reached (the typed side's arguments): bit 0 `m == dst`, 1 partial overlap with `m` above
     // `dst`, 2 with `m` below, 3 separate, 4 an unaligned pointer, 5 `self + 0x90` wrapping the
     // low word, 6 `m` through the uncached mirror.
     static SEEN: AtomicU32 = AtomicU32::new(0);
@@ -235,14 +235,12 @@ mod tests {
         SEEN.fetch_or(seen, Ordering::Relaxed);
     }
 
-    // The outcome the oracle compares: the whole VU0 state a register-level reader could see
-    // (VF1..VF31, ACC, VI1..VI15, clip, R, I, Q, P), and where the function went with the stack
-    // and return registers once it returned.
-    fn journaled(c: &mut Cpu, f: fn(&mut Cpu), old: bool) {
+    // The outcome: the whole VU0 state a register-level reader could see (VF1..VF31, ACC,
+    // VI1..VI15, clip, R, I, Q, P), and where the function went with the stack and return
+    // registers once it returned.
+    fn journaled(c: &mut Cpu, f: fn(&mut Cpu)) {
         let ra = c.g[RA][0];
-        if old {
-            note(c);
-        }
+        note(c);
         f(c);
         for r in 1..32u32 {
             let v = c.bus.plat.vf(r as usize);
@@ -265,12 +263,8 @@ mod tests {
         }
     }
 
-    fn old(c: &mut Cpu) {
-        journaled(c, ssx3_ee::s11::f_00351948__generated, true);
-    }
-
     fn typed(c: &mut Cpu) {
-        journaled(c, a_intersect_info_mul_matrix, false);
+        journaled(c, a_intersect_info_mul_matrix);
     }
 
     // The matrix words: edge floats (signed zeros, denormals, exponent 255, +-1, integers),
@@ -293,12 +287,11 @@ mod tests {
     //   above it. The words by `(seed / 16) % 3` (the first 32 seeds reach every placement and
     //   the first two modes). The incoming VU0 state is random: VF1..VF31 and ACC (the machine),
     //   VI1..VI15, the clip flags, R, I and Q (here); the upper halves of `a0` and `a1` are
-    //   random, as is every other register. The oracle sees the matrix RAM, the VU0 state (see
+    //   random, as is every other register. The outcome is the matrix RAM, the VU0 state (see
     //   `journaled`), `pc`, `sp` and `ra`.
     #[test]
     fn intersect_info_mul_matrix_boundary() {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {

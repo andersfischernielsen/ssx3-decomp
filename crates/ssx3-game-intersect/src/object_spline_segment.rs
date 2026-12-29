@@ -420,8 +420,8 @@ mod tests {
     const GATE: u32 = DATA + 0x8460;
     const MAGIC: u32 = 0x5e0a_0046;
 
-    // Scratch `DATA + 0x10000..0x20000`: the outcome the wrappers store (the oracle compares RAM,
-    // not registers or the VU0), then the VU0 state (VF1..VF31 as quadwords at
+    // Scratch `DATA + 0x10000..0x20000`: the outcome the wrappers store (the outcome is RAM, not
+    // registers or the VU0), then the VU0 state (VF1..VF31 as quadwords at
     // `VUOUT + 0x10 * n`, ACC, then the control registers).
     const RESULT: u32 = DATA + 0x1_0100;
     const VUOUT: u32 = DATA + 0x1_0400;
@@ -439,7 +439,7 @@ mod tests {
         (1..=15).chain([18, 20, 21, 22, 23])
     }
 
-    // What the fixtures reached (old side), see `note`.
+    // What the fixtures reached (the typed side's arguments), see `note`.
     static SEEN: AtomicU32 = AtomicU32::new(0);
     const ALL_SEEN: u32 = 0xfff;
 
@@ -451,7 +451,7 @@ mod tests {
         quad_of(a) < hi && lo < quad_of(a).wrapping_add(16)
     }
 
-    // Classify the fixture from the old side's argument registers: bit 0 `acc` and `pos` the
+    // Classify the fixture from the argument registers: bit 0 `acc` and `pos` the
     // same quadword, 1 `pos` and `vel`, 2 `acc` and `vel`, 3 `acc` over a basis row, 4 `pos` over
     // a basis row, 5 `vel` over a basis row, 6 an unaligned output pointer, 7 an unaligned key,
     // 8 an output over a coefficient word, 9 an output over the start word, 10 the outputs a spline
@@ -486,13 +486,11 @@ mod tests {
         SEEN.fetch_or(seen, Ordering::Relaxed);
     }
 
-    // The outcome the oracle compares: the whole VU0 state a register-level reader could see
-    // (VF1..VF31, ACC, VI1..VI15, clip, R, I, Q, P), and where the function went with the stack
-    // and return registers once it returned.
-    fn journaled(c: &mut Cpu, f: fn(&mut Cpu), old: bool) {
-        if old {
-            note(c);
-        }
+    // The outcome: the whole VU0 state a register-level reader could see (VF1..VF31, ACC,
+    // VI1..VI15, clip, R, I, Q, P), and where the function went with the stack and return
+    // registers once it returned.
+    fn journaled(c: &mut Cpu, f: fn(&mut Cpu)) {
+        note(c);
         f(c);
         for r in 1..32u32 {
             let v = c.bus.plat.vf(r as usize);
@@ -513,12 +511,8 @@ mod tests {
         c.bus.write64(RESULT + 0x10, ra);
     }
 
-    fn old(c: &mut Cpu) {
-        journaled(c, ssx3_ee::s11::f_00345048__generated, true);
-    }
-
     fn typed(c: &mut Cpu) {
-        journaled(c, a_spline_modifier_eval_segment, false);
+        journaled(c, a_spline_modifier_eval_segment);
     }
 
     // The words: edge floats (signed zeros, denormals, exponent 255, +-1, integers), random bits
@@ -565,7 +559,7 @@ mod tests {
     //   bytes inverted, so a raw store into them would be lost. The incoming VU0 state is random:
     //   VF1..VF31 and ACC (the machine), VI1..VI15, the clip flags, R, I and Q (here); the upper halves of
     //   `a0`..`a3` are random (the upper half of `a0` is what VF3's upper lanes keep), as is
-    //   every other register. The oracle sees the RAM of the workspace, the VU0 state (see
+    //   every other register. The outcome is the RAM of the workspace, the VU0 state (see
     //   `journaled`), `pc`, `sp` and `ra`.
     fn setup(c: &mut Cpu, seed: u32) {
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0034_5048, 0);
@@ -639,7 +633,7 @@ mod tests {
 
     #[test]
     fn spline_modifier_eval_segment_boundary() {
-        fakes::boundary_mapped(old, typed, SEEDS, &setup, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(typed, SEEDS, &setup, fakes::kernel_map, &[]);
         if crate::difftest::seed_count(SEEDS) >= 64 {
             assert_eq!(
                 SEEN.load(Ordering::Relaxed),
@@ -726,10 +720,6 @@ mod core_tests {
         c.bus.write64(RESULT, pc as u64);
         c.bus.write64(RESULT + 8, sp);
         c.bus.write64(RESULT + 0x10, ra);
-    }
-
-    fn old(c: &mut Cpu) {
-        journaled(c, ssx3_ee::s11::f_00345248__generated);
     }
 
     // The typed caller: the point from the core, stored into the part's path vectors.
@@ -835,7 +825,7 @@ mod core_tests {
 
     #[test]
     fn spline_eval_segment_boundary() {
-        fakes::boundary_mapped(old, typed, SEEDS, &setup, map, &[]);
+        fakes::boundary_mapped(typed, SEEDS, &setup, map, &[]);
         if crate::difftest::seed_count(SEEDS) >= 4 {
             assert_eq!(SEEN.load(Ordering::Relaxed), 0xf, "fixture classes reached");
         }

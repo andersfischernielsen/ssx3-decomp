@@ -919,10 +919,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintecon_2`).
@@ -995,11 +993,7 @@ mod tests {
 
     fn fake_bolt_map(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bolt_map),
-                ssx3_ee::s01::f_00151a88__generated,
-            );
+            return fall_back(c, prev_cell(fake_bolt_map));
         }
         if check_unwind(c) {
             return;
@@ -1012,11 +1006,7 @@ mod tests {
 
     fn fake_reset_rivalries(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_rivalries),
-                ssx3_ee::s01::f_001519e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_rivalries));
         }
         if check_unwind(c) {
             return;
@@ -1029,11 +1019,7 @@ mod tests {
 
     fn fake_init_default_tricks(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_init_default_tricks),
-                ssx3_ee::s01::f_00150558__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_default_tricks));
         }
         if check_unwind(c) {
             return;
@@ -1046,11 +1032,7 @@ mod tests {
 
     fn fake_apply_default_bolts(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_apply_default_bolts),
-                ssx3_ee::s01::f_001513b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_apply_default_bolts));
         }
         if check_unwind(c) {
             return;
@@ -1062,11 +1044,7 @@ mod tests {
 
     fn fake_get_char_bolts(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_char_bolts),
-                ssx3_ee::s01::f_0014d998__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_char_bolts));
         }
         if check_unwind(c) {
             return;
@@ -1079,11 +1057,7 @@ mod tests {
 
     fn fake_get_char_bolt_count(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_char_bolt_count),
-                ssx3_ee::s01::f_0014d988__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_char_bolt_count));
         }
         if check_unwind(c) {
             return;
@@ -1096,11 +1070,7 @@ mod tests {
 
     fn fake_operator_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new_named),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new_named));
         }
         if check_unwind(c) {
             return;
@@ -1115,11 +1085,7 @@ mod tests {
 
     fn fake_get_db(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_db),
-                ssx3_ee::s01::f_0014bdb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_db));
         }
         if check_unwind(c) {
             return;
@@ -1130,11 +1096,7 @@ mod tests {
 
     fn fake_find_bolt_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_bolt_index),
-                ssx3_ee::s01::f_0014d448__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_bolt_index));
         }
         if check_unwind(c) {
             return;
@@ -1145,11 +1107,7 @@ mod tests {
 
     fn fake_set_equipped(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_equipped),
-                ssx3_ee::s01::f_00151c90__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_equipped));
         }
         if check_unwind(c) {
             return;
@@ -1163,11 +1121,7 @@ mod tests {
 
     fn fake_apply_dependencies(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_apply_dependencies),
-                ssx3_ee::s01::f_00151ef0__generated,
-            );
+            return fall_back(c, prev_cell(fake_apply_dependencies));
         }
         if check_unwind(c) {
             return;
@@ -1181,11 +1135,7 @@ mod tests {
 
     fn fake_get_attribute_cost(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_attribute_cost),
-                ssx3_ee::s01::f_00150e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_attribute_cost));
         }
         if check_unwind(c) {
             return;
@@ -1198,11 +1148,7 @@ mod tests {
 
     fn fake_char_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_char_get_instance),
-                ssx3_ee::s01::f_00147f78__generated,
-            );
+            return fall_back(c, prev_cell(fake_char_get_instance));
         }
         if check_unwind(c) {
             return;
@@ -1213,11 +1159,7 @@ mod tests {
 
     fn fake_get_be_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_be_instance),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_be_instance));
         }
         if check_unwind(c) {
             return;
@@ -1228,11 +1170,7 @@ mod tests {
 
     fn fake_get_be_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_be_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_be_interface));
         }
         if check_unwind(c) {
             return;
@@ -1244,11 +1182,7 @@ mod tests {
 
     fn fake_get_special_event_score(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_special_event_score),
-                ssx3_ee::s01::f_00145630__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_special_event_score));
         }
         if check_unwind(c) {
             return;
@@ -1261,83 +1195,71 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0015_1a88, fake_bolt_map, prev_cell(fake_bolt_map));
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151A88),
-            fake_bolt_map,
-            prev_cell(fake_bolt_map),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001519E0),
+            0x0015_19e0,
             fake_reset_rivalries,
             prev_cell(fake_reset_rivalries),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150558),
+            0x0015_0558,
             fake_init_default_tricks,
             prev_cell(fake_init_default_tricks),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001513B8),
+            0x0015_13b8,
             fake_apply_default_bolts,
             prev_cell(fake_apply_default_bolts),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D998),
+            0x0014_d998,
             fake_get_char_bolts,
             prev_cell(fake_get_char_bolts),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D988),
+            0x0014_d988,
             fake_get_char_bolt_count,
             prev_cell(fake_get_char_bolt_count),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            0x0031_7e30,
             fake_operator_new_named,
             prev_cell(fake_operator_new_named),
         );
+        hook(0x0014_bdb8, fake_get_db, prev_cell(fake_get_db));
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014BDB8),
-            fake_get_db,
-            prev_cell(fake_get_db),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D448),
+            0x0014_d448,
             fake_find_bolt_index,
             prev_cell(fake_find_bolt_index),
         );
+        hook(0x0015_1c90, fake_set_equipped, prev_cell(fake_set_equipped));
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151C90),
-            fake_set_equipped,
-            prev_cell(fake_set_equipped),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151EF0),
+            0x0015_1ef0,
             fake_apply_dependencies,
             prev_cell(fake_apply_dependencies),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150E50),
+            0x0015_0e50,
             fake_get_attribute_cost,
             prev_cell(fake_get_attribute_cost),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147F78),
+            0x0014_7f78,
             fake_char_get_instance,
             prev_cell(fake_char_get_instance),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+            0x0014_dc80,
             fake_get_be_instance,
             prev_cell(fake_get_be_instance),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+            0x0014_dd58,
             fake_get_be_interface,
             prev_cell(fake_get_be_interface),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145630),
+            0x0014_5630,
             fake_get_special_event_score,
             prev_cell(fake_get_special_event_score),
         );
@@ -1375,11 +1297,6 @@ mod tests {
     // from the old call log by the fixture map. Not reached: event back-edge delivery (60 Hz
     // fixtures never make an event due).
 
-    fn old_init_char_profile(c: &mut Cpu) {
-        ssx3_ee::s01::f_00151600__generated(c);
-        record_result(c);
-    }
-
     fn new_init_char_profile(c: &mut Cpu) {
         a_be_init_char_profile(c);
         record_result(c);
@@ -1398,7 +1315,6 @@ mod tests {
     #[test]
     fn be_init_char_profile_boundary() {
         fakes::boundary_mapped(
-            old_init_char_profile,
             new_init_char_profile,
             64,
             &|c, seed| {
@@ -1462,11 +1378,6 @@ mod tests {
     // (the creator), an existing one by the fixture, so the fill and the slot writes go to a live
     // typed "Profile Bolts Map" (the -1 fill through its slots, ids past its end raw).
 
-    fn old_bolt_map(c: &mut Cpu) {
-        ssx3_ee::s01::f_00151a88__generated(c);
-        record_result(c);
-    }
-
     fn new_bolt_map(c: &mut Cpu) {
         a_be_init_char_profile_bolt_map(c);
         record_result(c);
@@ -1478,7 +1389,7 @@ mod tests {
         const LOOKUP: u32 = F + 0x30000;
         /// The map's block on the adopting seeds: room for the 40 ids the fixture uses.
         const LOOKUP_BYTES: u32 = 0x100;
-        fakes::boundary(old_bolt_map, new_bolt_map, 240, &|c, seed| {
+        fakes::boundary(new_bolt_map, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_1a88);
             fill(c, &mut r, PROFILE, 0x400);
             let total = [0u32, 1, 12, 30, 40, 0xffff_ffff][((seed / 3) % 6) as usize];
@@ -1536,11 +1447,6 @@ mod tests {
     // 32-bit address/shift, the lookup typed (half of the seeds) or guest halfwords. Not
     // reached: none.
 
-    fn old_bolt_flags(c: &mut Cpu) {
-        ssx3_ee::s01::f_00152368__generated(c);
-        record_result(c);
-    }
-
     fn new_bolt_flags(c: &mut Cpu) {
         a_be_test_char_profile_bolt_flags(c);
         record_result(c);
@@ -1549,7 +1455,6 @@ mod tests {
     #[test]
     fn be_test_char_profile_bolt_flags_boundary() {
         fakes::boundary_mapped(
-            old_bolt_flags,
             new_bolt_flags,
             200,
             &|c, seed| {
@@ -1598,11 +1503,6 @@ mod tests {
     // GetInstance and the virtual call unwound; all vtable deltas. Not reached: event
     // back-edge delivery.
 
-    fn old_buy_attribute(c: &mut Cpu) {
-        ssx3_ee::s01::f_00150c20__generated(c);
-        record_result(c);
-    }
-
     fn new_buy_attribute(c: &mut Cpu) {
         a_be_econ_int_buy_attribute(c);
         record_result(c);
@@ -1631,7 +1531,7 @@ mod tests {
             BE_ATTR_JMP_5,
             BE_ATTR_JMP_6,
         ];
-        fakes::boundary(old_buy_attribute, new_buy_attribute, 360, &|c, seed| {
+        fakes::boundary(new_buy_attribute, 360, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_0c20);
             c.hooks.jump_out = jump_hook;
             for (i, target) in JUMP_TARGETS.into_iter().enumerate() {
@@ -1772,11 +1672,6 @@ mod tests {
     // 64-bit key comparisons incl. negative sign-extended and high-word mismatch); prize words
     // scaled with signed 32-bit multiply/wrap. Not reached: event back-edge delivery.
 
-    fn old_reward_points(c: &mut Cpu) {
-        ssx3_ee::s01::f_00151040__generated(c);
-        record_result(c);
-    }
-
     fn new_reward_points(c: &mut Cpu) {
         a_be_reward_int_get_event_reward_points(c);
         record_result(c);
@@ -1822,7 +1717,7 @@ mod tests {
             [45, 46, 47, 48],
             [49, 50, 51, 52],
         ];
-        fakes::boundary(old_reward_points, new_reward_points, 240, &|c, seed| {
+        fakes::boundary(new_reward_points, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_1040);
             for i in 0..REWARD_EVENT_COUNT {
                 let entry = REWARD_EVENT_TABLE.wrapping_add(REWARD_EVENT_STRIDE * i);
@@ -1892,11 +1787,6 @@ mod tests {
     // noncanonical `id` lane, and each fake call unwound; the lookup typed (half of the seeds)
     // or guest halfwords. Not reached: none.
 
-    fn old_apply_dependencies(c: &mut Cpu) {
-        ssx3_ee::s01::f_00151ef0__generated(c);
-        record_result(c);
-    }
-
     fn new_apply_dependencies(c: &mut Cpu) {
         a_be_apply_bolt_dependencies(c);
         record_result(c);
@@ -1916,7 +1806,6 @@ mod tests {
         const TABLE2: u32 = F + 0x1a000;
         const DEFS: u32 = F + 0x1c000;
         fakes::boundary_mapped(
-            old_apply_dependencies,
             new_apply_dependencies,
             400,
             &|c, seed| {
@@ -2024,11 +1913,6 @@ mod tests {
     // ApplyBoltDependencies), whole-64 profile/db/kind/id/changed lanes journaled; the lookup
     // typed (half of the seeds) or guest halfwords. Not reached: event back-edge delivery.
 
-    fn old_validate_exclusive(c: &mut Cpu) {
-        ssx3_ee::s01::f_001520e8__generated(c);
-        record_result(c);
-    }
-
     fn new_validate_exclusive(c: &mut Cpu) {
         a_be_validate_exclusive_bolts(c);
         record_result(c);
@@ -2040,110 +1924,105 @@ mod tests {
         const LOOKUP: u32 = F + 0x12000;
         const CHANGED: u32 = F + 0x10800;
         const DB: u32 = F + 0x16000;
-        fakes::boundary(
-            old_validate_exclusive,
-            new_validate_exclusive,
-            300,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_20e8);
-                fill(c, &mut r, PROFILE, 0x400);
-                fill(c, &mut r, BOLTS, 4 * BOLT_DEF_STRIDE / 4);
-                fill(c, &mut r, LOOKUP, 0x40 / 4);
-                put32(c, PROFILE + PROFILE_LOOKUP, LOOKUP);
-                c.bus.write8(PROFILE + PROFILE_KIND, (seed * 37) as u8);
-                put32(c, CHANGED, 0xdead_beef);
-                let variant = seed / 6;
-                let (count_full, apply_ret, defs) = match seed % 6 {
-                    0 => (0u64, 1u64, 0u32),
-                    1 => (u64::MAX, 1, 0),
-                    2 => {
-                        put32(c, BOLTS + BOLT_DEF_FLAGS, 0);
-                        (1u64, 1, 1)
-                    }
-                    3 => {
-                        put32(c, BOLTS + BOLT_DEF_ID, 0);
-                        put32(c, BOLTS + BOLT_DEF_FLAGS, BOLT_DEF_EXCLUSIVE as u32);
-                        c.bus.write16(LOOKUP, 0xffff);
-                        (1u64, 1, 1)
-                    }
-                    4 => {
-                        put32(c, BOLTS + BOLT_DEF_ID, 0);
-                        put32(c, BOLTS + BOLT_DEF_FLAGS, BOLT_DEF_EXCLUSIVE as u32);
-                        c.bus.write16(LOOKUP, 0);
-                        c.bus.write16(PROFILE + PROFILE_ITEMS + ITEM_FLAGS, 0);
-                        let ret = match variant % 4 {
-                            0 => 1,
-                            1 => 0,
-                            2 => 1u64 << 32,
-                            _ => u64::MAX,
-                        };
-                        (1u64, ret, 1)
-                    }
-                    _ => {
-                        if variant % 2 == 0 {
-                            for i in 0..2u32 {
-                                put32(c, BOLTS + BOLT_DEF_STRIDE * i + BOLT_DEF_ID, i as u32);
-                                put32(
-                                    c,
-                                    BOLTS + BOLT_DEF_STRIDE * i + BOLT_DEF_FLAGS,
-                                    BOLT_DEF_EXCLUSIVE as u32,
-                                );
-                                c.bus.write16(LOOKUP + 2 * i as u32, i as u16);
-                                c.bus
-                                    .write16(PROFILE + PROFILE_ITEMS + 4 * i + ITEM_FLAGS, 0x10);
-                            }
-                            let ret = if variant % 4 == 1 {
-                                0
-                            } else {
-                                1 | (variant as u64 >> 3)
-                            };
-                            (2u64, ret, 2)
-                        } else {
-                            put32(c, BOLTS + BOLT_DEF_FLAGS, 0);
-                            put32(c, BOLTS + BOLT_DEF_STRIDE + BOLT_DEF_ID, 0);
+        fakes::boundary(new_validate_exclusive, 300, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_20e8);
+            fill(c, &mut r, PROFILE, 0x400);
+            fill(c, &mut r, BOLTS, 4 * BOLT_DEF_STRIDE / 4);
+            fill(c, &mut r, LOOKUP, 0x40 / 4);
+            put32(c, PROFILE + PROFILE_LOOKUP, LOOKUP);
+            c.bus.write8(PROFILE + PROFILE_KIND, (seed * 37) as u8);
+            put32(c, CHANGED, 0xdead_beef);
+            let variant = seed / 6;
+            let (count_full, apply_ret, defs) = match seed % 6 {
+                0 => (0u64, 1u64, 0u32),
+                1 => (u64::MAX, 1, 0),
+                2 => {
+                    put32(c, BOLTS + BOLT_DEF_FLAGS, 0);
+                    (1u64, 1, 1)
+                }
+                3 => {
+                    put32(c, BOLTS + BOLT_DEF_ID, 0);
+                    put32(c, BOLTS + BOLT_DEF_FLAGS, BOLT_DEF_EXCLUSIVE as u32);
+                    c.bus.write16(LOOKUP, 0xffff);
+                    (1u64, 1, 1)
+                }
+                4 => {
+                    put32(c, BOLTS + BOLT_DEF_ID, 0);
+                    put32(c, BOLTS + BOLT_DEF_FLAGS, BOLT_DEF_EXCLUSIVE as u32);
+                    c.bus.write16(LOOKUP, 0);
+                    c.bus.write16(PROFILE + PROFILE_ITEMS + ITEM_FLAGS, 0);
+                    let ret = match variant % 4 {
+                        0 => 1,
+                        1 => 0,
+                        2 => 1u64 << 32,
+                        _ => u64::MAX,
+                    };
+                    (1u64, ret, 1)
+                }
+                _ => {
+                    if variant % 2 == 0 {
+                        for i in 0..2u32 {
+                            put32(c, BOLTS + BOLT_DEF_STRIDE * i + BOLT_DEF_ID, i as u32);
                             put32(
                                 c,
-                                BOLTS + BOLT_DEF_STRIDE + BOLT_DEF_FLAGS,
+                                BOLTS + BOLT_DEF_STRIDE * i + BOLT_DEF_FLAGS,
                                 BOLT_DEF_EXCLUSIVE as u32,
                             );
-                            c.bus.write16(LOOKUP, 0);
-                            c.bus.write16(PROFILE + PROFILE_ITEMS + ITEM_FLAGS, 0x10);
-                            (2u64, 1, 2)
+                            c.bus.write16(LOOKUP + 2 * i as u32, i as u16);
+                            c.bus
+                                .write16(PROFILE + PROFILE_ITEMS + 4 * i + ITEM_FLAGS, 0x10);
                         }
-                    }
-                };
-                let max_calls = match seed % 6 {
-                    0 | 1 | 2 | 3 => 3u32,
-                    4 => 4,
-                    _ => {
-                        if defs == 2 && variant % 2 == 0 && apply_ret != 0 {
-                            5
+                        let ret = if variant % 4 == 1 {
+                            0
                         } else {
-                            4
-                        }
+                            1 | (variant as u64 >> 3)
+                        };
+                        (2u64, ret, 2)
+                    } else {
+                        put32(c, BOLTS + BOLT_DEF_FLAGS, 0);
+                        put32(c, BOLTS + BOLT_DEF_STRIDE + BOLT_DEF_ID, 0);
+                        put32(
+                            c,
+                            BOLTS + BOLT_DEF_STRIDE + BOLT_DEF_FLAGS,
+                            BOLT_DEF_EXCLUSIVE as u32,
+                        );
+                        c.bus.write16(LOOKUP, 0);
+                        c.bus.write16(PROFILE + PROFILE_ITEMS + ITEM_FLAGS, 0x10);
+                        (2u64, 1, 2)
                     }
-                };
-                let unwind = if variant % 7 == 6 {
-                    (variant / 7) % max_calls
-                } else {
-                    u32::MAX
-                };
-                put64(c, CFG_DB, high_bits(&mut r, seed / 2) | DB as u64);
-                put64(c, CFG_COUNT, count_full);
-                put64(c, CFG_BOLTS, high_bits(&mut r, seed / 3) | BOLTS as u64);
-                put64(c, CFG_APPLY_RET, apply_ret);
-                put64(c, CFG_ANSWER_A, 0x1234);
-                put32(c, CFG_UNWIND, unwind);
-                c.g[A0][0] = high_bits(&mut r, seed / 5) | PROFILE as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 7) | CHANGED as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                // Half of the seeds read the lookup from a live typed map (32 slots).
-                if seed % 4 >= 2 {
-                    c.note_block(LOOKUP, 0x40);
-                    adopt_profile_bolts_map(c, LOOKUP);
                 }
-            },
-        );
+            };
+            let max_calls = match seed % 6 {
+                0 | 1 | 2 | 3 => 3u32,
+                4 => 4,
+                _ => {
+                    if defs == 2 && variant % 2 == 0 && apply_ret != 0 {
+                        5
+                    } else {
+                        4
+                    }
+                }
+            };
+            let unwind = if variant % 7 == 6 {
+                (variant / 7) % max_calls
+            } else {
+                u32::MAX
+            };
+            put64(c, CFG_DB, high_bits(&mut r, seed / 2) | DB as u64);
+            put64(c, CFG_COUNT, count_full);
+            put64(c, CFG_BOLTS, high_bits(&mut r, seed / 3) | BOLTS as u64);
+            put64(c, CFG_APPLY_RET, apply_ret);
+            put64(c, CFG_ANSWER_A, 0x1234);
+            put32(c, CFG_UNWIND, unwind);
+            c.g[A0][0] = high_bits(&mut r, seed / 5) | PROFILE as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 7) | CHANGED as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            // Half of the seeds read the lookup from a live typed map (32 slots).
+            if seed % 4 >= 2 {
+                c.note_block(LOOKUP, 0x40);
+                adopt_profile_bolts_map(c, LOOKUP);
+            }
+        });
     }
 }

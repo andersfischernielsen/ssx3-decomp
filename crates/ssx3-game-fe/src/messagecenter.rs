@@ -926,9 +926,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f160;
@@ -1069,8 +1067,8 @@ mod tests {
                 .expect("missing producer entry")
         };
         match target {
-            SPRINTF => ee::s15::f_00417828__generated(c),
-            STRLEN => ee::s15::f_00416810__generated(c),
+            SPRINTF => ssx3_game_base::difftest::fakes::deleted_body(c),
+            STRLEN => ssx3_game_base::difftest::fakes::deleted_body(c),
             _ => unreachable!(),
         }
         let nested = ssx3_ee_rt::prof::trace::take_cycles().len();
@@ -1107,8 +1105,9 @@ mod tests {
         if entry == 0x0019_7500 && target == AUDIO_GET {
             let (_, index) = observe(c, target, 0);
             // The real producer, not a configurable fake clobber policy,
-            // determines which lanes reach the playlist/music continuation.
-            ee::s07::f_0028b180__generated(c);
+            // determines which lanes reach the playlist/music continuation:
+            // its port.
+            fakes::fall_back(c, &P_AUDIO);
             if index == c.bus.read32(UNWIND_AT) {
                 c.pc = 0xdead_0000 | index << 4;
             }
@@ -1119,7 +1118,7 @@ mod tests {
         }
         if target == VFPRINTF {
             assert!(c.state::<ProducerTrace>().depth > 0);
-            return ee::s15::f_0041b658__generated(c);
+            return ssx3_game_base::difftest::fakes::deleted_body(c);
         }
         let seed = c.bus.read32(SEED);
         let flags = c.bus.read32(FLAGS);
@@ -1330,13 +1329,13 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, $generated);
+                        return fakes::fall_back(c, &$previous);
                     }
                     fake(c, $target);
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$previous);)*
             }
         };
     }
@@ -1345,336 +1344,336 @@ mod tests {
         (
             fake_show,
             P_SHOW,
-            ee::s13::f_003a4a88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_003A4A88,
             SHOW
         ),
         (
             fake_lookup,
             P_LOOKUP,
-            ee::s02::f_00195eb8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00195EB8,
             LOOKUP
         ),
         (
             fake_hash,
             P_HASH,
-            ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s10::OVERRIDE_00317670,
             HASH
         ),
         (
             fake_wide_length,
             P_WIDE_LENGTH,
-            ee::s14::f_003dbca0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s14::OVERRIDE_003DBCA0,
             WIDE_LENGTH
         ),
         (
             fake_allocate,
             P_ALLOCATE,
-            ee::s10::f_00317e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s10::OVERRIDE_00317E30,
             ALLOCATE
         ),
         (
             fake_format,
             P_FORMAT,
-            ee::s08::f_002c26d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s08::OVERRIDE_002C26D0,
             FORMAT_WIDE
         ),
         (
             fake_set_wide,
             P_SET_WIDE,
-            ee::s13::f_003a0e90__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_003A0E90,
             SET_WIDE
         ),
         (
             fake_free,
             P_FREE,
-            ee::s10::f_00317e98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s10::OVERRIDE_00317E98,
             FREE
         ),
         (
             fake_money,
             P_MONEY,
-            ee::s03::f_00198af0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198AF0,
             FORMAT_MONEY
         ),
         (
             fake_string,
             P_STRING,
-            ee::s13::f_003a0c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_003A0C50,
             SET_STRING
         ),
         (
             fake_buy_song,
             P_BUY_SONG,
-            ee::s03::f_001988d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_001988D8,
             BUY_SONG
         ),
         (
             fake_refresh,
             P_REFRESH,
-            ee::s02::f_00197b88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00197B88,
             REFRESH
         ),
         (
             fake_info,
             P_INFO,
-            ee::s03::f_001986d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_001986D0,
             SONG_INFO
         ),
         (
             fake_update_money,
             P_UPDATE_MONEY,
-            ee::s03::f_001985b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_001985B0,
             UPDATE_MONEY
         ),
         (
             fake_slots,
             P_SLOTS,
-            ee::s03::f_001985f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_001985F0,
             SLOT_ICONS
         ),
         (
             fake_buttons,
             P_BUTTONS,
-            ee::s03::f_00198340__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198340,
             BUTTON_TEXT
         ),
         (
             fake_help,
             P_HELP,
-            ee::s02::f_001981f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_001981F8,
             HELP_TEXT
         ),
         (
             fake_backend,
             P_BACKEND,
-            ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s01::OVERRIDE_0014DC80,
             BE_GET
         ),
         (
             fake_interface,
             P_INTERFACE,
-            ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s01::OVERRIDE_0014DD58,
             BE_INTERFACE
         ),
         (
             fake_buy,
             P_BUY,
-            ee::s01::f_00158558__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s01::OVERRIDE_00158558,
             BUY
         ),
         (
             fake_named_alloc,
             P_NAMED_ALLOC,
-            ee::s10::f_00317d70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s10::OVERRIDE_00317D70,
             ALLOCATE_NAMED
         ),
         (
             fake_popup_ctor,
             P_POPUP_CTOR,
-            ee::s04::f_001caba8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s04::OVERRIDE_001CABA8,
             POPUP_CTOR
         ),
         (
             fake_title,
             P_TITLE,
-            ee::s03::f_00198a88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198A88,
             SONG_TITLE
         ),
         (
             fake_price,
             P_PRICE,
-            ee::s03::f_00198ae8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198AE8,
             SONG_PRICE
         ),
         (
             fake_popup_free,
             P_POPUP_FREE,
-            ee::s04::f_001ca900__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s04::OVERRIDE_001CA900,
             POPUP_FREE
         ),
         (
             fake_popup_price,
             P_POPUP_PRICE,
-            ee::s04::f_001ca980__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s04::OVERRIDE_001CA980,
             POPUP_PRICE
         ),
         (
             fake_push,
             P_PUSH,
-            ee::s13::f_0039f290__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_0039F290,
             PUSH_POPUP
         ),
         (
             fake_icons,
             P_ICONS,
-            ee::s02::f_00197ca0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00197CA0,
             SONG_ICONS
         ),
         (
             fake_count,
             P_COUNT,
-            ee::s02::f_00198118__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00198118,
             SONG_COUNT
         ),
         (
             fake_popup,
             P_POPUP,
-            ee::s03::f_00198988__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198988,
             OPEN_POPUP
         ),
         (
             fake_playlist,
             P_PLAYLIST,
-            ee::s01::f_00158848__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s01::OVERRIDE_00158848,
             SET_PLAYLIST
         ),
         (
             fake_owned,
             P_OWNED,
-            ee::s01::f_00158820__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s01::OVERRIDE_00158820,
             SET_OWNED
         ),
         (
             fake_audio,
             P_AUDIO,
-            ee::s07::f_0028b180__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s07::OVERRIDE_0028B180,
             AUDIO_GET
         ),
         (
             fake_audio_playlist,
             P_AUDIO_PLAYLIST,
-            ee::s07::f_0028c2d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s07::OVERRIDE_0028C2D0,
             AUDIO_SET_PLAYLIST
         ),
         (
             fake_post_event,
             P_POST_EVENT,
-            ee::s08::f_002b3b88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s08::OVERRIDE_002B3B88,
             MUSIC_POST_EVENT
         ),
         (
             fake_pop,
             P_POP,
-            ee::s13::f_0039f190__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_0039F190,
             POP_STATE
         ),
         (
             fake_audio_options,
             P_AUDIO_OPTIONS,
-            ee::s02::f_00195ff0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00195FF0,
             AUDIO_OPTIONS_CTOR
         ),
         (
             fake_switch,
             P_SWITCH,
-            ee::s13::f_0039f400__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_0039F400,
             SWITCH_STATE
         ),
         (
             fake_audio_play,
             P_AUDIO_PLAY,
-            ee::s07::f_0028cf98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s07::OVERRIDE_0028CF98,
             AUDIO_PLAY
         ),
         (
             fake_now_playing,
             P_NOW_PLAYING,
-            ee::s02::f_00197e70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00197E70,
             NOW_PLAYING
         ),
         (
             fake_music_play,
             P_MUSIC_PLAY,
-            ee::s08::f_002b4978__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s08::OVERRIDE_002B4978,
             MUSIC_PLAY
         ),
         (
             fake_text_id,
             P_TEXT_ID,
-            ee::s13::f_003a1000__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_003A1000,
             SET_TEXT_ID
         ),
         (
             fake_artist,
             P_ARTIST,
-            ee::s03::f_00198ab8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198AB8,
             SONG_ARTIST
         ),
         (
             fake_strlen,
             P_STRLEN,
-            ee::s15::f_00416810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s15::OVERRIDE_00416810,
             STRLEN
         ),
         (
             fake_music_title,
             P_MUSIC_TITLE,
-            ee::s08::f_002b40f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s08::OVERRIDE_002B40F0,
             MUSIC_TITLE
         ),
         (
             fake_music_artist,
             P_MUSIC_ARTIST,
-            ee::s08::f_002b4120__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s08::OVERRIDE_002B4120,
             MUSIC_ARTIST
         ),
         (
             fake_sprintf,
             P_SPRINTF,
-            ee::s15::f_00417828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s15::OVERRIDE_00417828,
             SPRINTF
         ),
         (
             fake_vfprintf,
             P_VFPRINTF,
-            ee::s15::f_0041b658__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s15::OVERRIDE_0041B658,
             VFPRINTF
         ),
@@ -1786,125 +1785,34 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($(($old:ident, $new:ident, $generated:path, $adapter:ident, $returns:expr)),* $(,)?) => {$(
-            fn $old(c: &mut Cpu) { outcome(c, $generated, $returns); }
+        ($(($new:ident, $adapter:ident, $returns:expr)),* $(,)?) => {$(
             fn $new(c: &mut Cpu) { outcome(c, $adapter, $returns); }
         )*};
     }
 
     pair!(
-        (
-            old_child,
-            new_child,
-            ee::s02::f_001979d8__generated,
-            child_adapter,
-            false
-        ),
-        (
-            old_count,
-            new_count,
-            ee::s02::f_00198118__generated,
-            count_adapter,
-            false
-        ),
-        (
-            old_money,
-            new_money,
-            ee::s03::f_001985b0__generated,
-            money_adapter,
-            false
-        ),
-        (
-            old_slots,
-            new_slots,
-            ee::s03::f_001985f0__generated,
-            slots_adapter,
-            false
-        ),
-        (
-            old_buy,
-            new_buy,
-            ee::s03::f_001988d8__generated,
-            buy_adapter,
-            false
-        ),
-        (
-            old_popup,
-            new_popup,
-            ee::s03::f_00198988__generated,
-            popup_adapter,
-            false
-        ),
-        (
-            old_compare,
-            new_compare,
-            ee::s03::f_00198da0__generated,
-            compare_adapter,
-            true
-        ),
-        (
-            old_action,
-            new_action,
-            ee::s02::f_00197500__generated,
-            action_adapter,
-            false
-        ),
-        (
-            old_notify,
-            new_notify,
-            ee::s02::f_001977d0__generated,
-            notify_adapter,
-            true
-        ),
-        (
-            old_help,
-            new_help,
-            ee::s02::f_001981f8__generated,
-            help_adapter,
-            false
-        ),
-        (
-            old_info,
-            new_info,
-            ee::s03::f_001986d0__generated,
-            info_adapter,
-            false
-        ),
-        (
-            old_title,
-            new_title,
-            ee::s03::f_00198a88__generated,
-            title_adapter,
-            true
-        ),
-        (
-            old_artist,
-            new_artist,
-            ee::s03::f_00198ab8__generated,
-            artist_adapter,
-            true
-        ),
-        (
-            old_price,
-            new_price,
-            ee::s03::f_00198ae8__generated,
-            price_adapter,
-            true
-        ),
-        (
-            old_created,
-            new_created,
-            ee::s02::f_00196f98__generated,
-            created_adapter,
-            false
-        ),
+        (new_child, child_adapter, false),
+        (new_count, count_adapter, false),
+        (new_money, money_adapter, false),
+        (new_slots, slots_adapter, false),
+        (new_buy, buy_adapter, false),
+        (new_popup, popup_adapter, false),
+        (new_compare, compare_adapter, true),
+        (new_action, action_adapter, false),
+        (new_notify, notify_adapter, true),
+        (new_help, help_adapter, false),
+        (new_info, info_adapter, false),
+        (new_title, title_adapter, true),
+        (new_artist, artist_adapter, true),
+        (new_price, price_adapter, true),
+        (new_created, created_adapter, false),
     );
 
     // Unknown events; popup/non-popup enters and exits; canceled/accepted purchases;
     // flag already set/clear; cached song across callbacks; every purchase-call unwind.
     #[test]
     fn on_child_event_boundary() {
-        fakes::boundary(old_child, new_child, 40, &|c, seed| {
+        fakes::boundary(new_child, 40, &|c, seed| {
             setup(c, seed, 0x0019_79d8);
             let event = [0, 0x15, 0x15, 0x16, 0x16, 0x16, 0x16, 0x1000_0016][seed as usize % 8];
             c.g[A1][0] = wide(seed + 1, CHILD);
@@ -1941,7 +1849,7 @@ mod tests {
     // mutation during hashing, post-allocation playlist mutation and all seven unwinds.
     #[test]
     fn update_song_count_boundary() {
-        fakes::boundary(old_count, new_count, 32, &|c, seed| {
+        fakes::boundary(new_count, 32, &|c, seed| {
             setup(c, seed, SONG_COUNT);
             c.bus.write64(
                 SELF + state::PLAYLIST,
@@ -1969,7 +1877,7 @@ mod tests {
     // callback replacement of the cash label and both unwind sites.
     #[test]
     fn update_money_boundary() {
-        fakes::boundary(old_money, new_money, 16, &|c, seed| {
+        fakes::boundary(new_money, 16, &|c, seed| {
             setup(c, seed, UPDATE_MONEY);
             c.bus.write32(
                 SELF + state::MONEY,
@@ -1991,7 +1899,7 @@ mod tests {
     // modes, live future-icon/store changes versus cached count, and every unwind.
     #[test]
     fn update_slot_icons_boundary() {
-        fakes::boundary(old_slots, new_slots, 40, &|c, seed| {
+        fakes::boundary(new_slots, 40, &|c, seed| {
             setup(c, seed, SLOT_ICONS);
             let count = seed % 8;
             let owned = if count == 7 {
@@ -2019,7 +1927,7 @@ mod tests {
     // full-width song/handle forwarding, callback mask changes and every unwind.
     #[test]
     fn buy_song_boundary() {
-        fakes::boundary(old_buy, new_buy, 32, &|c, seed| {
+        fakes::boundary(new_buy, 32, &|c, seed| {
             setup(c, seed, BUY_SONG);
             let count = seed % 8;
             c.bus
@@ -2039,7 +1947,7 @@ mod tests {
     // construction but before title callback, wide values and all seven unwinds.
     #[test]
     fn open_buy_popup_boundary() {
-        fakes::boundary(old_popup, new_popup, 40, &|c, seed| {
+        fakes::boundary(new_popup, 40, &|c, seed| {
             setup(c, seed, OPEN_POPUP);
             c.bus.write64(
                 SELF + state::OWNED,
@@ -2060,7 +1968,6 @@ mod tests {
     #[test]
     fn compare_items_boundary() {
         fakes::boundary_mapped(
-            old_compare,
             new_compare,
             16,
             &|c, seed| {
@@ -2120,7 +2027,6 @@ mod tests {
             (0x1234_5678_0000_0005, 0, 0, true, 5000, false),
         ];
         fakes::boundary_mapped(
-            old_action,
             new_action,
             CASES.len() as u32 * 2,
             &|c, seed| {
@@ -2154,7 +2060,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_action,
             new_action,
             16,
             &|c, seed| {
@@ -2196,37 +2101,32 @@ mod tests {
             (8, 0, 0, false, 0, false),
             (6, 0x3f, BIT | 1, true, 7000, false),
         ];
-        fakes::boundary(
-            old_notify,
-            new_notify,
-            CASES.len() as u32 * 2,
-            &|c, seed| {
-                setup(c, seed, 0x0019_77d0);
-                let case = seed as usize % CASES.len();
-                let (event, owned, playlist, store, money, racing) = CASES[case];
-                setup_selection(c, owned, playlist, store, money);
-                c.g[A2][0] = event;
-                c.g[A3][0] = wide(seed + 1, 0);
-                c.bus.write32(APP + APP_RACE, u32::from(racing));
-                if case == 13 {
-                    c.bus.write32(SELF + state::COUNT, 0xffff_ffff);
-                }
-                if case == 14 {
-                    c.g[A3][0] = 0x1234_5678_ffff_fffe;
-                }
-                if case == 18 {
-                    c.bus.write32(SELF + state::FIRST, 0x7fff_fffc);
-                    c.g[A3][0] = 0xffff_ffff_8000_0005;
-                }
-                if case == 19 {
-                    c.bus.write64(PRICE_ANSWER, 0x1234_5678_0000_0001);
-                }
-                if seed as usize >= CASES.len() {
-                    c.bus.write32(FLAGS, MUTATE);
-                }
-            },
-        );
-        fakes::boundary(old_notify, new_notify, 8, &|c, seed| {
+        fakes::boundary(new_notify, CASES.len() as u32 * 2, &|c, seed| {
+            setup(c, seed, 0x0019_77d0);
+            let case = seed as usize % CASES.len();
+            let (event, owned, playlist, store, money, racing) = CASES[case];
+            setup_selection(c, owned, playlist, store, money);
+            c.g[A2][0] = event;
+            c.g[A3][0] = wide(seed + 1, 0);
+            c.bus.write32(APP + APP_RACE, u32::from(racing));
+            if case == 13 {
+                c.bus.write32(SELF + state::COUNT, 0xffff_ffff);
+            }
+            if case == 14 {
+                c.g[A3][0] = 0x1234_5678_ffff_fffe;
+            }
+            if case == 18 {
+                c.bus.write32(SELF + state::FIRST, 0x7fff_fffc);
+                c.g[A3][0] = 0xffff_ffff_8000_0005;
+            }
+            if case == 19 {
+                c.bus.write64(PRICE_ANSWER, 0x1234_5678_0000_0001);
+            }
+            if seed as usize >= CASES.len() {
+                c.bus.write32(FLAGS, MUTATE);
+            }
+        });
+        fakes::boundary(new_notify, 8, &|c, seed| {
             setup(c, seed, 0x0019_77d0);
             setup_selection(c, BIT, 0, false, 0);
             c.bus.write32(APP + APP_RACE, 1);
@@ -2254,7 +2154,7 @@ mod tests {
             (0, 0, false, 0, 1),
             (0, 0, false, 0, 0xff),
         ];
-        fakes::boundary(old_help, new_help, 40, &|c, seed| {
+        fakes::boundary(new_help, 40, &|c, seed| {
             setup(c, seed, HELP_TEXT);
             let (owned, playlist, store, money, path) = CASES[seed as usize % CASES.len()];
             setup_selection(c, owned, playlist, store, money);
@@ -2283,7 +2183,7 @@ mod tests {
     // widget/state mutation during callbacks, full-width text and all 14 unwinds.
     #[test]
     fn show_song_info_boundary() {
-        fakes::boundary(old_info, new_info, 48, &|c, seed| {
+        fakes::boundary(new_info, 48, &|c, seed| {
             setup(c, seed, SONG_INFO);
             c.g[A1][0] = wide(seed + 1, 9);
             let owned = [1 << 9, 0x1f, 0x3f][seed as usize % 3];
@@ -2309,7 +2209,7 @@ mod tests {
                     .write64(ALLOCATION_ANSWER, wide(seed, SELF + state::ARTIST));
             }
         });
-        fakes::boundary(old_info, new_info, 16, &|c, seed| {
+        fakes::boundary(new_info, 16, &|c, seed| {
             setup(c, seed, SONG_INFO);
             c.g[A1][0] = 9;
             setup_selection(c, 0x3f, 0, true, 5000);
@@ -2321,7 +2221,7 @@ mod tests {
     // handles and return values; both query-call unwinds.
     #[test]
     fn get_song_title_boundary() {
-        fakes::boundary(old_title, new_title, 16, &|c, seed| {
+        fakes::boundary(new_title, 16, &|c, seed| {
             setup(c, seed, SONG_TITLE);
             c.g[A1][0] = [0, 63, u64::MAX, 0x1234_5678_8000_0001][seed as usize % 4];
             if seed >= 8 {
@@ -2332,7 +2232,7 @@ mod tests {
 
     #[test]
     fn get_song_artist_boundary() {
-        fakes::boundary(old_artist, new_artist, 16, &|c, seed| {
+        fakes::boundary(new_artist, 16, &|c, seed| {
             setup(c, seed, SONG_ARTIST);
             c.g[A1][0] = [0, 63, u64::MAX, 0x1234_5678_8000_0001][seed as usize % 4];
             if seed >= 8 {
@@ -2344,7 +2244,6 @@ mod tests {
     #[test]
     fn get_song_price_boundary() {
         fakes::boundary_mapped(
-            old_price,
             new_price,
             4,
             &|c, seed| {
@@ -2353,11 +2252,6 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-    }
-
-    fn old_format(c: &mut Cpu) {
-        outcome(c, ee::s03::f_00198af0__generated, true);
-        finish_trace(c);
     }
 
     fn new_format(c: &mut Cpu) {
@@ -2385,11 +2279,13 @@ mod tests {
             0xffff_ffff_0000_0000,
         ];
         fakes::boundary_mapped(
-            old_format,
             new_format,
             AMOUNTS.len() as u32 * 8 + 4,
             &|c, seed| {
                 setup(c, seed, FORMAT_MONEY);
+                // The old body prints the amount with the `sprintf` format at 0x4a12c0 (game
+                // data), the "%d" the typed side does in Rust.
+                difftest::put_c_str(c, 0x004a_12c0, "%d");
                 let format = seed % 8;
                 let options = c.bus.read32(MONEY_OPTIONS);
                 c.bus
@@ -2409,7 +2305,7 @@ mod tests {
     // live locale/label/state changes, and hash/action unwinds.
     #[test]
     fn on_widget_created_boundary() {
-        fakes::boundary(old_created, new_created, 96, &|c, seed| {
+        fakes::boundary(new_created, 96, &|c, seed| {
             setup(c, seed, 0x0019_6f98);
             let matched = seed % 42;
             c.bus
@@ -2437,11 +2333,11 @@ mod tests {
                 c.bus.write32(FLAGS, REPEAT_FREE | MUTATE);
             }
         });
-        fakes::boundary(old_created, new_created, 42, &|c, seed| {
+        fakes::boundary(new_created, 42, &|c, seed| {
             setup(c, seed, 0x0019_6f98);
             c.bus.write32(UNWIND_AT, seed);
         });
-        fakes::boundary(old_created, new_created, 42, &|c, seed| {
+        fakes::boundary(new_created, 42, &|c, seed| {
             setup(c, seed, 0x0019_6f98);
             c.bus.write32(MATCH, seed);
             c.bus.write32(UNWIND_AT, seed + 1);

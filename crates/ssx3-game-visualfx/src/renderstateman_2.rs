@@ -918,7 +918,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use crate::view_colours::wp_fixture::getter_boundary;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -988,7 +987,7 @@ mod tests {
         ($name:ident, $addr:literal, $gen:ident $(,)?) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s09::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(CFG_COUNTER);
                 c.bus.write32(CFG_COUNTER, n.wrapping_add(1));
@@ -1025,11 +1024,7 @@ mod tests {
 
     fn fake_is_handle_null(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_handle_null),
-                ssx3_ee::s09::f_002f7be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_handle_null));
         }
         c.g[V0][0] = c.bus.read64(CFG_ISNULL);
         c.pc = c.g[RA][0] as u32;
@@ -1037,11 +1032,7 @@ mod tests {
 
     fn fake_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_named),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_named));
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC);
         c.pc = c.g[RA][0] as u32;
@@ -1049,11 +1040,7 @@ mod tests {
 
     fn fake_ai_base_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ai_base_ctor),
-                ssx3_ee::s09::f_002f0368__generated,
-            );
+            return fall_back(c, prev_cell(fake_ai_base_ctor));
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
@@ -1061,11 +1048,7 @@ mod tests {
 
     fn fake_ai_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ai_ctor),
-                ssx3_ee::s09::f_002f03c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_ai_ctor));
         }
         c.g[V0][0] = c.g[A0][0] ^ 0xa5a5_5a5a_0000_0000;
         c.pc = c.g[RA][0] as u32;
@@ -1073,11 +1056,7 @@ mod tests {
 
     fn fake_vfx_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_vfx_ctor),
-                ssx3_ee::s09::f_002f0548__generated,
-            );
+            return fall_back(c, prev_cell(fake_vfx_ctor));
         }
         c.g[V0][0] = c.g[A0][0] ^ 0x5a5a_a5a5_0000_0000;
         c.pc = c.g[RA][0] as u32;
@@ -1085,11 +1064,7 @@ mod tests {
 
     fn fake_avalanche_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_avalanche_init),
-                ssx3_ee::s09::f_002d6410__generated,
-            );
+            return fall_back(c, prev_cell(fake_avalanche_init));
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
@@ -1097,11 +1072,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         c.g[V0][0] = c.g[A0][0] ^ 0x1111_0000_0000_0000;
         c.pc = c.g[RA][0] as u32;
@@ -1110,7 +1081,7 @@ mod tests {
     macro_rules! hook_slot {
         ($fake:ident, $shard:ident, $slot:ident) => {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                 $fake,
                 prev_cell($fake),
             );
@@ -1153,10 +1124,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident $(,)?) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1164,12 +1132,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident $(,)?) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1289,16 +1252,11 @@ mod tests {
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | SELF as u64;
     }
 
-    pair_void!(
-        old_air_render,
-        new_air_render,
-        ssx3_ee::s09::f_002ef950__generated,
-        a_c_air_streamer_fx_render
-    );
+    pair_void!(new_air_render, a_c_air_streamer_fx_render);
 
     #[test]
     fn c_air_streamer_fx_render_boundary() {
-        fakes::boundary(old_air_render, new_air_render, 96, &|c, seed| {
+        fakes::boundary(new_air_render, 96, &|c, seed| {
             render_setup(c, seed);
         });
     }
@@ -1372,15 +1330,13 @@ mod tests {
     }
 
     pair_void!(
-        old_apply_painter,
         new_apply_painter,
-        ssx3_ee::s09::f_002f00a0__generated,
         a_ps2_visual_effects_man_apply_world_painter
     );
 
     #[test]
     fn ps2_visual_effects_man_apply_world_painter_boundary() {
-        fakes::boundary(old_apply_painter, new_apply_painter, 128, &|c, seed| {
+        fakes::boundary(new_apply_painter, 128, &|c, seed| {
             apply_setup(c, seed);
         });
     }
@@ -1390,17 +1346,11 @@ mod tests {
     // word of `this` addresses the two stores and `gp+0xa90`, while the whole 64-bit incoming
     // value is returned.
 
-    pair_u64!(
-        old_ai_ctor,
-        new_ai_ctor,
-        ssx3_ee::s09::f_002f0368__generated,
-        a_ai_visual_effects_man_ctor
-    );
+    pair_u64!(new_ai_ctor, a_ai_visual_effects_man_ctor);
 
     #[test]
     fn ai_visual_effects_man_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ai_ctor,
             new_ai_ctor,
             32,
             &|c, seed| {
@@ -1423,16 +1373,11 @@ mod tests {
     // whole 64-bit allocation answer; the constructor's whole answer is returned. High bits in
     // the allocation pointer exercise whole-lane forwarding and return.
 
-    pair_u64!(
-        old_ai_create,
-        new_ai_create,
-        ssx3_ee::s09::f_002f0390__generated,
-        a_ps2_ai_visual_effects_man_create
-    );
+    pair_u64!(new_ai_create, a_ps2_ai_visual_effects_man_create);
 
     #[test]
     fn ps2_ai_visual_effects_man_create_boundary() {
-        fakes::boundary(old_ai_create, new_ai_create, 32, &|c, seed| {
+        fakes::boundary(new_ai_create, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f0390);
             let alloc = high_bits(&mut r, seed) | ALLOC as u64;
             c.bus.write64(CFG_ALLOC, alloc);
@@ -1446,16 +1391,11 @@ mod tests {
     // pointer, owned pointer store at +0 and whole-`this` return. High bits in `this` and the
     // allocation pointer exercise the address low-word/whole-lane rules.
 
-    pair_u64!(
-        old_ai_ctor_ps2,
-        new_ai_ctor_ps2,
-        ssx3_ee::s09::f_002f03c8__generated,
-        a_ps2_ai_visual_effects_man_ctor
-    );
+    pair_u64!(new_ai_ctor_ps2, a_ps2_ai_visual_effects_man_ctor);
 
     #[test]
     fn ps2_ai_visual_effects_man_ctor_boundary() {
-        fakes::boundary(old_ai_ctor_ps2, new_ai_ctor_ps2, 32, &|c, seed| {
+        fakes::boundary(new_ai_ctor_ps2, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f03c8);
             fill(c, &mut r, SELF, 0x10 / 4);
             fill(c, &mut r, OBJECT, 0x20 / 4);
@@ -1473,16 +1413,11 @@ mod tests {
     // Branches: owned pointer at +0 zero and nonzero; virtual this-delta values (0, +/-, extreme);
     // delete flag bit 0 clear and set (including high-only bits); full 64-bit `this` and flags.
 
-    pair_void!(
-        old_ai_dtor,
-        new_ai_dtor,
-        ssx3_ee::s09::f_002f0438__generated,
-        a_ps2ai_visual_effects_man_dtor
-    );
+    pair_void!(new_ai_dtor, a_ps2ai_visual_effects_man_dtor);
 
     #[test]
     fn ps2ai_visual_effects_man_dtor_boundary() {
-        fakes::boundary(old_ai_dtor, new_ai_dtor, 48, &|c, seed| {
+        fakes::boundary(new_ai_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f0438);
             fill(c, &mut r, SELF, 0x10 / 4);
             fill(c, &mut r, OBJECT, 0x10 / 4);
@@ -1523,16 +1458,11 @@ mod tests {
     // Straight line: `EA_MemAllocNamed(0x48, 0x487ba0, 0, 0)` then the PS2 manager constructor
     // with the whole allocation answer; the constructor's whole answer is returned.
 
-    pair_u64!(
-        old_vfx_create,
-        new_vfx_create,
-        ssx3_ee::s09::f_002f0510__generated,
-        a_ps2_visual_effects_man_create
-    );
+    pair_u64!(new_vfx_create, a_ps2_visual_effects_man_create);
 
     #[test]
     fn ps2_visual_effects_man_create_boundary() {
-        fakes::boundary(old_vfx_create, new_vfx_create, 32, &|c, seed| {
+        fakes::boundary(new_vfx_create, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f0510);
             let alloc = high_bits(&mut r, seed) | ALLOC as u64;
             c.bus.write64(CFG_ALLOC, alloc);
@@ -1552,7 +1482,7 @@ mod tests {
                 $test,
                 WpWeather,
                 entry $entry,
-                old ssx3_ee::s09::$old,
+                old ssx3_game_base::difftest::fakes::deleted_body,
                 typed $typed,
                 holder WP_WEATHER_HOLDER,
                 slot $slot,

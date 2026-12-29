@@ -522,7 +522,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -587,7 +586,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -668,62 +667,25 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0028_7968, fake_gain, prev_cell(fake_gain));
+            hook(0x0029_06b8, fake_play_pushed, prev_cell(fake_play_pushed));
+            hook(0x0028_b1d8, fake_get_race_man, prev_cell(fake_get_race_man));
+            hook(0x002a_3c00, fake_arcade_say, prev_cell(fake_arcade_say));
+            hook(0x0028_8ae0, fake_replay, prev_cell(fake_replay));
+            hook(0x0028_5d98, fake_find_rider, prev_cell(fake_find_rider));
+            hook(0x002d_a1c0, fake_proximity, prev_cell(fake_proximity));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00287968),
-                fake_gain,
-                prev_cell(fake_gain),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002906B8),
-                fake_play_pushed,
-                prev_cell(fake_play_pushed),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B1D8),
-                fake_get_race_man,
-                prev_cell(fake_get_race_man),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A3C00),
-                fake_arcade_say,
-                prev_cell(fake_arcade_say),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00288AE0),
-                fake_replay,
-                prev_cell(fake_replay),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00285D98),
-                fake_find_rider,
-                prev_cell(fake_find_rider),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DA1C0),
-                fake_proximity,
-                prev_cell(fake_proximity),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A9988),
+                0x002a_9988,
                 fake_sndplay_radius,
                 prev_cell(fake_sndplay_radius),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00288A20),
+                0x0028_8a20,
                 fake_closest_camera,
                 prev_cell(fake_closest_camera),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD5F0),
-                fake_stop_handle,
-                prev_cell(fake_stop_handle),
-            );
+            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -775,12 +737,6 @@ mod tests {
         c.bus.write64(C_RESULT, 0);
     }
 
-    fn old_calc(c: &mut Cpu) {
-        ssx3_ee::s08::f_0029e438__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(C_RESULT, v);
-    }
-
     fn new_calc(c: &mut Cpu) {
         a_ssxaudio_calc_avalanche_volume(c);
         let v = c.g[V0][0];
@@ -793,7 +749,6 @@ mod tests {
     #[test]
     fn ssxaudio_calc_avalanche_volume_boundary() {
         fakes::boundary_mapped(
-            old_calc,
             new_calc,
             120,
             &|c, seed| setup_calc(c, seed),
@@ -1033,12 +988,9 @@ mod tests {
     // previous fake), and ArcadeSay20A8 with raceMan+0x28 varied.
     #[test]
     fn ssx_audio_system_on_mission_start_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029d8e0__generated,
-            a_ssx_audio_system_on_mission_start,
-            160,
-            &|c, seed| setup_on_mission_start(c, seed),
-        );
+        fakes::boundary(a_ssx_audio_system_on_mission_start, 160, &|c, seed| {
+            setup_on_mission_start(c, seed)
+        });
     }
 
     // --- SSXAudioSystem_PlayHandplantSfx (0x29dc48). -------------------------------------------
@@ -1060,12 +1012,9 @@ mod tests {
     // values count as nonzero.
     #[test]
     fn ssx_audio_system_play_handplant_sfx_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029dc48__generated,
-            a_ssx_audio_system_play_handplant_sfx,
-            160,
-            &|c, seed| setup_play_handplant(c, seed),
-        );
+        fakes::boundary(a_ssx_audio_system_play_handplant_sfx, 160, &|c, seed| {
+            setup_play_handplant(c, seed)
+        });
     }
 }
 
@@ -1074,8 +1023,7 @@ mod value_tests {
     use super::*;
     use crate::audio_fakes::{self, AUDIO, GET_GAIN, GET_LISTENER, MEMSET, PLAY_PUSHED};
     use crate::difftest::{Rng, fill};
-    use crate::driver_fakes::{self, Returns, Row, Script, pick, pointer};
-    use crate::ssx3_ee;
+    use crate::driver_fakes::{self, Row, Script, pick, pointer};
     use std::collections::BTreeSet;
 
     fn sound_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
@@ -1121,9 +1069,7 @@ mod value_tests {
     fn ssx_audio_system_set_avalanche_sound_boundary() {
         driver_fakes::check(Row {
             entry: 0x0029_def0,
-            old: ssx3_ee::s08::f_0029def0__generated,
             table: TYPED,
-            returns: Returns::Nothing,
             seeds: 3000,
             unwind_seeds: 60,
             fixture: sound_fixture,

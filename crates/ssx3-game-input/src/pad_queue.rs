@@ -89,10 +89,8 @@ mod tests {
     /// must take every path in `paths`, named by its cycle cost.
     fn compare(
         entry: u32,
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         seeds: u32,
-        paths: &[u64],
         fixture: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         let setup = |c: &mut Cpu, seed: u32| {
@@ -102,8 +100,8 @@ mod tests {
             c.g[A0][0] = (r.next_u32() as u64) << 32 | QUEUE as u64;
             fixture(c, &mut r, seed);
         };
-        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
-        require_paths(old, seeds, paths, &setup);
+        fakes::boundary_mapped(typed, seeds, &setup, fakes::kernel_map, &[]);
+        require_paths(seeds, &setup);
     }
 
     // Read indices whose successor wraps, needs an unsigned remainder or
@@ -115,15 +113,10 @@ mod tests {
         compare(
             0x0032_6b48,
             |c| {
-                ssx3_ee::s10::f_00326b48__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_advance_read(c);
                 journal(c)
             },
             35,
-            &[13, 14],
             &|c, _, seed| {
                 let read = READS[seed as usize % 7];
                 let raw = read.wrapping_add(1);
@@ -154,15 +147,10 @@ mod tests {
         compare(
             0x0032_6ca0,
             |c| {
-                ssx3_ee::s10::f_00326ca0__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_pad_status(c);
                 journal(c)
             },
             20,
-            &[9],
             &frame_and_pad,
         );
     }
@@ -172,15 +160,10 @@ mod tests {
         compare(
             0x0032_6cc8,
             |c| {
-                ssx3_ee::s10::f_00326cc8__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_pad_channels(c);
                 journal(c)
             },
             20,
-            &[9],
             &frame_and_pad,
         );
     }

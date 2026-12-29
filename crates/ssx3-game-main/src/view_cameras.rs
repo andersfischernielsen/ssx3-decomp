@@ -78,10 +78,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, RA as CALLER, adopt_stale, elf_image, fakes, store32};
-    use crate::ssx3_ee::{s01, s02, s05};
+
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V1};
     use ssx3_game_base::view_man::GameViewMan;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6e_0000;
     const MAGIC: u32 = 0x22e8_4038;
@@ -171,14 +170,14 @@ mod tests {
 
     fn game_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(game_update), s01::f_0015df98__generated);
+            return fakes::fall_back(c, fakes::prev_cell(game_update));
         }
         fake_update(c, GAME_UPDATE);
     }
 
     fn base_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(base_update), s02::f_00168060__generated);
+            return fakes::fall_back(c, fakes::prev_cell(base_update));
         }
         fake_update(c, BASE_UPDATE);
     }
@@ -204,8 +203,9 @@ mod tests {
         c.bus.write32(ALTERNATE + 0xb4, 0);
     }
 
-    /// Keep both GameCamera and CameraBase's own slots for the first
-    /// shape. Other shapes exercise signed receiver adjustments too.
+    /// GameCamera's and CameraBase's own update slots as the game has them (no receiver
+    /// adjustment) over the game image for the first shape: the synthetic image has hash words
+    /// there, so the fixture writes them. Other shapes exercise signed receiver adjustments too.
     fn tables(c: &mut Cpu, shape: u32) {
         if shape == 0 {
             elf_image(c);
@@ -214,13 +214,9 @@ mod tests {
             (GAME_TABLE, GAME_UPDATE, -8_i16),
             (BASE_TABLE, BASE_UPDATE, 12),
         ] {
-            if shape == 0 {
-                assert_eq!(c.bus.read16(table + 0x18), 0);
-                assert_eq!(c.bus.read32(table + 0x1c), target);
-            } else {
-                c.bus.write16(table + 0x18, delta as u16);
-                c.bus.write32(table + 0x1c, target);
-            }
+            let delta = if shape == 0 { 0 } else { delta };
+            c.bus.write16(table + 0x18, delta as u16);
+            c.bus.write32(table + 0x1c, target);
         }
     }
 
@@ -228,16 +224,8 @@ mod tests {
     /// `fake_update`). Every case runs twice, the second time over a live typed manager.
     #[test]
     fn game_view_man_update_cameras_boundary() {
-        fakes::hook(
-            addr_of_mut!(s01::OVERRIDE_0015DF98),
-            game_update,
-            fakes::prev_cell(game_update),
-        );
-        fakes::hook(
-            addr_of_mut!(s02::OVERRIDE_00168060),
-            base_update,
-            fakes::prev_cell(base_update),
-        );
+        fakes::hook(0x0015_df98, game_update, fakes::prev_cell(game_update));
+        fakes::hook(0x0016_8060, base_update, fakes::prev_cell(base_update));
 
         let shapes: [(u32, u32); 15] = [
             (3, 3),
@@ -266,7 +254,6 @@ mod tests {
             .flat_map(|case| [false, true].map(move |typed| (case, typed)))
             .collect();
         fakes::boundary_mapped(
-            |c| run(c, s05::f_0022e840__generated),
             |c| run(c, a_update_cameras),
             cases.len() as u32,
             &|c, seed| {
@@ -323,7 +310,6 @@ mod tests {
             .filter(|&(shape, typed)| !(typed && shape == DIRECT))
             .collect();
         fakes::boundary_mapped(
-            |c| run(c, s05::f_0022e920__generated),
             |c| run(c, a_all_views_ready),
             cases.len() as u32,
             &|c, seed| {

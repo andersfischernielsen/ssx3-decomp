@@ -1325,7 +1325,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1396,7 +1395,7 @@ mod tests {
         ($name:ident, $module:ident, $generated:ident, $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1463,11 +1462,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             macro_rules! install {
                 ($module:ident, $slot:ident, $fake:ident) => {
                     hook(
-                        addr_of_mut!(ssx3_ee::$module::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$slot)),
                         $fake,
                         prev_cell($fake),
                     );
@@ -1499,10 +1497,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1510,12 +1505,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1525,12 +1515,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.f[0];
@@ -1540,14 +1525,7 @@ mod tests {
     }
 
     macro_rules! pair_v0_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let f = c.f[0];
-                c.bus.write64(RESULT, v);
-                c.bus.write32(RESULT + 8, f);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1563,17 +1541,12 @@ mod tests {
     // by the first fake call and re-read for the second; `Init` receives the whole incoming
     // self; the whole incoming self is returned.
 
-    pair_u64!(
-        old_tex_flip_ctor_2,
-        new_tex_flip_ctor_2,
-        ssx3_ee::s12::f_0035f1a8__generated,
-        a_tex_flip_modifier_ctor_2
-    );
+    pair_u64!(new_tex_flip_ctor_2, a_tex_flip_modifier_ctor_2);
 
     #[test]
     fn tex_flip_modifier_ctor_2_boundary() {
         const ENTRY: u32 = 0x0035_f1a8;
-        fakes::boundary(old_tex_flip_ctor_2, new_tex_flip_ctor_2, 72, &|c, seed| {
+        fakes::boundary(new_tex_flip_ctor_2, 72, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let obj = F + 0x2000;
@@ -1616,17 +1589,12 @@ mod tests {
     // SetFrame always called with the sign-extended index and whole self; negative and high-bit
     // count/index edge values.
 
-    pair_void!(
-        old_tex_flip_update,
-        new_tex_flip_update,
-        ssx3_ee::s12::f_0035f410__generated,
-        a_tex_flip_modifier_update
-    );
+    pair_void!(new_tex_flip_update, a_tex_flip_modifier_update);
 
     #[test]
     fn tex_flip_modifier_update_boundary() {
         const ENTRY: u32 = 0x0035_f410;
-        fakes::boundary(old_tex_flip_update, new_tex_flip_update, 192, &|c, seed| {
+        fakes::boundary(new_tex_flip_update, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let app = F + 0x2000;
@@ -1698,17 +1666,12 @@ mod tests {
     // the first fake call and re-read for the second; whole lanes reach the first call, the
     // sign-extended field reaches the second.
 
-    pair_void!(
-        old_tex_flip_save,
-        new_tex_flip_save,
-        ssx3_ee::s12::f_0035f688__generated,
-        a_tex_flip_modifier_save
-    );
+    pair_void!(new_tex_flip_save, a_tex_flip_modifier_save);
 
     #[test]
     fn tex_flip_modifier_save_boundary() {
         const ENTRY: u32 = 0x0035_f688;
-        fakes::boundary(old_tex_flip_save, new_tex_flip_save, 72, &|c, seed| {
+        fakes::boundary(new_tex_flip_save, 72, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let stream = F + 0x2000;
@@ -1756,12 +1719,6 @@ mod tests {
         }
     }
 
-    /// The old bodies work on the block: they get the live scroller's words.
-    fn uv_released(c: &mut Cpu, body: GuestFn) {
-        c.release_object(c.g[A0][0] as u32);
-        body(c);
-    }
-
     /// The stream of `UVScrollModifier_ctor_2`: it writes `a2` bytes to `a1`.
     fn miss_stream_fills(c: &mut Cpu, target: u32) {
         let (to, len) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
@@ -1779,18 +1736,12 @@ mod tests {
     // Leaf (no guest calls). Branches: none; rate values 30/60/120/240, random descriptor words
     // and edge floats, high halves on both pointer lanes.
 
-    pair_u64!(
-        old_uv_ctor,
-        new_uv_ctor,
-        |c: &mut Cpu| uv_released(c, ssx3_ee::s12::f_0035f6e8__generated),
-        a_uv_scroll_modifier_ctor
-    );
+    pair_u64!(new_uv_ctor, a_uv_scroll_modifier_ctor);
 
     #[test]
     fn uv_scroll_modifier_ctor_boundary() {
         const ENTRY: u32 = 0x0035_f6e8;
         fakes::boundary_mapped(
-            old_uv_ctor,
             new_uv_ctor,
             96,
             &|c, seed| {
@@ -1840,17 +1791,12 @@ mod tests {
     // Branches: none; slot 2 of the stream's v-table called with signed deltas, whole incoming
     // self lane, `a2 = 0x50`, and the whole lane returned.
 
-    pair_u64!(
-        old_uv_ctor_2,
-        new_uv_ctor_2,
-        |c: &mut Cpu| uv_released(c, ssx3_ee::s12::f_0035f788__generated),
-        a_uv_scroll_modifier_ctor_2
-    );
+    pair_u64!(new_uv_ctor_2, a_uv_scroll_modifier_ctor_2);
 
     #[test]
     fn uv_scroll_modifier_ctor_2_boundary() {
         const ENTRY: u32 = 0x0035_f788;
-        fakes::boundary(old_uv_ctor_2, new_uv_ctor_2, 64, &|c, seed| {
+        fakes::boundary(new_uv_ctor_2, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let stream = F + 0x2000;
@@ -1882,18 +1828,12 @@ mod tests {
     // normal vs mode 6 ramp (negative and non-negative du, first and second half); U wrap above
     // +1, below -1 and in range; V wrap above +1, below -1 and in range; 60 Hz rate.
 
-    pair_void!(
-        old_uv_update,
-        new_uv_update,
-        |c: &mut Cpu| uv_released(c, ssx3_ee::s12::f_0035f7d0__generated),
-        a_uv_scroll_modifier_update
-    );
+    pair_void!(new_uv_update, a_uv_scroll_modifier_update);
 
     #[test]
     fn uv_scroll_modifier_update_boundary() {
         const ENTRY: u32 = 0x0035_f7d0;
         fakes::boundary_mapped(
-            old_uv_update,
             new_uv_update,
             320,
             &|c, seed| {
@@ -2034,18 +1974,12 @@ mod tests {
     // --- GameProcess_v11 (0x360768). ---------------------------------------------------------
     // Leaf: no branches; returns all ones.
 
-    pair_u64!(
-        old_game_process,
-        new_game_process,
-        ssx3_ee::s12::f_00360768__generated,
-        a_game_process_v11
-    );
+    pair_u64!(new_game_process, a_game_process_v11);
 
     #[test]
     fn game_process_v11_boundary() {
         const ENTRY: u32 = 0x0036_0768;
         fakes::boundary_mapped(
-            old_game_process,
             new_game_process,
             32,
             &|c, seed| {
@@ -2060,18 +1994,12 @@ mod tests {
     // Leaf. Branches: type tag (signed short) equal to the whole sign-extended type lane
     // (returns 1), and differing in the low or high word (returns 0), including negative tags.
 
-    pair_u64!(
-        old_is_type,
-        new_is_type,
-        ssx3_ee::s12::f_003607a0__generated,
-        a_typed_process_is_type
-    );
+    pair_u64!(new_is_type, a_typed_process_is_type);
 
     #[test]
     fn typed_process_is_type_boundary() {
         const ENTRY: u32 = 0x0036_07a0;
         fakes::boundary_mapped(
-            old_is_type,
             new_is_type,
             64,
             &|c, seed| {
@@ -2103,17 +2031,12 @@ mod tests {
     // result < limit (returns 0), with limit 0, -1 (sign-extended huge), positive and high-bit
     // words; whole 64-bit compare.
 
-    pair_u64!(
-        old_id_le,
-        new_id_le,
-        ssx3_ee::s12::f_00360800__generated,
-        a_sync_process_id_less_equal
-    );
+    pair_u64!(new_id_le, a_sync_process_id_less_equal);
 
     #[test]
     fn sync_process_id_less_equal_boundary() {
         const ENTRY: u32 = 0x0036_0800;
-        fakes::boundary(old_id_le, new_id_le, 80, &|c, seed| {
+        fakes::boundary(new_id_le, 80, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let obj = F + 0x2000;
@@ -2147,17 +2070,12 @@ mod tests {
     // --- WorldObj_Update (0x3608e8). ----------------------------------------------------------
     // Branches: none; virtual update slot called with signed deltas and adjusted receiver.
 
-    pair_void!(
-        old_world_update,
-        new_world_update,
-        ssx3_ee::s12::f_003608e8__generated,
-        a_world_obj_update
-    );
+    pair_void!(new_world_update, a_world_obj_update);
 
     #[test]
     fn world_obj_update_boundary() {
         const ENTRY: u32 = 0x0036_08e8;
-        fakes::boundary(old_world_update, new_world_update, 64, &|c, seed| {
+        fakes::boundary(new_world_update, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let vt = F + 0x3000;
@@ -2204,17 +2122,12 @@ mod tests {
     // --- RollerModifier_dtor (0x360b00). -----------------------------------------------------
     // Branches: flags bit 0 clear (vtable only) and set (vtable + delete); vtable at +0.
 
-    pair_void!(
-        old_roller_dtor,
-        new_roller_dtor,
-        ssx3_ee::s12::f_00360b00__generated,
-        a_roller_modifier_dtor
-    );
+    pair_void!(new_roller_dtor, a_roller_modifier_dtor);
 
     #[test]
     fn roller_modifier_dtor_boundary() {
         const ENTRY: u32 = 0x0036_0b00;
-        fakes::boundary(old_roller_dtor, new_roller_dtor, 48, &|c, seed| {
+        fakes::boundary(new_roller_dtor, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, 0, 0x20);
         });
     }
@@ -2222,17 +2135,12 @@ mod tests {
     // --- BoostModifier_BaseDtor (0x360c28). --------------------------------------------------
     // Branches: flags bit 0 clear/set; vtable at +4.
 
-    pair_void!(
-        old_boost_base_dtor,
-        new_boost_base_dtor,
-        ssx3_ee::s12::f_00360c28__generated,
-        a_boost_modifier_base_dtor
-    );
+    pair_void!(new_boost_base_dtor, a_boost_modifier_base_dtor);
 
     #[test]
     fn boost_modifier_base_dtor_boundary() {
         const ENTRY: u32 = 0x0036_0c28;
-        fakes::boundary(old_boost_base_dtor, new_boost_base_dtor, 48, &|c, seed| {
+        fakes::boundary(new_boost_base_dtor, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, BOOST_MODIFIER_VTABLE_OFF, 0x20);
         });
     }
@@ -2241,17 +2149,12 @@ mod tests {
     // Branches: flags bit 0 clear/set; vtable at +8, unlink always, delete when set; whole flags
     // forwarded to unlink.
 
-    pair_void!(
-        old_mod_list_dtor,
-        new_mod_list_dtor,
-        ssx3_ee::s12::f_00360c98__generated,
-        a_modifier_list_node_dtor
-    );
+    pair_void!(new_mod_list_dtor, a_modifier_list_node_dtor);
 
     #[test]
     fn modifier_list_node_dtor_boundary() {
         const ENTRY: u32 = 0x0036_0c98;
-        fakes::boundary(old_mod_list_dtor, new_mod_list_dtor, 48, &|c, seed| {
+        fakes::boundary(new_mod_list_dtor, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, 0x08, 0x20);
         });
     }
@@ -2260,17 +2163,12 @@ mod tests {
     // Branches: flags bit 0 clear/set; vtable at +8, rail unlink always, delete when set; whole
     // flags forwarded to unlink.
 
-    pair_void!(
-        old_rail_node_dtor,
-        new_rail_node_dtor,
-        ssx3_ee::s12::f_00360d40__generated,
-        a_rail_modifier_list_node_dtor
-    );
+    pair_void!(new_rail_node_dtor, a_rail_modifier_list_node_dtor);
 
     #[test]
     fn rail_modifier_list_node_dtor_boundary() {
         const ENTRY: u32 = 0x0036_0d40;
-        fakes::boundary(old_rail_node_dtor, new_rail_node_dtor, 48, &|c, seed| {
+        fakes::boundary(new_rail_node_dtor, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, 0x08, 0x20);
         });
     }
@@ -2278,17 +2176,12 @@ mod tests {
     // --- ModObj_v03 (0x360da0). --------------------------------------------------------------
     // Branches: none; virtual slot 0x190 called with signed deltas and adjusted receiver.
 
-    pair_void!(
-        old_mod_obj_v03,
-        new_mod_obj_v03,
-        ssx3_ee::s12::f_00360da0__generated,
-        a_mod_obj_v03
-    );
+    pair_void!(new_mod_obj_v03, a_mod_obj_v03);
 
     #[test]
     fn mod_obj_v03_boundary() {
         const ENTRY: u32 = 0x0036_0da0;
-        fakes::boundary(old_mod_obj_v03, new_mod_obj_v03, 64, &|c, seed| {
+        fakes::boundary(new_mod_obj_v03, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let vt = F + 0x3000;
@@ -2312,18 +2205,12 @@ mod tests {
     // --- AnimObject_v30 (0x361068). ----------------------------------------------------------
     // Leaf: no branches; input * 30.0f on FpuF32.
 
-    pair_f0!(
-        old_anim_v30,
-        new_anim_v30,
-        ssx3_ee::s12::f_00361068__generated,
-        a_anim_object_v30
-    );
+    pair_f0!(new_anim_v30, a_anim_object_v30);
 
     #[test]
     fn anim_object_v30_boundary() {
         const ENTRY: u32 = 0x0036_1068;
         fakes::boundary_mapped(
-            old_anim_v30,
             new_anim_v30,
             64,
             &|c, seed| {
@@ -2350,18 +2237,12 @@ mod tests {
     // Leaf. Branches: finished word zero (f0 = time, v0 = 0) and non-zero (f0 = 0, v0 = word,
     // including high-bit words); whole v0 compared.
 
-    pair_v0_f0!(
-        old_anim_v53,
-        new_anim_v53,
-        ssx3_ee::s12::f_00361158__generated,
-        a_anim_object_v53
-    );
+    pair_v0_f0!(new_anim_v53, a_anim_object_v53);
 
     #[test]
     fn anim_object_v53_boundary() {
         const ENTRY: u32 = 0x0036_1158;
         fakes::boundary_mapped(
-            old_anim_v53,
             new_anim_v53,
             64,
             &|c, seed| {
@@ -2389,18 +2270,12 @@ mod tests {
     // --- AnimObject_v31 (0x361170). ----------------------------------------------------------
     // Leaf. Branches: time +0x10 >= 0 (1) and < 0 (-1, including -0? -0 has key 0 so >= 0).
 
-    pair_u64!(
-        old_anim_v31,
-        new_anim_v31,
-        ssx3_ee::s12::f_00361170__generated,
-        a_anim_object_v31
-    );
+    pair_u64!(new_anim_v31, a_anim_object_v31);
 
     #[test]
     fn anim_object_v31_boundary() {
         const ENTRY: u32 = 0x0036_1170;
         fakes::boundary_mapped(
-            old_anim_v31,
             new_anim_v31,
             64,
             &|c, seed| {
@@ -2429,17 +2304,12 @@ mod tests {
     // --- IntersectInfo_dtor_3 (0x361340). ---------------------------------------------------
     // Branches: flags bit 0 clear/set; vtable at +0x84.
 
-    pair_void!(
-        old_intersect_dtor,
-        new_intersect_dtor,
-        ssx3_ee::s12::f_00361340__generated,
-        a_intersect_info_dtor_3
-    );
+    pair_void!(new_intersect_dtor, a_intersect_info_dtor_3);
 
     #[test]
     fn intersect_info_dtor_3_boundary() {
         const ENTRY: u32 = 0x0036_1340;
-        fakes::boundary(old_intersect_dtor, new_intersect_dtor, 48, &|c, seed| {
+        fakes::boundary(new_intersect_dtor, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, INTERSECT_INFO_VTABLE_OFF, 0x100);
         });
     }
@@ -2447,41 +2317,25 @@ mod tests {
     // --- AnimTeeter_dtor (0x361400). --------------------------------------------------------
     // Branches: flags bit 0 clear/set; vtable at +0x50; base dtor always at this+0x30 with a1=0.
 
-    pair_void!(
-        old_anim_teeter_dtor,
-        new_anim_teeter_dtor,
-        ssx3_ee::s12::f_00361400__generated,
-        a_anim_teeter_dtor
-    );
+    pair_void!(new_anim_teeter_dtor, a_anim_teeter_dtor);
 
     #[test]
     fn anim_teeter_dtor_boundary() {
         const ENTRY: u32 = 0x0036_1400;
-        fakes::boundary(
-            old_anim_teeter_dtor,
-            new_anim_teeter_dtor,
-            48,
-            &|c, seed| {
-                destructor_fixture(c, seed, ENTRY, ANIM_TEETER_VTABLE_OFF, 0x80);
-            },
-        );
+        fakes::boundary(new_anim_teeter_dtor, 48, &|c, seed| {
+            destructor_fixture(c, seed, ENTRY, ANIM_TEETER_VTABLE_OFF, 0x80);
+        });
     }
 
     // --- AnimTeeter_v31 (0x361460). ---------------------------------------------------------
     // Leaf. Branches: time +4 >= 0 (1) and < 0 (-1).
 
-    pair_u64!(
-        old_anim_teeter_v31,
-        new_anim_teeter_v31,
-        ssx3_ee::s12::f_00361460__generated,
-        a_anim_teeter_v31
-    );
+    pair_u64!(new_anim_teeter_v31, a_anim_teeter_v31);
 
     #[test]
     fn anim_teeter_v31_boundary() {
         const ENTRY: u32 = 0x0036_1460;
         fakes::boundary_mapped(
-            old_anim_teeter_v31,
             new_anim_teeter_v31,
             64,
             &|c, seed| {
@@ -2510,17 +2364,12 @@ mod tests {
     // --- BoostModifier_v01 (0x361488). ------------------------------------------------------
     // Branches: flags bit 0 clear/set; vtable at +4.
 
-    pair_void!(
-        old_boost_v01,
-        new_boost_v01,
-        ssx3_ee::s12::f_00361488__generated,
-        a_boost_modifier_v01
-    );
+    pair_void!(new_boost_v01, a_boost_modifier_v01);
 
     #[test]
     fn boost_modifier_v01_boundary() {
         const ENTRY: u32 = 0x0036_1488;
-        fakes::boundary(old_boost_v01, new_boost_v01, 48, &|c, seed| {
+        fakes::boundary(new_boost_v01, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, BOOST_MODIFIER_VTABLE_OFF, 0x20);
         });
     }
@@ -2528,18 +2377,12 @@ mod tests {
     // --- FloatRail_v49 (0x3615a8). ----------------------------------------------------------
     // Leaf. Branches: none; indices 0..3 and -1 exercise signed multiply/add addressing.
 
-    pair_u64!(
-        old_float_rail,
-        new_float_rail,
-        ssx3_ee::s12::f_003615a8__generated,
-        a_float_rail_v49
-    );
+    pair_u64!(new_float_rail, a_float_rail_v49);
 
     #[test]
     fn float_rail_v49_boundary() {
         const ENTRY: u32 = 0x0036_15a8;
         fakes::boundary_mapped(
-            old_float_rail,
             new_float_rail,
             64,
             &|c, seed| {
@@ -2568,18 +2411,12 @@ mod tests {
     // --- SpringRail_v49 (0x3615c0). ---------------------------------------------------------
     // Leaf. Branches: none; indices 0..3 and -1 exercise signed multiply/add addressing.
 
-    pair_u64!(
-        old_spring_rail,
-        new_spring_rail,
-        ssx3_ee::s12::f_003615c0__generated,
-        a_spring_rail_v49
-    );
+    pair_u64!(new_spring_rail, a_spring_rail_v49);
 
     #[test]
     fn spring_rail_v49_boundary() {
         const ENTRY: u32 = 0x0036_15c0;
         fakes::boundary_mapped(
-            old_spring_rail,
             new_spring_rail,
             64,
             &|c, seed| {
@@ -2608,17 +2445,12 @@ mod tests {
     // --- PositionModifier_v01 (0x3618c8). ---------------------------------------------------
     // Branches: flags bit 0 clear/set; vtable at +0.
 
-    pair_void!(
-        old_position_v01,
-        new_position_v01,
-        ssx3_ee::s12::f_003618c8__generated,
-        a_position_modifier_v01
-    );
+    pair_void!(new_position_v01, a_position_modifier_v01);
 
     #[test]
     fn position_modifier_v01_boundary() {
         const ENTRY: u32 = 0x0036_18c8;
-        fakes::boundary(old_position_v01, new_position_v01, 48, &|c, seed| {
+        fakes::boundary(new_position_v01, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, 0, 0x20);
         });
     }
@@ -2627,9 +2459,7 @@ mod tests {
     // Leaf. Branches: none; copy to this+0x10/+0x20, including src aliasing this and this+0x10.
 
     pair_void!(
-        old_position_bounds,
         new_position_bounds,
-        ssx3_ee::s12::f_00361918__generated,
         a_position_modifier_set_transform_bounds
     );
 
@@ -2637,7 +2467,6 @@ mod tests {
     fn position_modifier_set_transform_bounds_boundary() {
         const ENTRY: u32 = 0x0036_1918;
         fakes::boundary_mapped(
-            old_position_bounds,
             new_position_bounds,
             64,
             &|c, seed| {
@@ -2670,17 +2499,12 @@ mod tests {
     // --- ParentModifier_v01 (0x361988). -----------------------------------------------------
     // Branches: flags bit 0 clear/set; vtable at +0.
 
-    pair_void!(
-        old_parent_v01,
-        new_parent_v01,
-        ssx3_ee::s12::f_00361988__generated,
-        a_parent_modifier_v01
-    );
+    pair_void!(new_parent_v01, a_parent_modifier_v01);
 
     #[test]
     fn parent_modifier_v01_boundary() {
         const ENTRY: u32 = 0x0036_1988;
-        fakes::boundary(old_parent_v01, new_parent_v01, 48, &|c, seed| {
+        fakes::boundary(new_parent_v01, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, 0, 0x20);
         });
     }
@@ -2688,17 +2512,12 @@ mod tests {
     // --- MagnetModifier_v01 (0x3619e0). -----------------------------------------------------
     // Branches: flags bit 0 clear/set; vtable at +0.
 
-    pair_void!(
-        old_magnet_v01,
-        new_magnet_v01,
-        ssx3_ee::s12::f_003619e0__generated,
-        a_magnet_modifier_v01
-    );
+    pair_void!(new_magnet_v01, a_magnet_modifier_v01);
 
     #[test]
     fn magnet_modifier_v01_boundary() {
         const ENTRY: u32 = 0x0036_19e0;
-        fakes::boundary(old_magnet_v01, new_magnet_v01, 48, &|c, seed| {
+        fakes::boundary(new_magnet_v01, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, 0, 0x20);
         });
     }
@@ -2706,18 +2525,12 @@ mod tests {
     // --- MagnetModifier_SetTransformBounds (0x361a30). --------------------------------------
     // Leaf. Branches: none; copy to this+0x20/+0x30, including src aliasing this / this+0x10.
 
-    pair_void!(
-        old_magnet_bounds,
-        new_magnet_bounds,
-        ssx3_ee::s12::f_00361a30__generated,
-        a_magnet_modifier_set_transform_bounds
-    );
+    pair_void!(new_magnet_bounds, a_magnet_modifier_set_transform_bounds);
 
     #[test]
     fn magnet_modifier_set_transform_bounds_boundary() {
         const ENTRY: u32 = 0x0036_1a30;
         fakes::boundary_mapped(
-            old_magnet_bounds,
             new_magnet_bounds,
             64,
             &|c, seed| {
@@ -2750,17 +2563,12 @@ mod tests {
     // --- AvaSplineModifier_v01 (0x361aa8). --------------------------------------------------
     // Branches: flags bit 0 clear/set; vtable at +0.
 
-    pair_void!(
-        old_ava_v01,
-        new_ava_v01,
-        ssx3_ee::s12::f_00361aa8__generated,
-        a_ava_spline_modifier_v01
-    );
+    pair_void!(new_ava_v01, a_ava_spline_modifier_v01);
 
     #[test]
     fn ava_spline_modifier_v01_boundary() {
         const ENTRY: u32 = 0x0036_1aa8;
-        fakes::boundary(old_ava_v01, new_ava_v01, 48, &|c, seed| {
+        fakes::boundary(new_ava_v01, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, 0, 0x20);
         });
     }
@@ -2768,18 +2576,12 @@ mod tests {
     // --- AvaSplineModifier_SetTransformBounds (0x361ae0). -----------------------------------
     // Leaf. Branches: none; copy to this+0x10/+0x20, including src alias cases.
 
-    pair_void!(
-        old_ava_bounds,
-        new_ava_bounds,
-        ssx3_ee::s12::f_00361ae0__generated,
-        a_ava_spline_modifier_set_transform_bounds
-    );
+    pair_void!(new_ava_bounds, a_ava_spline_modifier_set_transform_bounds);
 
     #[test]
     fn ava_spline_modifier_set_transform_bounds_boundary() {
         const ENTRY: u32 = 0x0036_1ae0;
         fakes::boundary_mapped(
-            old_ava_bounds,
             new_ava_bounds,
             64,
             &|c, seed| {
@@ -2812,18 +2614,12 @@ mod tests {
     // --- SplineModifier_SetTransformBounds (0x361b60). --------------------------------------
     // Leaf. Branches: none; copy to this+0x10/+0x20, including src alias cases.
 
-    pair_void!(
-        old_spline_bounds,
-        new_spline_bounds,
-        ssx3_ee::s12::f_00361b60__generated,
-        a_spline_modifier_set_transform_bounds
-    );
+    pair_void!(new_spline_bounds, a_spline_modifier_set_transform_bounds);
 
     #[test]
     fn spline_modifier_set_transform_bounds_boundary() {
         const ENTRY: u32 = 0x0036_1b60;
         fakes::boundary_mapped(
-            old_spline_bounds,
             new_spline_bounds,
             64,
             &|c, seed| {
@@ -2857,9 +2653,7 @@ mod tests {
     // Leaf. Branches: none; sub-pointer at this+0x3c, copy to sub+0x30/+0x40.
 
     pair_void!(
-        old_multi_bounds,
         new_multi_bounds,
-        ssx3_ee::s12::f_00361bf0__generated,
         a_multi_spline_modifier_set_transform_bounds
     );
 
@@ -2867,7 +2661,6 @@ mod tests {
     fn multi_spline_modifier_set_transform_bounds_boundary() {
         const ENTRY: u32 = 0x0036_1bf0;
         fakes::boundary_mapped(
-            old_multi_bounds,
             new_multi_bounds,
             64,
             &|c, seed| {
@@ -2897,17 +2690,12 @@ mod tests {
     // --- RollerModifier_v01 (0x361c78). -----------------------------------------------------
     // Branches: flags bit 0 clear/set; vtable at +0.
 
-    pair_void!(
-        old_roller_v01,
-        new_roller_v01,
-        ssx3_ee::s12::f_00361c78__generated,
-        a_roller_modifier_v01
-    );
+    pair_void!(new_roller_v01, a_roller_modifier_v01);
 
     #[test]
     fn roller_modifier_v01_boundary() {
         const ENTRY: u32 = 0x0036_1c78;
-        fakes::boundary(old_roller_v01, new_roller_v01, 48, &|c, seed| {
+        fakes::boundary(new_roller_v01, 48, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, 0, 0x20);
         });
     }
@@ -2915,18 +2703,12 @@ mod tests {
     // --- RollerModifier_IsTransformFinished (0x361cb0). ------------------------------------
     // Leaf. Branches: radius >= 17.0f (1) and < 17.0f (0), including exact 17.0 and negatives.
 
-    pair_u64!(
-        old_roller_finished,
-        new_roller_finished,
-        ssx3_ee::s12::f_00361cb0__generated,
-        a_roller_modifier_is_transform_finished
-    );
+    pair_u64!(new_roller_finished, a_roller_modifier_is_transform_finished);
 
     #[test]
     fn roller_modifier_is_transform_finished_boundary() {
         const ENTRY: u32 = 0x0036_1cb0;
         fakes::boundary_mapped(
-            old_roller_finished,
             new_roller_finished,
             64,
             &|c, seed| {
@@ -2955,18 +2737,12 @@ mod tests {
     // --- RollerModifier_SetTransformBounds (0x361d00). -------------------------------------
     // Leaf. Branches: none; copy to this+0x220/+0x230, including src alias cases.
 
-    pair_void!(
-        old_roller_bounds,
-        new_roller_bounds,
-        ssx3_ee::s12::f_00361d00__generated,
-        a_roller_modifier_set_transform_bounds
-    );
+    pair_void!(new_roller_bounds, a_roller_modifier_set_transform_bounds);
 
     #[test]
     fn roller_modifier_set_transform_bounds_boundary() {
         const ENTRY: u32 = 0x0036_1d00;
         fakes::boundary_mapped(
-            old_roller_bounds,
             new_roller_bounds,
             64,
             &|c, seed| {
@@ -2995,18 +2771,12 @@ mod tests {
     // --- RailMan_v11 (0x361d78). -----------------------------------------------------------
     // Leaf: no branches; returns all ones.
 
-    pair_u64!(
-        old_rail_man,
-        new_rail_man,
-        ssx3_ee::s12::f_00361d78__generated,
-        a_rail_man_v11
-    );
+    pair_u64!(new_rail_man, a_rail_man_v11);
 
     #[test]
     fn rail_man_v11_boundary() {
         const ENTRY: u32 = 0x0036_1d78;
         fakes::boundary_mapped(
-            old_rail_man,
             new_rail_man,
             32,
             &|c, seed| {
@@ -3021,18 +2791,12 @@ mod tests {
     // Leaf. Branches: flag byte zero -> time +0x28, nonzero (positive and negative) -> time +0;
     // each chosen time >= 0 (1) and < 0 (-1).
 
-    pair_u64!(
-        old_anim_combo,
-        new_anim_combo,
-        ssx3_ee::s12::f_00361d90__generated,
-        a_anim_combo_v31
-    );
+    pair_u64!(new_anim_combo, a_anim_combo_v31);
 
     #[test]
     fn anim_combo_v31_boundary() {
         const ENTRY: u32 = 0x0036_1d90;
         fakes::boundary_mapped(
-            old_anim_combo,
             new_anim_combo,
             64,
             &|c, seed| {
@@ -3072,17 +2836,12 @@ mod tests {
     // Branches: none; vtable at +0x3c, `ANIM_OBJECT_DTOR(this, flags)` receives whole this and
     // the whole incoming flags lane.
 
-    pair_void!(
-        old_anim_delta_dtor,
-        new_anim_delta_dtor,
-        ssx3_ee::s12::f_00361de0__generated,
-        a_anim_delta_dtor
-    );
+    pair_void!(new_anim_delta_dtor, a_anim_delta_dtor);
 
     #[test]
     fn anim_delta_dtor_boundary() {
         const ENTRY: u32 = 0x0036_1de0;
-        fakes::boundary(old_anim_delta_dtor, new_anim_delta_dtor, 64, &|c, seed| {
+        fakes::boundary(new_anim_delta_dtor, 64, &|c, seed| {
             destructor_fixture(c, seed, ENTRY, ANIM_DELTA_VTABLE_OFF, 0x60);
         });
     }

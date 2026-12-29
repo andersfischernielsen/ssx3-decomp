@@ -559,8 +559,7 @@ pub(crate) mod scripted {
                 "a guest call for the hips"
             );
         }
-        let body = ssx3_ee::s00::f_0011ff48__generated;
-        fall_back(c, prev_cell(get_hips_position), body)
+        fall_back(c, prev_cell(get_hips_position))
     }
 
     macro_rules! callees {
@@ -568,16 +567,16 @@ pub(crate) mod scripted {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != OPEN {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$body);
+                        return fall_back(c, prev_cell($name));
                     }
                     callee(c, $target)
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FF48),
+                    0x0011_ff48,
                     get_hips_position,
                     prev_cell(get_hips_position),
                 );
@@ -680,7 +679,6 @@ pub(crate) mod scripted {
             assert!(!cases.is_empty());
             SIDES.with(|s| s.set(Some([self.old, self.typed])));
             fakes::boundary_mapped(
-                |c| run_side(c, 0),
                 |c| run_side(c, 1),
                 cases.len() as u32,
                 &|c, i| {
@@ -735,7 +733,7 @@ pub(crate) mod scripted {
         (@entry $address:literal $shard:ident $old:ident $typed:ident $seeds:literal $fixture:expr) => {
             $crate::rider_frame::scripted::Entry {
                 address: $address,
-                old: ssx3_ee::$shard::$old,
+                old: ssx3_game_base::difftest::fakes::deleted_body,
                 typed: $typed,
                 seeds: $seeds,
                 fixture: $fixture,
@@ -1028,7 +1026,7 @@ mod tests {
 
     const FIND_NEARBY_LIGHTS: Entry = Entry {
         address: 0x0012_2088,
-        old: ssx3_ee::s00::f_00122088__generated,
+        old: ssx3_game_base::difftest::fakes::deleted_body,
         typed: rider_find_nearby_lights,
         seeds: 8,
         fixture: lights,

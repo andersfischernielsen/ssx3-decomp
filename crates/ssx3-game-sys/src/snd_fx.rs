@@ -939,19 +939,12 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_skipping(old, typed, entry, seeds, &[], fix);
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_skipping(typed, entry, seeds, &[], fix);
     }
 
     /// [`run`] with RAM ranges left out of the comparison.
     fn run_skipping(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -959,7 +952,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -988,7 +980,7 @@ mod tests {
         ($name:ident, $gen:path, $word:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = sx(c.bus.read32($word));
                 c.pc = c.g[RA][0] as u32;
@@ -996,38 +988,106 @@ mod tests {
         };
     }
 
-    fake_word!(fake_mask, ssx3_ee::s13::f_003b8290__generated, ANS_MASK);
-    fake_word!(fake_wrapper, ssx3_ee::s13::f_003c36a8__generated, ANSWER);
-    fake_word!(fake_send, ssx3_ee::s13::f_003b83a0__generated, ANSWER);
-    fake_word!(fake_lock, ssx3_ee::s13::f_003b58a0__generated, ANSWER);
-    fake_word!(fake_unlock, ssx3_ee::s13::f_003b58d8__generated, ANSWER);
-    fake_word!(fake_spu_volume, ssx3_ee::s13::f_003c36c8__generated, ANSWER);
-    fake_word!(fake_aux, ssx3_ee::s13::f_003b88c8__generated, ANSWER);
-    fake_word!(fake_handle, ssx3_ee::s13::f_003ba6e8__generated, ANS_HANDLE);
-    fake_word!(fake_fx_enable, ssx3_ee::s13::f_003c2ec8__generated, ANSWER);
-    fake_word!(fake_stop, ssx3_ee::s13::f_003b89e0__generated, ANSWER);
-    fake_word!(fake_lowpass, ssx3_ee::s13::f_003c3178__generated, ANSWER);
-    fake_word!(fake_group, ssx3_ee::s13::f_003c35f8__generated, ANSWER);
-    fake_word!(fake_set_dma, ssx3_ee::s13::f_003c43c0__generated, ANSWER);
-    fake_word!(fake_from_spr, ssx3_ee::s13::f_003c4a38__generated, ANSWER);
-    fake_word!(fake_to_spr, ssx3_ee::s13::f_003c4978__generated, ANSWER);
-    fake_word!(fake_rpc, ssx3_ee::s13::f_003c0b10__generated, ANSWER);
+    fake_word!(
+        fake_mask,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANS_MASK
+    );
+    fake_word!(
+        fake_wrapper,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_send,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_lock,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_unlock,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_spu_volume,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_aux,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_handle,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANS_HANDLE
+    );
+    fake_word!(
+        fake_fx_enable,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_stop,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_lowpass,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_group,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_set_dma,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_from_spr,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_to_spr,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_rpc,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
     fake_word!(
         fake_big_endian,
-        ssx3_ee::s13::f_003c72f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ANS_RBE
     );
-    fake_word!(fake_send_cmd, ssx3_ee::s15::f_004261b0__generated, ANSWER);
-    fake_word!(fake_isend_cmd, ssx3_ee::s15::f_004261f0__generated, ANSWER);
+    fake_word!(
+        fake_send_cmd,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_isend_cmd,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
 
     /// `SND_GetFxParams(bus, kind)`: a record of its own per kind (`RECS + (kind << 4)`).
     fn fake_get_fx(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_fx),
-                ssx3_ee::s13::f_003b8218__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_fx));
         }
         let kind = c.g[A1][0] as u32;
         c.g[V0][0] = sx(RECS.wrapping_add(kind << 4));
@@ -1037,11 +1097,7 @@ mod tests {
     /// `SND_SetFxVolume(bus, flags, c, pair)`: records the pair it was given.
     fn fake_fx_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fx_volume),
-                ssx3_ee::s13::f_003b84e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_fx_volume));
         }
         let p = c.g[A3][0] as u32;
         let (x, y) = (c.bus.read32(p), c.bus.read32(p.wrapping_add(4)));
@@ -1055,7 +1111,7 @@ mod tests {
     /// the script at `NEXT_IDX` into `*cursor` and answer 1, then 0.
     fn fake_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next), ssx3_ee::s13::f_003baa00__generated);
+            return fall_back(c, prev_cell(fake_next));
         }
         let n = c.bus.read32(NEXT_N);
         c.bus.write32(NEXT_N, n + 1);
@@ -1073,7 +1129,7 @@ mod tests {
     /// `SND_SifDmaKick(0)`: frees eight queue slots (the signed byte at `+0xcc0` drops by 8).
     fn fake_kick(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_kick), ssx3_ee::s13::f_003c45e8__generated);
+            return fall_back(c, prev_cell(fake_kick));
         }
         let q = c.bus.read8(SYNC + SY_QUEUED);
         c.bus.write8(SYNC + SY_QUEUED, q.wrapping_sub(8));
@@ -1085,11 +1141,7 @@ mod tests {
     /// script word.
     fn fake_queue(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_queue),
-                ssx3_ee::s13::f_003c4668__generated,
-            );
+            return fall_back(c, prev_cell(fake_queue));
         }
         let q = c.bus.read8(SYNC + SY_QUEUED);
         c.bus.write8(SYNC + SY_QUEUED, q.wrapping_add(3));
@@ -1105,12 +1157,13 @@ mod tests {
         macro_rules! slot {
             ($shard:ident, $name:ident, $fake:expr) => {
                 (
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$name),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$name)),
                     $fake as fn(&mut Cpu),
+                    prev_cell($fake),
                 )
             };
         }
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 24] = [
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 24] = [
             slot!(s13, OVERRIDE_003B8290, fake_mask),
             slot!(s13, OVERRIDE_003B8218, fake_get_fx),
             slot!(s13, OVERRIDE_003C36A8, fake_wrapper),
@@ -1136,8 +1189,8 @@ mod tests {
             slot!(s15, OVERRIDE_004261B0, fake_send_cmd),
             slot!(s15, OVERRIDE_004261F0, fake_isend_cmd),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         put32(c, GATE, MAGIC);
         put32(c, ANSWER, 0);
@@ -1171,17 +1224,11 @@ mod tests {
     /// The image's defaults are overwritten by random bytes, so every byte copied is checked.
     #[test]
     fn iop_init_defaults_boundary() {
-        run(
-            ssx3_ee::s13::f_003c7480__generated,
-            a_iop_init_defaults,
-            0x003c_7480,
-            8,
-            &|c, r, _| {
-                elf_image(c);
-                fill(c, r, 0x0044_e1c8, 0x98 / 4);
-                fill(c, r, LAYOUTS, 0xa8 / 4);
-            },
-        );
+        run(a_iop_init_defaults, 0x003c_7480, 8, &|c, r, _| {
+            elf_image(c);
+            fill(c, r, 0x0044_e1c8, 0x98 / 4);
+            fill(c, r, LAYOUTS, 0xa8 / 4);
+        });
     }
 
     fn decoder_fixture(c: &mut Cpu, r: &mut Rng) {
@@ -1191,40 +1238,27 @@ mod tests {
 
     #[test]
     fn register_pcm16_decoders_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9268__generated,
-            a_register_pcm16_decoders,
-            0x003c_9268,
-            4,
-            &|c, r, _| decoder_fixture(c, r),
-        );
+        run(a_register_pcm16_decoders, 0x003c_9268, 4, &|c, r, _| {
+            decoder_fixture(c, r)
+        });
     }
 
     #[test]
     fn register_eaxa_decoders_boundary() {
-        run(
-            ssx3_ee::s14::f_003c92b0__generated,
-            a_register_eaxa_decoders,
-            0x003c_92b0,
-            4,
-            &|c, r, _| decoder_fixture(c, r),
-        );
+        run(a_register_eaxa_decoders, 0x003c_92b0, 4, &|c, r, _| {
+            decoder_fixture(c, r)
+        });
     }
 
     #[test]
     fn register_utk_decoders_boundary() {
-        run(
-            ssx3_ee::s14::f_003c92f8__generated,
-            a_register_utk_decoders,
-            0x003c_92f8,
-            4,
-            &|c, r, _| decoder_fixture(c, r),
-        );
+        run(a_register_utk_decoders, 0x003c_92f8, 4, &|c, r, _| {
+            decoder_fixture(c, r)
+        });
     }
 
     // --- Effects. ------------------------------------------------------------------------------
 
-    store_v0!(set_fx_old, ssx3_ee::s13::f_003b82b8__generated);
     store_v0!(set_fx_new, a_set_fx);
 
     /// With and without kind bits (all of 0x1f8 taken), bus indexes with bit 9 and low bits,
@@ -1232,7 +1266,7 @@ mod tests {
     /// level is passed or zeroed), a halfword with its high bits set.
     #[test]
     fn set_fx_boundary() {
-        run(set_fx_old, set_fx_new, 0x003b_82b8, SEEDS, &|c, r, _| {
+        run(set_fx_new, 0x003b_82b8, SEEDS, &|c, r, _| {
             arm(c);
             put32(
                 c,
@@ -1249,7 +1283,6 @@ mod tests {
         });
     }
 
-    store_v0!(set_fx_send_old, ssx3_ee::s13::f_003b83a0__generated);
     store_v0!(set_fx_send_new, a_set_fx_send);
 
     /// Each kind and combination (none takes all), bus indexes 0..7 and 0x200, levels that
@@ -1257,136 +1290,96 @@ mod tests {
     /// volume call got is compared through `PAIR`.
     #[test]
     fn set_fx_send_boundary() {
-        run(
-            set_fx_send_old,
-            set_fx_send_new,
-            0x003b_83a0,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, STATE, 0x300 / 4);
-                arm(c);
-                let count = pick(r, &[0, 1, 3, 8, 0xffff, 0x8000]);
-                channels(c, r, count);
-                let kinds = pick(
-                    r,
-                    &[0, 0x10, 0x20, 0x40, 0x30, 0x70, 0x60, 0x50, 0x1f8, 0x100],
-                );
-                let bus = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 0x200]);
-                let rnd = r.next_u32();
-                let level = pick(r, &[0, 1, 127, 100, 0xff, 0x80, 0xffff_ffff, rnd]);
-                args(c, &[kinds | bus, level]);
-            },
-        );
+        run(set_fx_send_new, 0x003b_83a0, SEEDS, &|c, r, _| {
+            fill(c, r, STATE, 0x300 / 4);
+            arm(c);
+            let count = pick(r, &[0, 1, 3, 8, 0xffff, 0x8000]);
+            channels(c, r, count);
+            let kinds = pick(
+                r,
+                &[0, 0x10, 0x20, 0x40, 0x30, 0x70, 0x60, 0x50, 0x1f8, 0x100],
+            );
+            let bus = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 0x200]);
+            let rnd = r.next_u32();
+            let level = pick(r, &[0, 1, 127, 100, 0xff, 0x80, 0xffff_ffff, rnd]);
+            args(c, &[kinds | bus, level]);
+        });
     }
 
-    store_v0!(set_fx_volume_old, ssx3_ee::s13::f_003b84e0__generated);
     store_v0!(set_fx_volume_new, a_set_fx_volume);
 
     /// Flag bit 8 set and clear, buses 0..7, a pair at an odd address (the unaligned copy).
     #[test]
     fn set_fx_volume_boundary() {
-        run(
-            set_fx_volume_old,
-            set_fx_volume_new,
-            0x003b_84e0,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, FX_BUS_PAN - 0x10, 0x100 / 4);
-                fill(c, r, PAIR_SRC, 8);
-                arm(c);
-                let pair = PAIR_SRC + seed % 7;
-                let rnd = r.next_u32();
-                let flags = pick(r, &[0, 8, 0x18, 1, rnd]);
-                let (bus, a2) = (r.next_u32() % 8, r.next_u32());
-                args(c, &[bus, flags, a2, pair]);
-            },
-        );
+        run(set_fx_volume_new, 0x003b_84e0, SEEDS, &|c, r, seed| {
+            fill(c, r, FX_BUS_PAN - 0x10, 0x100 / 4);
+            fill(c, r, PAIR_SRC, 8);
+            arm(c);
+            let pair = PAIR_SRC + seed % 7;
+            let rnd = r.next_u32();
+            let flags = pick(r, &[0, 8, 0x18, 1, rnd]);
+            let (bus, a2) = (r.next_u32() % 8, r.next_u32());
+            args(c, &[bus, flags, a2, pair]);
+        });
     }
 
-    store_v0!(set_fx_enable_old, ssx3_ee::s13::f_003b8700__generated);
     store_v0!(set_fx_enable_new, a_set_fx_enable);
 
     /// No channel (negative answer), a handle with zero to four channels walked, indexes 0..7.
     #[test]
     fn set_fx_enable_boundary() {
-        run(
-            set_fx_enable_old,
-            set_fx_enable_new,
-            0x003b_8700,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                channels(c, r, 8);
-                cursor_script(c, r);
-                let (handle, enable) = (r.next_u32(), r.next_u32());
-                args(c, &[handle, enable]);
-            },
-        );
+        run(set_fx_enable_new, 0x003b_8700, SEEDS, &|c, r, _| {
+            arm(c);
+            channels(c, r, 8);
+            cursor_script(c, r);
+            let (handle, enable) = (r.next_u32(), r.next_u32());
+            args(c, &[handle, enable]);
+        });
     }
 
     /// Counts 0, 1, 3, 8 and negative.
     #[test]
     fn stop_all_boundary() {
-        run(
-            ssx3_ee::s13::f_003b8a38__generated,
-            a_stop_all,
-            0x003b_8a38,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let count = pick(r, &[0, 1, 3, 8, 0xfffe, 0x8000]);
-                channels(c, r, count);
-            },
-        );
+        run(a_stop_all, 0x003b_8a38, SEEDS, &|c, r, _| {
+            arm(c);
+            let count = pick(r, &[0, 1, 3, 8, 0xfffe, 0x8000]);
+            channels(c, r, count);
+        });
     }
 
-    store_v0!(set_lowpass_old, ssx3_ee::s13::f_003b8978__generated);
     store_v0!(set_lowpass_new, a_set_lowpass);
 
     /// No channel (negative answer: the loop is skipped), zero to four channels walked.
     #[test]
     fn set_lowpass_boundary() {
-        run(
-            set_lowpass_old,
-            set_lowpass_new,
-            0x003b_8978,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                cursor_script(c, r);
-                let (handle, cutoff) = (r.next_u32(), r.next_u32());
-                args(c, &[handle, cutoff]);
-            },
-        );
+        run(set_lowpass_new, 0x003b_8978, SEEDS, &|c, r, _| {
+            arm(c);
+            cursor_script(c, r);
+            let (handle, cutoff) = (r.next_u32(), r.next_u32());
+            args(c, &[handle, cutoff]);
+        });
     }
 
     /// The IOP mode byte clear, set and 0xff; effect 1 (the second RPC with the parameter word)
     /// and others (the fixed request).
     #[test]
     fn iop_set_effect_boundary() {
-        run(
-            ssx3_ee::s13::f_003c3450__generated,
-            a_iop_set_effect,
-            0x003c_3450,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, MIXER, 0x20 / 4);
-                put8(c, STATE + ST_IOP_MODE, pick(r, &[0, 1, 0xff]));
-                put32(c, IOP_PARAM_PTR, DATA + 0xf000);
-                let rbe = r.next_u32();
-                put32(c, ANS_RBE, rbe);
-                args(c, &[pick(r, &[1, 1, 0, 2, 5, 0xffff_ffff])]);
-            },
-        );
+        run(a_iop_set_effect, 0x003c_3450, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, MIXER, 0x20 / 4);
+            put8(c, STATE + ST_IOP_MODE, pick(r, &[0, 1, 0xff]));
+            put32(c, IOP_PARAM_PTR, DATA + 0xf000);
+            let rbe = r.next_u32();
+            put32(c, ANS_RBE, rbe);
+            args(c, &[pick(r, &[1, 1, 0, 2, 5, 0xffff_ffff])]);
+        });
     }
 
-    store_v0!(wrapper_old, ssx3_ee::s13::f_003c36a8__generated);
     store_v0!(wrapper_new, a_apply_group_effect_wrapper);
 
     #[test]
     fn apply_group_effect_wrapper_boundary() {
-        run(wrapper_old, wrapper_new, 0x003c_36a8, 8, &|c, r, _| {
+        run(wrapper_new, 0x003c_36a8, 8, &|c, r, _| {
             arm(c);
             let (bus, kind) = (r.next_u32(), r.next_u32());
             args(c, &[bus, kind]);
@@ -1395,13 +1388,12 @@ mod tests {
 
     // --- Strings. ------------------------------------------------------------------------------
 
-    store_v0!(str_cat_old, ssx3_ee::s13::f_003c15d8__generated);
     store_v0!(str_cat_new, a_str_cat);
 
     /// Empty and non-empty destination and source (lengths 0..9, bytes with the high bit set).
     #[test]
     fn str_cat_boundary() {
-        run(str_cat_old, str_cat_new, 0x003c_15d8, SEEDS, &|c, r, _| {
+        run(str_cat_new, 0x003c_15d8, SEEDS, &|c, r, _| {
             fill(c, r, STRS, 0x100 / 4);
             let dst = STRS + 0x10 * (r.next_u32() % 4);
             let src = STRS + 0x80 + 0x10 * (r.next_u32() % 4);
@@ -1433,18 +1425,8 @@ mod tests {
         }
     }
 
-    fn dma_to_old(c: &mut Cpu) {
-        ssx3_ee::s13::f_003c4978__generated(c);
-        snapshot(c);
-    }
-
     fn dma_to_new(c: &mut Cpu) {
         a_dma_to_spr(c);
-        snapshot(c);
-    }
-
-    fn dma_from_old(c: &mut Cpu) {
-        ssx3_ee::s13::f_003c4a38__generated(c);
         snapshot(c);
     }
 
@@ -1485,24 +1467,16 @@ mod tests {
     /// RAM and the scratchpad (copied into RAM) are compared.
     #[test]
     fn dma_to_spr_boundary() {
-        run(
-            dma_to_old,
-            dma_to_new,
-            0x003c_4978,
-            DMA_SEEDS,
-            &|c, r, seed| dma_fixture(c, r, seed, true),
-        );
+        run(dma_to_new, 0x003c_4978, DMA_SEEDS, &|c, r, seed| {
+            dma_fixture(c, r, seed, true)
+        });
     }
 
     #[test]
     fn dma_from_spr_boundary() {
-        run(
-            dma_from_old,
-            dma_from_new,
-            0x003c_4a38,
-            DMA_SEEDS,
-            &|c, r, seed| dma_fixture(c, r, seed, false),
-        );
+        run(dma_from_new, 0x003c_4a38, DMA_SEEDS, &|c, r, seed| {
+            dma_fixture(c, r, seed, false)
+        });
     }
 
     /// The channel 8/9 registers the old save/restore pair kept, in the order of the saved
@@ -1526,23 +1500,16 @@ mod tests {
     #[test]
     fn save_spr_dma_boundary() {
         let saved = SYNC + SY_SAVED_REGS..SYNC + SY_SPR_MEM;
-        run_skipping(
-            ssx3_ee::s13::f_003c09b8__generated,
-            a_save_spr_dma,
-            0x003c_09b8,
-            SEEDS,
-            &[saved],
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, SYNC + 0x1a00, 0x200 / 4);
-                let ptr = r.next_u32();
-                put32(c, SPR_BUF_PTR, ptr);
-                for reg in SAVED_DMA_REGS {
-                    let v = r.next_u32();
-                    c.bus.write32(reg, v);
-                }
-            },
-        );
+        run_skipping(a_save_spr_dma, 0x003c_09b8, SEEDS, &[saved], &|c, r, _| {
+            arm(c);
+            fill(c, r, SYNC + 0x1a00, 0x200 / 4);
+            let ptr = r.next_u32();
+            put32(c, SPR_BUF_PTR, ptr);
+            for reg in SAVED_DMA_REGS {
+                let v = r.next_u32();
+                c.bus.write32(reg, v);
+            }
+        });
     }
 
     /// The faked DMA call's arguments and all of RAM are compared. No longer compared: the
@@ -1551,18 +1518,12 @@ mod tests {
     /// more, and none of them is a CHCR, so the old writes start no DMA and leave RAM alone.
     #[test]
     fn restore_spr_dma_boundary() {
-        run(
-            ssx3_ee::s13::f_003c0a60__generated,
-            a_restore_spr_dma,
-            0x003c_0a60,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, SYNC + 0x1a00, 0x200 / 4);
-                let ptr = r.next_u32();
-                put32(c, SPR_BUF_PTR, ptr);
-            },
-        );
+        run(a_restore_spr_dma, 0x003c_0a60, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, SYNC + 0x1a00, 0x200 / 4);
+            let ptr = r.next_u32();
+            put32(c, SPR_BUF_PTR, ptr);
+        });
     }
 
     // --- SIF DMA queue. ------------------------------------------------------------------------
@@ -1595,56 +1556,42 @@ mod tests {
     /// non-blocking sends; a chosen byte left over from before (no entry picked).
     #[test]
     fn sif_dma_start_next_boundary() {
-        run(
-            ssx3_ee::s13::f_003c4450__generated,
-            a_sif_dma_start_next,
-            0x003c_4450,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, SYNC + 0xc00, 0x300 / 4);
-                fill(c, r, SIF_PACKET - 0x10, 0x60 / 4);
-                fill(c, r, STATE + 0x170, 0x20 / 4);
-                arm(c);
-                let used = queue_entries(c, r, 99);
-                let queued = pick(
-                    r,
-                    &[used, used.wrapping_sub(1), used + 1, 0, 28, 0x80, 0xff, 3],
-                );
-                put8(c, SYNC + SY_QUEUED, queued);
-                args(c, &[pick(r, &[0, 1, 5])]);
-            },
-        );
+        run(a_sif_dma_start_next, 0x003c_4450, SEEDS, &|c, r, _| {
+            fill(c, r, SYNC + 0xc00, 0x300 / 4);
+            fill(c, r, SIF_PACKET - 0x10, 0x60 / 4);
+            fill(c, r, STATE + 0x170, 0x20 / 4);
+            arm(c);
+            let used = queue_entries(c, r, 99);
+            let queued = pick(
+                r,
+                &[used, used.wrapping_sub(1), used + 1, 0, 28, 0x80, 0xff, 3],
+            );
+            put8(c, SYNC + SY_QUEUED, queued);
+            args(c, &[pick(r, &[0, 1, 5])]);
+        });
     }
 
-    store_v0!(sif_queue_old, ssx3_ee::s13::f_003c4668__generated);
     store_v0!(sif_queue_new, a_sif_dma_queue);
 
     /// Key 0x100 (direct) and others, sizes aligned and not, the request counter wrapping to
     /// zero, a free entry at any index or none (the full queue answers 0).
     #[test]
     fn sif_dma_queue_boundary() {
-        run(
-            sif_queue_old,
-            sif_queue_new,
-            0x003c_4668,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, SYNC + 0xc00, 0x300 / 4);
-                arm(c);
-                let free_at = r.next_u32() % 32;
-                queue_entries(c, r, free_at);
-                let counter = pick(r, &[0, 0xffff_ffff, 7, 0x7fff_ffff]);
-                put32(c, SYNC + SY_REQUEST, counter);
-                let key = pick(r, &[0x100, 0x100, 1, 7, 0]);
-                let rnd = r.next_u32();
-                let size = pick(r, &[0, 0x40, 0x41, 0x7f, 0x1000, 0xfff, rnd]);
-                let rest = [r.next_u32(), r.next_u32(), r.next_u32()];
-                args(c, &[key, rest[0], rest[1], size, rest[2]]);
-            },
-        );
+        run(sif_queue_new, 0x003c_4668, SEEDS, &|c, r, _| {
+            fill(c, r, SYNC + 0xc00, 0x300 / 4);
+            arm(c);
+            let free_at = r.next_u32() % 32;
+            queue_entries(c, r, free_at);
+            let counter = pick(r, &[0, 0xffff_ffff, 7, 0x7fff_ffff]);
+            put32(c, SYNC + SY_REQUEST, counter);
+            let key = pick(r, &[0x100, 0x100, 1, 7, 0]);
+            let rnd = r.next_u32();
+            let size = pick(r, &[0, 0x40, 0x41, 0x7f, 0x1000, 0xfff, rnd]);
+            let rest = [r.next_u32(), r.next_u32(), r.next_u32()];
+            args(c, &[key, rest[0], rest[1], size, rest[2]]);
+        });
     }
 
-    store_v0!(sif_upload_old, ssx3_ee::s13::f_003c4788__generated);
     store_v0!(sif_upload_new, a_sif_dma_upload);
 
     /// Nothing to send (zero and negative sizes), one chunk, exact and larger multiples of
@@ -1652,34 +1599,28 @@ mod tests {
     /// slots a chunk, so later chunks wait for the kick to free them) and without.
     #[test]
     fn sif_dma_upload_boundary() {
-        run(
-            sif_upload_old,
-            sif_upload_new,
-            0x003c_4788,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, SYNC + 0xc00, 0x100 / 4);
-                arm(c);
-                let queued = pick(r, &[0, 5, 20, 23, 24, 30, 40, 0xf0]);
-                put8(c, SYNC + SY_QUEUED, queued);
-                let bytes = pick(
-                    r,
-                    &[
-                        0,
-                        0xffff_ffff,
-                        5,
-                        0xfff,
-                        0x1000,
-                        0x1001,
-                        0x2500,
-                        0x3000,
-                        0x7000,
-                    ],
-                );
-                let rest = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-                args(c, &[rest[0], rest[1], rest[2], bytes, rest[3]]);
-            },
-        );
+        run(sif_upload_new, 0x003c_4788, SEEDS, &|c, r, _| {
+            fill(c, r, SYNC + 0xc00, 0x100 / 4);
+            arm(c);
+            let queued = pick(r, &[0, 5, 20, 23, 24, 30, 40, 0xf0]);
+            put8(c, SYNC + SY_QUEUED, queued);
+            let bytes = pick(
+                r,
+                &[
+                    0,
+                    0xffff_ffff,
+                    5,
+                    0xfff,
+                    0x1000,
+                    0x1001,
+                    0x2500,
+                    0x3000,
+                    0x7000,
+                ],
+            );
+            let rest = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
+            args(c, &[rest[0], rest[1], rest[2], bytes, rest[3]]);
+        });
     }
 
     /// A scanline a round, `pc` left where an event leaves it, the halt after sixty frames.

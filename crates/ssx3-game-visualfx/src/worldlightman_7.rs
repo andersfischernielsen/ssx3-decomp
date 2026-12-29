@@ -248,10 +248,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `worldlightman_7`).
@@ -289,11 +287,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_dtor),
-                ssx3_ee::s00::f_0011b978__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_dtor));
         }
         c.bus.write64(JOURNAL_DTOR_A0, c.g[A0][0]);
         c.bus.write64(JOURNAL_DTOR_A1, c.g[A1][0]);
@@ -303,11 +297,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         c.bus.write64(JOURNAL_DELETE_A0, c.g[A0][0]);
         let ra = c.g[RA][0] as u32;
@@ -317,13 +307,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B978),
-                fake_rider_dtor,
-                prev_cell(fake_rider_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
@@ -335,12 +321,6 @@ mod tests {
     // Bound: straight-line `jr ra`, no branches, no calls, no memory writes; both compare the
     // preserved whole `v0` and the return pc through RESULT/RESULT_PC.
 
-    fn old_free_part1(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f8ff8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write32(RESULT_PC, c.pc);
-    }
-
     fn new_free_part1(c: &mut Cpu) {
         a_attached_emitter_type_data_free_part1(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -350,7 +330,6 @@ mod tests {
     #[test]
     fn attached_emitter_type_data_free_part1_boundary() {
         fakes::boundary_mapped(
-            old_free_part1,
             new_free_part1,
             16,
             &|c, seed| {
@@ -362,12 +341,6 @@ mod tests {
         );
     }
 
-    fn old_free_part2(c: &mut Cpu) {
-        ssx3_ee::s10::f_002fa5f8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write32(RESULT_PC, c.pc);
-    }
-
     fn new_free_part2(c: &mut Cpu) {
         a_attached_emitter_type_data_free_part2(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -377,7 +350,6 @@ mod tests {
     #[test]
     fn attached_emitter_type_data_free_part2_boundary() {
         fakes::boundary_mapped(
-            old_free_part2,
             new_free_part2,
             16,
             &|c, seed| {
@@ -401,12 +373,6 @@ mod tests {
     //   `self` and `Rider_dtor` argument journaling.
     // Not reached by the deterministic boundary oracle: callee unwind paths and copy-loop event
     // deliveries (no cycles are charged and the 60 Hz machine never has an event due).
-
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f6388__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write32(RESULT_PC, c.pc);
-    }
 
     fn new_dtor(c: &mut Cpu) {
         a_rider_base_dtor_cheat_code(c);
@@ -448,6 +414,6 @@ mod tests {
 
     #[test]
     fn rider_base_dtor_cheat_code_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 96, &|c, seed| dtor_setup(c, seed));
+        fakes::boundary(new_dtor, 96, &|c, seed| dtor_setup(c, seed));
     }
 }

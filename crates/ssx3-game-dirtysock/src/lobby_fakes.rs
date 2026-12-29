@@ -3,7 +3,6 @@
 
 use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
 use crate::row_fakes::{self, Look, active, answer, callees, heap, stand_in};
-use crate::ssx3_ee;
 use Look::*;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -158,7 +157,7 @@ callees! {
 /// `ProtoAriesSend`: a text without a size ends at its NUL.
 fn fake_send(c: &mut Cpu) {
     if !active("lobby") {
-        return fall_back(c, prev_cell(fake_send), ssx3_ee::s14::f_003f5910__generated);
+        return fall_back(c, prev_cell(fake_send));
     }
     let size = c.g[T0][0];
     let text = if (size as i64) < 0 {
@@ -173,7 +172,7 @@ fn arm_all() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     arm();
     ONCE.call_once(|| {
-        let slot = std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5910);
+        let slot = 0x003f_5910;
         hook(slot, fake_send, prev_cell(fake_send));
     });
 }

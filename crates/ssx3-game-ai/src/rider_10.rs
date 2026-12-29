@@ -607,7 +607,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -616,7 +616,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -718,10 +718,6 @@ mod tests {
         c.bus.write128(a, v);
     }
 
-    fn old_speed(c: &mut Cpu) {
-        ssx3_ee::s00::f_00120378__generated(c);
-    }
-
     fn new_speed(c: &mut Cpu) {
         a_rider_update_speed_anims(c);
     }
@@ -742,7 +738,6 @@ mod tests {
     #[test]
     fn rider_update_speed_anims_boundary() {
         fakes::boundary_mapped(
-            old_speed,
             new_speed,
             1600,
             &|c, seed| {
@@ -868,10 +863,6 @@ mod tests {
         );
     }
 
-    fn old_leg(c: &mut Cpu) {
-        ssx3_ee::s00::f_00120d90__generated(c);
-    }
-
     fn new_leg(c: &mut Cpu) {
         a_rider_update_leg_ik_blend(c);
     }
@@ -900,7 +891,6 @@ mod tests {
     #[test]
     fn rider_update_leg_ik_blend_boundary() {
         fakes::boundary_mapped(
-            old_leg,
             new_leg,
             1200,
             &|c, seed| {
@@ -922,6 +912,23 @@ mod tests {
         );
     }
 
+    /// The leg-IK band words as the typed code documents them (the synthetic image holds hash
+    /// words there): towards 0 the step 0.05 and the lower edge -0.05, towards 1 the upper edge
+    /// 1.05, the step 0.05 and the lower edge 0.95.
+    fn put_leg_ik_constants(c: &mut Cpu) {
+        let gp = c.g[GP][0] as u32;
+        crate::difftest::put_equal_floats(
+            c,
+            &[
+                (gp - LIT_AIR_STEP, 0.05),
+                (gp - LIT_AIR_LOWER, -0.05),
+                (gp - LIT_GROUND_UPPER, 1.05),
+                (gp - LIT_GROUND_STEP, 0.05),
+                (gp - LIT_GROUND_LOWER, 0.95),
+            ],
+        );
+    }
+
     /// Typed only: at 120 and 240 Hz a tick carries `60/rate` of the 0.05 step, so the same
     /// wall-clock time moves the blend the same distance, towards 0 (air animation) and towards
     /// 1; and a blend inside the band of one tick snaps to the target at every rate.
@@ -930,6 +937,7 @@ mod tests {
         let run = |hz: u32, entry: u32, start: f32, ticks: u32| -> f32 {
             let mut c = crate::difftest::fresh();
             let _ = setup_rider(&mut c, 1, 0x5e07_003f_0000 ^ 0x120d91);
+            put_leg_ik_constants(&mut c);
             tick::set_for_test(&mut c, hz);
             c.bus.write32(FX_ENTRY, entry);
             c.bus.write32(RIDER + R_LEG_BLEND, start.to_bits());
@@ -954,10 +962,6 @@ mod tests {
             assert_eq!(run(hz, 0x15, 0.01, 1), 0.0, "{hz} Hz air");
             assert_eq!(run(hz, 0, 0.995, 1), 1.0, "{hz} Hz ground");
         }
-    }
-
-    fn old_overlaps(c: &mut Cpu) {
-        ssx3_ee::s00::f_00120e50__generated(c);
     }
 
     fn new_overlaps(c: &mut Cpu) {
@@ -1013,7 +1017,6 @@ mod tests {
     #[test]
     fn rider_refresh_overlaps_boundary() {
         fakes::boundary_mapped(
-            old_overlaps,
             new_overlaps,
             80,
             &|c, seed| {

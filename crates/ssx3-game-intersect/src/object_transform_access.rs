@@ -497,7 +497,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC || (c.bus.read32(ENABLED) >> $id) & 1 == 0 {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     behave(c, $id)
                 }
@@ -506,7 +506,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -617,9 +617,8 @@ mod tests {
     }
 
     // A scrambled machine at `entry`, no fake unwinding unless the fixture arms one, then `fix`.
-    fn run(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run(entry: u32, typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -682,7 +681,6 @@ mod tests {
         c.g[A1][0] = item_arg(r, current);
     }
 
-    wrapped!(old_msm_root, ssx3_ee::s11::f_0035aaf0__generated);
     wrapped!(
         typed_msm_root,
         a_multi_spline_modifier_get_root_transform_for
@@ -700,7 +698,7 @@ mod tests {
     // all ones, a pointer); on one armed seed in four a callee unwinds.
     #[test]
     fn multi_spline_modifier_get_root_transform_for_boundary() {
-        run(0x0035_aaf0, old_msm_root, typed_msm_root, &|c, r| {
+        run(0x0035_aaf0, typed_msm_root, &|c, r| {
             let current = msm_scene(c, r);
             script(c, r, ID_GET_MATRIX);
             arm_random(c, r, &[], &[ID_MSM_UPDATE, ID_GET_MATRIX]);
@@ -720,7 +718,6 @@ mod tests {
         });
     }
 
-    wrapped!(old_msm_anims, ssx3_ee::s11::f_0035ab60__generated);
     wrapped!(typed_msm_anims, a_multi_spline_modifier_get_anim_mats);
 
     // Branches: the record the modifier's own (a whole-register compare, as for slot 19): slot 26
@@ -737,7 +734,7 @@ mod tests {
     // one armed seed in four a callee unwinds.
     #[test]
     fn multi_spline_modifier_get_anim_mats_boundary() {
-        run(0x0035_ab60, old_msm_anims, typed_msm_anims, &|c, r| {
+        run(0x0035_ab60, typed_msm_anims, &|c, r| {
             let current = msm_scene(c, r);
             for id in IDS_HAS.into_iter().chain(IDS_ANIMS).chain(IDS_SET) {
                 script(c, r, id);
@@ -776,7 +773,6 @@ mod tests {
 
     // --- Floating_v29. ---------------------------------------------------------------------------
 
-    wrapped!(old_floating_mat, ssx3_ee::s12::f_00361800__generated);
     wrapped!(typed_floating_mat, a_floating_get_anim_mat);
 
     // The index: zero, small, the values whose `<< 6` reaches the sign bit and drops out of the
@@ -804,41 +800,35 @@ mod tests {
     // shift); on one armed seed in four the callee unwinds.
     #[test]
     fn floating_get_anim_mat_boundary() {
-        run(
-            0x0036_1800,
-            old_floating_mat,
-            typed_floating_mat,
-            &|c, r| {
-                for vt in FVT {
-                    fill(c, r, vt, 0x80);
-                    slot(c, r, vt, VT_UPDATE_MATRICES, FN_FLOAT_UPDATE);
-                }
-                fill(c, r, FLOATING, 0x40);
-                put32(c, FLOATING + FLOATING_VTABLE, pick(r, &FVT));
+        run(0x0036_1800, typed_floating_mat, &|c, r| {
+            for vt in FVT {
+                fill(c, r, vt, 0x80);
+                slot(c, r, vt, VT_UPDATE_MATRICES, FN_FLOAT_UPDATE);
+            }
+            fill(c, r, FLOATING, 0x40);
+            put32(c, FLOATING + FLOATING_VTABLE, pick(r, &FVT));
+            let w = r.next_u32();
+            let w = if r.next_u32() % 2 == 0 {
+                w | 0x1_0000
+            } else {
+                w & !0x1_0000
+            };
+            put32(c, FLOATING + 0x10, w);
+            arm_random(c, r, &[], &[ID_FLOAT_UPDATE]);
+            if r.next_u32() % 3 == 0 {
                 let w = r.next_u32();
-                let w = if r.next_u32() % 2 == 0 {
-                    w | 0x1_0000
-                } else {
-                    w & !0x1_0000
-                };
-                put32(c, FLOATING + 0x10, w);
-                arm_random(c, r, &[], &[ID_FLOAT_UPDATE]);
-                if r.next_u32() % 3 == 0 {
-                    let w = r.next_u32();
-                    mutate(c, ID_FLOAT_UPDATE, FLOATING + FLOATING_MATRICES, w);
-                }
-                c.g[A0][0] = junk(r, FLOATING);
-                c.g[A1][0] = match r.next_u32() % 4 {
-                    0 => word64(r),
-                    _ => pick(r, &INDICES),
-                };
-            },
-        );
+                mutate(c, ID_FLOAT_UPDATE, FLOATING + FLOATING_MATRICES, w);
+            }
+            c.g[A0][0] = junk(r, FLOATING);
+            c.g[A1][0] = match r.next_u32() % 4 {
+                0 => word64(r),
+                _ => pick(r, &INDICES),
+            };
+        });
     }
 
     // --- AnimObject_GetNodeIntersectMatrix. ------------------------------------------------------
 
-    wrapped!(old_node_matrix, ssx3_ee::s11::f_0034e320__generated);
     wrapped!(typed_node_matrix, a_anim_object_get_node_intersect_matrix);
 
     // Branches (a pure leaf: no calls): the frame table word at +0x48 zero (the identity matrix
@@ -847,7 +837,7 @@ mod tests {
     // count, the table words include ones whose sum crosses bit 31 and 2^32).
     #[test]
     fn anim_object_get_node_intersect_matrix_boundary() {
-        run(0x0034_e320, old_node_matrix, typed_node_matrix, &|c, r| {
+        run(0x0034_e320, typed_node_matrix, &|c, r| {
             fill(c, r, ANIM, 0x40);
             let table = match r.next_u32() % 5 {
                 0 | 1 => 0,
@@ -898,18 +888,6 @@ mod tests {
     // The old side follows the generated getter's pointer and stores the 0x40 bytes it points
     // at; the typed side stores the core's rows. The core answers no pointer: `v0` is zeroed on
     // both sides.
-    fn old_node_rows(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_0034e320__generated(c);
-        if c.pc == ra as u32 {
-            let at = c.g[V0][0] as u32;
-            for i in 0..16 {
-                let w = c.bus.read32(at.wrapping_add(4 * i));
-                put32(c, ROWS + 4 * i, w);
-            }
-            c.g[V0][0] = 0;
-        }
-    }
 
     fn typed_node_rows(c: &mut Cpu) {
         let ra = c.g[RA][0];
@@ -926,7 +904,7 @@ mod tests {
     // frame matrix a guest one or, on half the seeds, a live `FrameMatrix` (its block stale).
     #[test]
     fn node_intersect_matrix_boundary() {
-        run(0x0034_e320, old_node_rows, typed_node_rows, &|c, r| {
+        run(0x0034_e320, typed_node_rows, &|c, r| {
             fill(c, r, ANIM, 0x40);
             fill(c, r, IDENTITY_MATRIX, 16);
             fill(c, r, FRAMES, 4 * FRAME_SIZE / 4);
@@ -948,19 +926,16 @@ mod tests {
 
     // --- The one-line methods. -------------------------------------------------------------------
 
-    wrapped!(old_magnet_has, ssx3_ee::s12::f_00361a20__generated);
     wrapped!(typed_magnet_has, a_magnet_modifier_has_intersect);
 
     // A pure leaf with no branch: the answer is one whatever the (scrambled) argument registers
     // hold; nothing else is written.
     #[test]
     fn magnet_modifier_has_intersect_boundary() {
-        run(0x0036_1a20, old_magnet_has, typed_magnet_has, &|_, _| {});
+        run(0x0036_1a20, typed_magnet_has, &|_, _| {});
     }
 
-    wrapped!(old_roller_root, ssx3_ee::s12::f_00361d30__generated);
     wrapped!(typed_roller_root, a_roller_modifier_get_root_transform);
-    wrapped!(old_roller_root_for, ssx3_ee::s12::f_00361d38__generated);
     wrapped!(
         typed_roller_root_for,
         a_roller_modifier_get_root_transform_for
@@ -990,7 +965,7 @@ mod tests {
     // A pure leaf with no branch: the matrix at `this + 0x240`, nothing else written.
     #[test]
     fn roller_modifier_get_root_transform_boundary() {
-        run(0x0036_1d30, old_roller_root, typed_roller_root, &|c, r| {
+        run(0x0036_1d30, typed_roller_root, &|c, r| {
             roller_this(c, r);
         });
     }
@@ -998,14 +973,9 @@ mod tests {
     // As `RollerModifier_GetMatrix`; the record in `a1` is not looked at (whatever it holds).
     #[test]
     fn roller_modifier_get_root_transform_for_boundary() {
-        run(
-            0x0036_1d38,
-            old_roller_root_for,
-            typed_roller_root_for,
-            &|c, r| {
-                roller_this(c, r);
-                c.g[A1][0] = word64(r);
-            },
-        );
+        run(0x0036_1d38, typed_roller_root_for, &|c, r| {
+            roller_this(c, r);
+            c.g[A1][0] = word64(r);
+        });
     }
 }

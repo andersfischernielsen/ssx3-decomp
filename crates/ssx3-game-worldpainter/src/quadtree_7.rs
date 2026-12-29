@@ -492,7 +492,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA};
     use ssx3_ee_rt::cpu::sx as sx_test;
 
@@ -550,7 +549,7 @@ mod tests {
         ($name:ident, $target:expr, $bit:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let unwind = c.bus.read32(CFG) & $bit != 0;
                 fakes::fake_call(c, $target);
@@ -565,54 +564,50 @@ mod tests {
         fake_mutex_destroy,
         MUTEX_DESTROY,
         UNWIND_MUTEX_DESTROY,
-        ssx3_ee::s14::f_003e56e0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_game_link_free,
         GAME_LINK_FREE,
         UNWIND_FREE,
-        ssx3_ee::s08::f_002c28f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mutex_lock,
         MUTEX_LOCK,
         UNWIND_LOCK,
-        ssx3_ee::s14::f_003e5700__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mutex_unlock,
         MUTEX_UNLOCK,
         UNWIND_UNLOCK,
-        ssx3_ee::s14::f_003e5760__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_strcpy,
         STRCPY,
         UNWIND_STRCPY,
-        ssx3_ee::s15::f_004166f4__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_sprintf,
         SPRINTF,
         UNWIND_SPRINTF,
-        ssx3_ee::s15::f_00417828__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_set_state,
         SET_STATE,
         UNWIND_SET_STATE,
-        ssx3_ee::s08::f_002c48c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `EA_MemSet`: logs the call and unwinds at the configured call index (0..7; `u32::MAX`
     /// never), counting calls in fixture RAM so every `cPS2MemCard_Init` call site can unwind.
     fn fake_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_set),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_set));
         }
         let n = c.bus.read32(MEMSET_COUNT);
         c.bus.write32(MEMSET_COUNT, n + 1);
@@ -627,47 +622,22 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E56E0),
+                0x003e_56e0,
                 fake_mutex_destroy,
                 prev_cell(fake_mutex_destroy),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C28F8),
+                0x002c_28f8,
                 fake_game_link_free,
                 prev_cell(fake_game_link_free),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-                fake_mutex_lock,
-                prev_cell(fake_mutex_lock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-                fake_mutex_unlock,
-                prev_cell(fake_mutex_unlock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_mem_set,
-                prev_cell(fake_mem_set),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-                prev_cell(fake_sprintf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C48C0),
-                fake_set_state,
-                prev_cell(fake_set_state),
-            );
+            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
+            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
+            hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
+            hook(0x002c_48c0, fake_set_state, prev_cell(fake_set_state));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -678,27 +648,22 @@ mod tests {
 
     #[test]
     fn game_link_destroy_mutex_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c2b68__generated,
-            a_game_link_destroy_mutex,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_2b68, 2);
-                c.bus.write32(
-                    CFG,
-                    match seed % 5 {
-                        0 => UNWIND_MUTEX_DESTROY,
-                        1 => UNWIND_FREE,
-                        _ => 0,
-                    },
-                );
-                let ptr = F + 0x1000 + 4 * (seed % 8);
-                c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_game_link_destroy_mutex, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_2b68, 2);
+            c.bus.write32(
+                CFG,
+                match seed % 5 {
+                    0 => UNWIND_MUTEX_DESTROY,
+                    1 => UNWIND_FREE,
+                    _ => 0,
+                },
+            );
+            let ptr = F + 0x1000 + 4 * (seed % 8);
+            c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- GameLink_LockMutex. -------------------------------------------------------------------
@@ -706,22 +671,17 @@ mod tests {
 
     #[test]
     fn game_link_lock_mutex_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c2b98__generated,
-            a_game_link_lock_mutex,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_2b98, 1);
-                if seed % 4 == 0 {
-                    c.bus.write32(CFG, UNWIND_LOCK);
-                }
-                let ptr = F + 0x1000 + 4 * (seed % 8);
-                c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_game_link_lock_mutex, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_2b98, 1);
+            if seed % 4 == 0 {
+                c.bus.write32(CFG, UNWIND_LOCK);
+            }
+            let ptr = F + 0x1000 + 4 * (seed % 8);
+            c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- GameLink_UnlockMutex. -----------------------------------------------------------------
@@ -729,22 +689,17 @@ mod tests {
 
     #[test]
     fn game_link_unlock_mutex_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c2bb8__generated,
-            a_game_link_unlock_mutex,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_2bb8, 1);
-                if seed % 4 == 0 {
-                    c.bus.write32(CFG, UNWIND_UNLOCK);
-                }
-                let ptr = F + 0x1000 + 4 * (seed % 8);
-                c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_game_link_unlock_mutex, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_2bb8, 1);
+            if seed % 4 == 0 {
+                c.bus.write32(CFG, UNWIND_UNLOCK);
+            }
+            let ptr = F + 0x1000 + 4 * (seed % 8);
+            c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- GameLink_SetupPlatformFuncs. ----------------------------------------------------------
@@ -755,7 +710,6 @@ mod tests {
     #[test]
     fn game_link_setup_platform_funcs_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002c2bd8__generated,
             a_game_link_setup_platform_funcs,
             32,
             &|c, seed| {
@@ -776,28 +730,23 @@ mod tests {
 
     #[test]
     fn c_ps2_mem_card_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c4050__generated,
-            a_c_ps2_mem_card_init,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_4050, 8);
-                fill(c, &mut r, CARD, 0x1520 / 4);
-                fill(c, &mut r, GAME_GP + MCU_GP_TYPE, 4);
-                c.bus.write32(
-                    CFG_MEMSET_UNWIND_AT,
-                    match seed % 10 {
-                        0..=7 => seed % 8,
-                        _ => u32::MAX,
-                    },
-                );
-                c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
-                c.g[GP][0] = high_bits(&mut r, seed / 2) | GAME_GP as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_c_ps2_mem_card_init, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_4050, 8);
+            fill(c, &mut r, CARD, 0x1520 / 4);
+            fill(c, &mut r, GAME_GP + MCU_GP_TYPE, 4);
+            c.bus.write32(
+                CFG_MEMSET_UNWIND_AT,
+                match seed % 10 {
+                    0..=7 => seed % 8,
+                    _ => u32::MAX,
+                },
+            );
+            c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
+            c.g[GP][0] = high_bits(&mut r, seed / 2) | GAME_GP as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_v76. ----------------------------------------------------------------------
@@ -806,27 +755,22 @@ mod tests {
 
     #[test]
     fn c_ps2_mem_card_v76_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c4290__generated,
-            a_c_ps2_mem_card_v76,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_4290, 1);
-                fill(c, &mut r, CARD, 0x100 / 4);
-                if seed % 5 == 0 {
-                    c.bus.write32(CFG, UNWIND_SET_STATE);
-                }
-                c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 0xffff_ffff_0000_0005,
-                    2 => 0xdead_beef_0000_0002,
-                    _ => full64(&mut r),
-                };
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_c_ps2_mem_card_v76, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_4290, 1);
+            fill(c, &mut r, CARD, 0x100 / 4);
+            if seed % 5 == 0 {
+                c.bus.write32(CFG, UNWIND_SET_STATE);
+            }
+            c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => 0xffff_ffff_0000_0005,
+                2 => 0xdead_beef_0000_0002,
+                _ => full64(&mut r),
+            };
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_RequestFormat. ------------------------------------------------------------
@@ -835,22 +779,17 @@ mod tests {
 
     #[test]
     fn c_ps2_mem_card_request_format_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c4368__generated,
-            a_c_ps2_mem_card_request_format,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_4368, 1);
-                if seed % 4 == 0 {
-                    c.bus.write32(CFG, UNWIND_SET_STATE);
-                }
-                let ptr = F + 0x1000 + 0x40 * (seed % 5);
-                c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_c_ps2_mem_card_request_format, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_4368, 1);
+            if seed % 4 == 0 {
+                c.bus.write32(CFG, UNWIND_SET_STATE);
+            }
+            let ptr = F + 0x1000 + 0x40 * (seed % 5);
+            c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_v10. ----------------------------------------------------------------------
@@ -859,27 +798,22 @@ mod tests {
 
     #[test]
     fn c_ps2_mem_card_v10_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c43e0__generated,
-            a_c_ps2_mem_card_v10,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_43e0, 1);
-                fill(c, &mut r, CARD, 0x100 / 4);
-                if seed % 5 == 0 {
-                    c.bus.write32(CFG, UNWIND_SET_STATE);
-                }
-                c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 0xffff_ffff_0000_0005,
-                    2 => 0xdead_beef_0000_0002,
-                    _ => full64(&mut r),
-                };
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_c_ps2_mem_card_v10, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_43e0, 1);
+            fill(c, &mut r, CARD, 0x100 / 4);
+            if seed % 5 == 0 {
+                c.bus.write32(CFG, UNWIND_SET_STATE);
+            }
+            c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => 0xffff_ffff_0000_0005,
+                2 => 0xdead_beef_0000_0002,
+                _ => full64(&mut r),
+            };
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_DoDeleteSave. -------------------------------------------------------------
@@ -889,39 +823,34 @@ mod tests {
 
     #[test]
     fn c_ps2_mem_card_do_delete_save_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c4410__generated,
-            a_c_ps2_mem_card_do_delete_save,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_4410, 3);
-                fill(c, &mut r, CARD, 0x400 / 4);
-                let slot = match seed % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 5,
-                    4 => 0xffff_ffff,
-                    5 => 0x7fff_ffff,
-                    6 => r.next_u32(),
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(CARD + MCU_SLOT, slot);
-                c.bus.write32(
-                    CFG,
-                    match seed % 7 {
-                        0 => UNWIND_STRCPY,
-                        1 => UNWIND_SPRINTF,
-                        2 => UNWIND_SET_STATE,
-                        _ => 0,
-                    },
-                );
-                c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_c_ps2_mem_card_do_delete_save, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_4410, 3);
+            fill(c, &mut r, CARD, 0x400 / 4);
+            let slot = match seed % 8 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 5,
+                4 => 0xffff_ffff,
+                5 => 0x7fff_ffff,
+                6 => r.next_u32(),
+                _ => r.next_u32(),
+            };
+            c.bus.write32(CARD + MCU_SLOT, slot);
+            c.bus.write32(
+                CFG,
+                match seed % 7 {
+                    0 => UNWIND_STRCPY,
+                    1 => UNWIND_SPRINTF,
+                    2 => UNWIND_SET_STATE,
+                    _ => 0,
+                },
+            );
+            c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_v41. ----------------------------------------------------------------------
@@ -930,31 +859,26 @@ mod tests {
 
     #[test]
     fn c_ps2_mem_card_v41_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c4720__generated,
-            a_c_ps2_mem_card_v41,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_4720, 1);
-                fill(c, &mut r, CARD, 0x100 / 4);
-                if seed % 5 == 0 {
-                    c.bus.write32(CFG, UNWIND_SET_STATE);
-                }
-                c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 0xffff_ffff_0000_1234,
-                    2 => 0xdead_beef_0000_0000,
-                    _ => full64(&mut r),
-                };
-                c.g[A2][0] = match seed % 3 {
-                    0 => 0,
-                    1 => 0x1234_5678_0000_0040,
-                    _ => full64(&mut r),
-                };
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_c_ps2_mem_card_v41, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_4720, 1);
+            fill(c, &mut r, CARD, 0x100 / 4);
+            if seed % 5 == 0 {
+                c.bus.write32(CFG, UNWIND_SET_STATE);
+            }
+            c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => 0xffff_ffff_0000_1234,
+                2 => 0xdead_beef_0000_0000,
+                _ => full64(&mut r),
+            };
+            c.g[A2][0] = match seed % 3 {
+                0 => 0,
+                1 => 0x1234_5678_0000_0040,
+                _ => full64(&mut r),
+            };
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_v43. ----------------------------------------------------------------------
@@ -963,22 +887,17 @@ mod tests {
 
     #[test]
     fn c_ps2_mem_card_v43_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c4768__generated,
-            a_c_ps2_mem_card_v43,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_4768, 1);
-                if seed % 4 == 0 {
-                    c.bus.write32(CFG, UNWIND_SET_STATE);
-                }
-                let ptr = F + 0x1000 + 0x40 * (seed % 5);
-                c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_c_ps2_mem_card_v43, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_4768, 1);
+            if seed % 4 == 0 {
+                c.bus.write32(CFG, UNWIND_SET_STATE);
+            }
+            let ptr = F + 0x1000 + 0x40 * (seed % 5);
+            c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_v30. ----------------------------------------------------------------------
@@ -987,31 +906,26 @@ mod tests {
 
     #[test]
     fn c_ps2_mem_card_v30_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c4858__generated,
-            a_c_ps2_mem_card_v30,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_4858, 1);
-                fill(c, &mut r, CARD, 0x100 / 4);
-                if seed % 5 == 0 {
-                    c.bus.write32(CFG, UNWIND_SET_STATE);
-                }
-                c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 0xffff_ffff_0000_1234,
-                    2 => 0xdead_beef_0000_0000,
-                    _ => full64(&mut r),
-                };
-                c.g[A2][0] = match seed % 3 {
-                    0 => 0,
-                    1 => 0x1234_5678_0000_0040,
-                    _ => full64(&mut r),
-                };
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_c_ps2_mem_card_v30, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_4858, 1);
+            fill(c, &mut r, CARD, 0x100 / 4);
+            if seed % 5 == 0 {
+                c.bus.write32(CFG, UNWIND_SET_STATE);
+            }
+            c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => 0xffff_ffff_0000_1234,
+                2 => 0xdead_beef_0000_0000,
+                _ => full64(&mut r),
+            };
+            c.g[A2][0] = match seed % 3 {
+                0 => 0,
+                1 => 0x1234_5678_0000_0040,
+                _ => full64(&mut r),
+            };
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_v32. ----------------------------------------------------------------------
@@ -1020,21 +934,16 @@ mod tests {
 
     #[test]
     fn c_ps2_mem_card_v32_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002c48a0__generated,
-            a_c_ps2_mem_card_v32,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_48a0, 1);
-                if seed % 4 == 0 {
-                    c.bus.write32(CFG, UNWIND_SET_STATE);
-                }
-                let ptr = F + 0x1000 + 0x40 * (seed % 5);
-                c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_c_ps2_mem_card_v32, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_48a0, 1);
+            if seed % 4 == 0 {
+                c.bus.write32(CFG, UNWIND_SET_STATE);
+            }
+            let ptr = F + 0x1000 + 0x40 * (seed % 5);
+            c.g[A0][0] = ptr_hi(ptr, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

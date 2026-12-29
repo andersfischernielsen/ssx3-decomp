@@ -338,11 +338,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beprepoststate`).
@@ -357,11 +355,7 @@ mod tests {
 
     fn fake_init_char_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_init_char_profile),
-                ssx3_ee::s01::f_00151600__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_char_profile));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -369,11 +363,7 @@ mod tests {
 
     fn fake_reset_char_rivalries(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_char_rivalries),
-                ssx3_ee::s01::f_001519e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_char_rivalries));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -381,11 +371,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_copy));
         }
         if c.bus.read32(CFG_MARKER) == MAGIC {
             let dst = c.g[A0][0] as u32;
@@ -399,20 +385,16 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151600),
+                0x0015_1600,
                 fake_init_char_profile,
                 prev_cell(fake_init_char_profile),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001519E0),
+                0x0015_19e0,
                 fake_reset_char_rivalries,
                 prev_cell(fake_reset_char_rivalries),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
         });
     }
 
@@ -449,7 +431,6 @@ mod tests {
     #[test]
     fn be_post_race_exit_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_001564b0__generated,
             a_be_post_race_exit,
             8,
             &|c, seed| race_fixture(c, seed, 0x0015_64b0),
@@ -462,7 +443,6 @@ mod tests {
     #[test]
     fn be_post_race_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00156510__generated,
             a_be_post_race_enter,
             8,
             &|c, seed| race_fixture(c, seed, 0x0015_6510),
@@ -475,7 +455,6 @@ mod tests {
     #[test]
     fn be_pre_race_exit_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_001566e8__generated,
             a_be_pre_race_exit,
             8,
             &|c, seed| race_fixture(c, seed, 0x0015_66e8),
@@ -488,7 +467,6 @@ mod tests {
     #[test]
     fn be_pre_race_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00156750__generated,
             a_be_pre_race_enter,
             8,
             &|c, seed| race_fixture(c, seed, 0x0015_6750),
@@ -527,12 +505,7 @@ mod tests {
             c.g[A2][0] = r.next_u32() as u64;
             c.g[A3][0] = r.next_u32() as u64;
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_001567b8__generated,
-            a_be_reset_profile_characters,
-            20,
-            &setup,
-        );
+        fakes::boundary(a_be_reset_profile_characters, 20, &setup);
     }
 
     // --- BE_ResetProfileRivalries. --------------------------------------------------------------
@@ -556,12 +529,7 @@ mod tests {
             c.g[A2][0] = r.next_u32() as u64;
             c.g[A3][0] = r.next_u32() as u64;
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00156810__generated,
-            a_be_reset_profile_rivalries,
-            12,
-            &setup,
-        );
+        fakes::boundary(a_be_reset_profile_rivalries, 12, &setup);
     }
 
     // --- BE_BackupCharacter / BE_RestoreCharacter. ----------------------------------------------
@@ -587,12 +555,7 @@ mod tests {
             c.g[A2][0] = r.next_u32() as u64;
             c.g[A3][0] = r.next_u32() as u64;
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00156950__generated,
-            a_be_backup_character,
-            16,
-            &setup,
-        );
+        fakes::boundary(a_be_backup_character, 16, &setup);
     }
 
     // Branch coverage: signed byte values 0, positive and negative (0, 1, 7, -1, -2, -4..4).
@@ -615,12 +578,7 @@ mod tests {
             c.g[A2][0] = r.next_u32() as u64;
             c.g[A3][0] = r.next_u32() as u64;
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00156988__generated,
-            a_be_restore_character,
-            16,
-            &setup,
-        );
+        fakes::boundary(a_be_restore_character, 16, &setup);
     }
 
     // --- BE_CopyProfileCharacters. --------------------------------------------------------------
@@ -683,11 +641,6 @@ mod tests {
             c.g[A2][0] = r.next_u32() as u64;
             c.g[A3][0] = r.next_u32() as u64;
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00156858__generated,
-            a_be_copy_profile_characters,
-            12,
-            &setup,
-        );
+        fakes::boundary(a_be_copy_profile_characters, 12, &setup);
     }
 }

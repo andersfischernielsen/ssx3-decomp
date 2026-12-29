@@ -484,7 +484,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, machine};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA};
     use ssx3_ee_rt::cpu::sx;
@@ -594,13 +593,6 @@ mod tests {
         c.bus.write64(RESULT + 0x18, ra);
     }
 
-    fn old_entry(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s12::f_0036d500__generated(c);
-        store_vu(c);
-        finish(c, ra);
-    }
-
     fn new_entry(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_emitter_compute_desc_bounds(c);
@@ -624,7 +616,6 @@ mod tests {
     #[test]
     fn emitter_compute_desc_bounds_boundary() {
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             SEEDS,
             &|c, seed| {

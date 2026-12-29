@@ -449,12 +449,6 @@ mod tests {
         }
     }
 
-    fn old_eval_path(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_00345248__generated(c);
-        outcome(c, ra);
-    }
-
     fn typed_eval_path(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_spline_modifier_eval_path_at_distance(c);
@@ -473,7 +467,6 @@ mod tests {
     #[test]
     fn spline_modifier_eval_path_at_distance_boundary() {
         fakes::boundary_mapped(
-            old_eval_path,
             typed_eval_path,
             SEEDS,
             &|c, seed| {
@@ -597,11 +590,6 @@ mod tests {
         }
     }
 
-    fn old_get_matrices(c: &mut Cpu) {
-        ssx3_ee::s12::f_00360998__generated(c);
-        leaf_outcome(c);
-    }
-
     fn typed_get_matrices(c: &mut Cpu) {
         a_world_obj_get_matrices(c);
         leaf_outcome(c);
@@ -611,7 +599,6 @@ mod tests {
     #[test]
     fn world_obj_get_matrices_boundary() {
         fakes::boundary_mapped(
-            old_get_matrices,
             typed_get_matrices,
             64,
             &|c, seed| {

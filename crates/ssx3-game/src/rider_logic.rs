@@ -55,7 +55,9 @@ mod tests {
                     .into_iter()
                     .find(|&(a, _, _)| a == 0x0011_3f88)
                     .map(|(_, f, _)| f)
-                    .unwrap_or(ssx3_ee::s00::f_00113f88);
+                    .unwrap_or(|c: &mut ssx3_ee_rt::Cpu| {
+                        ssx3_game_base::ports::call(c, 0x0011_3f88)
+                    });
                 owner(&mut c);
                 (c.bus.read32(p + 0x224), c.bus.read32(p + 0x218))
             };
@@ -116,7 +118,7 @@ mod tests {
             .into_iter()
             .find(|&(a, _, _)| a == 0x0011_3f88)
             .map(|(_, f, _)| f)
-            .unwrap_or(ssx3_ee::s00::f_00113f88);
+            .unwrap_or(|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0011_3f88));
         // Brake value (+0x214) after each stock interval, starting from
         // `cur0` with a constant brake request (crouch request 0).
         let run = |hz: u32, cur0: f32, req: f32, intervals: usize| -> Vec<f32> {

@@ -3406,10 +3406,8 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2};
     use ssx3_game_base::view_man::GameViewMan;
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 2).
     const DATA: u32 = 0x0164_0000;
@@ -3554,7 +3552,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -3562,7 +3560,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -4539,17 +4537,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -4588,70 +4581,70 @@ mod tests {
     boundary_test!(
         yn_dialog_dtor_boundary,
         0x0021_c798,
-        ee::s05::f_0021c798__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         yn_dialog_dtor_a,
         24
     );
     boundary_test!(
         yn_dialog_ctor_boundary,
         0x0021_c7c0,
-        ee::s05::f_0021c7c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         yn_dialog_ctor_a,
         24
     );
     boundary_test!(
         yn_dialog_update_boundary,
         0x0021_c828,
-        ee::s05::f_0021c828__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         yn_dialog_update_a,
         24
     );
     boundary_test!(
         buy_attrib_ctor_2_boundary,
         0x0022_0df8,
-        ee::s05::f_00220df8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_ctor_2_a,
         24
     );
     boundary_test!(
         buy_attrib_dtor_boundary,
         0x0022_0e30,
-        ee::s05::f_00220e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_dtor_a,
         24
     );
     boundary_test!(
         trophy_ctor_boundary,
         0x0022_22f8,
-        ee::s05::f_002222f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_ctor_a,
         24
     );
     boundary_test!(
         trophy_ctor_2_boundary,
         0x0022_2358,
-        ee::s05::f_00222358__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_ctor_2_a,
         24
     );
     boundary_test!(
         trophy_dtor_boundary,
         0x0022_23c0,
-        ee::s05::f_002223c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_dtor_a,
         24
     );
     boundary_test!(
         ssxapp_global_ctors_boundary,
         0x0024_7e20,
-        ee::s06::f_00247e20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ssxapp_global_ctors_a,
         24
     );
     boundary_test!(
         ssxapp_global_dtors_boundary,
         0x0024_7e40,
-        ee::s06::f_00247e40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ssxapp_global_dtors_a,
         24
     );
@@ -4668,7 +4661,7 @@ mod tests {
     boundary_test!(
         main_menu_init_boundary,
         0x0019_4aa8,
-        ee::s02::f_00194aa8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         main_menu_init_a,
         160,
         |c, seed, _rng| {
@@ -4678,7 +4671,7 @@ mod tests {
     boundary_test!(
         main_menu_on_child_event_boundary,
         0x0019_5328,
-        ee::s02::f_00195328__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         main_menu_on_child_event_a,
         160,
         |c, seed, _rng| {
@@ -4701,7 +4694,7 @@ mod tests {
     boundary_test!(
         net_fe_state_on_widget_action_boundary,
         0x001a_8918,
-        ee::s03::f_001a8918__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         net_fe_state_on_widget_action_a,
         80,
         |c, seed, rng| {
@@ -4719,7 +4712,7 @@ mod tests {
     boundary_test!(
         net_fe_state_show_popup_boundary,
         0x001a_9bc0,
-        ee::s03::f_001a9bc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         net_fe_state_show_popup_a,
         120,
         |c, seed, _rng| {
@@ -4783,7 +4776,7 @@ mod tests {
     boundary_test!(
         main_menu_on_widget_action_boundary,
         0x0019_4ea8,
-        ee::s02::f_00194ea8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         main_menu_on_widget_action_a,
         480,
         |c, seed, _rng| {
@@ -4815,6 +4808,21 @@ mod tests {
     // is missing or present through the FindObject answers.
 
     /// The attribute arrays of `THIS`: values, levels and bonus points drawn per seed.
+    /// The row-name and level formats the old Update* bodies hand to sprintf (rodata the
+    /// synthetic image does not hold; on hash words the formatted name overruns the stack
+    /// buffer). The typed side builds the same names natively.
+    fn buy_attrib_formats(c: &mut Cpu) {
+        for (at, format) in [
+            (0x004a_2338, "lvl%d"),
+            (0x004a_2340, "%d.%d"),
+            (0x004a_2348, "cost%d"),
+            (0x0046_f080, "Vector%d"),
+            (0x004a_2350, "under%d"),
+        ] {
+            difftest::put_c_str(c, at, format);
+        }
+    }
+
     fn attribute_arrays(c: &mut Cpu, seed: u32) {
         for row in 0..7u32 {
             let key = fakes::mix((seed as u64) << 8 | row as u64) as u32;
@@ -4861,7 +4869,7 @@ mod tests {
     boundary_test!(
         buy_attrib_init_boundary,
         0x001f_4830,
-        ee::s04::f_001f4830__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_init_a,
         120,
         |c, seed, _rng| {
@@ -4871,7 +4879,7 @@ mod tests {
     boundary_test!(
         buy_attrib_on_widget_created_boundary,
         0x001f_4910,
-        ee::s04::f_001f4910__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_on_widget_created_a,
         120,
         |c, seed, _rng| {
@@ -4900,7 +4908,7 @@ mod tests {
     boundary_test!(
         buy_attrib_transition_in_boundary,
         0x001f_49d0,
-        ee::s04::f_001f49d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_transition_in_a,
         48,
         |c, seed, _rng| {
@@ -4910,7 +4918,7 @@ mod tests {
     boundary_test!(
         buy_attrib_on_activate_boundary,
         0x001f_49f8,
-        ee::s04::f_001f49f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_on_activate_a,
         48,
         |c, seed, _rng| {
@@ -4920,7 +4928,7 @@ mod tests {
     boundary_test!(
         buy_attrib_on_widget_notify_boundary,
         0x001f_4a38,
-        ee::s04::f_001f4a38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_on_widget_notify_a,
         48,
         |c, seed, _rng| {
@@ -4943,7 +4951,7 @@ mod tests {
     boundary_test!(
         buy_attrib_on_child_event_boundary,
         0x001f_4a60,
-        ee::s04::f_001f4a60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_on_child_event_a,
         96,
         |c, seed, _rng| {
@@ -4962,7 +4970,7 @@ mod tests {
     boundary_test!(
         buy_attrib_on_widget_action_boundary,
         0x001f_4a90,
-        ee::s04::f_001f4a90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_on_widget_action_a,
         240,
         |c, seed, _rng| {
@@ -4983,7 +4991,7 @@ mod tests {
     boundary_test!(
         buy_attrib_post_input_boundary,
         0x001f_4c30,
-        ee::s04::f_001f4c30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_post_input_a,
         480,
         |c, seed, _rng| {
@@ -5016,7 +5024,7 @@ mod tests {
     boundary_test!(
         buy_attrib_update_total_cost_boundary,
         0x001f_5240,
-        ee::s04::f_001f5240__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_update_total_cost_a,
         64,
         |c, seed, _rng| {
@@ -5026,7 +5034,7 @@ mod tests {
     boundary_test!(
         buy_attrib_update_money_boundary,
         0x001f_52a0,
-        ee::s04::f_001f52a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_update_money_a,
         64,
         |c, seed, _rng| {
@@ -5036,31 +5044,34 @@ mod tests {
     boundary_test!(
         buy_attrib_update_level_text_boundary,
         0x001f_4ea8,
-        ee::s04::f_001f4ea8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_update_level_text_a,
         160,
         |c, seed, _rng| {
             attribute_arrays(c, seed);
+            buy_attrib_formats(c);
         }
     );
     boundary_test!(
         buy_attrib_update_cost_text_boundary,
         0x001f_4fc0,
-        ee::s04::f_001f4fc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_update_cost_text_a,
         160,
         |c, seed, _rng| {
             attribute_arrays(c, seed);
+            buy_attrib_formats(c);
         }
     );
     boundary_test!(
         buy_attrib_update_bars_boundary,
         0x001f_50b0,
-        ee::s04::f_001f50b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_update_bars_a,
         160,
         |c, seed, _rng| {
             attribute_arrays(c, seed);
+            buy_attrib_formats(c);
             // The bar scale: a few floats, including one the product of which would round.
             c.bus.write32(
                 GAME_GP.wrapping_sub(0x554c),
@@ -5077,7 +5088,7 @@ mod tests {
     boundary_test!(
         buy_attrib_commit_purchase_boundary,
         0x001f_5300,
-        ee::s04::f_001f5300__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         buy_attrib_commit_purchase_a,
         200,
         |c, seed, _rng| {
@@ -5104,7 +5115,7 @@ mod tests {
     boundary_test!(
         yn_dialog_init_boundary,
         0x0020_d338,
-        ee::s05::f_0020d338__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         yn_dialog_init_a,
         200,
         |c, seed, _rng| {
@@ -5119,7 +5130,7 @@ mod tests {
     boundary_test!(
         yn_dialog_on_widget_created_boundary,
         0x0020_d4f0,
-        ee::s05::f_0020d4f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         yn_dialog_on_widget_created_a,
         96,
         |c, seed, _rng| {
@@ -5147,7 +5158,7 @@ mod tests {
     boundary_test!(
         yn_dialog_on_widget_notify_boundary,
         0x0020_d568,
-        ee::s05::f_0020d568__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         yn_dialog_on_widget_notify_a,
         48,
         |c, seed, _rng| {
@@ -5170,14 +5181,14 @@ mod tests {
     boundary_test!(
         trophy_init_boundary,
         0x0020_e938,
-        ee::s05::f_0020e938__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_init_a,
         96
     );
     boundary_test!(
         trophy_on_widget_action_boundary,
         0x0020_e9a0,
-        ee::s05::f_0020e9a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_on_widget_action_a,
         240,
         |c, seed, _rng| {
@@ -5246,7 +5257,7 @@ mod tests {
     boundary_test!(
         splash_init_field0_boundary,
         0x002f_2588,
-        ee::s09::f_002f2588__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_init_field0_a,
         24,
         |c, seed, _rng| {
@@ -5256,7 +5267,7 @@ mod tests {
     boundary_test!(
         splash_init_field4_boundary,
         0x002f_2d60,
-        ee::s09::f_002f2d60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_init_field4_a,
         24,
         |c, seed, _rng| {
@@ -5266,7 +5277,7 @@ mod tests {
     boundary_test!(
         splash_reset_boundary,
         0x002f_39c8,
-        ee::s09::f_002f39c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_reset_a,
         24,
         |c, seed, _rng| {
@@ -5276,7 +5287,7 @@ mod tests {
     boundary_test!(
         splash_ctor_boundary,
         0x002f_3550,
-        ee::s09::f_002f3550__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_ctor_a,
         64,
         |c, seed, _rng| {
@@ -5286,7 +5297,7 @@ mod tests {
     boundary_test!(
         splash_dtor_boundary,
         0x002f_3618,
-        ee::s09::f_002f3618__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_dtor_a,
         24,
         |c, seed, _rng| {
@@ -5296,7 +5307,7 @@ mod tests {
     boundary_test!(
         splash_add_drop_boundary,
         0x002f_37a8,
-        ee::s09::f_002f37a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_add_drop_a,
         120,
         |c, seed, _rng| {
@@ -5310,7 +5321,7 @@ mod tests {
     boundary_test!(
         splash_set_snow_amount_boundary,
         0x002f_4330,
-        ee::s09::f_002f4330__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_set_snow_amount_a,
         160,
         |c, seed, _rng| {
@@ -5322,7 +5333,7 @@ mod tests {
     boundary_test!(
         splash_reset_for_camera_boundary,
         0x002f_41a8,
-        ee::s09::f_002f41a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_reset_for_camera_a,
         160,
         |c, seed, _rng| {
@@ -5349,7 +5360,7 @@ mod tests {
     boundary_test!(
         splash_add_all_views_boundary,
         0x002f_4118,
-        ee::s09::f_002f4118__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_add_all_views_a,
         120,
         |c, seed, _rng| {
@@ -5364,7 +5375,7 @@ mod tests {
     boundary_test!(
         splash_init_drop_boundary,
         0x002f_2598,
-        ee::s09::f_002f2598__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_init_drop_a,
         200,
         |c, seed, _rng| {
@@ -5377,7 +5388,7 @@ mod tests {
     boundary_test!(
         splash_init_crystal_boundary,
         0x002f_2d70,
-        ee::s09::f_002f2d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_init_crystal_a,
         200,
         |c, seed, _rng| {
@@ -5390,7 +5401,7 @@ mod tests {
     boundary_test!(
         splash_spawn_crystals_boundary,
         0x002f_3640,
-        ee::s09::f_002f3640__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_spawn_crystals_a,
         160,
         |c, seed, _rng| {
@@ -5405,7 +5416,7 @@ mod tests {
     boundary_test!(
         splash_emit_pending_boundary,
         0x002f_3810,
-        ee::s09::f_002f3810__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_emit_pending_a,
         200,
         |c, seed, _rng| {
@@ -5444,7 +5455,7 @@ mod tests {
     boundary_test!(
         splash_add_from_point_boundary,
         0x002f_4260,
-        ee::s09::f_002f4260__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_add_from_point_a,
         240,
         |c, seed, _rng| {
@@ -5467,7 +5478,7 @@ mod tests {
     boundary_test!(
         splash_render_drop_boundary,
         0x002f_2c30,
-        ee::s09::f_002f2c30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_render_drop_a,
         160,
         |c, seed, _rng| {
@@ -5481,7 +5492,7 @@ mod tests {
     boundary_test!(
         splash_render_crystal_boundary,
         0x002f_3418,
-        ee::s09::f_002f3418__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_render_crystal_a,
         160,
         |c, seed, _rng| {
@@ -5663,7 +5674,7 @@ mod tests {
     boundary_test!(
         splash_update_crystal_boundary,
         0x002f_3030,
-        ee::s09::f_002f3030__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_update_crystal_a,
         400,
         |c, seed, _rng| {
@@ -5692,7 +5703,7 @@ mod tests {
     boundary_test!(
         splash_update_drop_boundary,
         0x002f_2810,
-        ee::s09::f_002f2810__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_update_drop_a,
         400,
         |c, seed, _rng| {
@@ -5723,7 +5734,7 @@ mod tests {
     boundary_test!(
         final_standings_recv_chat_message_boundary,
         0x0020_a4e0,
-        ee::s05::f_0020a4e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         final_standings_recv_chat_message_a,
         300,
         |c, seed, rng| {
@@ -5764,14 +5775,10 @@ mod tests {
     // the other types straight through. The dead autosave popup of type 1 is not reproduced.
     #[test]
     fn yn_dialog_on_widget_action_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s05::f_0020d590__generated(c);
-        }
         fn new(c: &mut Cpu) {
             yn_dialog_on_widget_action_a(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             1500,
             &|c, seed| {

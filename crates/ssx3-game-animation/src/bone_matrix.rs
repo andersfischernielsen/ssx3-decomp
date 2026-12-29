@@ -397,11 +397,6 @@ mod tests {
         c.bus.write32(at + 16, c.pc);
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s10::f_00310120__generated(c);
-        capture(c);
-    }
-
     fn typed(c: &mut Cpu) {
         build_bone_matrix(c);
         capture(c);
@@ -411,7 +406,7 @@ mod tests {
     /// every shape and float flavour above.
     #[test]
     fn build_bone_matrix_boundary() {
-        fakes::boundary_mapped(old, typed, SEEDS, &fixture, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(typed, SEEDS, &fixture, fakes::kernel_map, &[]);
 
         // Shape 1 reads its transform through the typed skeleton.
         let mut c = fresh();

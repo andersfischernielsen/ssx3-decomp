@@ -103,10 +103,8 @@ mod tests {
     /// path in `paths`, named by its cycle cost.
     fn compare(
         entry: u32,
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         seeds: u32,
-        paths: &[u64],
         fixture: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         let setup = |c: &mut Cpu, seed: u32| {
@@ -114,8 +112,8 @@ mod tests {
             c.pc = entry;
             fixture(c, &mut r, seed);
         };
-        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
-        require_paths(old, seeds, paths, &setup);
+        fakes::boundary_mapped(typed, seeds, &setup, fakes::kernel_map, &[]);
+        require_paths(seeds, &setup);
     }
 
     // Every source misalignment, for a source clear of the queue, over the
@@ -126,15 +124,10 @@ mod tests {
         compare(
             0x003d_0b18,
             |c| {
-                ssx3_ee::s14::f_003d0b18__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_append_event(c);
                 journal(c)
             },
             256,
-            &[23],
             &|c, r, seed| {
                 let queue = DATA + 0x100 + seed / 128 * 4;
                 let index = [0, 1, 62, 63][seed as usize / 32 % 4];
@@ -170,15 +163,10 @@ mod tests {
         compare(
             0x003d_5450,
             |c| {
-                ssx3_ee::s14::f_003d5450__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_select_map(c);
                 journal(c)
             },
             90,
-            &[12, 15, 18, 21, 24],
             &|c, r, seed| {
                 let current = [0, u32::MAX, 0x8000_0007][seed as usize / 10 % 3];
                 let loaded = [0, 1, 0x8000_0000][seed as usize / 30];

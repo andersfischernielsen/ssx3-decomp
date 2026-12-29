@@ -725,11 +725,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `movieplayer`).
     const GATE: u32 = DATA + 0x4ae0;
@@ -805,11 +803,7 @@ mod tests {
 
     fn fake_card_script(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_card_script),
-                ssx3_ee::s08::f_002c4480__generated,
-            );
+            return fall_back(c, prev_cell(fake_card_script));
         }
         if unwind_now(c) {
             return;
@@ -826,11 +820,7 @@ mod tests {
 
     fn fake_card_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_card_name),
-                ssx3_ee::s08::f_002c6128__generated,
-            );
+            return fall_back(c, prev_cell(fake_card_name));
         }
         if unwind_now(c) {
             return;
@@ -845,11 +835,7 @@ mod tests {
 
     fn fake_poll_card_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_poll_card_status),
-                ssx3_ee::s06::f_00241cd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_poll_card_status));
         }
         if unwind_now(c) {
             return;
@@ -860,11 +846,7 @@ mod tests {
 
     fn fake_set_state_no_card(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_state_no_card),
-                ssx3_ee::s06::f_0023eb50__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_state_no_card));
         }
         if unwind_now(c) {
             return;
@@ -875,11 +857,7 @@ mod tests {
 
     fn fake_return_to_slot_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_return_to_slot_state),
-                ssx3_ee::s06::f_00242050__generated,
-            );
+            return fall_back(c, prev_cell(fake_return_to_slot_state));
         }
         if unwind_now(c) {
             return;
@@ -890,11 +868,7 @@ mod tests {
 
     fn fake_build_save_title(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_build_save_title),
-                ssx3_ee::s06::f_0023cdb0__generated,
-            );
+            return fall_back(c, prev_cell(fake_build_save_title));
         }
         if unwind_now(c) {
             return;
@@ -905,11 +879,7 @@ mod tests {
 
     fn fake_set_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_mode),
-                ssx3_ee::s06::f_0023d570__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_mode));
         }
         if unwind_now(c) {
             return;
@@ -919,11 +889,7 @@ mod tests {
 
     fn fake_request_card_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_request_card_info),
-                ssx3_ee::s06::f_0023fb20__generated,
-            );
+            return fall_back(c, prev_cell(fake_request_card_info));
         }
         if unwind_now(c) {
             return;
@@ -933,11 +899,7 @@ mod tests {
 
     fn fake_read_current_dir_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_read_current_dir_info),
-                ssx3_ee::s06::f_00241fb0__generated,
-            );
+            return fall_back(c, prev_cell(fake_read_current_dir_info));
         }
         if unwind_now(c) {
             return;
@@ -959,137 +921,97 @@ mod tests {
 
     fn fake_get_save_type_tag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_save_type_tag),
-                ssx3_ee::s06::f_00241d40__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_save_type_tag));
         }
         // The typed side owns this producer: the old side runs it for real, unrecorded.
-        fold_real(c, ssx3_ee::s06::f_00241d40__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_get_product_code(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_product_code),
-                ssx3_ee::s06::f_00241aa0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_product_code));
         }
         // The typed side owns this producer: the old side runs it for real, unrecorded.
-        fold_real(c, ssx3_ee::s06::f_00241aa0__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_ustr_from_ascii(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ustr_from_ascii),
-                ssx3_ee::s08::f_002c2540__generated,
-            );
+            return fall_back(c, prev_cell(fake_ustr_from_ascii));
         }
         // The typed side owns this producer: the old side runs it for real, unrecorded.
-        fold_real(c, ssx3_ee::s08::f_002c2540__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_ustr_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ustr_sprintf),
-                ssx3_ee::s08::f_002c26d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_ustr_sprintf));
         }
         // The typed side owns this producer: the old side runs it for real, unrecorded.
-        fold_real(c, ssx3_ee::s08::f_002c26d0__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_ustr_cmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ustr_cmp),
-                ssx3_ee::s14::f_003dbdb0__generated,
-            );
+            return fall_back(c, prev_cell(fake_ustr_cmp));
         }
         // The typed side owns this producer: the old side runs it for real, unrecorded.
-        fold_real(c, ssx3_ee::s14::f_003dbdb0__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0023_d570, fake_set_mode, prev_cell(fake_set_mode));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023D570),
-                fake_set_mode,
-                prev_cell(fake_set_mode),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023FB20),
+                0x0023_fb20,
                 fake_request_card_info,
                 prev_cell(fake_request_card_info),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00241FB0),
+                0x0024_1fb0,
                 fake_read_current_dir_info,
                 prev_cell(fake_read_current_dir_info),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023CDB0),
+                0x0023_cdb0,
                 fake_build_save_title,
                 prev_cell(fake_build_save_title),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00241D40),
+                0x0024_1d40,
                 fake_get_save_type_tag,
                 prev_cell(fake_get_save_type_tag),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00241AA0),
+                0x0024_1aa0,
                 fake_get_product_code,
                 prev_cell(fake_get_product_code),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2540),
+                0x002c_2540,
                 fake_ustr_from_ascii,
                 prev_cell(fake_ustr_from_ascii),
             );
+            hook(0x002c_26d0, fake_ustr_sprintf, prev_cell(fake_ustr_sprintf));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C26D0),
-                fake_ustr_sprintf,
-                prev_cell(fake_ustr_sprintf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00241CD8),
+                0x0024_1cd8,
                 fake_poll_card_status,
                 prev_cell(fake_poll_card_status),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023EB50),
+                0x0023_eb50,
                 fake_set_state_no_card,
                 prev_cell(fake_set_state_no_card),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00242050),
+                0x0024_2050,
                 fake_return_to_slot_state,
                 prev_cell(fake_return_to_slot_state),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DBDB0),
-                fake_ustr_cmp,
-                prev_cell(fake_ustr_cmp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C4480),
-                fake_card_script,
-                prev_cell(fake_card_script),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C6128),
-                fake_card_name,
-                prev_cell(fake_card_name),
-            );
+            hook(0x003d_bdb0, fake_ustr_cmp, prev_cell(fake_ustr_cmp));
+            hook(0x002c_4480, fake_card_script, prev_cell(fake_card_script));
+            hook(0x002c_6128, fake_card_name, prev_cell(fake_card_name));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1114,11 +1036,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                record_result(c);
-            }
+        ($new:ident, $adm:expr) => {
             fn $new(c: &mut Cpu) {
                 ($adm)(c);
                 record_result(c);
@@ -1126,18 +1044,8 @@ mod tests {
         };
     }
 
-    pair!(
-        old_v01,
-        new_v01,
-        ssx3_ee::s06::f_0023cf38__generated,
-        a_mc_manager_v01
-    );
-    pair!(
-        old_s07,
-        new_s07,
-        ssx3_ee::s06::f_0023f698__generated,
-        a_mc_manager_state07_check
-    );
+    pair!(new_v01, a_mc_manager_v01);
+    pair!(new_s07, a_mc_manager_state07_check);
 
     // --- MCManager_v01. -----------------------------------------------------------------------
 
@@ -1179,7 +1087,7 @@ mod tests {
     #[test]
     fn mc_manager_v01_boundary() {
         const SEEDS: u32 = V01_CASES * 4;
-        fakes::boundary(old_v01, new_v01, SEEDS, &|c, seed| {
+        fakes::boundary(new_v01, SEEDS, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_V01);
             elf_image(c);
             for (at, text) in [
@@ -1297,7 +1205,7 @@ mod tests {
     fn mc_manager_state07_check_boundary() {
         const SCENARIOS: u32 = 25;
         const SEEDS: u32 = SCENARIOS * 5;
-        fakes::boundary(old_s07, new_s07, SEEDS, &|c, seed| {
+        fakes::boundary(new_s07, SEEDS, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_S07);
             elf_image(c);
             let scenario = seed % SCENARIOS;

@@ -318,11 +318,7 @@ mod tests {
     /// angle in `f12`, and otherwise falls back to the real body.
     fn fake_math_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_math_sin_cos),
-                ssx3_ee::s10::f_0031be50__generated,
-            );
+            return fall_back(c, prev_cell(fake_math_sin_cos));
         }
         let x = FpuF32(c.f[12]);
         let sin = x * FpuF32(0x3f00_0000);
@@ -335,11 +331,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-            fake_math_sin_cos,
-            prev_cell(fake_math_sin_cos),
-        );
+        hook(0x0031_be50, fake_math_sin_cos, prev_cell(fake_math_sin_cos));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -348,18 +340,8 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_start(c: &mut Cpu) {
-        ssx3_ee::s02::f_00170240__generated(c);
-        store_v0(c);
-    }
-
     fn typed_start(c: &mut Cpu) {
         a_camera_line_bound_world_start(c);
-        store_v0(c);
-    }
-
-    fn old_end(c: &mut Cpu) {
-        ssx3_ee::s02::f_001707b0__generated(c);
         store_v0(c);
     }
 
@@ -368,14 +350,8 @@ mod tests {
         store_v0(c);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -422,9 +398,7 @@ mod tests {
     /// Unreached: the unwind checks after the three calls (the fake always returns).
     #[test]
     fn camera_line_bound_world_start_boundary() {
-        run(old_start, typed_start, ENTRY_START, &|c, r, seed| {
-            fixture(c, r, seed)
-        });
+        run(typed_start, ENTRY_START, &|c, r, seed| fixture(c, r, seed));
     }
 
     /// `CameraLineBoundObj_GetWorldEnd` against the generated body.
@@ -434,8 +408,6 @@ mod tests {
     /// after the three calls (the fake always returns).
     #[test]
     fn camera_line_bound_world_end_boundary() {
-        run(old_end, typed_end, ENTRY_END, &|c, r, seed| {
-            fixture(c, r, seed)
-        });
+        run(typed_end, ENTRY_END, &|c, r, seed| fixture(c, r, seed));
     }
 }

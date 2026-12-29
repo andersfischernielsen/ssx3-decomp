@@ -979,7 +979,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $id:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    fall_back(c, prev_cell($name));
                     return;
                 }
                 let v = c.bus.read32(ANS + 4 * $id);
@@ -1278,11 +1278,7 @@ mod tests {
 
     fn fake_bmon_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(
-                c,
-                prev_cell(fake_bmon_create),
-                ssx3_ee::s08::f_002adca0__generated,
-            );
+            fall_back(c, prev_cell(fake_bmon_create));
             return;
         }
         journal(c, J_CREATE, &[A0, A1, A2, A3, T0, T1, T2, T3]);
@@ -1292,11 +1288,7 @@ mod tests {
 
     fn fake_bmon_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(
-                c,
-                prev_cell(fake_bmon_destroy),
-                ssx3_ee::s08::f_002adde0__generated,
-            );
+            fall_back(c, prev_cell(fake_bmon_destroy));
             return;
         }
         journal(c, J_DESTROY, &[A0, A1]);
@@ -1306,11 +1298,7 @@ mod tests {
 
     fn fake_slot10(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(
-                c,
-                prev_cell(fake_slot10),
-                ssx3_ee::s00::f_0011d660__generated,
-            );
+            fall_back(c, prev_cell(fake_slot10));
             return;
         }
         journal(c, J_SLOT10, &[A0, A1, A2, A3, T0]);
@@ -1320,11 +1308,7 @@ mod tests {
 
     fn fake_slot20(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(
-                c,
-                prev_cell(fake_slot20),
-                ssx3_ee::s00::f_0011d640__generated,
-            );
+            fall_back(c, prev_cell(fake_slot20));
             return;
         }
         journal(c, J_SLOT20, &[A0, A1]);
@@ -1336,7 +1320,7 @@ mod tests {
         macro_rules! hook_one {
             ($shard:ident, $slot:ident, $fake:ident) => {
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $fake,
                     prev_cell($fake),
                 );
@@ -1476,10 +1460,8 @@ mod tests {
 
     #[test]
     fn ssxaudio_music_event_timer_callback_boundary() {
-        wrapped!(old_timer, ssx3_ee::s07::f_0028e510__generated);
         wrapped!(new_timer, a_ssxaudio_music_event_timer_callback);
         fakes::boundary_mapped(
-            old_timer,
             new_timer,
             32,
             &|c, seed| {
@@ -1510,7 +1492,6 @@ mod tests {
     #[test]
     fn ssxaudio_stop_music_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_0028fc38__generated,
             a_ssxaudio_stop_music,
             16,
             &|c, seed| {
@@ -1529,10 +1510,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_on_music_set_event_state_boundary() {
-        wrapped!(old_setstate, ssx3_ee::s07::f_0028f3c8__generated);
         wrapped!(new_setstate, a_ssx_audio_on_music_set_event_state);
         fakes::boundary_mapped(
-            old_setstate,
             new_setstate,
             256,
             &|c, seed| {
@@ -1612,12 +1591,10 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_on_music_cue_boundary() {
-        wrapped!(old_cue, ssx3_ee::s07::f_0028e548__generated);
         wrapped!(new_cue, a_ssx_audio_system_on_music_cue);
         // Group 1: state 0 with peak event on/off and category 1/other; states 1 and 2 with
         // peak event on/off; states 3/4/5 with the -1 pending early exit; and states 6 and 0x80.
         fakes::boundary_mapped(
-            old_cue,
             new_cue,
             12,
             &|c, seed| match seed {
@@ -1665,7 +1642,6 @@ mod tests {
         // Group 2: states 3/4/5 through the peak/locked/category chains (including the group
         // predicates), and state 7 for both category values.
         fakes::boundary_mapped(
-            old_cue,
             new_cue,
             12,
             &|c, seed| match seed {
@@ -1788,14 +1764,12 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_handle_music_event_boundary() {
-        wrapped!(old_handle, ssx3_ee::s07::f_0028e8c0__generated);
         wrapped!(new_handle, a_ssx_audio_system_handle_music_event);
 
         // Group A: non-19 ids (the dispatcher): events 21..25 enabled/disabled, other ids on
         // the mixer slot (including high-word ids and id 0), id 20 with flag 0, and id 19 with
         // the early exits (flag 0 and the 0x627c word 0).
         fakes::boundary_mapped(
-            old_handle,
             new_handle,
             14,
             &|c, seed| {
@@ -1848,7 +1822,6 @@ mod tests {
         // Group B: event 19 body (id 19, flag 1, 0x627c nonzero): backcountry/hub routing,
         // the speech mode byte, the timers and the music-category branch.
         fakes::boundary_mapped(
-            old_handle,
             new_handle,
             14,
             &|c, seed| {
@@ -1959,7 +1932,6 @@ mod tests {
         // Group C: event 20 (id 20, flag 1): disabled/enabled, freeride/race/slopestyle and
         // the transport-track/peak/speech continuations.
         fakes::boundary_mapped(
-            old_handle,
             new_handle,
             15,
             &|c, seed| {

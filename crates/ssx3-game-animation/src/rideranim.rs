@@ -1759,7 +1759,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $tag, $bit);
                 }
@@ -1768,12 +1768,12 @@ mod tests {
             /// Hook the fakes into their override slots (once per process) and gate them on
             /// for this machine.
             fn arm(c: &mut Cpu) {
-                let slots: Vec<(*mut fn(&mut Cpu), fn(&mut Cpu))> = vec![$((
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
-                    $name as fn(&mut Cpu),
+                let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = vec![$((
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
+                    $name as fn(&mut Cpu), prev_cell($name),
                 )),*];
-                for (slot, f) in slots {
-                    hook(slot, f, prev_cell(f));
+                for (slot, f, prev) in slots {
+                    hook(slot, f, prev);
                 }
                 c.bus.write32(GATE, MAGIC);
             }
@@ -2232,9 +2232,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the shared
     /// state, then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -2282,9 +2281,8 @@ mod tests {
             #[doc = $doc]
             #[test]
             fn $test() {
-                store_v0!(o, $old);
                 store_v0!(t, $typed);
-                run(o, t, $entry, &|c, r| type_fixture(c, r, $kinds));
+                run(t, $entry, &|c, r| type_fixture(c, r, $kinds));
             }
         };
     }
@@ -2294,7 +2292,7 @@ mod tests {
     // arbitrary) into the faked blend; the log checks `a0..a3`, `f12`, `f13` and `t0..t3`.
     type_test!(
         update_seq_type03_boundary,
-        ssx3_ee::s00::f_00104110__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type03,
         0x0010_4110,
         &[7, 0xa, 3, 0],
@@ -2302,7 +2300,7 @@ mod tests {
     );
     type_test!(
         update_seq_type04_boundary,
-        ssx3_ee::s00::f_00104178__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type04,
         0x0010_4178,
         &[6, 8, 0xe, 0xf, 1],
@@ -2310,7 +2308,7 @@ mod tests {
     );
     type_test!(
         update_seq_type05_boundary,
-        ssx3_ee::s00::f_00104238__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type05,
         0x0010_4238,
         &[0x12, 0x13, 0],
@@ -2318,7 +2316,7 @@ mod tests {
     );
     type_test!(
         update_seq_type06_boundary,
-        ssx3_ee::s00::f_001042a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type06,
         0x0010_42a8,
         &[0],
@@ -2326,7 +2324,7 @@ mod tests {
     );
     type_test!(
         update_seq_type0a_boundary,
-        ssx3_ee::s00::f_001042e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type0a,
         0x0010_42e0,
         &[0xda, 0xe2, 0xea, 0],
@@ -2334,7 +2332,7 @@ mod tests {
     );
     type_test!(
         update_seq_type0c_boundary,
-        ssx3_ee::s00::f_001045b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type0c,
         0x0010_45b8,
         &[0],
@@ -2342,7 +2340,7 @@ mod tests {
     );
     type_test!(
         update_seq_type09_boundary,
-        ssx3_ee::s00::f_00104660__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type09,
         0x0010_4660,
         &[0x2d, 0, 5],
@@ -2352,9 +2350,8 @@ mod tests {
     /// `x` at `+0x274` below, at and above the clamp edges (`2x - 1` < -1, in range, > 1).
     #[test]
     fn update_seq_type0f_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_001046b0__generated);
         store_v0!(t, a_update_seq_type0f);
-        run(o, t, 0x0010_46b0, &|c, r| {
+        run(t, 0x0010_46b0, &|c, r| {
             type_fixture(c, r, &[0x1c, 0, 9]);
             let stranger = r.next_u32();
             let x = pick(
@@ -2378,9 +2375,8 @@ mod tests {
     /// the cleared link.
     #[test]
     fn set_rider_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00104d38__generated);
         store_v0!(t, a_set_rider);
-        run(o, t, 0x0010_4d38, &|c, r| {
+        run(t, 0x0010_4d38, &|c, r| {
             for off in [RA_RIDER, RA_ACTOR, RA_ID] {
                 let v = r.next_u32();
                 put32(c, SELF + off, v);
@@ -2401,9 +2397,8 @@ mod tests {
     /// As `set_rider`, with the actor's id word at `+8`.
     #[test]
     fn set_actor_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00104d50__generated);
         store_v0!(t, a_set_actor);
-        run(o, t, 0x0010_4d50, &|c, r| {
+        run(t, 0x0010_4d50, &|c, r| {
             for off in [RA_RIDER, RA_ACTOR, RA_ID] {
                 let v = r.next_u32();
                 put32(c, SELF + off, v);
@@ -2424,9 +2419,8 @@ mod tests {
     /// A board, else a rider, else neither; the board's and the rider's flags differ.
     #[test]
     fn v04_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00104cf8__generated);
         store_v0!(t, a_v04);
-        run(o, t, 0x0010_4cf8, &|c, r| {
+        run(t, 0x0010_4cf8, &|c, r| {
             let board = pick(r, &[0, BOARD, BOARD]);
             let rider = pick(r, &[0, ACTOR, ACTOR]);
             put32(c, SELF + RA_ACTOR, board);
@@ -2454,9 +2448,8 @@ mod tests {
             #[doc = $doc]
             #[test]
             fn $test() {
-                store_v0!(o, $old);
                 store_v0!(t, $typed);
-                run(o, t, $entry, &|c, r| {
+                run(t, $entry, &|c, r| {
                     let (list, a3) = (r.next_u32(), r.next_u32());
                     args(c, &[SELF, list, SEQ, a3]);
                     c.f[12] = rf(r);
@@ -2469,21 +2462,21 @@ mod tests {
     // track ended (no fade, removed), not ended and faded (removed), not ended and not faded.
     one_shot_test!(
         seq_type02_update_boundary,
-        ssx3_ee::s00::f_001049c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_type02_update,
         0x0010_49c0,
         "The one-shot update of type 02 (step entry `gp - 0x7f3c`)."
     );
     one_shot_test!(
         seq_type00_update_boundary,
-        ssx3_ee::s00::f_001048c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_type00_update,
         0x0010_48c0,
         "The one-shot update of type 00 (step entry `gp - 0x7f44`)."
     );
     one_shot_test!(
         seq_type01_update_boundary,
-        ssx3_ee::s00::f_00104940__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_type01_update,
         0x0010_4940,
         "The one-shot update of type 01 (step entry `gp - 0x7f40`)."
@@ -2492,9 +2485,8 @@ mod tests {
     /// `|a| < |b|` and not (the speeds' signs and sizes), the fade finished or not.
     #[test]
     fn update_seq_type07_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00104358__generated);
         store_v0!(t, a_update_seq_type07);
-        run(o, t, 0x0010_4358, &|c, r| {
+        run(t, 0x0010_4358, &|c, r| {
             rider_fixture(c, r);
             seq_floats(c, r);
             let (list, a3) = (r.next_u32(), r.next_u32());
@@ -2519,9 +2511,8 @@ mod tests {
     /// result; the stale `a2` of every call comes through the log.
     #[test]
     fn blend_seq2_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00103cc8__generated);
         store_v0!(t, a_blend_seq2);
-        run(o, t, 0x0010_3cc8, &|c, r| {
+        run(t, 0x0010_3cc8, &|c, r| {
             bank_fixture(c, r);
             let (this, list) = (r.next_u32(), r.next_u32());
             let keys = [r.next_u32() % 8, r.next_u32() % 8, r.next_u32() % 8];
@@ -2535,9 +2526,8 @@ mod tests {
     /// and not, the faded result.
     #[test]
     fn blend_seq4_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00103e28__generated);
         store_v0!(t, a_blend_seq4);
-        run(o, t, 0x0010_3e28, &|c, r| {
+        run(t, 0x0010_3e28, &|c, r| {
             bank_fixture(c, r);
             let (this, list) = (r.next_u32(), r.next_u32());
             let keys = [
@@ -2600,53 +2590,45 @@ mod tests {
     /// no sounds); no owner, no pending sounds, a zero, positive and negative count.
     #[test]
     fn update_sequence_boundary() {
-        run(
-            ssx3_ee::s00::f_001036a0__generated,
-            a_update_sequence,
-            0x0010_36a0,
-            &|c, r| update_sequence_fixture(c, r),
-        );
+        run(a_update_sequence, 0x0010_36a0, &|c, r| {
+            update_sequence_fixture(c, r)
+        });
     }
 
     /// Every end kind 0..10 and kinds out of range; the result stored at the animation's
     /// slot of `(seq_end - base) / 8` (`seq_end` within sixteen slots of the base).
     #[test]
     fn v03_boundary() {
-        run(
-            ssx3_ee::s00::f_00103918__generated,
-            a_v03,
-            0x0010_3918,
-            &|c, r| {
-                let base = r.next_u32() & !7;
-                put32(c, SELF + RA_SEQ_BASE, base);
-                let seq_end = base.wrapping_add(8 * (r.next_u32() % 16));
-                let id = r.next_u32();
-                put32(c, OUT, id);
-                let kind = pick(
-                    r,
-                    &[
-                        0,
-                        1,
-                        2,
-                        3,
-                        4,
-                        5,
-                        6,
-                        7,
-                        8,
-                        9,
-                        10,
-                        11,
-                        12,
-                        0x8000_0000,
-                        0xffff_ffff,
-                    ],
-                );
-                put32(c, ENTRY + ENTRY_KIND, kind);
-                let a3 = r.next_u32();
-                args(c, &[SELF, seq_end, OUT, a3]);
-            },
-        );
+        run(a_v03, 0x0010_3918, &|c, r| {
+            let base = r.next_u32() & !7;
+            put32(c, SELF + RA_SEQ_BASE, base);
+            let seq_end = base.wrapping_add(8 * (r.next_u32() % 16));
+            let id = r.next_u32();
+            put32(c, OUT, id);
+            let kind = pick(
+                r,
+                &[
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    0x8000_0000,
+                    0xffff_ffff,
+                ],
+            );
+            put32(c, ENTRY + ENTRY_KIND, kind);
+            let a3 = r.next_u32();
+            args(c, &[SELF, seq_end, OUT, a3]);
+        });
     }
 
     /// Events of a sequence (counts 0..5, first events, sound and non-sound codes), the two
@@ -2654,38 +2636,33 @@ mod tests {
     /// without the sound bit.
     #[test]
     fn fire_sound_events_boundary() {
-        run(
-            ssx3_ee::s00::f_00103aa0__generated,
-            a_fire_sound_events,
-            0x0010_3aa0,
-            &|c, r| {
-                let bank_idx = r.next_u32() % 2;
-                let seq_idx = r.next_u32() % 3;
-                put32(c, SELF + SEQ_ANIM0, (seq_idx << 8) | bank_idx);
-                put32(c, BANKARR, BANK0);
-                put32(c, BANKARR + 4, BANK0);
-                put32(c, BANK0 + BANK_SEQS, SEQS);
-                put32(c, BANK0 + BANK_EVENTS, EVENTS);
-                for i in 0..3 {
-                    let rec = SEQS + SEQREC_SIZE * i;
-                    let first = r.next_u32() % 3;
-                    let count = pick(r, &[0, 1, 3, 5, 5]);
-                    c.bus.write16(rec + SEQREC_FIRST_EVENT, first as u16);
-                    c.bus.write16(rec + SEQREC_EVENT_COUNT, count as u16);
-                }
-                for i in 0..16 {
-                    let code = r.next_u32() as u16;
-                    c.bus.write16(EVENTS + 4 * i + EVENT_CODE, code);
-                }
-                for i in 0..4 {
-                    let v = r.next_u32();
-                    put32(c, SELF + ANIM_EVENT_FLAGS + 4 * i, v);
-                }
-                let a3 = r.next_u32();
-                args(c, &[THIS, SELF, 0, a3]);
-                c.f[12] = rf(r);
-            },
-        );
+        run(a_fire_sound_events, 0x0010_3aa0, &|c, r| {
+            let bank_idx = r.next_u32() % 2;
+            let seq_idx = r.next_u32() % 3;
+            put32(c, SELF + SEQ_ANIM0, (seq_idx << 8) | bank_idx);
+            put32(c, BANKARR, BANK0);
+            put32(c, BANKARR + 4, BANK0);
+            put32(c, BANK0 + BANK_SEQS, SEQS);
+            put32(c, BANK0 + BANK_EVENTS, EVENTS);
+            for i in 0..3 {
+                let rec = SEQS + SEQREC_SIZE * i;
+                let first = r.next_u32() % 3;
+                let count = pick(r, &[0, 1, 3, 5, 5]);
+                c.bus.write16(rec + SEQREC_FIRST_EVENT, first as u16);
+                c.bus.write16(rec + SEQREC_EVENT_COUNT, count as u16);
+            }
+            for i in 0..16 {
+                let code = r.next_u32() as u16;
+                c.bus.write16(EVENTS + 4 * i + EVENT_CODE, code);
+            }
+            for i in 0..4 {
+                let v = r.next_u32();
+                put32(c, SELF + ANIM_EVENT_FLAGS + 4 * i, v);
+            }
+            let a3 = r.next_u32();
+            args(c, &[THIS, SELF, 0, a3]);
+            c.f[12] = rf(r);
+        });
     }
 
     /// The tags are consecutive and cover the per-type fakes the dispatcher test uses.
@@ -2719,7 +2696,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $tag, false);
                 }
@@ -2727,12 +2704,12 @@ mod tests {
 
             /// Hook the second list's fakes into their override slots (once per process).
             fn arm2(c: &mut Cpu) {
-                let slots: Vec<(*mut fn(&mut Cpu), fn(&mut Cpu))> = vec![$((
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
-                    $name as fn(&mut Cpu),
+                let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = vec![$((
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
+                    $name as fn(&mut Cpu), prev_cell($name),
                 )),*];
-                for (slot, f) in slots {
-                    hook(slot, f, prev_cell(f));
+                for (slot, f, prev) in slots {
+                    hook(slot, f, prev);
                 }
                 c.bus.write32(GATE, MAGIC);
             }
@@ -2849,8 +2826,8 @@ mod tests {
     }
 
     /// [`run`] with the second list's state.
-    fn run2(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
-        run(old, typed, entry, &|c, r| {
+    fn run2(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+        run(typed, entry, &|c, r| {
             base2(c, r);
             fix(c, r);
         });
@@ -2876,9 +2853,8 @@ mod tests {
     /// `a3` slot address come through the log.
     #[test]
     fn play_seq_then_loop_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00103ff8__generated);
         store_v0!(t, a_play_seq_then_loop);
-        run2(o, t, 0x0010_3ff8, &|c, r| {
+        run2(t, 0x0010_3ff8, &|c, r| {
             bank_fixture(c, r);
             let (intro, loop_key) = (r.next_u32() % 16, r.next_u32() % 16);
             if r.next_u32() % 2 == 0 {
@@ -2911,26 +2887,23 @@ mod tests {
     /// The stream's `write` through the vtable, then the six list saves (`a0` steps by 8).
     #[test]
     fn save_state_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00104d68__generated);
         store_v0!(t, a_save_state);
-        run2(o, t, 0x0010_4d68, &|c, r| stream_fixture(c, r));
+        run2(t, 0x0010_4d68, &|c, r| stream_fixture(c, r));
     }
 
     /// The stream's `read`, then clear and load of each list (the clear's `a1` is the object
     /// the first time and the stream afterwards).
     #[test]
     fn load_state_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00104de0__generated);
         store_v0!(t, a_load_state);
-        run2(o, t, 0x0010_4de0, &|c, r| stream_fixture(c, r));
+        run2(t, 0x0010_4de0, &|c, r| stream_fixture(c, r));
     }
 
     /// No sound owner, and one (the audio object at `gp + 0x410`); a full-width event word.
     #[test]
     fn play_event_sound_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00104cc8__generated);
         store_v0!(t, a_play_event_sound);
-        run2(o, t, 0x0010_4cc8, &|c, r| {
+        run2(t, 0x0010_4cc8, &|c, r| {
             let owner = pick(r, &[0, ACTOR, ACTOR]);
             put32(c, SELF + RA_RIDER, owner);
             let audio = r.next_u32();
@@ -2960,79 +2933,78 @@ mod tests {
             #[doc = $doc]
             #[test]
             fn $test() {
-                store_v0!(o, $old);
                 store_v0!(t, $typed);
-                run2(o, t, $entry, &|c, r| end_fixture(c, r));
+                run2(t, $entry, &|c, r| end_fixture(c, r));
             }
         };
     }
 
     end_test!(
         seq_end_type00_boundary,
-        ssx3_ee::s00::f_00104ca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type00,
         0x0010_4ca0,
         "The one path: the list removal with `a2 = seq` and the stale `a3`; result 0x1b6."
     );
     end_test!(
         seq_end_type01_boundary,
-        ssx3_ee::s00::f_00104a40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type01,
         0x0010_4a40,
         "The one path (animation 0x11f)."
     );
     end_test!(
         seq_end_type03_boundary,
-        ssx3_ee::s00::f_00104b78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type03,
         0x0010_4b78,
         "The one path (animation 5)."
     );
     end_test!(
         seq_end_type04_boundary,
-        ssx3_ee::s00::f_00104c18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type04,
         0x0010_4c18,
         "The one path (animation 5, clear and play)."
     );
     end_test!(
         seq_end_type05_boundary,
-        ssx3_ee::s00::f_00104b48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type05,
         0x0010_4b48,
         "With and without the actor link (animation 0x1b4 / 0x11f)."
     );
     end_test!(
         seq_end_type06_boundary,
-        ssx3_ee::s00::f_00104c38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type06,
         0x0010_4c38,
         "States 0x45, 0x46 and others (animations 0x14, 0x13, 0x12)."
     );
     end_test!(
         seq_end_type07_boundary,
-        ssx3_ee::s00::f_00104b98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type07,
         0x0010_4b98,
         "The one path (animation 3)."
     );
     end_test!(
         seq_end_type08_boundary,
-        ssx3_ee::s00::f_00104bb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type08,
         0x0010_4bb8,
         "The one path (animation 0x13)."
     );
     end_test!(
         seq_end_type09_boundary,
-        ssx3_ee::s00::f_00104bd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type09,
         0x0010_4bd8,
         "The rider's mode 1 (animation 0x1c) and others (0x24)."
     );
     end_test!(
         seq_end_type0a_boundary,
-        ssx3_ee::s00::f_00104c80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type0a,
         0x0010_4c80,
         "The one path (animation 0x1b2)."
@@ -3042,9 +3014,8 @@ mod tests {
     /// states below and above it; the stack words are not read.
     #[test]
     fn seq_end_type02_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00104a60__generated);
         store_v0!(t, a_seq_end_type02);
-        run2(o, t, 0x0010_4a60, &|c, r| {
+        run2(t, 0x0010_4a60, &|c, r| {
             let state = if r.next_u32() % 4 == 0 {
                 pick(
                     r,
@@ -3071,9 +3042,8 @@ mod tests {
     /// fade finished or not; `a2` is the animation id in the fade and removal calls.
     #[test]
     fn scrub_seq_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00103be0__generated);
         store_v0!(t, a_scrub_seq);
-        run2(o, t, 0x0010_3be0, &|c, r| {
+        run2(t, 0x0010_3be0, &|c, r| {
             bank_fixture(c, r);
             let (this, list) = (r.next_u32(), r.next_u32());
             let (key_pos, key_neg) = (r.next_u32() % 16, r.next_u32() % 16);
@@ -3087,9 +3057,8 @@ mod tests {
     /// ways round, below, inside and above the clamp; the fade finished or not.
     #[test]
     fn update_seq_type0b_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_001043f8__generated);
         store_v0!(t, a_update_seq_type0b);
-        run2(o, t, 0x0010_43f8, &|c, r| {
+        run2(t, 0x0010_43f8, &|c, r| {
             rider_fixture(c, r);
             bank_fixture(c, r);
             for off in [RIDER_LEAN_A, RIDER_LEAN_B] {
@@ -3111,9 +3080,8 @@ mod tests {
     /// Random speed and scale, the fade finished or not.
     #[test]
     fn update_seq_type08_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_001045d8__generated);
         store_v0!(t, a_update_seq_type08);
-        run2(o, t, 0x0010_45d8, &|c, r| {
+        run2(t, 0x0010_45d8, &|c, r| {
             rider_fixture(c, r);
             seq_floats(c, r);
             put32(c, ACTOR + RIDER_DATA, RDATA);
@@ -3129,9 +3097,8 @@ mod tests {
     /// (the raw value); the fade finished or not.
     #[test]
     fn update_seq_type0e_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00104728__generated);
         store_v0!(t, a_update_seq_type0e);
-        run2(o, t, 0x0010_4728, &|c, r| {
+        run2(t, 0x0010_4728, &|c, r| {
             rider_fixture(c, r);
             seq_floats(c, r);
             let v = lean(r);
@@ -3148,9 +3115,8 @@ mod tests {
     /// (below, inside, above); the fade finished or not.
     #[test]
     fn update_seq_type0d_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_001047f0__generated);
         store_v0!(t, a_update_seq_type0d);
-        run2(o, t, 0x0010_47f0, &|c, r| {
+        run2(t, 0x0010_47f0, &|c, r| {
             rider_fixture(c, r);
             seq_floats(c, r);
             let v = lean(r);

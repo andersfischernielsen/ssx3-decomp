@@ -557,7 +557,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -588,11 +587,7 @@ mod tests {
 
     fn fake_voip_rpc_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_voip_rpc_call),
-                ssx3_ee::s14::f_003f6960__generated,
-            );
+            return fall_back(c, prev_cell(fake_voip_rpc_call));
         }
         // The five lanes the real VoipRpc_Call consumes (its a0-a3 and t0).
         c.bus.write64(VOIP_JOURNAL, c.g[A0][0]);
@@ -612,11 +607,7 @@ mod tests {
 
     fn fake_voip_get_shared_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_voip_get_shared_status),
-                ssx3_ee::s14::f_003f6c40__generated,
-            );
+            return fall_back(c, prev_cell(fake_voip_get_shared_status));
         }
         c.g[V0][0] = c.bus.read64(CFG_SHARED_V0);
         c.pc = c.g[RA][0] as u32;
@@ -624,11 +615,7 @@ mod tests {
 
     fn fake_sif_check_stat(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sif_check_stat),
-                ssx3_ee::s15::f_00426f08__generated,
-            );
+            return fall_back(c, prev_cell(fake_sif_check_stat));
         }
         let n = c.bus.read32(CHECK_COUNTER);
         c.bus.write32(CHECK_COUNTER, n.wrapping_add(1));
@@ -643,11 +630,7 @@ mod tests {
 
     fn fake_sif_call_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sif_call_rpc),
-                ssx3_ee::s15::f_00426d18__generated,
-            );
+            return fall_back(c, prev_cell(fake_sif_call_rpc));
         }
         // The callee consumes t0..t3 and a1; journal them (t-lanes are beyond the oracle's log).
         c.bus.write64(SIF_JOURNAL, c.g[T0][0]);
@@ -668,11 +651,7 @@ mod tests {
 
     fn fake_sif_bind_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sif_bind_rpc),
-                ssx3_ee::s15::f_00426b48__generated,
-            );
+            return fall_back(c, prev_cell(fake_sif_bind_rpc));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -681,32 +660,23 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6960),
+                0x003f_6960,
                 fake_voip_rpc_call,
                 prev_cell(fake_voip_rpc_call),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6C40),
+                0x003f_6c40,
                 fake_voip_get_shared_status,
                 prev_cell(fake_voip_get_shared_status),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426F08),
+                0x0042_6f08,
                 fake_sif_check_stat,
                 prev_cell(fake_sif_check_stat),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426D18),
-                fake_sif_call_rpc,
-                prev_cell(fake_sif_call_rpc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426B48),
-                fake_sif_bind_rpc,
-                prev_cell(fake_sif_bind_rpc),
-            );
+            hook(0x0042_6d18, fake_sif_call_rpc, prev_cell(fake_sif_call_rpc));
+            hook(0x0042_6b48, fake_sif_bind_rpc, prev_cell(fake_sif_bind_rpc));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -756,13 +726,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -773,14 +742,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -806,74 +773,67 @@ mod tests {
     // argument is written at the frame base. Event delivery at the loop heads is not triggered by
     // the 60 Hz budget.
 
-    wrapped!(old_voip_rpc_call, ssx3_ee::s14::f_003f6960__generated);
     wrapped!(new_voip_rpc_call, a_voip_rpc_call);
 
     #[test]
     fn voip_rpc_call_boundary() {
-        run_calls(
-            old_voip_rpc_call,
-            new_voip_rpc_call,
-            0x003f_6960,
-            240,
-            &|c, r, seed| {
-                let enabled = match seed % 6 {
-                    0 => 0u8,
-                    1 => 1,
-                    2 => 0x80,
-                    3 => 0xff,
-                    4 => 2,
-                    _ => 1,
-                };
-                c.bus.write8(GAME_GP + VOIP_RPC_ENABLED_GP, enabled);
-                fill(c, r, VOIP_RPC_SEND_BUF, 4);
-                fill(c, r, VOIP_RPC_RECV_BUF, 4);
-                // Full 64-bit incoming lanes, some noncanonical.
-                let fno_hi = if seed % 4 == 0 {
-                    0u64
-                } else {
-                    (r.next_u32() as u64) << 32
-                };
-                let fno = fno_hi | r.next_u32() as u64;
-                let arg0 = r.next_u32();
-                let arg1 = r.next_u32();
-                let recv_hi = if seed % 5 == 0 {
-                    0u64
-                } else {
-                    (r.next_u32() as u64) << 32
-                };
-                let recv = recv_hi | r.next_u32() as u64;
-                let size_hi = if seed % 3 == 0 {
-                    0u64
-                } else {
-                    (r.next_u32() as u64) << 32
-                };
-                let recv_size = size_hi | 0x80u64;
-                c.g[A0][0] = fno;
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | arg0 as u64;
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | arg1 as u64;
-                c.g[A3][0] = recv;
-                c.g[T0][0] = recv_size;
+        run_calls(new_voip_rpc_call, 0x003f_6960, 240, &|c, r, seed| {
+            let enabled = match seed % 6 {
+                0 => 0u8,
+                1 => 1,
+                2 => 0x80,
+                3 => 0xff,
+                4 => 2,
+                _ => 1,
+            };
+            c.bus.write8(GAME_GP + VOIP_RPC_ENABLED_GP, enabled);
+            fill(c, r, VOIP_RPC_SEND_BUF, 4);
+            fill(c, r, VOIP_RPC_RECV_BUF, 4);
+            // Full 64-bit incoming lanes, some noncanonical.
+            let fno_hi = if seed % 4 == 0 {
+                0u64
+            } else {
+                (r.next_u32() as u64) << 32
+            };
+            let fno = fno_hi | r.next_u32() as u64;
+            let arg0 = r.next_u32();
+            let arg1 = r.next_u32();
+            let recv_hi = if seed % 5 == 0 {
+                0u64
+            } else {
+                (r.next_u32() as u64) << 32
+            };
+            let recv = recv_hi | r.next_u32() as u64;
+            let size_hi = if seed % 3 == 0 {
+                0u64
+            } else {
+                (r.next_u32() as u64) << 32
+            };
+            let recv_size = size_hi | 0x80u64;
+            c.g[A0][0] = fno;
+            c.g[A1][0] = ((r.next_u32() as u64) << 32) | arg0 as u64;
+            c.g[A2][0] = ((r.next_u32() as u64) << 32) | arg1 as u64;
+            c.g[A3][0] = recv;
+            c.g[T0][0] = recv_size;
 
-                match seed % 5 {
-                    0 => {}
-                    1 => set_check_script(c, &[1]),
-                    2 => set_check_script(c, &[1, 1]),
-                    3 => set_check_script(c, &[0xffff_ffff]),
-                    _ => set_check_script(c, &[7, 0x8000_0000]),
-                }
-                match (seed / 5) % 8 {
-                    0 => {}
-                    1 => set_call_script(c, &[1]),
-                    2 => set_call_script(c, &[0x7fff_ffff]),
-                    3 => set_call_script(c, &[u64::MAX]),
-                    4 => set_call_script(c, &[0xffff_ffff_0000_0001]),
-                    5 => set_call_script(c, &[0x0000_0001_ffff_ffff]),
-                    6 => set_call_script(c, &[u64::MAX - 1, 2]),
-                    _ => set_call_script(c, &[0xffff_ffff_8000_0000, 0x8000_0000_8000_0001, 5]),
-                }
-            },
-        );
+            match seed % 5 {
+                0 => {}
+                1 => set_check_script(c, &[1]),
+                2 => set_check_script(c, &[1, 1]),
+                3 => set_check_script(c, &[0xffff_ffff]),
+                _ => set_check_script(c, &[7, 0x8000_0000]),
+            }
+            match (seed / 5) % 8 {
+                0 => {}
+                1 => set_call_script(c, &[1]),
+                2 => set_call_script(c, &[0x7fff_ffff]),
+                3 => set_call_script(c, &[u64::MAX]),
+                4 => set_call_script(c, &[0xffff_ffff_0000_0001]),
+                5 => set_call_script(c, &[0x0000_0001_ffff_ffff]),
+                6 => set_call_script(c, &[u64::MAX - 1, 2]),
+                _ => set_call_script(c, &[0xffff_ffff_8000_0000, 0x8000_0000_8000_0001, 5]),
+            }
+        });
     }
 
     // --- VoipRpc_Init. -------------------------------------------------------------------------
@@ -881,51 +841,37 @@ mod tests {
     // uncached status pointer at gp+0x2a28 and calls VoipRpc_Call(0, status, 0, recv, 0x80).
     // The fake journal checks a0..a3/t0; the scripted full 64-bit return passes through v0.
 
-    wrapped!(old_voip_rpc_init, ssx3_ee::s14::f_003f6a40__generated);
     wrapped!(new_voip_rpc_init, a_voip_rpc_init);
 
     #[test]
     fn voip_rpc_init_boundary() {
-        run_calls(
-            old_voip_rpc_init,
-            new_voip_rpc_init,
-            0x003f_6a40,
-            80,
-            &|c, _r, seed| {
-                c.bus.write32(GAME_GP + VOIP_RPC_ENABLED_GP, 0x0000_0000);
-                c.bus.write8(GAME_GP + VOIP_RPC_ENABLED_GP, 0x55);
-                c.bus
-                    .write32(GAME_GP + VOIP_RPC_SHARED_STATUS_GP, 0x1234_5678);
-                let v = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0x1234_5678,
-                    2 => 0x0000_0001_ffff_ffff,
-                    _ => 0xffff_ffff_0000_0007,
-                };
-                put_u64(c, CFG_V0, v);
-            },
-        );
+        run_calls(new_voip_rpc_init, 0x003f_6a40, 80, &|c, _r, seed| {
+            c.bus.write32(GAME_GP + VOIP_RPC_ENABLED_GP, 0x0000_0000);
+            c.bus.write8(GAME_GP + VOIP_RPC_ENABLED_GP, 0x55);
+            c.bus
+                .write32(GAME_GP + VOIP_RPC_SHARED_STATUS_GP, 0x1234_5678);
+            let v = match seed % 4 {
+                0 => 0u64,
+                1 => 0x1234_5678,
+                2 => 0x0000_0001_ffff_ffff,
+                _ => 0xffff_ffff_0000_0007,
+            };
+            put_u64(c, CFG_V0, v);
+        });
     }
 
     // --- VoipRpc_Disable. ----------------------------------------------------------------------
     // Leaf: writes byte 0 at gp+0x2a24 (leaving the rest of the word and v0 alone).
 
-    wrapped!(old_voip_rpc_disable, ssx3_ee::s14::f_003f6ab0__generated);
     wrapped!(new_voip_rpc_disable, a_voip_rpc_disable);
 
     #[test]
     fn voip_rpc_disable_boundary() {
-        run_leaf(
-            old_voip_rpc_disable,
-            new_voip_rpc_disable,
-            0x003f_6ab0,
-            60,
-            &|c, _r, seed| {
-                let w = (0x1122_3344u32).wrapping_add(seed.wrapping_mul(0x0101_0101));
-                c.bus
-                    .write32(GAME_GP + VOIP_RPC_ENABLED_GP, w | 0x00ff_0000);
-            },
-        );
+        run_leaf(new_voip_rpc_disable, 0x003f_6ab0, 60, &|c, _r, seed| {
+            let w = (0x1122_3344u32).wrapping_add(seed.wrapping_mul(0x0101_0101));
+            c.bus
+                .write32(GAME_GP + VOIP_RPC_ENABLED_GP, w | 0x00ff_0000);
+        });
     }
 
     // --- VoipRpc_Start. ------------------------------------------------------------------------
@@ -933,62 +879,43 @@ mod tests {
     // a0 register as a1, and calls VoipRpc_Call(2, arg, packed, recv, 0x80). The fake journal
     // compares the whole 64-bit lanes and the scripted full v0 is left in place.
 
-    wrapped!(old_voip_rpc_start, ssx3_ee::s14::f_003f6ab8__generated);
     wrapped!(new_voip_rpc_start, a_voip_rpc_start);
 
     #[test]
     fn voip_rpc_start_boundary() {
-        run_calls(
-            old_voip_rpc_start,
-            new_voip_rpc_start,
-            0x003f_6ab8,
-            120,
-            &|c, r, seed| {
-                let arg = if seed % 3 == 0 {
-                    (r.next_u32() as u64) << 32 | r.next_u32() as u64
-                } else {
-                    r.next_u32() as u64
-                };
-                let lo = r.next_u32();
-                let hi = r.next_u32();
-                put_u64(c, CFG_V0, (r.next_u32() as u64) << 32 | r.next_u32() as u64);
-                c.g[A0][0] = arg;
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | lo as u64;
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | hi as u64;
-            },
-        );
+        run_calls(new_voip_rpc_start, 0x003f_6ab8, 120, &|c, r, seed| {
+            let arg = if seed % 3 == 0 {
+                (r.next_u32() as u64) << 32 | r.next_u32() as u64
+            } else {
+                r.next_u32() as u64
+            };
+            let lo = r.next_u32();
+            let hi = r.next_u32();
+            put_u64(c, CFG_V0, (r.next_u32() as u64) << 32 | r.next_u32() as u64);
+            c.g[A0][0] = arg;
+            c.g[A1][0] = ((r.next_u32() as u64) << 32) | lo as u64;
+            c.g[A2][0] = ((r.next_u32() as u64) << 32) | hi as u64;
+        });
     }
 
     // --- VoipRpc_Stop / EnableVoice / DisableVoice. --------------------------------------------
     // Each is branchless: calls VoipRpc_Call with the command number (3/4/5), zero args, recv
     // buffer and 0x80. The fake journal checks the five lanes; the scripted full v0 passes out.
 
-    wrapped!(old_voip_rpc_stop, ssx3_ee::s14::f_003f6af0__generated);
     wrapped!(new_voip_rpc_stop, a_voip_rpc_stop);
 
     #[test]
     fn voip_rpc_stop_boundary() {
-        run_calls(
-            old_voip_rpc_stop,
-            new_voip_rpc_stop,
-            0x003f_6af0,
-            60,
-            &|c, r, _seed| {
-                put_u64(c, CFG_V0, (r.next_u32() as u64) << 32 | r.next_u32() as u64);
-            },
-        );
+        run_calls(new_voip_rpc_stop, 0x003f_6af0, 60, &|c, r, _seed| {
+            put_u64(c, CFG_V0, (r.next_u32() as u64) << 32 | r.next_u32() as u64);
+        });
     }
 
-    wrapped!(
-        old_voip_rpc_enable_voice,
-        ssx3_ee::s14::f_003f6b20__generated
-    );
     wrapped!(new_voip_rpc_enable_voice, a_voip_rpc_enable_voice);
 
     #[test]
     fn voip_rpc_enable_voice_boundary() {
         run_calls(
-            old_voip_rpc_enable_voice,
             new_voip_rpc_enable_voice,
             0x003f_6b20,
             60,
@@ -998,16 +925,11 @@ mod tests {
         );
     }
 
-    wrapped!(
-        old_voip_rpc_disable_voice,
-        ssx3_ee::s14::f_003f6b50__generated
-    );
     wrapped!(new_voip_rpc_disable_voice, a_voip_rpc_disable_voice);
 
     #[test]
     fn voip_rpc_disable_voice_boundary() {
         run_calls(
-            old_voip_rpc_disable_voice,
             new_voip_rpc_disable_voice,
             0x003f_6b50,
             60,
@@ -1021,28 +943,21 @@ mod tests {
     // Branches: the status word's low bit 0 or 1 with upper bits zero, all-ones, sign bit, and a
     // high-word-only value; the result is 0 or 1.
 
-    wrapped!(old_voip_rpc_is_active, ssx3_ee::s14::f_003f6b80__generated);
     wrapped!(new_voip_rpc_is_active, a_voip_rpc_is_active);
 
     #[test]
     fn voip_rpc_is_active_boundary() {
-        run_calls(
-            old_voip_rpc_is_active,
-            new_voip_rpc_is_active,
-            0x003f_6b80,
-            60,
-            &|c, _r, seed| {
-                let v = match seed % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0xffff_ffff_ffff_fffe,
-                    3 => 0x0000_0001_0000_0001,
-                    4 => 0x8000_0000_0000_0001,
-                    _ => 2,
-                };
-                put_u64(c, CFG_SHARED_V0, v);
-            },
-        );
+        run_calls(new_voip_rpc_is_active, 0x003f_6b80, 60, &|c, _r, seed| {
+            let v = match seed % 6 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0xffff_ffff_ffff_fffe,
+                3 => 0x0000_0001_0000_0001,
+                4 => 0x8000_0000_0000_0001,
+                _ => 2,
+            };
+            put_u64(c, CFG_SHARED_V0, v);
+        });
     }
 
     // --- VoipRpc_GetStatus. --------------------------------------------------------------------
@@ -1050,74 +965,55 @@ mod tests {
     // the second load), out1 aliasing the first receive word, and out0 == out1. The fake writes
     // the two receive words during the call; the first word is also returned in v0.
 
-    wrapped!(old_voip_rpc_get_status, ssx3_ee::s14::f_003f6ba0__generated);
     wrapped!(new_voip_rpc_get_status, a_voip_rpc_get_status);
 
     #[test]
     fn voip_rpc_get_status_boundary() {
-        run_calls(
-            old_voip_rpc_get_status,
-            new_voip_rpc_get_status,
-            0x003f_6ba0,
-            80,
-            &|c, r, seed| {
-                c.bus
-                    .write32(CFG_GET_FIRST, r.next_u32() | ((seed as u32) << 24));
-                c.bus.write32(CFG_GET_SECOND, r.next_u32());
-                let (out0, out1) = match seed % 4 {
-                    0 => (GETSTATUS_OUT, GETSTATUS_OUT + 4),
-                    1 => (VOIP_RPC_RECV_BUF + 4, GETSTATUS_OUT + 8),
-                    2 => (GETSTATUS_OUT + 8, VOIP_RPC_RECV_BUF),
-                    _ => (GETSTATUS_OUT + 0xc, GETSTATUS_OUT + 0xc),
-                };
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | out0 as u64;
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | out1 as u64;
-            },
-        );
+        run_calls(new_voip_rpc_get_status, 0x003f_6ba0, 80, &|c, r, seed| {
+            c.bus
+                .write32(CFG_GET_FIRST, r.next_u32() | ((seed as u32) << 24));
+            c.bus.write32(CFG_GET_SECOND, r.next_u32());
+            let (out0, out1) = match seed % 4 {
+                0 => (GETSTATUS_OUT, GETSTATUS_OUT + 4),
+                1 => (VOIP_RPC_RECV_BUF + 4, GETSTATUS_OUT + 8),
+                2 => (GETSTATUS_OUT + 8, VOIP_RPC_RECV_BUF),
+                _ => (GETSTATUS_OUT + 0xc, GETSTATUS_OUT + 0xc),
+            };
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | out0 as u64;
+            c.g[A1][0] = ((r.next_u32() as u64) << 32) | out1 as u64;
+        });
     }
 
     // --- VoipRpc_SetParams. --------------------------------------------------------------------
     // No branches: forwards the whole incoming a0 into a1 and a1 into a2 with command 6; the
     // fake journal compares the 64-bit lanes and the scripted full v0 passes out.
 
-    wrapped!(old_voip_rpc_set_params, ssx3_ee::s14::f_003f6c10__generated);
     wrapped!(new_voip_rpc_set_params, a_voip_rpc_set_params);
 
     #[test]
     fn voip_rpc_set_params_boundary() {
-        run_calls(
-            old_voip_rpc_set_params,
-            new_voip_rpc_set_params,
-            0x003f_6c10,
-            80,
-            &|c, r, seed| {
-                let a0 = if seed % 2 == 0 {
-                    (r.next_u32() as u64) << 32 | r.next_u32() as u64
-                } else {
-                    r.next_u32() as u64
-                };
-                let a1 = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                put_u64(c, CFG_V0, (r.next_u32() as u64) << 32 | r.next_u32() as u64);
-                c.g[A0][0] = a0;
-                c.g[A1][0] = a1;
-            },
-        );
+        run_calls(new_voip_rpc_set_params, 0x003f_6c10, 80, &|c, r, seed| {
+            let a0 = if seed % 2 == 0 {
+                (r.next_u32() as u64) << 32 | r.next_u32() as u64
+            } else {
+                r.next_u32() as u64
+            };
+            let a1 = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            put_u64(c, CFG_V0, (r.next_u32() as u64) << 32 | r.next_u32() as u64);
+            c.g[A0][0] = a0;
+            c.g[A1][0] = a1;
+        });
     }
 
     // --- VoipRpc_GetSharedStatus. --------------------------------------------------------------
     // Leaf: follows the pointer at gp+0x2a28 and returns the signed-extended word there (both
     // signs of the status word; pointer offsets in the fixture status block).
 
-    wrapped!(
-        old_voip_rpc_get_shared_status,
-        ssx3_ee::s14::f_003f6c40__generated
-    );
     wrapped!(new_voip_rpc_get_shared_status, a_voip_rpc_get_shared_status);
 
     #[test]
     fn voip_rpc_get_shared_status_boundary() {
         run_leaf(
-            old_voip_rpc_get_shared_status,
             new_voip_rpc_get_shared_status,
             0x003f_6c40,
             60,
@@ -1143,16 +1039,11 @@ mod tests {
     // (both signs/wraps, zero-extended into the 64-bit total), total += delta (64-bit wrap), last
     // updated, interrupts re-enabled, v0 = 0.
 
-    wrapped!(
-        old_dirty_rpc_intc_handler,
-        ssx3_ee::s14::f_003f4410__generated
-    );
     wrapped!(new_dirty_rpc_intc_handler, a_dirty_rpc_intc_handler);
 
     #[test]
     fn dirty_rpc_intc_handler_boundary() {
         run_leaf(
-            old_dirty_rpc_intc_handler,
             new_dirty_rpc_intc_handler,
             0x003f_4410,
             100,
@@ -1188,10 +1079,6 @@ mod tests {
     // clears +0xc and +0x8 in the old order; v0 = 0.
 
     wrapped!(
-        old_proto_aries_rpc_reply_callback,
-        ssx3_ee::s14::f_003f5a50__generated
-    );
-    wrapped!(
         new_proto_aries_rpc_reply_callback,
         a_proto_aries_rpc_reply_callback
     );
@@ -1199,7 +1086,6 @@ mod tests {
     #[test]
     fn proto_aries_rpc_reply_callback_boundary() {
         run_leaf(
-            old_proto_aries_rpc_reply_callback,
             new_proto_aries_rpc_reply_callback,
             0x003f_5a50,
             80,
@@ -1215,16 +1101,11 @@ mod tests {
     // --- UsbKb_NullCallback. -------------------------------------------------------------------
     // Leaf: sets v0 = 0 and touches nothing else.
 
-    wrapped!(
-        old_usb_kb_null_callback,
-        ssx3_ee::s14::f_003f61c8__generated
-    );
     wrapped!(new_usb_kb_null_callback, a_usb_kb_null_callback);
 
     #[test]
     fn usb_kb_null_callback_boundary() {
         run_leaf(
-            old_usb_kb_null_callback,
             new_usb_kb_null_callback,
             0x003f_61c8,
             60,
@@ -1236,30 +1117,23 @@ mod tests {
     // Branches: report byte 6 zero (copies all 7 bytes to the pointer at 0x529098 in order, v0=0)
     // and nonzero (returns -1); destination at a few offsets.
 
-    wrapped!(old_usbkb_copy_report, ssx3_ee::s15::f_0040cef8__generated);
     wrapped!(new_usbkb_copy_report, a_usbkb_copy_report);
 
     #[test]
     fn usbkb_copy_report_boundary() {
-        run_leaf(
-            old_usbkb_copy_report,
-            new_usbkb_copy_report,
-            0x0040_cef8,
-            80,
-            &|c, r, seed| {
-                for i in 0..7u32 {
-                    c.bus.write8(USB_KB_REPORT + i, r.next_u32() as u8);
-                }
-                let flag = if seed % 2 == 0 {
-                    0u8
-                } else {
-                    1 + (r.next_u32() % 255) as u8
-                };
-                c.bus.write8(USB_KB_REPORT + 6, flag);
-                let dest = REPORT_DEST + 4 * (seed % 4);
-                c.bus.write32(USB_KB_REPORT_DEST_PTR, dest);
-                fill(c, r, REPORT_DEST, 8);
-            },
-        );
+        run_leaf(new_usbkb_copy_report, 0x0040_cef8, 80, &|c, r, seed| {
+            for i in 0..7u32 {
+                c.bus.write8(USB_KB_REPORT + i, r.next_u32() as u8);
+            }
+            let flag = if seed % 2 == 0 {
+                0u8
+            } else {
+                1 + (r.next_u32() % 255) as u8
+            };
+            c.bus.write8(USB_KB_REPORT + 6, flag);
+            let dest = REPORT_DEST + 4 * (seed % 4);
+            c.bus.write32(USB_KB_REPORT_DEST_PTR, dest);
+            fill(c, r, REPORT_DEST, 8);
+        });
     }
 }

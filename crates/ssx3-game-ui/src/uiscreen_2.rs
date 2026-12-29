@@ -969,7 +969,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1060,7 +1059,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                     $c.pc = $c.g[RA][0] as u32;
@@ -1072,7 +1071,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1169,12 +1168,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1184,10 +1178,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1197,48 +1188,32 @@ mod tests {
     // --- UIListNode_dtorBody. -----------------------------------------------------------------
     // Straight line: one Unlink call forwarding all four incoming lanes whole.
 
-    pair_void!(
-        old_ui_list_node_dtor_body,
-        new_ui_list_node_dtor_body,
-        ssx3_ee::s13::f_003a4868__generated,
-        a_ui_list_node_dtor_body
-    );
+    pair_void!(new_ui_list_node_dtor_body, a_ui_list_node_dtor_body);
 
     #[test]
     fn ui_list_node_dtor_body_boundary() {
         const ENTRY: u32 = 0x003a_4868;
-        fakes::boundary(
-            old_ui_list_node_dtor_body,
-            new_ui_list_node_dtor_body,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let node = FIX + 0x5000;
-                fill(c, &mut r, node, 0x20 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | node as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ui_list_node_dtor_body, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let node = FIX + 0x5000;
+            fill(c, &mut r, node, 0x20 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | node as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- UIMenuFlags_ctor / UIPairFlags_ctor. -------------------------------------------------
     // Leaf masks: low nibble cleared / top two bits of both flag bytes kept; whole pointer
     // returned with high bits.
 
-    pair!(
-        old_ui_menu_flags_ctor,
-        new_ui_menu_flags_ctor,
-        ssx3_ee::s13::f_003a5338__generated,
-        a_ui_menu_flags_ctor
-    );
+    pair!(new_ui_menu_flags_ctor, a_ui_menu_flags_ctor);
 
     #[test]
     fn ui_menu_flags_ctor_boundary() {
         const ENTRY: u32 = 0x003a_5338;
         fakes::boundary_mapped(
-            old_ui_menu_flags_ctor,
             new_ui_menu_flags_ctor,
             32,
             &|c, seed| {
@@ -1252,18 +1227,12 @@ mod tests {
         );
     }
 
-    pair!(
-        old_ui_pair_flags_ctor,
-        new_ui_pair_flags_ctor,
-        ssx3_ee::s13::f_003a5508__generated,
-        a_ui_pair_flags_ctor
-    );
+    pair!(new_ui_pair_flags_ctor, a_ui_pair_flags_ctor);
 
     #[test]
     fn ui_pair_flags_ctor_boundary() {
         const ENTRY: u32 = 0x003a_5508;
         fakes::boundary_mapped(
-            old_ui_pair_flags_ctor,
             new_ui_pair_flags_ctor,
             32,
             &|c, seed| {
@@ -1395,23 +1364,13 @@ mod tests {
         r
     }
 
-    pair!(
-        old_ui_screen_create_object,
-        new_ui_screen_create_object,
-        ssx3_ee::s13::f_0039d078__generated,
-        a_ui_screen_create_object
-    );
+    pair!(new_ui_screen_create_object, a_ui_screen_create_object);
 
     #[test]
     fn ui_screen_create_object_boundary() {
-        fakes::boundary(
-            old_ui_screen_create_object,
-            new_ui_screen_create_object,
-            384,
-            &|c, seed| {
-                let _ = setup_create_object(c, seed);
-            },
-        );
+        fakes::boundary(new_ui_screen_create_object, 384, &|c, seed| {
+            let _ = setup_create_object(c, seed);
+        });
     }
 
     // --- UIScreen_CreateObjects. --------------------------------------------------------------
@@ -1467,41 +1426,25 @@ mod tests {
         r
     }
 
-    pair_void!(
-        old_ui_screen_create_objects,
-        new_ui_screen_create_objects,
-        ssx3_ee::s13::f_0039ced0__generated,
-        a_ui_screen_create_objects
-    );
+    pair_void!(new_ui_screen_create_objects, a_ui_screen_create_objects);
 
     #[test]
     fn ui_screen_create_objects_boundary() {
-        fakes::boundary(
-            old_ui_screen_create_objects,
-            new_ui_screen_create_objects,
-            120,
-            &|c, seed| {
-                let _ = setup_create_objects(c, seed);
-            },
-        );
+        fakes::boundary(new_ui_screen_create_objects, 120, &|c, seed| {
+            let _ = setup_create_objects(c, seed);
+        });
     }
 
     // --- UIScreen_LookupValue. -----------------------------------------------------------------
     // Leaf: empty table (returns 0xffff), key found at each entry (strides 0xc..0x18), full-scan
     // miss, negative key sign-extended match and high-bit mismatch (whole 64-bit compare).
 
-    pair!(
-        old_uiscreen_lookup_value,
-        new_uiscreen_lookup_value,
-        ssx3_ee::s13::f_0039c778__generated,
-        a_uiscreen_lookup_value
-    );
+    pair!(new_uiscreen_lookup_value, a_uiscreen_lookup_value);
 
     #[test]
     fn uiscreen_lookup_value_boundary() {
         const ENTRY: u32 = 0x0039_c778;
         fakes::boundary_mapped(
-            old_uiscreen_lookup_value,
             new_uiscreen_lookup_value,
             96,
             &|c, seed| {
@@ -1549,18 +1492,12 @@ mod tests {
 
     // --- UISound_BaseCtor / no-op hooks. ------------------------------------------------------
 
-    pair!(
-        old_ui_sound_base_ctor,
-        new_ui_sound_base_ctor,
-        ssx3_ee::s13::f_0039e288__generated,
-        a_ui_sound_base_ctor
-    );
+    pair!(new_ui_sound_base_ctor, a_ui_sound_base_ctor);
 
     #[test]
     fn ui_sound_base_ctor_boundary() {
         const ENTRY: u32 = 0x0039_e288;
         fakes::boundary_mapped(
-            old_ui_sound_base_ctor,
             new_ui_sound_base_ctor,
             32,
             &|c, seed| {
@@ -1574,37 +1511,26 @@ mod tests {
         );
     }
 
-    pair_void!(
-        old_ui_state_shutdown,
-        new_ui_state_shutdown,
-        ssx3_ee::s13::f_0039e4a0__generated,
-        a_ui_state_shutdown
-    );
+    pair_void!(new_ui_state_shutdown, a_ui_state_shutdown);
 
     #[test]
     fn ui_state_shutdown_boundary() {
         const ENTRY: u32 = 0x0039_e4a0;
-        fakes::boundary(
-            old_ui_state_shutdown,
-            new_ui_state_shutdown,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = high_bits(&mut r, seed) | (FIX + 0x5000) as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ui_state_shutdown, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = high_bits(&mut r, seed) | (FIX + 0x5000) as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     macro_rules! leaf_void {
-        ($test:ident, $old:ident, $new:ident, $oldf:expr, $adm:ident, $entry:literal) => {
-            pair_void!($old, $new, $oldf, $adm);
+        ($test:ident, $new:ident, $adm:ident, $entry:literal) => {
+            pair_void!($new, $adm);
             #[test]
             fn $test() {
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     16,
                     &|c, seed| {
@@ -1619,36 +1545,28 @@ mod tests {
 
     leaf_void!(
         ui_state_post_input_boundary,
-        old_ui_state_post_input,
         new_ui_state_post_input,
-        ssx3_ee::s13::f_0039e508__generated,
         a_ui_state_post_input,
         0x0039_e508
     );
 
     leaf_void!(
         oc815_ui_screen_thread_nop_c_boundary,
-        old_oc815_ui_screen_thread_nop_c,
         new_oc815_ui_screen_thread_nop_c,
-        ssx3_ee::s13::f_0039ce90__generated,
         a_oc815_ui_screen_thread_nop_c,
         0x0039_ce90
     );
 
     leaf_void!(
         ui_screen_thread_nop_a_boundary,
-        old_ui_screen_thread_nop_a,
         new_ui_screen_thread_nop_a,
-        ssx3_ee::s13::f_0039cd90__generated,
         a_ui_screen_thread_nop_a,
         0x0039_cd90
     );
 
     leaf_void!(
         ui_screen_thread_nop_b_boundary,
-        old_ui_screen_thread_nop_b,
         new_ui_screen_thread_nop_b,
-        ssx3_ee::s13::f_0039cd98__generated,
         a_ui_screen_thread_nop_b,
         0x0039_cd98
     );
@@ -1657,86 +1575,66 @@ mod tests {
     // Branches: null vs non-null whole thread pointer, signed vtable delta, all four incoming
     // lanes forwarded to Unlink and the live lanes (a1 = 3, a2/a3 from Unlink) to the destructor.
 
-    pair_void!(
-        old_ui_thread_destroy,
-        new_ui_thread_destroy,
-        ssx3_ee::s13::f_0039c518__generated,
-        a_ui_thread_destroy
-    );
+    pair_void!(new_ui_thread_destroy, a_ui_thread_destroy);
 
     #[test]
     fn ui_thread_destroy_boundary() {
         const ENTRY: u32 = 0x0039_c518;
-        fakes::boundary(
-            old_ui_thread_destroy,
-            new_ui_thread_destroy,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let node = FIX + 0x5000;
-                let obj = FIX + 0x5100;
-                fill(c, &mut r, node, 0x40 / 4);
-                fill(c, &mut r, obj, 0x40 / 4);
-                put32(c, node + THREAD_OBJECT, obj);
-                let delta = match seed % 6 {
-                    0 => 0i16,
-                    1 => 4,
-                    2 => -4,
-                    3 => 0x7ffc,
-                    4 => i16::MIN,
-                    _ => (r.next_u32() as i16) & !3,
-                };
-                put16(c, obj + VT_DELETE, delta as u16);
-                put32(
-                    c,
-                    obj + VT_DELETE + 4,
-                    fakes::FAKE + 0x100 + 0x10 * (seed % 4),
-                );
-                c.g[A0][0] = if seed % 5 == 0 {
-                    0
-                } else {
-                    high_bits(&mut r, seed) | node as u64
-                };
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ui_thread_destroy, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let node = FIX + 0x5000;
+            let obj = FIX + 0x5100;
+            fill(c, &mut r, node, 0x40 / 4);
+            fill(c, &mut r, obj, 0x40 / 4);
+            put32(c, node + THREAD_OBJECT, obj);
+            let delta = match seed % 6 {
+                0 => 0i16,
+                1 => 4,
+                2 => -4,
+                3 => 0x7ffc,
+                4 => i16::MIN,
+                _ => (r.next_u32() as i16) & !3,
+            };
+            put16(c, obj + VT_DELETE, delta as u16);
+            put32(
+                c,
+                obj + VT_DELETE + 4,
+                fakes::FAKE + 0x100 + 0x10 * (seed % 4),
+            );
+            c.g[A0][0] = if seed % 5 == 0 {
+                0
+            } else {
+                high_bits(&mut r, seed) | node as u64
+            };
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- UIScreen_ReplaceThread. --------------------------------------------------------------
     // Branches: no primary thread vs primary present (destroy call), flags masked to 16 bits,
     // sign-extended primary result, whole screen/flags forwarded and live a3 to StartThread.
 
-    pair_void!(
-        old_ui_screen_replace_thread,
-        new_ui_screen_replace_thread,
-        ssx3_ee::s13::f_0039c820__generated,
-        a_ui_screen_replace_thread
-    );
+    pair_void!(new_ui_screen_replace_thread, a_ui_screen_replace_thread);
 
     #[test]
     fn ui_screen_replace_thread_boundary() {
         const ENTRY: u32 = 0x0039_c820;
-        fakes::boundary(
-            old_ui_screen_replace_thread,
-            new_ui_screen_replace_thread,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let primary = match seed % 4 {
-                    0 => 0u32,
-                    1 => FIX + 0x5100,
-                    2 => 0x8000_5000,
-                    _ => r.next_u32(),
-                };
-                put32(c, PRIMARY_RESULT, primary);
-                c.g[A0][0] = high_bits(&mut r, seed) | (FIX + 0x5000) as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ui_screen_replace_thread, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let primary = match seed % 4 {
+                0 => 0u32,
+                1 => FIX + 0x5100,
+                2 => 0x8000_5000,
+                _ => r.next_u32(),
+            };
+            put32(c, PRIMARY_RESULT, primary);
+            c.g[A0][0] = high_bits(&mut r, seed) | (FIX + 0x5000) as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- UIScreen_CreateObjectById. -----------------------------------------------------------
@@ -1745,106 +1643,89 @@ mod tests {
     // non-null created object (id store at +0x38), whole screen/id lanes.
 
     pair!(
-        old_ui_screen_create_object_by_id,
         new_ui_screen_create_object_by_id,
-        ssx3_ee::s13::f_0039d008__generated,
         a_ui_screen_create_object_by_id
     );
 
     #[test]
     fn ui_screen_create_object_by_id_boundary() {
         const ENTRY: u32 = 0x0039_d008;
-        fakes::boundary(
-            old_ui_screen_create_object_by_id,
-            new_ui_screen_create_object_by_id,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, SCREEN, 0x80 / 4);
-                fill(c, &mut r, DATA_BLOCK, 0x200 / 4);
-                for k in 0..4u32 {
-                    let obj = OBJ_POOL + 0x100 * k;
-                    fill(c, &mut r, obj, 0x40 / 4);
-                }
-                put32(c, SCREEN + SCREEN_DATA, DATA_BLOCK);
-                let count = seed % 5;
-                let rec_size: u32 = if seed % 2 == 0 { 0x10 } else { 0x18 };
-                put32(c, DATA_BLOCK, count);
-                let mut ids = [0u32; 4];
-                for i in 0..count {
-                    let rec = DATA_BLOCK + 4 + rec_size * i;
-                    let id = if i == 0 && seed % 7 == 0 {
-                        0x8000_0001
+        fakes::boundary(new_ui_screen_create_object_by_id, 120, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, SCREEN, 0x80 / 4);
+            fill(c, &mut r, DATA_BLOCK, 0x200 / 4);
+            for k in 0..4u32 {
+                let obj = OBJ_POOL + 0x100 * k;
+                fill(c, &mut r, obj, 0x40 / 4);
+            }
+            put32(c, SCREEN + SCREEN_DATA, DATA_BLOCK);
+            let count = seed % 5;
+            let rec_size: u32 = if seed % 2 == 0 { 0x10 } else { 0x18 };
+            put32(c, DATA_BLOCK, count);
+            let mut ids = [0u32; 4];
+            for i in 0..count {
+                let rec = DATA_BLOCK + 4 + rec_size * i;
+                let id = if i == 0 && seed % 7 == 0 {
+                    0x8000_0001
+                } else {
+                    0x100 + i
+                };
+                ids[i as usize] = id;
+                put16(c, rec + 2, rec_size as u16);
+                put32(c, rec + REC_ID, id);
+            }
+            let idx = if count > 0 {
+                ((seed / 5) % count) as usize
+            } else {
+                0
+            };
+            let wanted = match (seed / 5) % 5 {
+                0 => sx(ids[idx]) as u64,
+                1 => sx(ids[idx].wrapping_add(1)) as u64,
+                2 => 0xdead_beef_0000_0000u64 | ids[idx] as u64,
+                3 => {
+                    if seed % 2 == 0 {
+                        sx(ids[idx]) as u64
                     } else {
-                        0x100 + i
-                    };
-                    ids[i as usize] = id;
-                    put16(c, rec + 2, rec_size as u16);
-                    put32(c, rec + REC_ID, id);
+                        sx(0x200 + (seed % 3)) as u64
+                    }
                 }
-                let idx = if count > 0 {
-                    ((seed / 5) % count) as usize
-                } else {
-                    0
-                };
-                let wanted = match (seed / 5) % 5 {
-                    0 => sx(ids[idx]) as u64,
-                    1 => sx(ids[idx].wrapping_add(1)) as u64,
-                    2 => 0xdead_beef_0000_0000u64 | ids[idx] as u64,
-                    3 => {
-                        if seed % 2 == 0 {
-                            sx(ids[idx]) as u64
-                        } else {
-                            sx(0x200 + (seed % 3)) as u64
-                        }
+                _ => {
+                    if seed % 7 == 0 {
+                        sx(0x8000_0001u32)
+                    } else {
+                        sx(ids[idx]) as u64
                     }
-                    _ => {
-                        if seed % 7 == 0 {
-                            sx(0x8000_0001u32)
-                        } else {
-                            sx(ids[idx]) as u64
-                        }
-                    }
-                };
-                let result = if seed % 6 == 0 {
-                    0
-                } else {
-                    OBJ_POOL + 0x100 * (seed % 4)
-                };
-                put32(c, CREATE_RESULTS, result);
-                put32(c, CREATE_IDX, 0);
-                c.g[A0][0] = high_bits(&mut r, seed) | SCREEN as u64;
-                c.g[A1][0] = wanted;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                }
+            };
+            let result = if seed % 6 == 0 {
+                0
+            } else {
+                OBJ_POOL + 0x100 * (seed % 4)
+            };
+            put32(c, CREATE_RESULTS, result);
+            put32(c, CREATE_IDX, 0);
+            c.g[A0][0] = high_bits(&mut r, seed) | SCREEN as u64;
+            c.g[A1][0] = wanted;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cUIScroll_Load. ----------------------------------------------------------------------
     // Straight line: UIObject_Load with all four incoming argument lanes forwarded whole.
 
-    pair_void!(
-        old_c_ui_scroll_load,
-        new_c_ui_scroll_load,
-        ssx3_ee::s13::f_0039d948__generated,
-        a_c_ui_scroll_load
-    );
+    pair_void!(new_c_ui_scroll_load, a_c_ui_scroll_load);
 
     #[test]
     fn c_ui_scroll_load_boundary() {
         const ENTRY: u32 = 0x0039_d948;
-        fakes::boundary(
-            old_c_ui_scroll_load,
-            new_c_ui_scroll_load,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_c_ui_scroll_load, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

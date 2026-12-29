@@ -657,7 +657,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -666,7 +666,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -697,15 +697,8 @@ mod tests {
     // A scrambled machine at `entry` (the game image for the `.sdata` floats), the fakes armed
     // with the scripts, the stack window zeroed (the effect fake reads the info buffer's words
     // the old body never writes), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -756,7 +749,6 @@ mod tests {
         };
     }
 
-    wrapped_v0!(old_update_balance, ssx3_ee::s00::f_00130dd0__generated);
     wrapped_v0!(new_update_balance, a_rider_board_press_sub_update_balance);
 
     // --- RiderBoardPressSub_UpdateBalance. -----------------------------------------------------
@@ -807,80 +799,74 @@ mod tests {
     // Not reached: a press of exactly 0.5 (no whole pad step lands on it).
     #[test]
     fn rider_board_press_sub_update_balance_boundary() {
-        run(
-            old_update_balance,
-            new_update_balance,
-            0x0013_0dd0,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x10);
-                fill(c, r, RIDER, 0x400);
-                let floats = [
-                    (GP_TICK, 1.0 / 60.0),
-                    (GP_PRESS_SCALE_X, 1.0 / 31.0),
-                    (GP_PRESS_SCALE_Y, 1.0 / 31.0),
-                    (GP_MIX_SCALE, 0.2),
-                    (GP_LEAN_HIGH, 0.8),
-                    (GP_MIN_SPEED, 0.001),
-                ];
-                put_floats(
-                    c,
-                    &floats.map(|(at, v)| (GAME_GP.wrapping_add_signed(at), v)),
-                );
-                put32(c, SELF + PRESS_RIDER, RIDER);
-                let balance = pick(
-                    r,
-                    &[
-                        0,
-                        0x3f00_0000,
-                        0x3f7a_e148,
-                        0x3f80_0000,
-                        0x4000_0000,
-                        0xbf80_0000,
-                    ],
-                );
-                put32(c, SELF + PRESS_BALANCE, balance);
-                let off = pick(r, &[0, 0x3f00_0000, 0x3f7d_70a4, 0x3f80_0000, 0x4000_0000]);
-                put32(c, SELF + PRESS_OFF_BALANCE, off);
-                let lean = pick(
-                    r,
-                    &[
-                        0,
-                        0x3f00_0000,
-                        0x3f80_0000,
-                        0x3e80_0000,
-                        0x3f40_0000,
-                        0x3f66_6666,
-                        0x3f00_0001,
-                        0x3eff_ffff,
-                        0x3f4c_cccd,
-                        0x3f80_0000,
-                        0x3dcc_cccd,
-                    ],
-                );
-                put32(c, RIDER + RIDER_LEAN, lean);
-                let speed = pick(r, &[0, 0x3f80_0000, 0x4270_0000, 0x3f00_0000, 0x4120_0000]);
-                put32(c, RIDER + RIDER_SPEED_SCALE, speed);
-                put32(c, RIDER + RIDER_PRESS_MODE, pick(r, &[1, 2, 0, 2]));
-                let tag = r.next_u32();
-                put32(c, RIDER + RIDER_EFFECT_TAG, tag);
-                for k in 0..4 {
-                    let v = pick(r, &[0, 0x3f80_0000, 0xbf80_0000, 0x4000_0000, 0x3a83_126f]);
-                    let v = if seed % 5 == 0 { 0 } else { v };
-                    put32(c, RIDER + RIDER_VELOCITY + 4 * k, v);
-                    put32(c, RIDER + RIDER_POSITION + 4 * k, r.next_u32());
-                    let up = pick(r, &[0, 0x3f80_0000, 0xbf80_0000, 0x3f00_0000]);
-                    put32(c, UP_VECTOR + 4 * k, up);
-                }
-                put32(c, INPUT + 4, r.next_u32());
-                curve(c, r, CURVE_A);
-                curve(c, r, CURVE_B);
-                put32(c, GAME_GP.wrapping_sub(0x1fdc), CURVE_A);
-                put32(c, GAME_GP.wrapping_sub(0x1fd4), CURVE_B);
-                stale_vbase(c, r, SELF + PRESS_RIDER);
-                args(c, &[SELF, INPUT]);
-            },
-        );
+        run(new_update_balance, 0x0013_0dd0, SEEDS, &|c, r, seed| {
+            fill(c, r, SELF, 0x10);
+            fill(c, r, RIDER, 0x400);
+            let floats = [
+                (GP_TICK, 1.0 / 60.0),
+                (GP_PRESS_SCALE_X, 1.0 / 31.0),
+                (GP_PRESS_SCALE_Y, 1.0 / 31.0),
+                (GP_MIX_SCALE, 0.2),
+                (GP_LEAN_HIGH, 0.8),
+                (GP_MIN_SPEED, 0.001),
+            ];
+            put_floats(
+                c,
+                &floats.map(|(at, v)| (GAME_GP.wrapping_add_signed(at), v)),
+            );
+            put32(c, SELF + PRESS_RIDER, RIDER);
+            let balance = pick(
+                r,
+                &[
+                    0,
+                    0x3f00_0000,
+                    0x3f7a_e148,
+                    0x3f80_0000,
+                    0x4000_0000,
+                    0xbf80_0000,
+                ],
+            );
+            put32(c, SELF + PRESS_BALANCE, balance);
+            let off = pick(r, &[0, 0x3f00_0000, 0x3f7d_70a4, 0x3f80_0000, 0x4000_0000]);
+            put32(c, SELF + PRESS_OFF_BALANCE, off);
+            let lean = pick(
+                r,
+                &[
+                    0,
+                    0x3f00_0000,
+                    0x3f80_0000,
+                    0x3e80_0000,
+                    0x3f40_0000,
+                    0x3f66_6666,
+                    0x3f00_0001,
+                    0x3eff_ffff,
+                    0x3f4c_cccd,
+                    0x3f80_0000,
+                    0x3dcc_cccd,
+                ],
+            );
+            put32(c, RIDER + RIDER_LEAN, lean);
+            let speed = pick(r, &[0, 0x3f80_0000, 0x4270_0000, 0x3f00_0000, 0x4120_0000]);
+            put32(c, RIDER + RIDER_SPEED_SCALE, speed);
+            put32(c, RIDER + RIDER_PRESS_MODE, pick(r, &[1, 2, 0, 2]));
+            let tag = r.next_u32();
+            put32(c, RIDER + RIDER_EFFECT_TAG, tag);
+            for k in 0..4 {
+                let v = pick(r, &[0, 0x3f80_0000, 0xbf80_0000, 0x4000_0000, 0x3a83_126f]);
+                let v = if seed % 5 == 0 { 0 } else { v };
+                put32(c, RIDER + RIDER_VELOCITY + 4 * k, v);
+                put32(c, RIDER + RIDER_POSITION + 4 * k, r.next_u32());
+                let up = pick(r, &[0, 0x3f80_0000, 0xbf80_0000, 0x3f00_0000]);
+                put32(c, UP_VECTOR + 4 * k, up);
+            }
+            put32(c, INPUT + 4, r.next_u32());
+            curve(c, r, CURVE_A);
+            curve(c, r, CURVE_B);
+            put32(c, GAME_GP.wrapping_sub(0x1fdc), CURVE_A);
+            put32(c, GAME_GP.wrapping_sub(0x1fd4), CURVE_B);
+            stale_vbase(c, r, SELF + PRESS_RIDER);
+            args(c, &[SELF, INPUT]);
+        });
     }
 
     // --- RiderRailslideSub_HandleInput. --------------------------------------------------------
@@ -895,7 +881,6 @@ mod tests {
     #[test]
     fn rider_railslide_sub_handle_input_boundary() {
         run(
-            ssx3_ee::s00::f_00131d30__generated,
             a_rider_railslide_sub_handle_input,
             0x0013_1d30,
             SEEDS,

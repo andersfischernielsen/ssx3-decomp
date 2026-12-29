@@ -642,7 +642,6 @@ mod tests {
     const RIDER_ANIM_MODEL: u32 = 0x780;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -685,7 +684,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -695,8 +694,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    use std::ptr::addr_of_mut;
-                    $( hook(addr_of_mut!($slot), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
                 });
                 c.bus.write32(GATE, MAGIC);
             }
@@ -704,21 +702,18 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_script_obj_dtor, 0x0028_3228, ssx3_ee::s07::OVERRIDE_00283228, ssx3_ee::s07::f_00283228__generated;
-        fake_reset_head, 0x002d_e368, ssx3_ee::s09::OVERRIDE_002DE368, ssx3_ee::s09::f_002de368__generated;
-        fake_get_bone_index, 0x0031_0c48, ssx3_ee::s10::OVERRIDE_00310C48, ssx3_ee::s10::f_00310c48__generated;
-        fake_rider_ctor, 0x0011_b698, ssx3_ee::s00::OVERRIDE_0011B698, ssx3_ee::s00::f_0011b698__generated;
-        fake_operator_new_named, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated;
-        fake_board_wake_reset, 0x002d_cf28, ssx3_ee::s09::OVERRIDE_002DCF28, ssx3_ee::s09::f_002dcf28__generated;
-        fake_flare_ctor_stub, 0x002e_2860, ssx3_ee::s09::OVERRIDE_002E2860, ssx3_ee::s09::f_002e2860__generated;
-        fake_init_flare_set, 0x002f_4380, ssx3_ee::s09::OVERRIDE_002F4380, ssx3_ee::s09::f_002f4380__generated;
+        fake_script_obj_dtor, 0x0028_3228, ssx3_ee::s07::OVERRIDE_00283228, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_reset_head, 0x002d_e368, ssx3_ee::s09::OVERRIDE_002DE368, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_get_bone_index, 0x0031_0c48, ssx3_ee::s10::OVERRIDE_00310C48, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_rider_ctor, 0x0011_b698, ssx3_ee::s00::OVERRIDE_0011B698, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_operator_new_named, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_board_wake_reset, 0x002d_cf28, ssx3_ee::s09::OVERRIDE_002DCF28, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_flare_ctor_stub, 0x002e_2860, ssx3_ee::s09::OVERRIDE_002E2860, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_init_flare_set, 0x002f_4380, ssx3_ee::s09::OVERRIDE_002F4380, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -726,12 +721,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -745,17 +735,11 @@ mod tests {
     // noncanonical upper words of both `this` and `flags`. The callee unwind early return is not
     // reached by the boundary fakes.
 
-    pair_void!(
-        old_script_dtor,
-        new_script_dtor,
-        ssx3_ee::s07::f_00284aa8__generated,
-        a_c_transition_man_script_dtor
-    );
+    pair_void!(new_script_dtor, a_c_transition_man_script_dtor);
 
     #[test]
     fn c_transition_man_script_dtor_boundary() {
         fakes::boundary_mapped(
-            old_script_dtor,
             new_script_dtor,
             24,
             &|c, seed| {
@@ -788,17 +772,11 @@ mod tests {
     // old count equal (no rebuild) and changed (rebuild, including 4->5, 5->4, 1->4/5 and
     // 0->4/5). The fixed 5 x 32 table loop and 5 value words are fully run.
 
-    pair_void!(
-        old_wake_reset,
-        new_wake_reset,
-        ssx3_ee::s09::f_002dcf28__generated,
-        a_cboardwakefx_reset
-    );
+    pair_void!(new_wake_reset, a_cboardwakefx_reset);
 
     #[test]
     fn cboardwakefx_reset_boundary() {
         fakes::boundary_mapped(
-            old_wake_reset,
             new_wake_reset,
             48,
             &|c, seed| {
@@ -863,17 +841,11 @@ mod tests {
     // Branch: straight-line 30-call lookup; the model pointer fixture alternates a normal and a
     // high-bit-set word so the sign-extended `a0` lane is exercised. Callee unwind not reached.
 
-    pair_u64!(
-        old_find_bones,
-        new_find_bones,
-        ssx3_ee::s09::f_002df4d0__generated,
-        a_cdynamic_spray_fx_find_bones
-    );
+    pair_u64!(new_find_bones, a_cdynamic_spray_fx_find_bones);
 
     #[test]
     fn cdynamic_spray_fx_find_bones_boundary() {
         fakes::boundary_mapped(
-            old_find_bones,
             new_find_bones,
             8,
             &|c, seed| {
@@ -907,17 +879,11 @@ mod tests {
     // Leaf, no branches: returns the whole incoming `this` (zero, canonical and noncanonical
     // upper words).
 
-    pair_u64!(
-        old_flare_stub,
-        new_flare_stub,
-        ssx3_ee::s09::f_002e2860__generated,
-        a_lensfx_flare_ctor_stub
-    );
+    pair_u64!(new_flare_stub, a_lensfx_flare_ctor_stub);
 
     #[test]
     fn lensfx_flare_ctor_stub_boundary() {
         fakes::boundary_mapped(
-            old_flare_stub,
             new_flare_stub,
             16,
             &|c, seed| {
@@ -945,17 +911,11 @@ mod tests {
     // both allocations, the four row-slice stores and the `Reset` tail. Unwinds of the three
     // faked calls are not reached by the boundary fakes.
 
-    pair_u64!(
-        old_wake_ctor,
-        new_wake_ctor,
-        ssx3_ee::s09::f_002dcb88__generated,
-        a_cboard_wake_fx_ctor
-    );
+    pair_u64!(new_wake_ctor, a_cboard_wake_fx_ctor);
 
     #[test]
     fn cboardwakefx_ctor_boundary() {
         fakes::boundary_mapped(
-            old_wake_ctor,
             new_wake_ctor,
             16,
             &|c, seed| {
@@ -1002,17 +962,11 @@ mod tests {
     // Leaf, no branches: random default vector at 0x4ff120, random object words, and the low
     // word of the last 16-byte load compared through RESULT.
 
-    pair_u64!(
-        old_reset_head,
-        new_reset_head,
-        ssx3_ee::s09::f_002de368__generated,
-        a_c_board_wake_fx_reset_head
-    );
+    pair_u64!(new_reset_head, a_c_board_wake_fx_reset_head);
 
     #[test]
     fn c_board_wake_fx_reset_head_boundary() {
         fakes::boundary_mapped(
-            old_reset_head,
             new_reset_head,
             24,
             &|c, seed| {
@@ -1032,17 +986,11 @@ mod tests {
     // 0x7fffffff/0x80000000 boundaries; both emitter vtable slot-3 calls with signed delta
     // variants and separate f12 literals. Emitter unwind not reached.
 
-    pair_void!(
-        old_spray,
-        new_spray,
-        ssx3_ee::s09::f_002e26b8__generated,
-        a_spray_fx_configure_for_rider
-    );
+    pair_void!(new_spray, a_spray_fx_configure_for_rider);
 
     #[test]
     fn spray_fx_configure_for_rider_boundary() {
         fakes::boundary_mapped(
-            old_spray,
             new_spray,
             32,
             &|c, seed| {
@@ -1096,17 +1044,11 @@ mod tests {
     // registration with four delta sign patterns and four synthetic callback targets, high-word
     // `this` variants and the final gp+0xa28 flag. Callee unwind not reached.
 
-    pair_u64!(
-        old_lens_base,
-        new_lens_base,
-        ssx3_ee::s09::f_002e2e18__generated,
-        a_lens_fx_base_ctor
-    );
+    pair_u64!(new_lens_base, a_lens_fx_base_ctor);
 
     #[test]
     fn lens_fx_base_ctor_boundary() {
         fakes::boundary_mapped(
-            old_lens_base,
             new_lens_base,
             8,
             &|c, seed| {

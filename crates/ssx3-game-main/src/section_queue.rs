@@ -60,10 +60,6 @@ mod tests {
         const LINKS: [u32; 4] = [0, NODE + 0x40, 0x8000_0000, u32::MAX];
         fakes::boundary_mapped(
             |c| {
-                ssx3_ee::s05::f_0022e348__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_next_queued(c);
                 journal(c)
             },

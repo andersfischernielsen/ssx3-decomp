@@ -762,7 +762,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tags_2`).
@@ -817,11 +816,7 @@ mod tests {
 
     fn fake_tag_field_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_field_find),
-                ssx3_ee::s14::f_003eb6d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_field_find));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -837,11 +832,7 @@ mod tests {
 
     fn fake_tag_field_set_raw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_field_set_raw),
-                ssx3_ee::s14::f_003eb1e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_field_set_raw));
         }
         let n = next_count(c, C_RAW_CNT);
         let slot = n % 16;
@@ -862,11 +853,7 @@ mod tests {
 
     fn fake_ds_timetosecs(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ds_timetosecs),
-                ssx3_ee::s14::f_003eb090__generated,
-            );
+            return fall_back(c, prev_cell(fake_ds_timetosecs));
         }
         let p = c.g[A0][0] as u32;
         let mut tm = [0u64; 9];
@@ -884,11 +871,7 @@ mod tests {
 
     fn fake_tag_field_set_date(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_field_set_date),
-                ssx3_ee::s14::f_003ec7e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_field_set_date));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -906,24 +889,23 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB6D8),
+                0x003e_b6d8,
                 fake_tag_field_find,
                 prev_cell(fake_tag_field_find),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB1E0),
+                0x003e_b1e0,
                 fake_tag_field_set_raw,
                 prev_cell(fake_tag_field_set_raw),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB090),
+                0x003e_b090,
                 fake_ds_timetosecs,
                 prev_cell(fake_ds_timetosecs),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EC7E0),
+                0x003e_c7e0,
                 fake_tag_field_set_date,
                 prev_cell(fake_tag_field_set_date),
             );
@@ -966,14 +948,12 @@ mod tests {
     // journal checks all nine words (sec/min/hour/mday/mon/year/zero/zero/-1) and the call log
     // checks the ds_timetosecs stack pointer and the TagFieldSetDate argument lanes.
 
-    wrapped!(old_set_date_ymdhms, ssx3_ee::s14::f_003ec8b8__generated);
     wrapped!(new_set_date_ymdhms, a_tag_field_set_date_ymdhms);
 
     #[test]
     fn tag_field_set_date_ymdhms_boundary() {
         const ENTRY: u32 = 0x003e_c8b8;
         fakes::boundary_mapped(
-            old_set_date_ymdhms,
             new_set_date_ymdhms,
             96,
             &|c, seed| {
@@ -1042,14 +1022,12 @@ mod tests {
     // adj 0/+/-, and record/len/name whole 64-bit pass-through; the tm journal checks all nine
     // words and the TagFieldSetDate journal checks a0..a3.
 
-    wrapped!(old_set_date_packed, ssx3_ee::s14::f_003ec9a0__generated);
     wrapped!(new_set_date_packed, a_tag_field_set_date_packed);
 
     #[test]
     fn tag_field_set_date_packed_boundary() {
         const ENTRY: u32 = 0x003e_c9a0;
         fakes::boundary_mapped(
-            old_set_date_packed,
             new_set_date_packed,
             96,
             &|c, seed| {
@@ -1120,13 +1098,12 @@ mod tests {
     // answer passes through whole 64 bits; record/len/name whole 64-bit lanes reach both callees.
     // The fake TagFieldFind clobbers a2/a3 so the old body's leftover lanes are zeroed too.
 
-    wrapped!(old_copy_field, ssx3_ee::s14::f_003eca88__generated);
     wrapped!(new_copy_field, a_tag_field_copy_field);
 
     #[test]
     fn tag_field_copy_field_boundary() {
         const ENTRY: u32 = 0x003e_ca88;
-        fakes::boundary(old_copy_field, new_copy_field, 120, &|c, seed| {
+        fakes::boundary(new_copy_field, 120, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             // Data bytes: field bytes [abna], controls [0x01, 0x1f], field "me=1x",
             // control 0x09, space, NUL.
@@ -1189,13 +1166,12 @@ mod tests {
     // and high-word-only-positive (full 64-bit compare); data pointer high half preserved into
     // the first SetRaw call and cleared after increment; whole 64-bit record/len lanes.
 
-    wrapped!(old_merge, ssx3_ee::s14::f_003ecb00__generated);
     wrapped!(new_merge, a_tag_field_merge);
 
     #[test]
     fn tag_field_merge_boundary() {
         const ENTRY: u32 = 0x003e_cb00;
-        fakes::boundary(old_merge, new_merge, 160, &|c, seed| {
+        fakes::boundary(new_merge, 160, &|c, seed| {
             let _ = prepare(c, seed, ENTRY);
             let script: &[u8] = match seed % 10 {
                 0 => b"" as &[u8],
@@ -1308,44 +1284,28 @@ mod tests {
 
     fn writer_raw(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(writer_raw),
-                ssx3_ee::s14::f_003eb1e0__generated,
-            );
+            return fall_back(c, prev_cell(writer_raw));
         }
         writer_call(c);
     }
 
     fn writer_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(writer_delete),
-                ssx3_ee::s14::f_003eb918__generated,
-            );
+            return fall_back(c, prev_cell(writer_delete));
         }
         writer_call(c);
     }
 
     fn writer_clock(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(writer_clock),
-                ssx3_ee::s14::f_003ef088__generated,
-            );
+            return fall_back(c, prev_cell(writer_clock));
         }
         writer_call(c);
     }
 
     fn writer_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != WRITER_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(writer_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(writer_sprintf));
         }
         let (dest, fmt, sp) = (arg(c, 0), arg(c, 1), c.g[SP][0] as u32);
         let slots = [A2, A3, T0, T1, T2, T3].map(|r| c.g[r][0]);
@@ -1367,32 +1327,15 @@ mod tests {
 
     fn writer_setup(c: &mut Cpu, entry: u32, seed: u32) {
         use crate::difftest::SP as STACK;
-        use std::ptr::addr_of_mut;
         let mut rng = fakes::machine(c, seed, entry as u64, 0);
         for reg in (1..=16).chain([18, 22]) {
             c.vu0().write_ctrl(reg, rng.next_u32());
         }
         crate::difftest::elf_image(c);
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB1E0),
-            writer_raw,
-            prev_cell(writer_raw),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB918),
-            writer_delete,
-            prev_cell(writer_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EF088),
-            writer_clock,
-            prev_cell(writer_clock),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-            writer_sprintf,
-            prev_cell(writer_sprintf),
-        );
+        hook(0x003e_b1e0, writer_raw, prev_cell(writer_raw));
+        hook(0x003e_b918, writer_delete, prev_cell(writer_delete));
+        hook(0x003e_f088, writer_clock, prev_cell(writer_clock));
+        hook(0x0041_7828, writer_sprintf, prev_cell(writer_sprintf));
         c.bus.write32(GATE, WRITER_MAGIC);
         c.bus.write32(MODE, seed % 4);
         c.hooks.event = writer_event;
@@ -1440,16 +1383,9 @@ mod tests {
     // Cross each case with null/non-null names and four call modes. Modes 0 and 1 preserve
     // v0 on success and unwind respectively. Mode 2 returns a wide result and mode 3
     // interrupts the date's first call, when present.
-    fn writer_boundary(
-        entry: u32,
-        old: GuestFn,
-        new: GuestFn,
-        cases: u32,
-        setup: fn(&mut Cpu, u32),
-    ) {
+    fn writer_boundary(entry: u32, new: GuestFn, cases: u32, setup: fn(&mut Cpu, u32)) {
         use crate::difftest::SP as STACK;
         fakes::boundary_mapped(
-            old,
             new,
             8 * cases,
             &|c, seed| {
@@ -1465,7 +1401,6 @@ mod tests {
     fn tag_field_set_token_boundary() {
         writer_boundary(
             0x003e_c0f8,
-            |c| writer_result(c, ssx3_ee::s14::f_003ec0f8__generated),
             |c| writer_result(c, a_tag_field_set_token),
             8,
             |c, case| {
@@ -1487,7 +1422,6 @@ mod tests {
     fn tag_field_set_string_boundary() {
         writer_boundary(
             0x003e_c180,
-            |c| writer_result(c, ssx3_ee::s14::f_003ec180__generated),
             |c| writer_result(c, a_tag_field_set_string),
             10,
             |c, case| {
@@ -1520,6 +1454,17 @@ mod tests {
         let mut c = crate::difftest::fresh();
         writer_setup(&mut c, 0x003e_c180, 2);
         c.next_event = u64::MAX;
+        // The field divider (game data at gp + 0x1980, a newline in the game) that ends a
+        // record's last field.
+        let divider = (c.g[GP][0] as u32).wrapping_add(0x1980);
+        c.bus.write8(divider, b'\n');
+        // The hex digit tables of the escapes (game data at 0x495fc0 and 0x4960c0): a byte's
+        // high and low digit.
+        let digits = b"0123456789abcdef";
+        for byte in 0..256u32 {
+            c.bus.write8(HEX_HIGH + byte, digits[byte as usize >> 4]);
+            c.bus.write8(HEX_LOW + byte, digits[byte as usize & 15]);
+        }
         let mut owned = TagRecord::new(32);
         owned.set_bytes(&mut c, sx(NAME + 3), b"unquoted").unwrap();
         owned.lend(&mut c, FIELD);
@@ -1547,7 +1492,6 @@ mod tests {
     fn tag_field_set_binary_boundary() {
         writer_boundary(
             0x003e_c300,
-            |c| writer_result(c, ssx3_ee::s14::f_003ec300__generated),
             |c| writer_result(c, a_tag_field_set_binary),
             6,
             |c, case| {
@@ -1564,7 +1508,6 @@ mod tests {
         // zero fields, repeat, optional labels, counts, skips and escaped strings.
         writer_boundary(
             0x003e_c3c0,
-            |c| writer_result(c, ssx3_ee::s14::f_003ec3c0__generated),
             |c| writer_result(c, a_tag_field_set_structure),
             20,
             |c, case| {
@@ -1628,7 +1571,6 @@ mod tests {
     fn tag_field_set_encoded_boundary() {
         writer_boundary(
             0x003e_c6d0,
-            |c| writer_result(c, ssx3_ee::s14::f_003ec6d0__generated),
             |c| writer_result(c, a_tag_field_set_encoded),
             12,
             |c, case| {
@@ -1652,7 +1594,6 @@ mod tests {
     fn tag_field_set_date_boundary() {
         writer_boundary(
             0x003e_c7e0,
-            |c| writer_result(c, ssx3_ee::s14::f_003ec7e0__generated),
             |c| writer_result(c, a_tag_field_set_date),
             7,
             |c, case| {

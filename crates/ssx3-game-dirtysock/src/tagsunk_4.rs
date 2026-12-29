@@ -1274,7 +1274,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_4`).
     const GATE: u32 = DATA + 0x2a80;
@@ -1407,14 +1406,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1555,7 +1554,7 @@ mod tests {
         };
         fake_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
             if c.bus.read32(CFG + CFG_SPLIT) != 0 {
-                return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
             answer(c, 0);
         };
@@ -1617,13 +1616,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = base(c, seed, entry);
             fix(c, &mut r, seed);
             arm(c);
@@ -1631,14 +1629,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1656,65 +1652,58 @@ mod tests {
     // 4, 5, 10, 0x1004, 0x8004, 0xffff (negative and high-bit payload lengths); full 64-bit
     // incoming a0/a1 lanes forwarded to ReceivePackets, EA_MemCopy and FreePacket.
 
-    wrapped!(old_pop_packet, ssx3_ee::s07::f_002649b0__generated);
     wrapped!(new_pop_packet, a_c_setup_man_pop_packet);
 
     #[test]
     fn c_setup_man_pop_packet_boundary() {
-        run_calls(
-            old_pop_packet,
-            new_pop_packet,
-            0x0026_49b0,
-            96,
-            &|c, r, seed| {
-                fill(c, r, SETUP, 0x130 / 4);
-                fill(c, r, PACKET, 0x100 / 4);
-                let mode = seed / 6;
-                if seed % 6 == 0 {
-                    let w = match mode % 4 {
-                        0 => 0u32,
-                        1 => r.next_u32(),
-                        2 => 0x8000_0000,
-                        _ => 0xffff_ffff,
-                    };
-                    put32(c, SETUP + SETUP_READ_TAIL, w);
-                    put32(c, SETUP + SETUP_READ_HEAD, w);
+        run_calls(new_pop_packet, 0x0026_49b0, 96, &|c, r, seed| {
+            fill(c, r, SETUP, 0x130 / 4);
+            fill(c, r, PACKET, 0x100 / 4);
+            let mode = seed / 6;
+            if seed % 6 == 0 {
+                let w = match mode % 4 {
+                    0 => 0u32,
+                    1 => r.next_u32(),
+                    2 => 0x8000_0000,
+                    _ => 0xffff_ffff,
+                };
+                put32(c, SETUP + SETUP_READ_TAIL, w);
+                put32(c, SETUP + SETUP_READ_HEAD, w);
+            } else {
+                let tails = [
+                    0u32,
+                    1,
+                    5,
+                    31,
+                    32,
+                    33,
+                    63,
+                    0x7fff_ffff,
+                    (-32i32) as u32,
+                    (-64i32) as u32,
+                ];
+                let tail = tails[(mode % tails.len() as u32) as usize];
+                let head = tail.wrapping_add(1);
+                put32(c, SETUP + SETUP_READ_TAIL, tail);
+                put32(c, SETUP + SETUP_READ_HEAD, head);
+                let idx = if (tail as i32) >= 0 {
+                    tail % 32
                 } else {
-                    let tails = [
-                        0u32,
-                        1,
-                        5,
-                        31,
-                        32,
-                        33,
-                        63,
-                        0x7fff_ffff,
-                        (-32i32) as u32,
-                        (-64i32) as u32,
-                    ];
-                    let tail = tails[(mode % tails.len() as u32) as usize];
-                    let head = tail.wrapping_add(1);
-                    put32(c, SETUP + SETUP_READ_TAIL, tail);
-                    put32(c, SETUP + SETUP_READ_HEAD, head);
-                    let idx = if (tail as i32) >= 0 {
-                        tail % 32
-                    } else {
-                        // Negative multiples of 32 have old remainder 0.
-                        0
-                    };
-                    let pkt = PACKET + 8 * (seed % 4);
-                    put32(c, SETUP + SETUP_READ_QUEUE + 4 * idx, pkt);
-                    let sizes = [0u16, 3, 4, 5, 10, 0x1004, 0x8004, 0xffff];
-                    let sz = sizes[(mode % sizes.len() as u32) as usize];
-                    c.bus.write16(pkt.wrapping_add(PACKET_SIZE), sz);
-                }
-                let hi = (r.next_u32() as u64) << 32;
-                c.g[A0][0] = sx(SETUP) | hi;
-                c.g[A1][0] = sx(DST) | hi;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                    // Negative multiples of 32 have old remainder 0.
+                    0
+                };
+                let pkt = PACKET + 8 * (seed % 4);
+                put32(c, SETUP + SETUP_READ_QUEUE + 4 * idx, pkt);
+                let sizes = [0u16, 3, 4, 5, 10, 0x1004, 0x8004, 0xffff];
+                let sz = sizes[(mode % sizes.len() as u32) as usize];
+                c.bus.write16(pkt.wrapping_add(PACKET_SIZE), sz);
+            }
+            let hi = (r.next_u32() as u64) << 32;
+            c.g[A0][0] = sx(SETUP) | hi;
+            c.g[A1][0] = sx(DST) | hi;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSetupMan_FlushSendQueue. --------------------------------------------------------------
@@ -1723,115 +1712,101 @@ mod tests {
     // lhu(2) and freeing packet 0; negative tail -32 (signed rounding branch, valid index 0);
     // sign-extended head returned on empty/drained exits and 0 on refusal.
 
-    wrapped!(old_flush_send_queue, ssx3_ee::s07::f_00264b20__generated);
     wrapped!(new_flush_send_queue, a_c_setup_man_flush_send_queue);
 
     const SENT_U64: [u64; 3] = [1, 1u64 << 32, 0x1234_5678_9abc_def0];
 
     #[test]
     fn c_setup_man_flush_send_queue_boundary() {
-        run_calls(
-            old_flush_send_queue,
-            new_flush_send_queue,
-            0x0026_4b20,
-            80,
-            &|c, r, seed| {
-                fill(c, r, SETUP, 0x130 / 4);
-                fill(c, r, PACKET, 0x100 / 4);
-                put32(c, gpo(GP_COMM_SYSTEM), r.next_u32());
-                let mode = seed % 8;
-                match mode {
-                    0 => {
-                        let head = match (seed / 8) % 5 {
-                            0 => 0u32,
-                            1 => 5,
-                            2 => 0x8000_0000,
-                            3 => 0xffff_ffff,
-                            _ => 0x7fff_ffff,
+        run_calls(new_flush_send_queue, 0x0026_4b20, 80, &|c, r, seed| {
+            fill(c, r, SETUP, 0x130 / 4);
+            fill(c, r, PACKET, 0x100 / 4);
+            put32(c, gpo(GP_COMM_SYSTEM), r.next_u32());
+            let mode = seed % 8;
+            match mode {
+                0 => {
+                    let head = match (seed / 8) % 5 {
+                        0 => 0u32,
+                        1 => 5,
+                        2 => 0x8000_0000,
+                        3 => 0xffff_ffff,
+                        _ => 0x7fff_ffff,
+                    };
+                    put32(c, SETUP + SETUP_WRITE_HEAD, head);
+                    put32(c, SETUP + SETUP_WRITE_TAIL, head);
+                }
+                1 => {
+                    put32(c, SETUP + SETUP_WRITE_HEAD, 2);
+                    put32(c, SETUP + SETUP_WRITE_TAIL, 0);
+                    put32(c, SETUP + SETUP_WRITE_QUEUE, PACKET);
+                    c.bus.write16(PACKET + PACKET_SIZE, 9);
+                    put64(c, CFG + CFG_SEND_SCRIPT, 0);
+                }
+                2 => {
+                    put32(c, SETUP + SETUP_WRITE_HEAD, 2);
+                    put32(c, SETUP + SETUP_WRITE_TAIL, 5);
+                    put64(c, CFG + CFG_SEND_SCRIPT, SENT_U64[seed as usize % 3]);
+                    put64(c, CFG + CFG_SEND_SCRIPT + 8, 0);
+                }
+                _ => {
+                    let (tail, n) = match mode {
+                        3 => (0u32, 2u32),
+                        4 => (5u32, 3u32),
+                        5 => (31u32, 4u32),
+                        6 => ((-32i32) as u32, 1u32),
+                        _ => (0u32, 4u32),
+                    };
+                    let n = n.min(4);
+                    put32(c, SETUP + SETUP_WRITE_TAIL, tail);
+                    put32(c, SETUP + SETUP_WRITE_HEAD, tail.wrapping_add(n));
+                    for i in 0..n {
+                        let t = tail.wrapping_add(i);
+                        let idx = if (t as i32) >= 0 { t % 32 } else { 0 };
+                        let pkt = PACKET + 0x10 * i;
+                        put32(c, SETUP + SETUP_WRITE_QUEUE + 4 * idx, pkt);
+                        c.bus.write16(pkt + PACKET_SIZE, (4 + 3 * i) as u16);
+                        let sent = if mode == 4 && i + 1 == n {
+                            0
+                        } else if mode == 5 && i == 2 {
+                            0
+                        } else {
+                            SENT_U64[((seed as usize) + i as usize) % 3]
                         };
-                        put32(c, SETUP + SETUP_WRITE_HEAD, head);
-                        put32(c, SETUP + SETUP_WRITE_TAIL, head);
-                    }
-                    1 => {
-                        put32(c, SETUP + SETUP_WRITE_HEAD, 2);
-                        put32(c, SETUP + SETUP_WRITE_TAIL, 0);
-                        put32(c, SETUP + SETUP_WRITE_QUEUE, PACKET);
-                        c.bus.write16(PACKET + PACKET_SIZE, 9);
-                        put64(c, CFG + CFG_SEND_SCRIPT, 0);
-                    }
-                    2 => {
-                        put32(c, SETUP + SETUP_WRITE_HEAD, 2);
-                        put32(c, SETUP + SETUP_WRITE_TAIL, 5);
-                        put64(c, CFG + CFG_SEND_SCRIPT, SENT_U64[seed as usize % 3]);
-                        put64(c, CFG + CFG_SEND_SCRIPT + 8, 0);
-                    }
-                    _ => {
-                        let (tail, n) = match mode {
-                            3 => (0u32, 2u32),
-                            4 => (5u32, 3u32),
-                            5 => (31u32, 4u32),
-                            6 => ((-32i32) as u32, 1u32),
-                            _ => (0u32, 4u32),
-                        };
-                        let n = n.min(4);
-                        put32(c, SETUP + SETUP_WRITE_TAIL, tail);
-                        put32(c, SETUP + SETUP_WRITE_HEAD, tail.wrapping_add(n));
-                        for i in 0..n {
-                            let t = tail.wrapping_add(i);
-                            let idx = if (t as i32) >= 0 { t % 32 } else { 0 };
-                            let pkt = PACKET + 0x10 * i;
-                            put32(c, SETUP + SETUP_WRITE_QUEUE + 4 * idx, pkt);
-                            c.bus.write16(pkt + PACKET_SIZE, (4 + 3 * i) as u16);
-                            let sent = if mode == 4 && i + 1 == n {
-                                0
-                            } else if mode == 5 && i == 2 {
-                                0
-                            } else {
-                                SENT_U64[((seed as usize) + i as usize) % 3]
-                            };
-                            put64(c, CFG + CFG_SEND_SCRIPT + 8 * i, sent);
-                        }
+                        put64(c, CFG + CFG_SEND_SCRIPT + 8 * i, sent);
                     }
                 }
-                let hi = (r.next_u32() as u64) << 32;
-                c.g[A0][0] = sx(SETUP) | hi;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+            }
+            let hi = (r.next_u32() as u64) << 32;
+            c.g[A0][0] = sx(SETUP) | hi;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSetupMan_SendHello. -------------------------------------------------------------------
     // Branches: none; the 20-byte {0x10, rank, 0} message is journaled from the stack buffer and
     // compared as RAM (rank varied), and the SendPacket answer (with high bits) is returned whole.
 
-    wrapped!(old_send_hello, ssx3_ee::s07::f_00264cb8__generated);
     wrapped!(new_send_hello, a_csetup_man_send_hello);
 
     #[test]
     fn csetup_man_send_hello_boundary() {
-        run_calls(
-            old_send_hello,
-            new_send_hello,
-            0x0026_4cb8,
-            16,
-            &|c, r, seed| {
-                fill(c, r, LOBBY, 0x200 / 4);
-                put32(c, LOBBY + 0xb8, r.next_u32());
-                put32(c, gpo(GP_LOBBY_MANAGER), LOBBY);
-                put64(
-                    c,
-                    CFG + CFG_SEND_PACKET,
-                    hi_lo(r.next_u32(), seed.wrapping_add(0x100)),
-                );
-                let hi = (r.next_u32() as u64) << 32;
-                c.g[A0][0] = sx(SETUP) | hi;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_send_hello, 0x0026_4cb8, 16, &|c, r, seed| {
+            fill(c, r, LOBBY, 0x200 / 4);
+            put32(c, LOBBY + 0xb8, r.next_u32());
+            put32(c, gpo(GP_LOBBY_MANAGER), LOBBY);
+            put64(
+                c,
+                CFG + CFG_SEND_PACKET,
+                hi_lo(r.next_u32(), seed.wrapping_add(0x100)),
+            );
+            let hi = (r.next_u32() as u64) << 32;
+            c.g[A0][0] = sx(SETUP) | hi;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSetupMan_SetLocalCharacter. -----------------------------------------------------------
@@ -1839,58 +1814,51 @@ mod tests {
     // setPlayerCharID forwarding (this, slot 0, charID low byte journaled) and the whole final
     // network-submit answer are checked; vtable deltas vary; MyCharacterID word is written.
 
-    wrapped!(old_set_local_character, ssx3_ee::s07::f_00264cf0__generated);
     wrapped!(new_set_local_character, a_c_setup_man_set_local_character);
 
     #[test]
     fn c_setup_man_set_local_character_boundary() {
-        run_calls(
-            old_set_local_character,
-            new_set_local_character,
-            0x0026_4cf0,
-            32,
-            &|c, r, seed| {
-                fill(c, r, APP, 0x100 / 4);
-                fill(c, r, IFACE_PLAYER, 0x40 / 4);
-                fill(c, r, IFACE_NET, 0x40 / 4);
-                fill(c, r, PVT, 0x40 / 4);
-                fill(c, r, NVT, 0x40 / 4);
-                put32(c, APP + 0x78, BE);
-                put32(c, gpo(GP_APP), APP);
-                put32(c, IFACE_PLAYER + IFACE_VTABLE_OFF, PVT);
-                put32(c, IFACE_NET + IFACE_VTABLE_OFF, NVT);
-                let deltas = [0i16, 4, -4, 8];
-                set_vslot(
-                    c,
-                    PVT,
-                    IFACE_SUBMIT_SLOT,
-                    deltas[seed as usize % 4],
-                    REAL_SUBMIT_PLAYER,
-                );
-                set_vslot(
-                    c,
-                    NVT,
-                    IFACE_SUBMIT_SLOT,
-                    deltas[(seed as usize / 4) % 4],
-                    REAL_SUBMIT_NET,
-                );
-                put64(c, CFG + CFG_BE, hi_lo(r.next_u32(), BE));
-                put64(c, CFG + CFG_IFACE_PLAYER, hi_lo(r.next_u32(), IFACE_PLAYER));
-                put64(c, CFG + CFG_IFACE_NET, hi_lo(r.next_u32(), IFACE_NET));
-                put64(
-                    c,
-                    CFG + CFG_SUBMIT_PLAYER,
-                    hi_lo(r.next_u32(), r.next_u32()),
-                );
-                put64(c, CFG + CFG_SUBMIT_NET, hi_lo(r.next_u32(), r.next_u32()));
-                put32(c, NETWORK_MY_CHAR_ID, r.next_u32());
-                let char_id = hi_lo(r.next_u32(), r.next_u32());
-                c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
-                c.g[A1][0] = char_id;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_set_local_character, 0x0026_4cf0, 32, &|c, r, seed| {
+            fill(c, r, APP, 0x100 / 4);
+            fill(c, r, IFACE_PLAYER, 0x40 / 4);
+            fill(c, r, IFACE_NET, 0x40 / 4);
+            fill(c, r, PVT, 0x40 / 4);
+            fill(c, r, NVT, 0x40 / 4);
+            put32(c, APP + 0x78, BE);
+            put32(c, gpo(GP_APP), APP);
+            put32(c, IFACE_PLAYER + IFACE_VTABLE_OFF, PVT);
+            put32(c, IFACE_NET + IFACE_VTABLE_OFF, NVT);
+            let deltas = [0i16, 4, -4, 8];
+            set_vslot(
+                c,
+                PVT,
+                IFACE_SUBMIT_SLOT,
+                deltas[seed as usize % 4],
+                REAL_SUBMIT_PLAYER,
+            );
+            set_vslot(
+                c,
+                NVT,
+                IFACE_SUBMIT_SLOT,
+                deltas[(seed as usize / 4) % 4],
+                REAL_SUBMIT_NET,
+            );
+            put64(c, CFG + CFG_BE, hi_lo(r.next_u32(), BE));
+            put64(c, CFG + CFG_IFACE_PLAYER, hi_lo(r.next_u32(), IFACE_PLAYER));
+            put64(c, CFG + CFG_IFACE_NET, hi_lo(r.next_u32(), IFACE_NET));
+            put64(
+                c,
+                CFG + CFG_SUBMIT_PLAYER,
+                hi_lo(r.next_u32(), r.next_u32()),
+            );
+            put64(c, CFG + CFG_SUBMIT_NET, hi_lo(r.next_u32(), r.next_u32()));
+            put32(c, NETWORK_MY_CHAR_ID, r.next_u32());
+            let char_id = hi_lo(r.next_u32(), r.next_u32());
+            c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
+            c.g[A1][0] = char_id;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSetupMan_SetRemoteCharacter. ----------------------------------------------------------
@@ -1899,74 +1867,64 @@ mod tests {
     // setPlayerCharID charID lane (journaled low byte), OpponentCharacterID and final network
     // submit answer are checked; vtable deltas vary.
 
-    wrapped!(
-        old_set_remote_character,
-        ssx3_ee::s07::f_00264d80__generated
-    );
     wrapped!(new_set_remote_character, a_csetup_man_set_remote_character);
 
     #[test]
     fn csetup_man_set_remote_character_boundary() {
-        run_calls(
-            old_set_remote_character,
-            new_set_remote_character,
-            0x0026_4d80,
-            32,
-            &|c, r, seed| {
-                fill(c, r, APP, 0x100 / 4);
-                fill(c, r, IFACE_PLAYER, 0x40 / 4);
-                fill(c, r, IFACE_NET, 0x40 / 4);
-                fill(c, r, PVT, 0x40 / 4);
-                fill(c, r, NVT, 0x40 / 4);
-                fill(c, r, ATTR, 0x20 / 4);
-                for i in 0..8u32 {
-                    c.bus
-                        .write8(NETWORK_OPP_ATTRS.wrapping_add(i), r.next_u32() as u8);
-                }
-                put32(c, APP + 0x78, BE);
-                put32(c, gpo(GP_APP), APP);
-                put32(c, IFACE_PLAYER + IFACE_VTABLE_OFF, PVT);
-                put32(c, IFACE_NET + IFACE_VTABLE_OFF, NVT);
-                let deltas = [0i16, 4, -4, 8];
-                set_vslot(
-                    c,
-                    PVT,
-                    IFACE_SUBMIT_SLOT,
-                    deltas[seed as usize % 4],
-                    REAL_SUBMIT_PLAYER,
-                );
-                set_vslot(
-                    c,
-                    NVT,
-                    IFACE_SUBMIT_SLOT,
-                    deltas[(seed as usize / 4) % 4],
-                    REAL_SUBMIT_NET,
-                );
-                put64(c, CFG + CFG_BE, hi_lo(r.next_u32(), BE));
-                put64(c, CFG + CFG_IFACE_PLAYER, hi_lo(r.next_u32(), IFACE_PLAYER));
-                put64(c, CFG + CFG_IFACE_NET, hi_lo(r.next_u32(), IFACE_NET));
-                put64(
-                    c,
-                    CFG + CFG_SUBMIT_PLAYER,
-                    hi_lo(r.next_u32(), r.next_u32()),
-                );
-                put64(c, CFG + CFG_SUBMIT_NET, hi_lo(r.next_u32(), r.next_u32()));
-                put32(c, NETWORK_OPP_CHAR_ID, r.next_u32());
-                let attributes = match seed % 6 {
-                    0 => 0u64,
-                    1 => sx(ATTR),
-                    2 => sx(ATTR + 1),
-                    3 => sx(ATTR + 2),
-                    4 => sx(ATTR + 3),
-                    _ => 1u64 << 32,
-                };
-                let char_id = hi_lo(r.next_u32(), r.next_u32());
-                c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
-                c.g[A1][0] = char_id;
-                c.g[A2][0] = attributes;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_set_remote_character, 0x0026_4d80, 32, &|c, r, seed| {
+            fill(c, r, APP, 0x100 / 4);
+            fill(c, r, IFACE_PLAYER, 0x40 / 4);
+            fill(c, r, IFACE_NET, 0x40 / 4);
+            fill(c, r, PVT, 0x40 / 4);
+            fill(c, r, NVT, 0x40 / 4);
+            fill(c, r, ATTR, 0x20 / 4);
+            for i in 0..8u32 {
+                c.bus
+                    .write8(NETWORK_OPP_ATTRS.wrapping_add(i), r.next_u32() as u8);
+            }
+            put32(c, APP + 0x78, BE);
+            put32(c, gpo(GP_APP), APP);
+            put32(c, IFACE_PLAYER + IFACE_VTABLE_OFF, PVT);
+            put32(c, IFACE_NET + IFACE_VTABLE_OFF, NVT);
+            let deltas = [0i16, 4, -4, 8];
+            set_vslot(
+                c,
+                PVT,
+                IFACE_SUBMIT_SLOT,
+                deltas[seed as usize % 4],
+                REAL_SUBMIT_PLAYER,
+            );
+            set_vslot(
+                c,
+                NVT,
+                IFACE_SUBMIT_SLOT,
+                deltas[(seed as usize / 4) % 4],
+                REAL_SUBMIT_NET,
+            );
+            put64(c, CFG + CFG_BE, hi_lo(r.next_u32(), BE));
+            put64(c, CFG + CFG_IFACE_PLAYER, hi_lo(r.next_u32(), IFACE_PLAYER));
+            put64(c, CFG + CFG_IFACE_NET, hi_lo(r.next_u32(), IFACE_NET));
+            put64(
+                c,
+                CFG + CFG_SUBMIT_PLAYER,
+                hi_lo(r.next_u32(), r.next_u32()),
+            );
+            put64(c, CFG + CFG_SUBMIT_NET, hi_lo(r.next_u32(), r.next_u32()));
+            put32(c, NETWORK_OPP_CHAR_ID, r.next_u32());
+            let attributes = match seed % 6 {
+                0 => 0u64,
+                1 => sx(ATTR),
+                2 => sx(ATTR + 1),
+                3 => sx(ATTR + 2),
+                4 => sx(ATTR + 3),
+                _ => 1u64 << 32,
+            };
+            let char_id = hi_lo(r.next_u32(), r.next_u32());
+            c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
+            c.g[A1][0] = char_id;
+            c.g[A2][0] = attributes;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSetupMan_CancelCharacter. -------------------------------------------------------------
@@ -1975,40 +1933,33 @@ mod tests {
     // arguments {self, event, -1, state} and whole final answer checked; SendCharacterMsg answer
     // carries high bits.
 
-    wrapped!(old_cancel_character, ssx3_ee::s07::f_00265140__generated);
     wrapped!(new_cancel_character, a_csetup_man_cancel_character);
 
     #[test]
     fn csetup_man_cancel_character_boundary() {
-        run_calls(
-            old_cancel_character,
-            new_cancel_character,
-            0x0026_5140,
-            64,
-            &|c, r, seed| {
-                fill(c, r, SETUP, 0x130 / 4);
-                let (mut state, host) = match seed % 8 {
-                    0 => (12u32, 0u32),
-                    1 => (4, 1),
-                    2 => (4, 0),
-                    3 => (3, 1),
-                    4 => (12, 1),
-                    5 => (0x8000_0000, 1),
-                    6 => (0, 0x8000_0000),
-                    _ => (r.next_u32() % 14, r.next_u32() & 1),
-                };
-                if seed % 8 == 7 && state == 12 {
-                    state = 13;
-                }
-                put32(c, SETUP + SETUP_STATE, state);
-                put32(c, SETUP + SETUP_IS_HOST, host);
-                put64(c, CFG + CFG_SEND_CHAR, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_cancel_character, 0x0026_5140, 64, &|c, r, seed| {
+            fill(c, r, SETUP, 0x130 / 4);
+            let (mut state, host) = match seed % 8 {
+                0 => (12u32, 0u32),
+                1 => (4, 1),
+                2 => (4, 0),
+                3 => (3, 1),
+                4 => (12, 1),
+                5 => (0x8000_0000, 1),
+                6 => (0, 0x8000_0000),
+                _ => (r.next_u32() % 14, r.next_u32() & 1),
+            };
+            if seed % 8 == 7 && state == 12 {
+                state = 13;
+            }
+            put32(c, SETUP + SETUP_STATE, state);
+            put32(c, SETUP + SETUP_IS_HOST, host);
+            put64(c, CFG + CFG_SEND_CHAR, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSetupMan_HostRecvCancel. --------------------------------------------------------------
@@ -2017,43 +1968,36 @@ mod tests {
     // list node; final v0 is the list head word. The node+8 store branch is always taken for a
     // valid pointer (only node 0xfffffff8 would skip it, an invalid address).
 
-    wrapped!(old_host_recv_cancel, ssx3_ee::s07::f_00265398__generated);
     wrapped!(new_host_recv_cancel, a_setup_man_host_recv_cancel);
 
     #[test]
     fn setup_man_host_recv_cancel_boundary() {
-        run_calls(
-            old_host_recv_cancel,
-            new_host_recv_cancel,
-            0x0026_5398,
-            32,
-            &|c, r, seed| {
-                fill(c, r, SETUP, 0x130 / 4);
-                fill(c, r, LOBBY, 0x200 / 4);
-                fill(c, r, LIST, 0x100 / 4);
-                fill(c, r, EVENT, 0x20 / 4);
-                fill(c, r, NODE, 0x20 / 4);
-                let mut state = match seed % 4 {
-                    0 => 3u32,
-                    1 => 2,
-                    2 => 0,
-                    _ => r.next_u32(),
-                };
-                if seed % 4 == 3 && state == 3 {
-                    state = 4;
-                }
-                put32(c, SETUP + SETUP_STATE, state);
-                put32(c, gpo(GP_LOBBY_MANAGER), LOBBY);
-                put32(c, LOBBY + LOBBY_EVENT_LIST, LIST);
-                let tail = LIST + 0x40;
-                put32(c, LIST + 4, tail);
-                put32(c, tail, r.next_u32());
-                c.g[A0][0] = sx(SETUP);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_host_recv_cancel, 0x0026_5398, 32, &|c, r, seed| {
+            fill(c, r, SETUP, 0x130 / 4);
+            fill(c, r, LOBBY, 0x200 / 4);
+            fill(c, r, LIST, 0x100 / 4);
+            fill(c, r, EVENT, 0x20 / 4);
+            fill(c, r, NODE, 0x20 / 4);
+            let mut state = match seed % 4 {
+                0 => 3u32,
+                1 => 2,
+                2 => 0,
+                _ => r.next_u32(),
+            };
+            if seed % 4 == 3 && state == 3 {
+                state = 4;
+            }
+            put32(c, SETUP + SETUP_STATE, state);
+            put32(c, gpo(GP_LOBBY_MANAGER), LOBBY);
+            put32(c, LOBBY + LOBBY_EVENT_LIST, LIST);
+            let tail = LIST + 0x40;
+            put32(c, LIST + 4, tail);
+            put32(c, tail, r.next_u32());
+            c.g[A0][0] = sx(SETUP);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSetupMan_SendBragMsg10. ---------------------------------------------------------------
@@ -2061,12 +2005,11 @@ mod tests {
     // 8 (stored 10) and > 8; the {code, state, -1} message is journaled and compared; SendPacket
     // answer is returned whole.
 
-    wrapped!(old_brag10, ssx3_ee::s07::f_00265688__generated);
     wrapped!(new_brag10, a_c_setup_man_send_brag_msg10);
 
     #[test]
     fn c_setup_man_send_brag_msg10_boundary() {
-        run_calls(old_brag10, new_brag10, 0x0026_5688, 80, &|c, r, seed| {
+        run_calls(new_brag10, 0x0026_5688, 80, &|c, r, seed| {
             fill(c, r, SETUP, 0x130 / 4);
             let (state, host) = match seed % 10 {
                 0 => (r.next_u32() % 13, 0u32),
@@ -2095,12 +2038,11 @@ mod tests {
     // 9 (stored 7); the {code, state, -1} message is journaled and compared; SendPacket answer
     // is returned whole.
 
-    wrapped!(old_brag12, ssx3_ee::s07::f_00265700__generated);
     wrapped!(new_brag12, a_c_setup_man_send_brag_msg12);
 
     #[test]
     fn c_setup_man_send_brag_msg12_boundary() {
-        run_calls(old_brag12, new_brag12, 0x0026_5700, 64, &|c, r, seed| {
+        run_calls(new_brag12, 0x0026_5700, 64, &|c, r, seed| {
             fill(c, r, SETUP, 0x130 / 4);
             let (state, host) = match seed % 8 {
                 0 => (12u32, 0u32),
@@ -2132,35 +2074,28 @@ mod tests {
     // nonzero singleton pointers including sign-bit words (dtor called with flags 3, global
     // cleared; whole dtor answer returned).
 
-    wrapped!(old_destroy_instance, ssx3_ee::s07::f_002658b8__generated);
     wrapped!(new_destroy_instance, a_c_shared_login_man_destroy);
 
     #[test]
     fn c_shared_login_man_destroy_boundary() {
-        run_calls(
-            old_destroy_instance,
-            new_destroy_instance,
-            0x0026_58b8,
-            48,
-            &|c, r, seed| {
-                let man = if seed % 4 == 0 {
-                    0
-                } else {
-                    match (seed / 4) % 4 {
-                        0 => SETUP,
-                        1 => SETUP + 8,
-                        2 => 0x8000_0000,
-                        _ => r.next_u32(),
-                    }
-                };
-                put32(c, gpo(GP_SHARED_LOGIN_MANAGER as i32), man);
-                put64(c, CFG + CFG_DTOR, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_destroy_instance, 0x0026_58b8, 48, &|c, r, seed| {
+            let man = if seed % 4 == 0 {
+                0
+            } else {
+                match (seed / 4) % 4 {
+                    0 => SETUP,
+                    1 => SETUP + 8,
+                    2 => 0x8000_0000,
+                    _ => r.next_u32(),
+                }
+            };
+            put32(c, gpo(GP_SHARED_LOGIN_MANAGER as i32), man);
+            put64(c, CFG + CFG_DTOR, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_dtor. ------------------------------------------------------------------
@@ -2168,35 +2103,28 @@ mod tests {
     // flags with only high bits set) and set (Shutdown then operator_delete; whole delete answer
     // returned); full 64-bit self lane forwarded to both callees.
 
-    wrapped!(old_login_dtor, ssx3_ee::s07::f_00265908__generated);
     wrapped!(new_login_dtor, a_shared_login_man_dtor);
 
     #[test]
     fn shared_login_man_dtor_boundary() {
-        run_calls(
-            old_login_dtor,
-            new_login_dtor,
-            0x0026_5908,
-            48,
-            &|c, r, seed| {
-                let flags = match seed % 8 {
-                    0 => 0u64,
-                    1 => 2,
-                    2 => 1u64 << 32,
-                    3 => 1,
-                    4 => 3,
-                    5 => 0x8000_0000,
-                    6 => (1u64 << 32) | 1,
-                    _ => hi_lo(r.next_u32(), r.next_u32()),
-                };
-                put64(c, CFG + CFG_SHUTDOWN, hi_lo(r.next_u32(), r.next_u32()));
-                put64(c, CFG + CFG_DELETE, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
-                c.g[A1][0] = flags;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_login_dtor, 0x0026_5908, 48, &|c, r, seed| {
+            let flags = match seed % 8 {
+                0 => 0u64,
+                1 => 2,
+                2 => 1u64 << 32,
+                3 => 1,
+                4 => 3,
+                5 => 0x8000_0000,
+                6 => (1u64 << 32) | 1,
+                _ => hi_lo(r.next_u32(), r.next_u32()),
+            };
+            put64(c, CFG + CFG_SHUTDOWN, hi_lo(r.next_u32(), r.next_u32()));
+            put64(c, CFG + CFG_DELETE, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
+            c.g[A1][0] = flags;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_Init. ------------------------------------------------------------------
@@ -2204,37 +2132,30 @@ mod tests {
     // state, card op/device/retry), the directory-name buffer zeroing, SLogin_Init parameter
     // pointer, CreateInstance result stored low at gp+0x2e8 and returned whole (high bits varied).
 
-    wrapped!(old_login_init, ssx3_ee::s07::f_00265950__generated);
     wrapped!(new_login_init, a_c_shared_login_man_init);
 
     #[test]
     fn c_shared_login_man_init_boundary() {
-        run_calls(
-            old_login_init,
-            new_login_init,
-            0x0026_5950,
-            16,
-            &|c, r, seed| {
-                fill(c, r, SETUP, 0x40 / 4);
-                fill(c, r, DIR_ENTRY_NAME, 0x40 / 4);
-                put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
-                put32(c, gpo(GP_SLOGIN_INIT_PARAMS as i32), r.next_u32());
-                put32(c, gpo(GP_SLOGIN_INIT_LEN as i32), r.next_u32());
-                put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
-                put32(c, gpo(GP_CARD_DEVICE as i32), r.next_u32());
-                put32(c, gpo(GP_CARD_RETRY as i32), r.next_u32());
-                put32(c, gpo(GP_MEMCARD as i32), r.next_u32());
-                put64(
-                    c,
-                    CFG + CFG_CREATE_CARD,
-                    hi_lo(r.next_u32(), CARD.wrapping_add(4 * (seed % 4))),
-                );
-                c.g[A0][0] = sx(SETUP);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_login_init, 0x0026_5950, 16, &|c, r, seed| {
+            fill(c, r, SETUP, 0x40 / 4);
+            fill(c, r, DIR_ENTRY_NAME, 0x40 / 4);
+            put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
+            put32(c, gpo(GP_SLOGIN_INIT_PARAMS as i32), r.next_u32());
+            put32(c, gpo(GP_SLOGIN_INIT_LEN as i32), r.next_u32());
+            put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
+            put32(c, gpo(GP_CARD_DEVICE as i32), r.next_u32());
+            put32(c, gpo(GP_CARD_RETRY as i32), r.next_u32());
+            put32(c, gpo(GP_MEMCARD as i32), r.next_u32());
+            put64(
+                c,
+                CFG + CFG_CREATE_CARD,
+                hi_lo(r.next_u32(), CARD.wrapping_add(4 * (seed % 4))),
+            );
+            c.g[A0][0] = sx(SETUP);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_Shutdown. --------------------------------------------------------------
@@ -2242,33 +2163,26 @@ mod tests {
     // the card pointer loaded from gp+0x2e8 passed to DestroyInstance (null, sign-bit and random
     // words); whole DestroyInstance answer returned.
 
-    wrapped!(old_login_shutdown, ssx3_ee::s07::f_002659c0__generated);
     wrapped!(new_login_shutdown, a_shared_login_man_shutdown);
 
     #[test]
     fn shared_login_man_shutdown_boundary() {
-        run_calls(
-            old_login_shutdown,
-            new_login_shutdown,
-            0x0026_59c0,
-            24,
-            &|c, r, seed| {
-                fill(c, r, SETUP, 0x40 / 4);
-                let card = match seed % 5 {
-                    0 => 0u32,
-                    1 => CARD,
-                    2 => 0x8000_0000,
-                    3 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                put32(c, gpo(GP_MEMCARD as i32), card);
-                put64(c, CFG + CFG_DESTROY_CARD, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_login_shutdown, 0x0026_59c0, 24, &|c, r, seed| {
+            fill(c, r, SETUP, 0x40 / 4);
+            let card = match seed % 5 {
+                0 => 0u32,
+                1 => CARD,
+                2 => 0x8000_0000,
+                3 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            put32(c, gpo(GP_MEMCARD as i32), card);
+            put64(c, CFG + CFG_DESTROY_CARD, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_RequestCardInfoIfIdle. ------------------------------------------------
@@ -2277,7 +2191,6 @@ mod tests {
     // whose slot-5 delta differs) and calls CheckDevice with the device lane; both slot targets
     // are the real implementations, with varied deltas; whole final answer returned.
 
-    wrapped!(old_request_card_info, ssx3_ee::s07::f_002659e8__generated);
     wrapped!(
         new_request_card_info,
         a_cshared_login_man_request_card_info_if_idle
@@ -2285,77 +2198,64 @@ mod tests {
 
     #[test]
     fn cshared_login_man_request_card_info_if_idle_boundary() {
-        run_calls(
-            old_request_card_info,
-            new_request_card_info,
-            0x0026_59e8,
-            64,
-            &|c, r, seed| {
-                fill(c, r, CARD, 0x40 / 4);
-                fill(c, r, CARD2, 0x40 / 4);
-                fill(c, r, CARD_VT, 0x200 / 4);
-                fill(c, r, CARD_VT2, 0x200 / 4);
-                put32(c, CARD, CARD_VT);
-                put32(c, CARD2, CARD_VT2);
-                let d1 = [0i16, 4, -4, 8][seed as usize % 4];
-                let d1b = [8i16, -8, 12, 0][seed as usize % 4];
-                let d2 = [0i16, 8, -8, 4][(seed as usize / 4) % 4];
-                let d2b = [16i16, -12, 4, 8][(seed as usize / 4) % 4];
-                set_vslot(c, CARD_VT, VSLOT_IS_BUSY, d1, REAL_IS_BUSY);
-                set_vslot(c, CARD_VT2, VSLOT_IS_BUSY, d1b, REAL_IS_BUSY);
-                set_vslot(c, CARD_VT, VSLOT_CHECK_DEVICE, d2, REAL_CHECK_DEVICE);
-                set_vslot(c, CARD_VT2, VSLOT_CHECK_DEVICE, d2b, REAL_CHECK_DEVICE);
-                put32(c, gpo(GP_MEMCARD as i32), CARD);
-                put32(
-                    c,
-                    gpo(GP_CARD_DEVICE as i32),
-                    [0u32, 1, 0x8000_0000, r.next_u32()][(seed as usize / 8) % 4],
-                );
-                let busy = match seed % 4 {
-                    0 | 1 => 0u64,
-                    2 => 1u64,
-                    _ => 1u64 << 32,
-                };
-                put64(c, CFG + CFG_IS_BUSY, busy);
-                put64(c, CFG + CFG_CHECK_DEVICE, hi_lo(r.next_u32(), r.next_u32()));
-                let reload = if busy == 0 && seed % 8 == 1 { CARD2 } else { 0 };
-                put32(c, CFG + CFG_RELOAD_CARD, reload);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_request_card_info, 0x0026_59e8, 64, &|c, r, seed| {
+            fill(c, r, CARD, 0x40 / 4);
+            fill(c, r, CARD2, 0x40 / 4);
+            fill(c, r, CARD_VT, 0x200 / 4);
+            fill(c, r, CARD_VT2, 0x200 / 4);
+            put32(c, CARD, CARD_VT);
+            put32(c, CARD2, CARD_VT2);
+            let d1 = [0i16, 4, -4, 8][seed as usize % 4];
+            let d1b = [8i16, -8, 12, 0][seed as usize % 4];
+            let d2 = [0i16, 8, -8, 4][(seed as usize / 4) % 4];
+            let d2b = [16i16, -12, 4, 8][(seed as usize / 4) % 4];
+            set_vslot(c, CARD_VT, VSLOT_IS_BUSY, d1, REAL_IS_BUSY);
+            set_vslot(c, CARD_VT2, VSLOT_IS_BUSY, d1b, REAL_IS_BUSY);
+            set_vslot(c, CARD_VT, VSLOT_CHECK_DEVICE, d2, REAL_CHECK_DEVICE);
+            set_vslot(c, CARD_VT2, VSLOT_CHECK_DEVICE, d2b, REAL_CHECK_DEVICE);
+            put32(c, gpo(GP_MEMCARD as i32), CARD);
+            put32(
+                c,
+                gpo(GP_CARD_DEVICE as i32),
+                [0u32, 1, 0x8000_0000, r.next_u32()][(seed as usize / 8) % 4],
+            );
+            let busy = match seed % 4 {
+                0 | 1 => 0u64,
+                2 => 1u64,
+                _ => 1u64 << 32,
+            };
+            put64(c, CFG + CFG_IS_BUSY, busy);
+            put64(c, CFG + CFG_CHECK_DEVICE, hi_lo(r.next_u32(), r.next_u32()));
+            let reload = if busy == 0 && seed % 8 == 1 { CARD2 } else { 0 };
+            put32(c, CFG + CFG_RELOAD_CARD, reload);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_CardSlot20. -----------------------------------------------------------
     // Branches: none; slot-20 GetFreeSpace on the card with varied vtable delta; whole answer
     // (with high bits) returned.
 
-    wrapped!(old_card_slot20, ssx3_ee::s07::f_00265a38__generated);
     wrapped!(new_card_slot20, a_c_shared_login_man_card_slot20);
 
     #[test]
     fn c_shared_login_man_card_slot20_boundary() {
-        run_calls(
-            old_card_slot20,
-            new_card_slot20,
-            0x0026_5a38,
-            16,
-            &|c, r, seed| {
-                fill(c, r, CARD, 0x40 / 4);
-                fill(c, r, CARD_VT, 0x200 / 4);
-                put32(c, CARD, CARD_VT);
-                let d = [0i16, 4, -4, 8][seed as usize % 4];
-                set_vslot(c, CARD_VT, VSLOT_GET_FREE_SPACE, d, REAL_GET_FREE_SPACE);
-                put32(c, gpo(GP_MEMCARD as i32), CARD);
-                put64(c, CFG + CFG_FREE_SPACE, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_card_slot20, 0x0026_5a38, 16, &|c, r, seed| {
+            fill(c, r, CARD, 0x40 / 4);
+            fill(c, r, CARD_VT, 0x200 / 4);
+            put32(c, CARD, CARD_VT);
+            let d = [0i16, 4, -4, 8][seed as usize % 4];
+            set_vslot(c, CARD_VT, VSLOT_GET_FREE_SPACE, d, REAL_GET_FREE_SPACE);
+            put32(c, gpo(GP_MEMCARD as i32), CARD);
+            put64(c, CFG + CFG_FREE_SPACE, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_IsCardUnformatted. ----------------------------------------------------
@@ -2363,7 +2263,6 @@ mod tests {
     // nonzero (reloads the card pointer, fake can repoint to CARD2 with a different slot-55
     // delta, calls IsFormatted, returns whole answer XOR 1).
 
-    wrapped!(old_is_card_unformatted, ssx3_ee::s07::f_00265cb0__generated);
     wrapped!(
         new_is_card_unformatted,
         a_c_shared_login_man_is_card_unformatted
@@ -2371,163 +2270,135 @@ mod tests {
 
     #[test]
     fn c_shared_login_man_is_card_unformatted_boundary() {
-        run_calls(
-            old_is_card_unformatted,
-            new_is_card_unformatted,
-            0x0026_5cb0,
-            32,
-            &|c, r, seed| {
-                fill(c, r, CARD, 0x40 / 4);
-                fill(c, r, CARD2, 0x40 / 4);
-                fill(c, r, CARD_VT, 0x200 / 4);
-                fill(c, r, CARD_VT2, 0x200 / 4);
-                put32(c, CARD, CARD_VT);
-                put32(c, CARD2, CARD_VT2);
-                let d = [0i16, 4, -4, 8][seed as usize % 4];
-                set_vslot(c, CARD_VT, VSLOT_IS_AVAILABLE1, d, REAL_IS_AVAILABLE1);
-                set_vslot(c, CARD_VT2, VSLOT_IS_AVAILABLE1, d, REAL_IS_AVAILABLE1);
-                let d55 = [0i16, 8, -8, 12][seed as usize % 4];
-                let d55b = [16i16, -16, 4, 20][seed as usize % 4];
-                set_vslot(c, CARD_VT, VSLOT_IS_FORMATTED, d55, REAL_IS_FORMATTED);
-                set_vslot(c, CARD_VT2, VSLOT_IS_FORMATTED, d55b, REAL_IS_FORMATTED);
-                put32(c, gpo(GP_MEMCARD as i32), CARD);
-                let avail = match seed % 4 {
-                    0 => 0u64,
-                    1 => 1u64,
-                    2 => 1u64 << 32,
-                    _ => hi_lo(r.next_u32() | 1, r.next_u32() | 1),
-                };
-                put64(c, CFG + CFG_AVAILABLE, avail);
-                put64(c, CFG + CFG_FORMATTED, hi_lo(r.next_u32(), r.next_u32()));
-                let reload = if avail != 0 && seed % 4 == 2 {
-                    CARD2
-                } else {
-                    0
-                };
-                put32(c, CFG + CFG_RELOAD_CARD, reload);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_is_card_unformatted, 0x0026_5cb0, 32, &|c, r, seed| {
+            fill(c, r, CARD, 0x40 / 4);
+            fill(c, r, CARD2, 0x40 / 4);
+            fill(c, r, CARD_VT, 0x200 / 4);
+            fill(c, r, CARD_VT2, 0x200 / 4);
+            put32(c, CARD, CARD_VT);
+            put32(c, CARD2, CARD_VT2);
+            let d = [0i16, 4, -4, 8][seed as usize % 4];
+            set_vslot(c, CARD_VT, VSLOT_IS_AVAILABLE1, d, REAL_IS_AVAILABLE1);
+            set_vslot(c, CARD_VT2, VSLOT_IS_AVAILABLE1, d, REAL_IS_AVAILABLE1);
+            let d55 = [0i16, 8, -8, 12][seed as usize % 4];
+            let d55b = [16i16, -16, 4, 20][seed as usize % 4];
+            set_vslot(c, CARD_VT, VSLOT_IS_FORMATTED, d55, REAL_IS_FORMATTED);
+            set_vslot(c, CARD_VT2, VSLOT_IS_FORMATTED, d55b, REAL_IS_FORMATTED);
+            put32(c, gpo(GP_MEMCARD as i32), CARD);
+            let avail = match seed % 4 {
+                0 => 0u64,
+                1 => 1u64,
+                2 => 1u64 << 32,
+                _ => hi_lo(r.next_u32() | 1, r.next_u32() | 1),
+            };
+            put64(c, CFG + CFG_AVAILABLE, avail);
+            put64(c, CFG + CFG_FORMATTED, hi_lo(r.next_u32(), r.next_u32()));
+            let reload = if avail != 0 && seed % 4 == 2 {
+                CARD2
+            } else {
+                0
+            };
+            put32(c, CFG + CFG_RELOAD_CARD, reload);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_CardSlot47. -----------------------------------------------------------
     // Branches: none; slot-47 ClearCardChanged with varied vtable delta; whole answer returned.
 
-    wrapped!(old_card_slot47, ssx3_ee::s07::f_00265d08__generated);
     wrapped!(new_card_slot47, a_c_shared_login_man_card_slot47);
 
     #[test]
     fn c_shared_login_man_card_slot47_boundary() {
-        run_calls(
-            old_card_slot47,
-            new_card_slot47,
-            0x0026_5d08,
-            16,
-            &|c, r, seed| {
-                fill(c, r, CARD, 0x40 / 4);
-                fill(c, r, CARD_VT, 0x200 / 4);
-                put32(c, CARD, CARD_VT);
-                let d = [0i16, 4, -4, 8][seed as usize % 4];
-                set_vslot(
-                    c,
-                    CARD_VT,
-                    VSLOT_CLEAR_CARD_CHANGED,
-                    d,
-                    REAL_CLEAR_CARD_CHANGED,
-                );
-                put32(c, gpo(GP_MEMCARD as i32), CARD);
-                put64(
-                    c,
-                    CFG + CFG_CLEAR_CHANGED,
-                    hi_lo(r.next_u32(), r.next_u32()),
-                );
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_card_slot47, 0x0026_5d08, 16, &|c, r, seed| {
+            fill(c, r, CARD, 0x40 / 4);
+            fill(c, r, CARD_VT, 0x200 / 4);
+            put32(c, CARD, CARD_VT);
+            let d = [0i16, 4, -4, 8][seed as usize % 4];
+            set_vslot(
+                c,
+                CARD_VT,
+                VSLOT_CLEAR_CARD_CHANGED,
+                d,
+                REAL_CLEAR_CARD_CHANGED,
+            );
+            put32(c, gpo(GP_MEMCARD as i32), CARD);
+            put64(
+                c,
+                CFG + CFG_CLEAR_CHANGED,
+                hi_lo(r.next_u32(), r.next_u32()),
+            );
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_CardSlot63. -----------------------------------------------------------
     // Branches: none; slot-63 CardChanged with varied vtable delta; whole answer returned.
 
-    wrapped!(old_card_slot63, ssx3_ee::s07::f_00265d38__generated);
     wrapped!(new_card_slot63, a_c_shared_login_man_card_slot63);
 
     #[test]
     fn c_shared_login_man_card_slot63_boundary() {
-        run_calls(
-            old_card_slot63,
-            new_card_slot63,
-            0x0026_5d38,
-            16,
-            &|c, r, seed| {
-                fill(c, r, CARD, 0x40 / 4);
-                fill(c, r, CARD_VT, 0x200 / 4);
-                put32(c, CARD, CARD_VT);
-                let d = [0i16, 4, -4, 8][seed as usize % 4];
-                set_vslot(c, CARD_VT, VSLOT_CARD_CHANGED, d, REAL_CARD_CHANGED);
-                put32(c, gpo(GP_MEMCARD as i32), CARD);
-                put64(c, CFG + CFG_CHANGED, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_card_slot63, 0x0026_5d38, 16, &|c, r, seed| {
+            fill(c, r, CARD, 0x40 / 4);
+            fill(c, r, CARD_VT, 0x200 / 4);
+            put32(c, CARD, CARD_VT);
+            let d = [0i16, 4, -4, 8][seed as usize % 4];
+            set_vslot(c, CARD_VT, VSLOT_CARD_CHANGED, d, REAL_CARD_CHANGED);
+            put32(c, gpo(GP_MEMCARD as i32), CARD);
+            put64(c, CFG + CFG_CHANGED, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_IsCardMissing. --------------------------------------------------------
     // Branches: none; slot-53 IsAvailable1 answer inverted whole 64-bit (including high-word-only
     // and zero/low-only cases); varied vtable delta.
 
-    wrapped!(old_is_card_missing, ssx3_ee::s07::f_00265d68__generated);
     wrapped!(new_is_card_missing, a_c_shared_login_man_is_card_missing);
 
     #[test]
     fn c_shared_login_man_is_card_missing_boundary() {
-        run_calls(
-            old_is_card_missing,
-            new_is_card_missing,
-            0x0026_5d68,
-            16,
-            &|c, r, seed| {
-                fill(c, r, CARD, 0x40 / 4);
-                fill(c, r, CARD_VT, 0x200 / 4);
-                put32(c, CARD, CARD_VT);
-                let d = [0i16, 4, -4, 8][seed as usize % 4];
-                set_vslot(c, CARD_VT, VSLOT_IS_AVAILABLE1, d, REAL_IS_AVAILABLE1);
-                put32(c, gpo(GP_MEMCARD as i32), CARD);
-                let avail = match seed % 5 {
-                    0 => 0u64,
-                    1 => 1u64 << 32,
-                    2 => 1u64,
-                    3 => hi_lo(r.next_u32(), 0),
-                    _ => hi_lo(r.next_u32(), r.next_u32()),
-                };
-                put64(c, CFG + CFG_AVAILABLE, avail);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_is_card_missing, 0x0026_5d68, 16, &|c, r, seed| {
+            fill(c, r, CARD, 0x40 / 4);
+            fill(c, r, CARD_VT, 0x200 / 4);
+            put32(c, CARD, CARD_VT);
+            let d = [0i16, 4, -4, 8][seed as usize % 4];
+            set_vslot(c, CARD_VT, VSLOT_IS_AVAILABLE1, d, REAL_IS_AVAILABLE1);
+            put32(c, gpo(GP_MEMCARD as i32), CARD);
+            let avail = match seed % 5 {
+                0 => 0u64,
+                1 => 1u64 << 32,
+                2 => 1u64,
+                3 => hi_lo(r.next_u32(), 0),
+                _ => hi_lo(r.next_u32(), r.next_u32()),
+            };
+            put64(c, CFG + CFG_AVAILABLE, avail);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_DoLoad. ----------------------------------------------------------------
     // Branches: none; error word and card op cleared, 0x24 bytes at AccountData zeroed, load
     // called with AccountData, state 3 stored; whole load answer returned.
 
-    wrapped!(old_do_load, ssx3_ee::s07::f_00265d98__generated);
     wrapped!(new_do_load, a_cshared_login_man_do_load);
 
     #[test]
     fn cshared_login_man_do_load_boundary() {
-        run_calls(old_do_load, new_do_load, 0x0026_5d98, 16, &|c, r, _seed| {
+        run_calls(new_do_load, 0x0026_5d98, 16, &|c, r, _seed| {
             fill(c, r, SETUP, 0x40 / 4);
             fill(c, r, ACCOUNT_DATA, 0x24 / 4);
             put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
@@ -2543,130 +2414,95 @@ mod tests {
     // Branches: none; error word and card op cleared, save called with AccountData, state 7
     // stored; whole save answer returned.
 
-    wrapped!(old_do_update, ssx3_ee::s07::f_00265e40__generated);
     wrapped!(new_do_update, a_shared_login_man_do_update);
 
     #[test]
     fn shared_login_man_do_update_boundary() {
-        run_calls(
-            old_do_update,
-            new_do_update,
-            0x0026_5e40,
-            16,
-            &|c, r, _seed| {
-                fill(c, r, SETUP, 0x40 / 4);
-                put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
-                put64(c, CFG + CFG_SAVE, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = sx(SETUP);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_do_update, 0x0026_5e40, 16, &|c, r, _seed| {
+            fill(c, r, SETUP, 0x40 / 4);
+            put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
+            put64(c, CFG + CFG_SAVE, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = sx(SETUP);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_DoCreate. --------------------------------------------------------------
     // Branches: none; error word and card op cleared, create called with (iconData, AccountData),
     // state 0xb stored; whole create answer returned.
 
-    wrapped!(old_do_create, ssx3_ee::s07::f_00265e80__generated);
     wrapped!(new_do_create, a_shared_login_man_do_create);
 
     #[test]
     fn shared_login_man_do_create_boundary() {
-        run_calls(
-            old_do_create,
-            new_do_create,
-            0x0026_5e80,
-            16,
-            &|c, r, _seed| {
-                fill(c, r, SETUP, 0x40 / 4);
-                put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
-                put64(c, CFG + CFG_CREATE_ACC, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = sx(SETUP);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_do_create, 0x0026_5e80, 16, &|c, r, _seed| {
+            fill(c, r, SETUP, 0x40 / 4);
+            put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
+            put64(c, CFG + CFG_CREATE_ACC, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = sx(SETUP);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_DoDelete. --------------------------------------------------------------
     // Branches: none; error word and card op cleared, delete called with the full self lane, state
     // 0xf stored; whole delete answer returned.
 
-    wrapped!(old_do_delete, ssx3_ee::s07::f_00265ec8__generated);
     wrapped!(new_do_delete, a_shared_login_do_delete);
 
     #[test]
     fn shared_login_do_delete_boundary() {
-        run_calls(
-            old_do_delete,
-            new_do_delete,
-            0x0026_5ec8,
-            16,
-            &|c, r, _seed| {
-                fill(c, r, SETUP, 0x40 / 4);
-                put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
-                put64(c, CFG + CFG_DEL_ACC, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_do_delete, 0x0026_5ec8, 16, &|c, r, _seed| {
+            fill(c, r, SETUP, 0x40 / 4);
+            put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
+            put64(c, CFG + CFG_DEL_ACC, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = sx(SETUP) | hi_lo(r.next_u32(), 0);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_DoFinish. --------------------------------------------------------------
     // Branches: none (leaf); error word and card op cleared, state 0x13 stored, v0 = 0x13.
 
-    wrapped!(old_do_finish, ssx3_ee::s07::f_00265f00__generated);
     wrapped!(new_do_finish, a_c_shared_login_man_do_finish);
 
     #[test]
     fn c_shared_login_man_do_finish_boundary() {
-        run_leaf(
-            old_do_finish,
-            new_do_finish,
-            0x0026_5f00,
-            16,
-            &|c, r, _seed| {
-                fill(c, r, SETUP, 0x40 / 4);
-                put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
-                c.g[A0][0] = sx(SETUP);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(new_do_finish, 0x0026_5f00, 16, &|c, r, _seed| {
+            fill(c, r, SETUP, 0x40 / 4);
+            put32(c, gpo(GP_CARD_OP as i32), r.next_u32());
+            c.g[A0][0] = sx(SETUP);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_SetAccountName. --------------------------------------------------------
     // Branches: none; 0x11 bytes at AccountData cleared and the NUL-terminated name copied there
     // by the strcpy fake (short names of varied length); whole strcpy answer returned.
 
-    wrapped!(old_set_account_name, ssx3_ee::s07::f_00265f18__generated);
     wrapped!(new_set_account_name, a_c_shared_login_man_set_account_name);
 
     #[test]
     fn c_shared_login_man_set_account_name_boundary() {
-        run_calls(
-            old_set_account_name,
-            new_set_account_name,
-            0x0026_5f18,
-            16,
-            &|c, r, seed| {
-                fill(c, r, NAME, 0x20 / 4);
-                let len = (seed % 8) as u32;
-                c.bus.write8(NAME.wrapping_add(len), 0);
-                fill(c, r, ACCOUNT_DATA, 0x24 / 4);
-                put64(c, CFG + CFG_STRCPY, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = sx(NAME) | hi_lo(r.next_u32(), 0);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_set_account_name, 0x0026_5f18, 16, &|c, r, seed| {
+            fill(c, r, NAME, 0x20 / 4);
+            let len = (seed % 8) as u32;
+            c.bus.write8(NAME.wrapping_add(len), 0);
+            fill(c, r, ACCOUNT_DATA, 0x24 / 4);
+            put64(c, CFG + CFG_STRCPY, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = sx(NAME) | hi_lo(r.next_u32(), 0);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_SetAccountPassword. ----------------------------------------------------
@@ -2674,33 +2510,23 @@ mod tests {
     // there; whole strcpy answer returned.
 
     wrapped!(
-        old_set_account_password,
-        ssx3_ee::s07::f_00265f68__generated
-    );
-    wrapped!(
         new_set_account_password,
         a_c_shared_login_man_set_account_password
     );
 
     #[test]
     fn c_shared_login_man_set_account_password_boundary() {
-        run_calls(
-            old_set_account_password,
-            new_set_account_password,
-            0x0026_5f68,
-            16,
-            &|c, r, seed| {
-                fill(c, r, NAME, 0x20 / 4);
-                let len = (seed % 8) as u32;
-                c.bus.write8(NAME.wrapping_add(len), 0);
-                fill(c, r, ACCOUNT_DATA, 0x24 / 4);
-                put64(c, CFG + CFG_STRCPY, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = sx(NAME) | hi_lo(r.next_u32(), 0);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_set_account_password, 0x0026_5f68, 16, &|c, r, seed| {
+            fill(c, r, NAME, 0x20 / 4);
+            let len = (seed % 8) as u32;
+            c.bus.write8(NAME.wrapping_add(len), 0);
+            fill(c, r, ACCOUNT_DATA, 0x24 / 4);
+            put64(c, CFG + CFG_STRCPY, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = sx(NAME) | hi_lo(r.next_u32(), 0);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_McListDir. -------------------------------------------------------------
@@ -2708,38 +2534,31 @@ mod tests {
     // directory entry name zeroed, list-dir called with (card pointer, full pattern lane), login
     // state set to 2, v0 = 2.
 
-    wrapped!(old_mc_list_dir, ssx3_ee::s07::f_00265fb8__generated);
     wrapped!(new_mc_list_dir, a_c_shared_login_man_mc_list_dir);
 
     #[test]
     fn c_shared_login_man_mc_list_dir_boundary() {
-        run_calls(
-            old_mc_list_dir,
-            new_mc_list_dir,
-            0x0026_5fb8,
-            24,
-            &|c, r, seed| {
-                fill(c, r, DIR_ENTRY_NAME, 0x40 / 4);
-                put32(
-                    c,
-                    gpo(GP_MEMCARD as i32),
-                    match seed % 4 {
-                        0 => 0,
-                        1 => CARD,
-                        2 => 0x8000_0000,
-                        _ => r.next_u32(),
-                    },
-                );
-                put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
-                put64(c, CFG + CFG_PORTSLOT, hi_lo(r.next_u32(), r.next_u32()));
-                let pattern = sx(PATTERN) | hi_lo(r.next_u32(), 0);
-                let code = hi_lo(r.next_u32(), r.next_u32());
-                c.g[A0][0] = pattern;
-                c.g[A1][0] = code;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_mc_list_dir, 0x0026_5fb8, 24, &|c, r, seed| {
+            fill(c, r, DIR_ENTRY_NAME, 0x40 / 4);
+            put32(
+                c,
+                gpo(GP_MEMCARD as i32),
+                match seed % 4 {
+                    0 => 0,
+                    1 => CARD,
+                    2 => 0x8000_0000,
+                    _ => r.next_u32(),
+                },
+            );
+            put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
+            put64(c, CFG + CFG_PORTSLOT, hi_lo(r.next_u32(), r.next_u32()));
+            let pattern = sx(PATTERN) | hi_lo(r.next_u32(), 0);
+            let code = hi_lo(r.next_u32(), r.next_u32());
+            c.g[A0][0] = pattern;
+            c.g[A1][0] = code;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_McGetInfo / McOpen / McMkdir / McDeleteFile. --------------------------
@@ -2756,13 +2575,9 @@ mod tests {
         }
     }
 
-    wrapped!(old_mc_get_info, ssx3_ee::s07::f_00266060__generated);
     wrapped!(new_mc_get_info, a_c_shared_login_man_mc_get_info);
-    wrapped!(old_mc_open, ssx3_ee::s07::f_002660c8__generated);
     wrapped!(new_mc_open, a_c_shared_login_man_mc_open);
-    wrapped!(old_mc_mkdir, ssx3_ee::s07::f_00266170__generated);
     wrapped!(new_mc_mkdir, a_c_shared_login_man_mc_mkdir);
-    wrapped!(old_mc_delete, ssx3_ee::s07::f_002661d8__generated);
     wrapped!(new_mc_delete, a_c_shared_login_man_mc_delete_file);
 
     fn mc_fixture(c: &mut Cpu, seed: u32, entry: u32) {
@@ -2797,7 +2612,6 @@ mod tests {
     #[test]
     fn c_shared_login_man_mc_get_info_boundary() {
         fakes::boundary_mapped(
-            old_mc_get_info,
             new_mc_get_info,
             24,
             &|c, seed| {
@@ -2809,14 +2623,20 @@ mod tests {
         );
     }
 
+    /// The format of a card path, `dir/file` (`str_pct_s_pct_s_g`), which the old bodies print
+    /// the path with and the synthetic image does not hold.
+    fn path_format(c: &mut Cpu) {
+        crate::difftest::put_c_str(c, 0x004a_33e8, "%s/%s");
+    }
+
     #[test]
     fn c_shared_login_man_mc_open_boundary() {
         fakes::boundary_mapped(
-            old_mc_open,
             new_mc_open,
             72,
             &|c, seed| {
                 mc_fixture(c, seed, 0x0026_60c8);
+                path_format(c);
             },
             mc_map,
             &[],
@@ -2826,7 +2646,6 @@ mod tests {
     #[test]
     fn c_shared_login_man_mc_mkdir_boundary() {
         fakes::boundary_mapped(
-            old_mc_mkdir,
             new_mc_mkdir,
             72,
             &|c, seed| {
@@ -2843,11 +2662,11 @@ mod tests {
     #[test]
     fn c_shared_login_man_mc_delete_file_boundary() {
         fakes::boundary_mapped(
-            old_mc_delete,
             new_mc_delete,
             72,
             &|c, seed| {
                 mc_fixture(c, seed, 0x0026_61d8);
+                path_format(c);
                 c.g[A2][0] = u64::from((seed / 9) % 8);
             },
             mc_map,
@@ -2859,101 +2678,73 @@ mod tests {
     // Branches: none; GetPortSlot called with (full code lane, stack frame), the login state word
     // set to 9 / 0xa / 3 and the whole GetPortSlot answer returned.
 
-    wrapped!(old_mc_cb_state09, ssx3_ee::s07::f_00266010__generated);
     wrapped!(new_mc_cb_state09, a_shared_login_man_mc_cb_state09);
 
     #[test]
     fn shared_login_man_mc_cb_state09_boundary() {
-        run_calls(
-            old_mc_cb_state09,
-            new_mc_cb_state09,
-            0x0026_6010,
-            16,
-            &|c, r, _seed| {
-                put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
-                put64(c, CFG + CFG_PORTSLOT, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = hi_lo(r.next_u32(), r.next_u32());
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_mc_cb_state09, 0x0026_6010, 16, &|c, r, _seed| {
+            put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
+            put64(c, CFG + CFG_PORTSLOT, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = hi_lo(r.next_u32(), r.next_u32());
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
-    wrapped!(old_mc_cb_state0a, ssx3_ee::s07::f_00266038__generated);
     wrapped!(new_mc_cb_state0a, a_shared_login_man_mc_cb_state0a);
 
     #[test]
     fn shared_login_man_mc_cb_state0a_boundary() {
-        run_calls(
-            old_mc_cb_state0a,
-            new_mc_cb_state0a,
-            0x0026_6038,
-            16,
-            &|c, r, _seed| {
-                put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
-                put64(c, CFG + CFG_PORTSLOT, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = hi_lo(r.next_u32(), r.next_u32());
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_mc_cb_state0a, 0x0026_6038, 16, &|c, r, _seed| {
+            put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
+            put64(c, CFG + CFG_PORTSLOT, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = hi_lo(r.next_u32(), r.next_u32());
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
-    wrapped!(old_mc_cb_state03, ssx3_ee::s07::f_002660a0__generated);
     wrapped!(new_mc_cb_state03, a_shared_login_man_mc_cb_state03);
 
     #[test]
     fn shared_login_man_mc_cb_state03_boundary() {
-        run_calls(
-            old_mc_cb_state03,
-            new_mc_cb_state03,
-            0x0026_60a0,
-            16,
-            &|c, r, _seed| {
-                put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
-                put64(c, CFG + CFG_PORTSLOT, hi_lo(r.next_u32(), r.next_u32()));
-                c.g[A0][0] = hi_lo(r.next_u32(), r.next_u32());
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_mc_cb_state03, 0x0026_60a0, 16, &|c, r, _seed| {
+            put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
+            put64(c, CFG + CFG_PORTSLOT, hi_lo(r.next_u32(), r.next_u32()));
+            c.g[A0][0] = hi_lo(r.next_u32(), r.next_u32());
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_McClose. ---------------------------------------------------------------
     // Branches: none; RequestClose called with the card pointer at gp+0x2e8 (null, sign-bit and
     // random words), login state set to 8, v0 = 8.
 
-    wrapped!(old_mc_close, ssx3_ee::s07::f_00266148__generated);
     wrapped!(new_mc_close, a_c_shared_login_man_mc_close);
 
     #[test]
     fn c_shared_login_man_mc_close_boundary() {
-        run_calls(
-            old_mc_close,
-            new_mc_close,
-            0x0026_6148,
-            16,
-            &|c, r, seed| {
-                put32(
-                    c,
-                    gpo(GP_MEMCARD as i32),
-                    match seed % 5 {
-                        0 => 0,
-                        1 => CARD,
-                        2 => 0x8000_0000,
-                        3 => 0xffff_ffff,
-                        _ => r.next_u32(),
-                    },
-                );
-                put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_mc_close, 0x0026_6148, 16, &|c, r, seed| {
+            put32(
+                c,
+                gpo(GP_MEMCARD as i32),
+                match seed % 5 {
+                    0 => 0,
+                    1 => CARD,
+                    2 => 0x8000_0000,
+                    3 => 0xffff_ffff,
+                    _ => r.next_u32(),
+                },
+            );
+            put32(c, gpo(GP_LOGIN_STATE as i32), r.next_u32());
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 }

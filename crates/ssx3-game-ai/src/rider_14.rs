@@ -717,7 +717,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -726,7 +726,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -849,10 +849,6 @@ mod tests {
         v.map(|x| (x / len).to_bits())
     }
 
-    fn old_orient(c: &mut Cpu) {
-        ssx3_ee::s00::f_00121aa0__generated(c);
-    }
-
     fn new_orient(c: &mut Cpu) {
         a_rider_update_orientation(c);
     }
@@ -873,7 +869,6 @@ mod tests {
     #[test]
     fn rider_update_orientation_boundary() {
         fakes::boundary_mapped(
-            old_orient,
             new_orient,
             500,
             &|c, seed| {
@@ -972,10 +967,6 @@ mod tests {
         [(ax + ax).0, (ay + ay).0, (FpuF32::ONE - sq2).0, 0]
     }
 
-    fn old_shadow(c: &mut Cpu) {
-        ssx3_ee::s00::f_00122898__generated(c);
-    }
-
     fn new_shadow(c: &mut Cpu) {
         a_rider_draw_shadow(c);
     }
@@ -991,7 +982,6 @@ mod tests {
     #[test]
     fn rider_draw_shadow_boundary() {
         fakes::boundary_mapped(
-            old_shadow,
             new_shadow,
             300,
             &|c, seed| {

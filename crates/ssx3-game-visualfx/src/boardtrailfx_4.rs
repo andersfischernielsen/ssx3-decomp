@@ -622,7 +622,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -701,7 +700,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body;
                     $c.pc = $c.g[RA][0] as u32;
@@ -716,7 +715,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -749,10 +748,6 @@ mod tests {
     // push/pop. The `n <= 0` guard inside the drawing path is unreachable after the count < 2
     // early return. Event delivery is never due in the 60 Hz boundary fixture.
 
-    fn old_rider_base_render_power_up_trail(c: &mut Cpu) {
-        ssx3_ee::s09::f_002eb198__generated(c);
-    }
-
     fn new_rider_base_render_power_up_trail(c: &mut Cpu) {
         a_rider_base_render_power_up_trail(c);
     }
@@ -760,49 +755,40 @@ mod tests {
     #[test]
     fn rider_base_render_power_up_trail_boundary() {
         const ENTRY: u32 = 0x002e_b198;
-        fakes::boundary(
-            old_rider_base_render_power_up_trail,
-            new_rider_base_render_power_up_trail,
-            30,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let gfx = FIX_GFX;
-                let vt = FIX_VT;
-                let this = FIX_SELF;
-                fill(c, &mut r, GS_DEFAULT, GS_RECORD / 4);
-                fill(c, &mut r, gfx, 0x1200 / 4);
-                put32(c, gfx.wrapping_add(GS_TOP), FIX_REC);
-                put32(c, gfx.wrapping_add(GS_TEXTURE), r.next_u32());
-                put32(c, gfx.wrapping_add(GFX_VTABLE), vt);
-                put32(c, GAME_GP.wrapping_sub(GP_GFX), gfx);
-                fill(c, &mut r, vt, 0x240 / 4);
-                set_slot(c, vt, DRAW_SLOT, delta_for(seed, &mut r), fakes::FAKE);
-                fill(c, &mut r, FIX_REC, GS_RECORD / 4);
-                fill(c, &mut r, this, 0x100 / 4);
-                let n = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_fffd,
-                    3 => 2,
-                    _ => 3,
-                };
-                put32(c, this.wrapping_add(TRAIL_COUNT), n);
-                put32(c, this.wrapping_add(TRAIL_FIRST), (seed / 5) % 16);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rider_base_render_power_up_trail, 30, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let gfx = FIX_GFX;
+            let vt = FIX_VT;
+            let this = FIX_SELF;
+            fill(c, &mut r, GS_DEFAULT, GS_RECORD / 4);
+            fill(c, &mut r, gfx, 0x1200 / 4);
+            put32(c, gfx.wrapping_add(GS_TOP), FIX_REC);
+            put32(c, gfx.wrapping_add(GS_TEXTURE), r.next_u32());
+            put32(c, gfx.wrapping_add(GFX_VTABLE), vt);
+            put32(c, GAME_GP.wrapping_sub(GP_GFX), gfx);
+            fill(c, &mut r, vt, 0x240 / 4);
+            set_slot(c, vt, DRAW_SLOT, delta_for(seed, &mut r), fakes::FAKE);
+            fill(c, &mut r, FIX_REC, GS_RECORD / 4);
+            fill(c, &mut r, this, 0x100 / 4);
+            let n = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_fffd,
+                3 => 2,
+                _ => 3,
+            };
+            put32(c, this.wrapping_add(TRAIL_COUNT), n);
+            put32(c, this.wrapping_add(TRAIL_FIRST), (seed / 5) % 16);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- TransitionEffect_DrawFade. ------------------------------------------------------------
     // Straight line: colour quad copy + red scaled by f12, fixed pos 640x480, rect from the four
     // globals, one DrawRect call (three pointers, f12 = 0). Edge floats exercise the PS2 multiply.
-
-    fn old_transition_effect_draw_fade(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ebb10__generated(c);
-    }
 
     fn new_transition_effect_draw_fade(c: &mut Cpu) {
         a_transition_effect_draw_fade(c);
@@ -811,37 +797,26 @@ mod tests {
     #[test]
     fn transition_effect_draw_fade_boundary() {
         const ENTRY: u32 = 0x002e_bb10;
-        fakes::boundary(
-            old_transition_effect_draw_fade,
-            new_transition_effect_draw_fade,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = FIX_SELF;
-                fill(c, &mut r, this, 0x40 / 4);
-                for off in [GP_UV_X, GP_UV_X1, GP_UV_W, GP_UV_Y, GP_UV_Y1, GP_UV_H] {
-                    put32(c, GAME_GP.wrapping_add(off), r.edge_f32());
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+        fakes::boundary(new_transition_effect_draw_fade, 24, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = FIX_SELF;
+            fill(c, &mut r, this, 0x40 / 4);
+            for off in [GP_UV_X, GP_UV_X1, GP_UV_W, GP_UV_Y, GP_UV_Y1, GP_UV_H] {
+                put32(c, GAME_GP.wrapping_add(off), r.edge_f32());
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 
     // --- TransitionWipe_ctor. ------------------------------------------------------------------
     // Straight line: 16-byte colour copy from a1 read before the base constructor, vtable store,
     // colour store after, dx/dy low-word stores and whole 64-bit self return. High bits in a0/a1
     // are exercised; the constructor sees the low word.
-
-    fn old_transition_wipe_ctor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ebba8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(FIX_RESULT, v);
-    }
 
     fn new_transition_wipe_ctor(c: &mut Cpu) {
         a_transition_wipe_ctor(c);
@@ -852,31 +827,22 @@ mod tests {
     #[test]
     fn transition_wipe_ctor_boundary() {
         const ENTRY: u32 = 0x002e_bba8;
-        fakes::boundary(
-            old_transition_wipe_ctor,
-            new_transition_wipe_ctor,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = FIX_SELF;
-                fill(c, &mut r, this, 0x40 / 4);
-                fill(c, &mut r, FIX_VEC, 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | FIX_VEC as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_transition_wipe_ctor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = FIX_SELF;
+            fill(c, &mut r, this, 0x40 / 4);
+            fill(c, &mut r, FIX_VEC, 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | FIX_VEC as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- TransitionWipe_Draw. ------------------------------------------------------------------
     // Branches: dx < 0 / dx >= 0, dy < 0 / dy >= 0 (all four combinations), k = 0, negative k and
     // zero inputs; edge floats in the texture window globals and the four reciprocal literals.
     // One DrawRect call per seed (pos, rect, self+4 colour, f12 = 0).
-
-    fn old_transition_wipe_draw(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ebc40__generated(c);
-    }
 
     fn new_transition_wipe_draw(c: &mut Cpu) {
         a_transition_wipe_draw(c);
@@ -885,52 +851,41 @@ mod tests {
     #[test]
     fn transition_wipe_draw_boundary() {
         const ENTRY: u32 = 0x002e_bc40;
-        fakes::boundary(
-            old_transition_wipe_draw,
-            new_transition_wipe_draw,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = FIX_SELF;
-                fill(c, &mut r, this, 0x40 / 4);
-                let (t, dx, dy) = match seed % 8 {
-                    0 => (0.25f32, -2i32, 1i32),
-                    1 => (0.25, 2, 1),
-                    2 => (0.25, -2, -1),
-                    3 => (0.25, 2, -1),
-                    4 => (1.0, 5, 5),
-                    5 => (1.5, -2, 1),
-                    6 => (0.0, 0, 0),
-                    _ => (0.5, -1, 1),
-                };
-                put32(c, this.wrapping_add(EFFECT_DX), dx as u32);
-                put32(c, this.wrapping_add(EFFECT_DY), dy as u32);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = t.to_bits();
-                c.f[13] = r.next_u32();
-                for off in [GP_UV_X, GP_UV_X1, GP_UV_W, GP_UV_Y, GP_UV_Y1, GP_UV_H] {
-                    put32(c, GAME_GP.wrapping_add(off), r.edge_f32());
-                }
-                for off in [GP_INV_W_1, GP_INV_W_0, GP_INV_H_1, GP_INV_H_0] {
-                    put32(c, GAME_GP.wrapping_sub(off), r.edge_f32());
-                }
-            },
-        );
+        fakes::boundary(new_transition_wipe_draw, 24, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = FIX_SELF;
+            fill(c, &mut r, this, 0x40 / 4);
+            let (t, dx, dy) = match seed % 8 {
+                0 => (0.25f32, -2i32, 1i32),
+                1 => (0.25, 2, 1),
+                2 => (0.25, -2, -1),
+                3 => (0.25, 2, -1),
+                4 => (1.0, 5, 5),
+                5 => (1.5, -2, 1),
+                6 => (0.0, 0, 0),
+                _ => (0.5, -1, 1),
+            };
+            put32(c, this.wrapping_add(EFFECT_DX), dx as u32);
+            put32(c, this.wrapping_add(EFFECT_DY), dy as u32);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = t.to_bits();
+            c.f[13] = r.next_u32();
+            for off in [GP_UV_X, GP_UV_X1, GP_UV_W, GP_UV_Y, GP_UV_Y1, GP_UV_H] {
+                put32(c, GAME_GP.wrapping_add(off), r.edge_f32());
+            }
+            for off in [GP_INV_W_1, GP_INV_W_0, GP_INV_H_1, GP_INV_H_0] {
+                put32(c, GAME_GP.wrapping_sub(off), r.edge_f32());
+            }
+        });
     }
 
     // --- TransitionEffect_ctorRandom2. ---------------------------------------------------------
     // Straight line with two BXrand calls: 16-byte colour copy before the base constructor,
     // circle vtable, unsigned `% 1000` of high-bit-inclusive answers (divu remainder), PS2
     // float conversion and scaling by the two duration literals, whole 64-bit self return.
-
-    fn old_transition_effect_ctor_random2(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ebe20__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(FIX_RESULT, v);
-    }
 
     fn new_transition_effect_ctor_random2(c: &mut Cpu) {
         a_transition_effect_ctor_random2(c);
@@ -941,38 +896,33 @@ mod tests {
     #[test]
     fn transition_effect_ctor_random2_boundary() {
         const ENTRY: u32 = 0x002e_be20;
-        fakes::boundary(
-            old_transition_effect_ctor_random2,
-            new_transition_effect_ctor_random2,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = FIX_SELF;
-                fill(c, &mut r, this, 0x40 / 4);
-                fill(c, &mut r, FIX_VEC, 4);
-                put32(c, FIX_CFG + CFG_BX_N, 0);
-                let a1 = match seed % 4 {
-                    0 => r.next_u32(),
-                    1 => 0x8000_0000 | r.next_u32(),
-                    2 => 0xffff_ffff,
-                    _ => r.next_u32() % 1000,
-                };
-                let a2 = match seed % 3 {
-                    0 => r.next_u32(),
-                    1 => 0x8000_0000 | r.next_u32(),
-                    _ => r.next_u32() % 1000,
-                };
-                put32(c, FIX_CFG + CFG_BX_ANS, a1);
-                put32(c, FIX_CFG + CFG_BX_ANS + 4, a2);
-                put32(c, GAME_GP.wrapping_sub(GP_DUR_X), r.edge_f32());
-                put32(c, GAME_GP.wrapping_sub(GP_DUR_Y), r.edge_f32());
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | FIX_VEC as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+        fakes::boundary(new_transition_effect_ctor_random2, 24, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = FIX_SELF;
+            fill(c, &mut r, this, 0x40 / 4);
+            fill(c, &mut r, FIX_VEC, 4);
+            put32(c, FIX_CFG + CFG_BX_N, 0);
+            let a1 = match seed % 4 {
+                0 => r.next_u32(),
+                1 => 0x8000_0000 | r.next_u32(),
+                2 => 0xffff_ffff,
+                _ => r.next_u32() % 1000,
+            };
+            let a2 = match seed % 3 {
+                0 => r.next_u32(),
+                1 => 0x8000_0000 | r.next_u32(),
+                _ => r.next_u32() % 1000,
+            };
+            put32(c, FIX_CFG + CFG_BX_ANS, a1);
+            put32(c, FIX_CFG + CFG_BX_ANS + 4, a2);
+            put32(c, GAME_GP.wrapping_sub(GP_DUR_X), r.edge_f32());
+            put32(c, GAME_GP.wrapping_sub(GP_DUR_Y), r.edge_f32());
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | FIX_VEC as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 }

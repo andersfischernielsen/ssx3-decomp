@@ -4145,15 +4145,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -4174,7 +4167,7 @@ mod tests {
         ($name:ident, $addr:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 fakes::fake_call(c, $addr);
             }
@@ -4184,58 +4177,58 @@ mod tests {
     gated!(
         fake_end_operation,
         END_OPERATION,
-        ssx3_ee::s06::f_0023ea30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_end_progress,
         END_PROGRESS,
-        ssx3_ee::s06::f_00241180__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_on_done,
         ON_OPERATION_DONE,
-        ssx3_ee::s06::f_0023ea90__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_scanned,
         ON_CARD_SCANNED,
-        ssx3_ee::s06::f_00241fd0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_return_slot,
         RETURN_TO_SLOT_STATE,
-        ssx3_ee::s06::f_00242050__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    gated!(fake_set_slot, SET_SLOT, ssx3_ee::s06::f_0023fb18__generated);
+    gated!(
+        fake_set_slot,
+        SET_SLOT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated!(
         fake_refresh_slot,
         REFRESH_SLOT,
-        ssx3_ee::s06::f_0023fae0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_update_mode1,
         UPDATE_MODE1,
-        ssx3_ee::s06::f_0023d660__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_card_create,
         PS2_MEMCARD_CREATE,
-        ssx3_ee::s08::f_002c22c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_card_destroy,
         PS2_MEMCARD_DESTROY,
-        ssx3_ee::s08::f_002c2300__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `UpdateStates`, counting its calls.
     fn fake_update_states(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_states),
-                ssx3_ee::s06::f_0023d7d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_states));
         }
         let n = c.bus.read32(COUNT);
         c.bus.write32(COUNT, n + 1);
@@ -4247,7 +4240,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
             )*};
         }
         hooks! {
@@ -4346,9 +4339,8 @@ mod tests {
     /// The global set and null.
     #[test]
     fn exists_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_0023c850__generated);
         store_v0!(t, a_exists);
-        run(o, t, 0x0023_c850, SEEDS, &|c, r| {
+        run(t, 0x0023_c850, SEEDS, &|c, r| {
             let v = pick(r, &[0, THIS, 0x8000_0000, 1]);
             put32(c, MANAGER_PTR, v);
         });
@@ -4358,24 +4350,17 @@ mod tests {
     /// passed on).
     #[test]
     fn destroy_boundary() {
-        run(
-            ssx3_ee::s06::f_0023c860__generated,
-            a_destroy,
-            0x0023_c860,
-            SEEDS,
-            &|c, r| {
-                let v = pick(r, &[0, THIS, THIS]);
-                put32(c, MANAGER_PTR, v);
-            },
-        );
+        run(a_destroy, 0x0023_c860, SEEDS, &|c, r| {
+            let v = pick(r, &[0, THIS, THIS]);
+            put32(c, MANAGER_PTR, v);
+        });
     }
 
     /// State 1 and the others (also words with high bits).
     #[test]
     fn is_idle_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_0023c898__generated);
         store_v0!(t, a_is_idle);
-        run(o, t, 0x0023_c898, SEEDS, &|c, r| {
+        run(t, 0x0023_c898, SEEDS, &|c, r| {
             let v = pick(r, &[0, 1, 2, 0x8000_0001, 0xffff_ffff, 1]);
             put32(c, THIS + mgr::STATE, v);
         });
@@ -4384,9 +4369,8 @@ mod tests {
     /// No bits, only the allowed bits, and one bit outside (low, high, the sign bit).
     #[test]
     fn has_status_error_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_0023c8d0__generated);
         store_v0!(t, a_has_status_error);
-        run(o, t, 0x0023_c8d0, SEEDS, &|c, r| {
+        run(t, 0x0023_c8d0, SEEDS, &|c, r| {
             let v = pick(
                 r,
                 &[
@@ -4409,76 +4393,40 @@ mod tests {
     /// The read forwarded with `a1`..`a3` passed on, then `dest` remembered.
     #[test]
     fn read_save_by_slot_boundary() {
-        run(
-            ssx3_ee::s06::f_0023ca28__generated,
-            a_read_save_by_slot,
-            0x0023_ca28,
-            SEEDS,
-            &|c, r| {
-                let slot = r.next_u32() & 7;
-                let size = r.next_u32() & 0xffff;
-                let dest = DATA + 0x5000 + (r.next_u32() & 0xff0);
-                args(c, &[THIS, slot, size, dest]);
-            },
-        );
+        run(a_read_save_by_slot, 0x0023_ca28, SEEDS, &|c, r| {
+            let slot = r.next_u32() & 7;
+            let size = r.next_u32() & 0xffff;
+            let dest = DATA + 0x5000 + (r.next_u32() & 0xff0);
+            args(c, &[THIS, slot, size, dest]);
+        });
     }
 
     #[test]
     fn card_set_state_1e_boundary() {
-        run(
-            ssx3_ee::s06::f_0023ca70__generated,
-            a_card_set_state_1e,
-            0x0023_ca70,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_card_set_state_1e, 0x0023_ca70, SEEDS, &|_, _| {});
     }
 
     /// Playing (the call) and not.
     #[test]
     fn card_set_state18_boundary() {
-        run(
-            ssx3_ee::s06::f_0023cc20__generated,
-            a_card_set_state18,
-            0x0023_cc20,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_card_set_state18, 0x0023_cc20, SEEDS, &|_, _| {});
     }
 
     /// The card object, the download words (the timer step comes from the literal word).
     #[test]
     fn create_card_boundary() {
-        run(
-            ssx3_ee::s06::f_0023d5a8__generated,
-            a_create_card,
-            0x0023_d5a8,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_create_card, 0x0023_d5a8, SEEDS, &|_, _| {});
     }
 
     #[test]
     fn destroy_card_boundary() {
-        run(
-            ssx3_ee::s06::f_0023d5e8__generated,
-            a_destroy_card,
-            0x0023_d5e8,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_destroy_card, 0x0023_d5e8, SEEDS, &|_, _| {});
     }
 
     /// Step 0 (the state machine), 1, others; at 60 Hz every call runs.
     #[test]
     fn update_boundary() {
-        run(
-            ssx3_ee::s06::f_0023d618__generated,
-            a_update,
-            0x0023_d618,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_update, 0x0023_d618, SEEDS, &|_, _| {});
     }
 
     /// The manager's update runs 60 times per second at 60, 120, 144 and 240 Hz (step 0, the
@@ -4505,99 +4453,51 @@ mod tests {
     /// A card that is busy (nothing), then the request.
     #[test]
     fn state35_boundary() {
-        run(
-            ssx3_ee::s06::f_0023e2c8__generated,
-            a_state35,
-            0x0023_e2c8,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_state35, 0x0023_e2c8, SEEDS, &|_, _| {});
     }
 
     #[test]
     fn state33_boundary() {
-        run(
-            ssx3_ee::s06::f_0023e498__generated,
-            a_state33,
-            0x0023_e498,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_state33, 0x0023_e498, SEEDS, &|_, _| {});
     }
 
     /// Busy; a card in the slot (scan, scanned callback); no card (state 2, no-card callback).
     #[test]
     fn state36_boundary() {
-        run(
-            ssx3_ee::s06::f_0023e320__generated,
-            a_state36,
-            0x0023_e320,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_state36, 0x0023_e320, SEEDS, &|_, _| {});
     }
 
     /// Busy; the done callback answers 0 and non-zero (state 3).
     #[test]
     fn state37_boundary() {
-        run(
-            ssx3_ee::s06::f_0023e3c0__generated,
-            a_state37,
-            0x0023_e3c0,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_state37, 0x0023_e3c0, SEEDS, &|_, _| {});
     }
 
     /// Busy; not done; done (end the operation, clear `+0xc8`, return to the slot state).
     #[test]
     fn state38_boundary() {
-        run(
-            ssx3_ee::s06::f_0023e428__generated,
-            a_state38,
-            0x0023_e428,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_state38, 0x0023_e428, SEEDS, &|_, _| {});
     }
 
     /// The wait counter: positive (only counted down), zero, negative and the extremes (state 3).
     #[test]
     fn state02_boundary() {
-        run(
-            ssx3_ee::s06::f_0023e4f8__generated,
-            a_state02,
-            0x0023_e4f8,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_state02, 0x0023_e4f8, SEEDS, &|_, _| {});
     }
 
     /// Busy; done (end the operation); retry (operation done); neither.
     #[test]
     fn state04_no_card_boundary() {
-        run(
-            ssx3_ee::s06::f_0023e820__generated,
-            a_state04_no_card,
-            0x0023_e820,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_state04_no_card, 0x0023_e820, SEEDS, &|_, _| {});
     }
 
     /// With and without a running operation (the progress is ended with `v`).
     #[test]
     fn end_operation_boundary() {
-        run(
-            ssx3_ee::s06::f_0023ea30__generated,
-            a_end_operation,
-            0x0023_ea30,
-            SEEDS,
-            &|c, r| {
-                let v = r.next_u32();
-                args(c, &[THIS, v]);
-            },
-        );
+        run(a_end_operation, 0x0023_ea30, SEEDS, &|c, r| {
+            let v = r.next_u32();
+            args(c, &[THIS, v]);
+        });
     }
 
     /// Operation running (playing or not: the playback stops; state 2); not running with `+0x12c`
@@ -4605,44 +4505,32 @@ mod tests {
     /// errors: scan or return to the slot state).
     #[test]
     fn on_operation_done_boundary() {
-        run(
-            ssx3_ee::s06::f_0023ea90__generated,
-            a_on_operation_done,
-            0x0023_ea90,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_on_operation_done, 0x0023_ea90, SEEDS, &|_, _| {});
     }
 
     #[test]
     fn set_state_no_card_boundary() {
-        run(
-            ssx3_ee::s06::f_0023eb50__generated,
-            a_set_state_no_card,
-            0x0023_eb50,
-            SEEDS,
-            &|_, _| {},
-        );
+        run(a_set_state_no_card, 0x0023_eb50, SEEDS, &|_, _| {});
     }
 
     // --- List 2. -------------------------------------------------------------------------------
 
-    gated!(fake_set_mode, SET_MODE, ssx3_ee::s06::f_0023d570__generated);
+    gated!(
+        fake_set_mode,
+        SET_MODE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated!(
         fake_request_card_info,
         REQUEST_CARD_INFO,
-        ssx3_ee::s06::f_0023fb20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The fakes of the callees of this list (`SetMode`, `RequestCardInfo`), hooked once.
     fn arm_extra(c: &mut Cpu) {
+        hook(0x0023_d570, fake_set_mode, prev_cell(fake_set_mode));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023D570),
-            fake_set_mode,
-            prev_cell(fake_set_mode),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023FB20),
+            0x0023_fb20,
             fake_request_card_info,
             prev_cell(fake_request_card_info),
         );
@@ -4713,9 +4601,8 @@ mod tests {
     }
 
     /// Boundary run of this list: `run` with the wide map and the extra fixture.
-    fn run_x(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run_x(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -4738,7 +4625,6 @@ mod tests {
             #[test]
             fn $name() {
                 run_x(
-                    ssx3_ee::s06::$gen,
                     $adapter,
                     $addr,
                     &|_c, _r| {
@@ -4924,9 +4810,8 @@ mod tests {
     }
 
     /// Boundary run of this list: `run_x` with the extra fixture of list 3.
-    fn run_y(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run_y(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -4950,7 +4835,6 @@ mod tests {
             #[test]
             fn $name() {
                 run_y(
-                    ssx3_ee::s06::$gen,
                     $adapter,
                     $addr,
                     &|_c, _r| {
@@ -5133,67 +5017,67 @@ mod tests {
     gated!(
         fake_be_instance,
         BE_GET_INSTANCE,
-        ssx3_ee::s01::f_0014dc80__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_be_interface,
         BE_GET_INTERFACE,
-        ssx3_ee::s01::f_0014dd58__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_build_system_save,
         BE_BUILD_SYSTEM_SAVE,
-        ssx3_ee::s01::f_00152758__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_system_save_size,
         BE_SYSTEM_SAVE_SIZE,
-        ssx3_ee::s01::f_00152948__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_ustr_from_ascii,
         USTR_FROM_ASCII,
-        ssx3_ee::s08::f_002c2540__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_ustr_sprintf,
         USTR_SPRINTF,
-        ssx3_ee::s08::f_002c26d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_get_save_type_tag,
         GET_SAVE_TYPE_TAG,
-        ssx3_ee::s06::f_00241d40__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_get_product_code,
         GET_PRODUCT_CODE,
-        ssx3_ee::s06::f_00241aa0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_write_save_by_name_w,
         WRITE_SAVE_BY_NAME_W,
-        ssx3_ee::s06::f_00241000__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_read_card_status,
         READ_CARD_STATUS,
-        ssx3_ee::s06::f_00241b20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_operator_delete,
         OPERATOR_DELETE,
-        ssx3_ee::s10::f_00317e50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mem_alloc_named,
         MEM_ALLOC_NAMED,
-        ssx3_ee::s10::f_00317d70__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mc_manager_ctor,
         MC_MANAGER_CTOR,
-        ssx3_ee::s06::f_00242288__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     /// Not zero: [`fake_qsort`] runs the game's own sort.
     const REAL_SORT: u32 = DATA + 0x5900;
@@ -5201,11 +5085,7 @@ mod tests {
     /// A sort that exchanges the first and the last entry: the nearest two are read after it.
     fn fake_qsort(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(REAL_SORT) != 0 {
-            return fall_back(
-                c,
-                prev_cell(fake_qsort),
-                ssx3_ee::s15::f_00418ef8__generated,
-            );
+            return fall_back(c, prev_cell(fake_qsort));
         }
         let first = arg(c, 0);
         let last = first + 8 * (arg(c, 1) - 1);
@@ -5219,19 +5099,19 @@ mod tests {
     gated!(
         fake_build_occluder_planes,
         BUILD_OCCLUDER_PLANES,
-        ssx3_ee::s06::f_002429b0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_upload_occluder,
         UPLOAD_OCCLUDER,
-        ssx3_ee::s05::f_00229f88__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The fakes of the callees of this list, hooked once.
     fn arm_z(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
             )*};
         }
         hooks! {
@@ -5338,9 +5218,8 @@ mod tests {
     }
 
     /// Boundary run of this list: `run_y` with the extra fakes and fixture.
-    fn run_z(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run_z(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -5366,7 +5245,6 @@ mod tests {
             #[test]
             fn $name() {
                 run_z(
-                    ssx3_ee::s06::$gen,
                     $adapter,
                     $addr,
                     &|_c, _r| {
@@ -5385,9 +5263,8 @@ mod tests {
     /// The device record of slot 0..3 and of a negative slot.
     #[test]
     fn get_slot_free_space_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002419d8__generated);
         store_v0!(t, a_get_slot_free_space);
-        run_z(o, t, 0x0024_19d8, &|c, r| {
+        run_z(t, 0x0024_19d8, &|c, r| {
             let slot = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
             args(c, &[THIS, slot]);
         });
@@ -5432,9 +5309,8 @@ mod tests {
     /// 0, 1, 2, 5, -1 and 0x7fffffff (clamped to 1 from 2 up).
     #[test]
     fn get_num_slots_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00241ac0__generated);
         store_v0!(t, a_get_num_slots);
-        run_z(o, t, 0x0024_1ac0, &|_, _| {});
+        run_z(t, 0x0024_1ac0, &|_, _| {});
     }
 
     /// The status unchanged / changed, acknowledged or not (unchanged and acknowledged: 0; else
@@ -5443,9 +5319,8 @@ mod tests {
     /// 64-bit registers.)
     #[test]
     fn poll_card_status_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00241cd8__generated);
         store_v0!(t, a_poll_card_status);
-        run_z(o, t, 0x0024_1cd8, &|c, r| {
+        run_z(t, 0x0024_1cd8, &|c, r| {
             let st = pick(r, &[0, 1, 4, 0x1e0, 0x1e4, 0x20, 0x7fff_0001]);
             put32(c, THIS + mgr::STATUS, st);
             let new = pick(r, &[st, st, st ^ 4, 0x1e0]);
@@ -5530,9 +5405,8 @@ mod tests {
     /// The singleton existing, or created through the allocation and the constructor.
     #[test]
     fn get_instance_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_0023c808__generated);
         store_v0!(t, a_get_instance);
-        run_z(o, t, 0x0023_c808, &|c, r| {
+        run_z(t, 0x0023_c808, &|c, r| {
             let p = pick(r, &[0, THIS, 0]);
             put32(c, MANAGER_PTR, p);
         });
@@ -5541,9 +5415,8 @@ mod tests {
     /// The returned object and the zeroed words.
     #[test]
     fn occlusion_man_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00242500__generated);
         store_v0!(t, a_occlusion_man_ctor);
-        run_z(o, t, 0x0024_2500, &|c, _| {
+        run_z(t, 0x0024_2500, &|c, _| {
             hold_live::<OcclusionMan>(c, THIS);
         });
     }
@@ -5607,9 +5480,8 @@ mod tests {
     /// Less, greater, equal (also zeros of both signs and denormals).
     #[test]
     fn occlusion_man_compare_by_distance_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00242978__generated);
         store_v0!(t, a_occlusion_man_compare_by_distance);
-        run_z(o, t, 0x0024_2978, &|c, r| {
+        run_z(t, 0x0024_2978, &|c, r| {
             let a = r.edge_f32();
             let b = pick(r, &[a, a, 0, 0x8000_0000, 1]);
             let b = if r.next_u32() % 3 == 0 {
@@ -5854,50 +5726,50 @@ mod tests {
     gated!(
         fake_be_profile_size,
         BE_PROFILE_SAVE_SIZE,
-        ssx3_ee::s01::f_00152ba8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_be_player_name,
         BE_NEW_PLAYER_NAME,
-        ssx3_ee::s01::f_00147170__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_ustr_copy,
         USTR_COPY,
-        ssx3_ee::s08::f_002c2508__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_hash,
         GET_HASH_VALUE_32,
-        ssx3_ee::s10::f_00317670__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_next_slot,
         NEXT_SLOT,
-        ssx3_ee::s06::f_00241400__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_prev_slot,
         PREV_SLOT,
-        ssx3_ee::s06::f_00241540__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_read_dir_info,
         READ_DIR_INFO,
-        ssx3_ee::s06::f_002420c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_format_save_desc,
         FORMAT_SAVE_DESC,
-        ssx3_ee::s06::f_0023cc78__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The state handlers the switch calls, all faked (each answers from its call index).
     macro_rules! handler_fakes {
         ($(($addr:literal, $slot:ident, $gen:ident, $fake:ident)),* $(,)?) => {
-            $( gated!($fake, $addr, ssx3_ee::s06::$gen); )*
+            $( gated!($fake, $addr, ssx3_game_base::difftest::fakes::deleted_body); )*
             fn arm_handlers() {
-                $( hook(std::ptr::addr_of_mut!(ssx3_ee::s06::$slot), $fake, prev_cell($fake)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s06::$slot)), $fake, prev_cell($fake)); )*
             }
         };
     }
@@ -5962,7 +5834,7 @@ mod tests {
     fn arm_n(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
             )*};
         }
         hooks! {
@@ -6060,15 +5932,8 @@ mod tests {
     }
 
     /// Boundary run of this list: `run_z` with the extra fakes and fixture.
-    fn run_n(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run_n(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -6096,7 +5961,6 @@ mod tests {
             #[test]
             fn $name() {
                 run_n(
-                    ssx3_ee::s06::$gen,
                     $adapter,
                     $addr,
                     SEEDS,
@@ -6136,9 +6000,8 @@ mod tests {
     /// The size passed to the card's slot `0x98` and remembered; the card's answer returned.
     #[test]
     fn set_data_size_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_0023caa0__generated);
         store_v0!(t, a_set_data_size);
-        run_n(o, t, 0x0023_caa0, SEEDS, &|c, r| {
+        run_n(t, 0x0023_caa0, SEEDS, &|c, r| {
             let size = r.next_u32();
             args(c, &[THIS, size]);
         });
@@ -6147,9 +6010,8 @@ mod tests {
     /// The same through the wrapper.
     #[test]
     fn set_data_size_wrapper_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_0023cc58__generated);
         store_v0!(t, a_set_data_size_wrapper);
-        run_n(o, t, 0x0023_cc58, SEEDS, &|c, r| {
+        run_n(t, 0x0023_cc58, SEEDS, &|c, r| {
             let size = r.next_u32();
             args(c, &[THIS, size]);
         });
@@ -6271,13 +6133,7 @@ mod tests {
     /// The whole state machine step, the states of the switch and those before it.
     #[test]
     fn update_states_boundary() {
-        run_n(
-            ssx3_ee::s06::f_0023d7d8__generated,
-            a_update_states,
-            0x0023_d7d8,
-            600,
-            &states_fix,
-        );
+        run_n(a_update_states, 0x0023_d7d8, 600, &states_fix);
     }
 
     list5_test!(
@@ -6307,9 +6163,8 @@ mod tests {
     /// (5), already in state 4 (nothing), else 4.
     #[test]
     fn classify_card_state_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_0023e8a0__generated);
         store_v0!(t, a_classify_card_state);
-        run_n(o, t, 0x0023_e8a0, 400, &|c, r| {
+        run_n(t, 0x0023_e8a0, 400, &|c, r| {
             let flag = pick(r, &[0, 1, 5, 0xffff_ffff]);
             let state = pick(r, &[4, 4, 2, 0]);
             put32(c, THIS + mgr::STATE, state);
@@ -6344,16 +6199,10 @@ mod tests {
     /// The slot stored.
     #[test]
     fn set_slot_boundary() {
-        run_n(
-            ssx3_ee::s06::f_0023fb18__generated,
-            a_set_slot,
-            0x0023_fb18,
-            SEEDS,
-            &|c, r| {
-                let slot = r.next_u32();
-                args(c, &[THIS, slot]);
-            },
-        );
+        run_n(a_set_slot, 0x0023_fb18, SEEDS, &|c, r| {
+            let slot = r.next_u32();
+            args(c, &[THIS, slot]);
+        });
     }
 
     list5_test!(
@@ -6404,58 +6253,54 @@ mod tests {
 
     // --- List 6. -------------------------------------------------------------------------------
 
-    gated!(fake_reset, RESET, ssx3_ee::s06::f_0023fb58__generated);
+    gated!(
+        fake_reset,
+        RESET,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated!(
         fake_poll,
         POLL_CARD_STATUS,
-        ssx3_ee::s06::f_00241cd8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_no_card,
         SET_STATE_NO_CARD,
-        ssx3_ee::s06::f_0023eb50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_cur_dir,
         READ_CURRENT_DIR_INFO,
-        ssx3_ee::s06::f_00241fb0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_finish_load,
         FINISH_LOAD,
-        ssx3_ee::s06::f_00241240__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_ustr_len,
         USTR_LENGTH,
-        ssx3_ee::s08::f_002c24d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_set_1e,
         CARD_SET_STATE_1E,
-        ssx3_ee::s06::f_0023ca70__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_clamp,
         CLAMP_FILE_INDEX,
-        ssx3_ee::s06::f_002410d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The fakes of the callees of this list, hooked once.
     fn arm_q(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023FB58),
-            fake_reset,
-            prev_cell(fake_reset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_002410D0),
-            fake_clamp,
-            prev_cell(fake_clamp),
-        );
+        hook(0x0023_fb58, fake_reset, prev_cell(fake_reset));
+        hook(0x0024_10d0, fake_clamp, prev_cell(fake_clamp));
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
             )*};
         }
         hooks! {
@@ -6583,15 +6428,8 @@ mod tests {
     }
 
     /// Boundary run of this list: `run_n` with the extra fakes, map and fixture.
-    fn run_q(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run_q(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -6621,7 +6459,6 @@ mod tests {
             #[test]
             fn $name() {
                 run_q(
-                    ssx3_ee::s06::$gen,
                     $adapter,
                     $addr,
                     SEEDS,
@@ -6666,9 +6503,8 @@ mod tests {
     /// The own count smaller (returned) or not (the card asked again), also negative.
     #[test]
     fn clamp_file_index_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002410d0__generated);
         store_v0!(t, a_clamp_file_index);
-        run_q(o, t, 0x0024_10d0, 400, &|_c, _r| {});
+        run_q(t, 0x0024_10d0, 400, &|_c, _r| {});
     }
 
     list6_test!(
@@ -6940,9 +6776,8 @@ mod tests {
     /// The status word: the slot being checked is the selected one or not; the predicates.
     #[test]
     fn read_card_status_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00241b20__generated);
         store_v0!(t, a_read_card_status);
-        run_q(o, t, 0x0024_1b20, 600, &|c, r| {
+        run_q(t, 0x0024_1b20, 600, &|c, r| {
             card_answers_fix(c, r);
             let slot = pick(r, &[0, 1, 2]);
             put32(c, THIS + mgr::SLOT, slot);
@@ -6991,9 +6826,8 @@ mod tests {
     /// One path (no branches); the three `EA_MemSet` calls and `SetMode` are compared by call log.
     #[test]
     fn mc_manager_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00242288__generated);
         store_v0!(t, a_mc_manager_ctor);
-        run_q(o, t, 0x0024_2288, SEEDS, &|c, r| {
+        run_q(t, 0x0024_2288, SEEDS, &|c, r| {
             let gp = c.g[GP][0] as u32;
             let step = r.next_u32();
             put32(c, gp.wrapping_sub(0x5120), step);
@@ -7006,9 +6840,8 @@ mod tests {
     /// The debug printf placeholder: returns its first argument, whatever else is in registers.
     #[test]
     fn mc_manager_debug_printf_stub_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00242d50__generated);
         store_v0!(t, a_mc_manager_debug_printf_stub);
-        run_q(o, t, 0x0024_2d50, SEEDS, &|c, r| {
+        run_q(t, 0x0024_2d50, SEEDS, &|c, r| {
             let a: Vec<u32> = (0..8).map(|_| r.next_u32()).collect();
             args(c, &a);
         });
@@ -7021,17 +6854,13 @@ mod tests {
         store_v0!(t1, a_mc_manager_null_callback_ret0);
         store_v0!(t2, a_mc_manager_null_callback_ret1);
         store_v0!(t3, a_mc_manager_null_callback_ret0);
-        store_v0!(o0, ssx3_ee::s06::f_00244860__generated);
-        store_v0!(o1, ssx3_ee::s06::f_00244868__generated);
-        store_v0!(o2, ssx3_ee::s06::f_00244870__generated);
-        store_v0!(o3, ssx3_ee::s06::f_00244878__generated);
         let fix = |c: &mut Cpu, r: &mut Rng| {
             let a = r.next_u32();
             args(c, &[a]);
         };
-        run_q(o0, t0, 0x0024_4860, SEEDS, &fix);
-        run_q(o1, t1, 0x0024_4868, SEEDS, &fix);
-        run_q(o2, t2, 0x0024_4870, SEEDS, &fix);
-        run_q(o3, t3, 0x0024_4878, SEEDS, &fix);
+        run_q(t0, 0x0024_4860, SEEDS, &fix);
+        run_q(t1, 0x0024_4868, SEEDS, &fix);
+        run_q(t2, 0x0024_4870, SEEDS, &fix);
+        run_q(t3, 0x0024_4878, SEEDS, &fix);
     }
 }

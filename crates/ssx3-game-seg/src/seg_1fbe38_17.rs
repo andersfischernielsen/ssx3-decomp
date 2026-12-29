@@ -576,7 +576,6 @@ mod tests {
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row
@@ -698,11 +697,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_copy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -716,11 +711,7 @@ mod tests {
 
     fn fake_be_get(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_be_get),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_get));
         }
         let v = c.bus.read64(CTRL_BE);
         done(c, v);
@@ -728,11 +719,7 @@ mod tests {
 
     fn fake_be_get_interface(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_be_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_get_interface));
         }
         if c.bus.read32(CTRL_MUTATE_APP) != 0 {
             c.bus.write32(GAME_GP.wrapping_sub(GP_SSXAPP), APP2);
@@ -743,11 +730,7 @@ mod tests {
 
     fn fake_location_id(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_location_id),
-                ssx3_ee::s01::f_00144ce0__generated,
-            );
+            return fall_back(c, prev_cell(fake_location_id));
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(17) ^ 0x0014_4ce0);
         done(c, h);
@@ -755,44 +738,28 @@ mod tests {
 
     fn fake_section_load(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_section_load),
-                ssx3_ee::s05::f_0022cea8__generated,
-            );
+            return fall_back(c, prev_cell(fake_section_load));
         }
         done(c, 0);
     }
 
     fn fake_section_activate(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_section_activate),
-                ssx3_ee::s05::f_0022d088__generated,
-            );
+            return fall_back(c, prev_cell(fake_section_activate));
         }
         done(c, 0);
     }
 
     fn fake_game_set_state(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_game_set_state),
-                ssx3_ee::s06::f_00231250__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_set_state));
         }
         done(c, 0);
     }
 
     fn fake_audio_get_instance(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_audio_get_instance),
-                ssx3_ee::s07::f_0028b180__generated,
-            );
+            return fall_back(c, prev_cell(fake_audio_get_instance));
         }
         let v = c.bus.read64(CTRL_AUDIO);
         done(c, v);
@@ -800,22 +767,14 @@ mod tests {
 
     fn fake_audio_begin_dj(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_audio_begin_dj),
-                ssx3_ee::s08::f_002a49e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_audio_begin_dj));
         }
         done(c, 0);
     }
 
     fn fake_create_slot(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_create_slot),
-                ssx3_ee::s11::f_00357a78__generated,
-            );
+            return fall_back(c, prev_cell(fake_create_slot));
         }
         let buf = c.g[A2][0] as u32;
         for i in 0..MULTIPARTICLE_RECORD_WORDS {
@@ -828,57 +787,36 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get,
-                prev_cell(fake_be_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_be_get_interface,
                 prev_cell(fake_be_get_interface),
             );
+            hook(0x0014_4ce0, fake_location_id, prev_cell(fake_location_id));
+            hook(0x0022_cea8, fake_section_load, prev_cell(fake_section_load));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144CE0),
-                fake_location_id,
-                prev_cell(fake_location_id),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022CEA8),
-                fake_section_load,
-                prev_cell(fake_section_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D088),
+                0x0022_d088,
                 fake_section_activate,
                 prev_cell(fake_section_activate),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231250),
+                0x0023_1250,
                 fake_game_set_state,
                 prev_cell(fake_game_set_state),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
+                0x0028_b180,
                 fake_audio_get_instance,
                 prev_cell(fake_audio_get_instance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A49E8),
+                0x002a_49e8,
                 fake_audio_begin_dj,
                 prev_cell(fake_audio_begin_dj),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00357A78),
-                fake_create_slot,
-                prev_cell(fake_create_slot),
-            );
+            hook(0x0035_7a78, fake_create_slot, prev_cell(fake_create_slot));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -895,12 +833,6 @@ mod tests {
     // returned, aligned and 4-byte-offset out pointers. Not reached: the null rider-record
     // guard path (valid Beings always have a rider record), the event back-edge (no cycles) and
     // an argument index outside the four-word block (typed halts).
-
-    fn old_section_event(c: &mut Cpu) {
-        ssx3_ee::s10::f_00302210__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_section_event(c: &mut Cpu) {
         a_w_script_fn_section_event_command(c);
@@ -1089,7 +1021,7 @@ mod tests {
 
     #[test]
     fn w_script_fn_section_event_command_boundary() {
-        fakes::boundary(old_section_event, new_section_event, 160, &|c, seed| {
+        fakes::boundary(new_section_event, 160, &|c, seed| {
             setup_section_event(c, seed);
         });
     }
@@ -1099,12 +1031,6 @@ mod tests {
     // rider record (sets +0x3fc), a null rider record (the old guard path writes low word 0x3fc),
     // gp high-word junk ignored, aligned and 4-byte-offset out slots, whole 64-bit out returned.
     // Not reached: none (Being values beyond -1/0..3 would index unseeded AI slots).
-
-    fn old_rider_in_tunnel(c: &mut Cpu) {
-        ssx3_ee::s10::f_00303f80__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_rider_in_tunnel(c: &mut Cpu) {
         a_rider_in_tunnel_func(c);
@@ -1160,7 +1086,6 @@ mod tests {
     #[test]
     fn rider_in_tunnel_func_boundary() {
         fakes::boundary_mapped(
-            old_rider_in_tunnel,
             new_rider_in_tunnel,
             128,
             &|c, seed| setup_rider_in_tunnel(c, seed),
@@ -1176,12 +1101,6 @@ mod tests {
     // CreateSlot call (stack buffer matches the old frame's record), whole 64-bit out returned,
     // aligned and 4-byte-offset out. Not reached: the event back-edge (no cycles) and an argument
     // index outside the 57-word record (typed halts).
-
-    fn old_spawn_multi_particle(c: &mut Cpu) {
-        ssx3_ee::s10::f_00306a90__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_spawn_multi_particle(c: &mut Cpu) {
         a_wscript_spawn_multi_particle(c);
@@ -1283,13 +1202,8 @@ mod tests {
 
     #[test]
     fn wscript_spawn_multi_particle_boundary() {
-        fakes::boundary(
-            old_spawn_multi_particle,
-            new_spawn_multi_particle,
-            160,
-            &|c, seed| {
-                setup_spawn_multi_particle(c, seed);
-            },
-        );
+        fakes::boundary(new_spawn_multi_particle, 160, &|c, seed| {
+            setup_spawn_multi_particle(c, seed);
+        });
     }
 }

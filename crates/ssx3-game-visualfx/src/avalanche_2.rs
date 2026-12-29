@@ -725,7 +725,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, fill, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -814,22 +813,14 @@ mod tests {
 
     fn fake_render_active(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_render_active),
-                ssx3_ee::s09::f_002d8ea8__generated,
-            );
+            return fall_back(c, prev_cell(fake_render_active));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_bake_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bake_all),
-                ssx3_ee::s09::f_002d96e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_bake_all));
         }
         c.pc = if c.bus.read32(CFG + CFG_UNWIND) != 0 {
             0xdead_0000
@@ -840,11 +831,7 @@ mod tests {
 
     fn fake_apply_history_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_apply_history_data),
-                ssx3_ee::s09::f_002da028__generated,
-            );
+            return fall_back(c, prev_cell(fake_apply_history_data));
         }
         c.pc = if c.bus.read32(CFG + CFG_UNWIND) != 0 {
             0xdead_0000
@@ -855,11 +842,7 @@ mod tests {
 
     fn fake_start(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_start),
-                ssx3_ee::s09::f_002d97a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_start));
         }
         if c.bus.read32(CFG + CFG_START_MUTATE) != 0 {
             let gp = c.g[GP][0] as u32;
@@ -879,11 +862,7 @@ mod tests {
 
     fn fake_update_active(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_active),
-                ssx3_ee::s09::f_002d7ef8__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_active));
         }
         if c.bus.read32(CFG + CFG_UPDATE_MUTATE) != 0 {
             let gp = c.g[GP][0] as u32;
@@ -900,33 +879,21 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_debug_draw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_debug_draw),
-                ssx3_ee::s09::f_002d8a00__generated,
-            );
+            return fall_back(c, prev_cell(fake_debug_draw));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_emitter_render(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emitter_render),
-                ssx3_ee::s12::f_00371688__generated,
-            );
+            return fall_back(c, prev_cell(fake_emitter_render));
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -935,42 +902,26 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D8EA8),
+                0x002d_8ea8,
                 fake_render_active,
                 prev_cell(fake_render_active),
             );
+            hook(0x002d_96e0, fake_bake_all, prev_cell(fake_bake_all));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D96E0),
-                fake_bake_all,
-                prev_cell(fake_bake_all),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DA028),
+                0x002d_a028,
                 fake_apply_history_data,
                 prev_cell(fake_apply_history_data),
             );
+            hook(0x002d_97a8, fake_start, prev_cell(fake_start));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D97A8),
-                fake_start,
-                prev_cell(fake_start),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D7EF8),
+                0x002d_7ef8,
                 fake_update_active,
                 prev_cell(fake_update_active),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x002d_8a00, fake_debug_draw, prev_cell(fake_debug_draw));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D8A00),
-                fake_debug_draw,
-                prev_cell(fake_debug_draw),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371688),
+                0x0037_1688,
                 fake_emitter_render,
                 prev_cell(fake_emitter_render),
             );
@@ -1019,10 +970,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1036,16 +984,11 @@ mod tests {
     // RenderActive loop while enabled (skipped when enabled is off during the forced draw) and the
     // pop. Fake virtual methods via the miss hook; journal checks f14 of setPos.
 
-    pair_void!(
-        old_render,
-        new_render,
-        ssx3_ee::s09::f_002d9130__generated,
-        a_vfx_avalanche_render
-    );
+    pair_void!(new_render, a_vfx_avalanche_render);
 
     #[test]
     fn vfx_avalanche_render_boundary() {
-        fakes::boundary(old_render, new_render, 64, &|c, seed| {
+        fakes::boundary(new_render, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_9130);
             c.hooks.miss = render_miss;
             let world = R_WORLD;
@@ -1100,16 +1043,11 @@ mod tests {
     // null/non-null old history pointer and the free call), pairs 0-4 and indices 0-4, fractional
     // and integral frame counts (PS2 cvt truncation), pair/index cursor walk and applied flag.
 
-    pair_void!(
-        old_apply,
-        new_apply,
-        ssx3_ee::s09::f_002da028__generated,
-        a_avalanche_apply_history_data
-    );
+    pair_void!(new_apply, a_avalanche_apply_history_data);
 
     #[test]
     fn avalanche_apply_history_data_boundary() {
-        fakes::boundary(old_apply, new_apply, 72, &|c, seed| {
+        fakes::boundary(new_apply, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_a028);
             let groups_at = A_GROUPS;
             let nodes_at = A_NODES;
@@ -1203,16 +1141,11 @@ mod tests {
     // UpdateActive calls with a fake mutating update pending (read after each call) and the
     // negative clear; callee unwind.
 
-    pair_void!(
-        old_update,
-        new_update,
-        ssx3_ee::s09::f_002d8948__generated,
-        a_vfx_avalanche_update
-    );
+    pair_void!(new_update, a_vfx_avalanche_update);
 
     #[test]
     fn vfx_avalanche_update_boundary() {
-        fakes::boundary(old_update, new_update, 96, &|c, seed| {
+        fakes::boundary(new_update, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_8948);
             let enabled = if seed % 16 == 0 { 0 } else { 1 };
             let bake = (seed >> 1) & 1;
@@ -1290,16 +1223,11 @@ mod tests {
     // playback time, plus the stream Write vtable call with positive/negative/zero delta. The miss
     // hook journals the 0x80-byte record so the RAM diff checks its contents.
 
-    pair_void!(
-        old_save,
-        new_save,
-        ssx3_ee::s09::f_002d9cb0__generated,
-        a_avalanche_save_state
-    );
+    pair_void!(new_save, a_avalanche_save_state);
 
     #[test]
     fn avalanche_save_state_boundary() {
-        fakes::boundary(old_save, new_save, 32, &|c, seed| {
+        fakes::boundary(new_save, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_9cb0);
             c.hooks.miss = save_state_miss;
             for i in 0..AVALANCHE_SLOT_COUNT {
@@ -1333,16 +1261,11 @@ mod tests {
     // below/at/above limit colours for both vertices, rider getPos vector copy, GrMan draw state
     // bits saved/restored (0-3) and draw call; positive/negative vtable deltas.
 
-    pair_void!(
-        old_render_active,
-        new_render_active,
-        ssx3_ee::s09::f_002d8ea8__generated,
-        a_avalanche_render_active
-    );
+    pair_void!(new_render_active, a_avalanche_render_active);
 
     #[test]
     fn avalanche_render_active_boundary() {
-        fakes::boundary(old_render_active, new_render_active, 128, &|c, seed| {
+        fakes::boundary(new_render_active, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_8ea8);
             c.hooks.miss = render_active_miss;
             fill(c, &mut r, RA_THIS, 0x10);

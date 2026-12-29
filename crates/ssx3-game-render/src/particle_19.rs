@@ -571,10 +571,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_19`).
     const GATE: u32 = DATA + 0x39c0;
@@ -637,11 +635,7 @@ mod tests {
 
     fn fake_line_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_line_close),
-                ssx3_ee::s12::f_00384dc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_line_close));
         }
         let ctx = c.g[A0][0] as u32;
         let ra = c.g[RA][0] as u32;
@@ -658,11 +652,7 @@ mod tests {
 
     fn fake_line_add_vertex(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_line_add_vertex),
-                ssx3_ee::s12::f_00384fd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_line_add_vertex));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LINE_STRIP_ADD_VERTEX, ra);
@@ -674,11 +664,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(BZ_COUNT);
@@ -691,11 +677,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view_matrices),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view_matrices));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UPDATE_VIEW_MATRICES, ra);
@@ -707,23 +689,15 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0038_4dc0, fake_line_close, prev_cell(fake_line_close));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00384DC0),
-                fake_line_close,
-                prev_cell(fake_line_close),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00384FD0),
+                0x0038_4fd0,
                 fake_line_add_vertex,
                 prev_cell(fake_line_add_vertex),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
+                0x0037_d968,
                 fake_update_view_matrices,
                 prev_cell(fake_update_view_matrices),
             );
@@ -739,7 +713,6 @@ mod tests {
     fn line_strip_begin_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_003850a8__generated,
             a_line_strip_begin,
             96,
             &|c, seed| {
@@ -782,7 +755,6 @@ mod tests {
     fn bezier_patch_cache_free_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_003737d0__generated,
             a_bezier_patch_cache_free,
             130,
             &|c, seed| {
@@ -843,7 +815,6 @@ mod tests {
     #[test]
     fn detail_system_update_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00375a00__generated,
             a_detail_system_update,
             32,
             &|c, seed| {
@@ -885,7 +856,6 @@ mod tests {
     fn draw_sprite3d_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00377cf0__generated,
             a_draw_sprite3d,
             280,
             &|c, seed| {

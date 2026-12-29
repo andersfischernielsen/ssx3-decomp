@@ -1074,12 +1074,10 @@ mod tests {
     const RIDER_CARVE: u32 = 0xac4;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::lens::LensViews;
     use ssx3_game_base::vbase::VbPtr;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardwakefx_3`).
@@ -1191,11 +1189,7 @@ mod tests {
 
     fn fake_spawn_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spawn_at),
-                ssx3_ee::s12::f_003717c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spawn_at));
         }
         let n = c.bus.read32(CFG + CFG_CALLS);
         c.bus.write32(CFG + CFG_CALLS, n.wrapping_add(1));
@@ -1218,11 +1212,7 @@ mod tests {
 
     fn fake_get_layer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_layer),
-                ssx3_ee::s10::f_00311ae8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_layer));
         }
         let v = c.bus.read64(CFG + CFG_ANIM_RET);
         let ra = c.g[RA][0] as u32;
@@ -1232,11 +1222,7 @@ mod tests {
 
     fn fake_weather(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_weather),
-                ssx3_ee::s09::f_002ee6f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_weather));
         }
         let v = c.bus.read32(CFG + CFG_WEATHER);
         let ra = c.g[RA][0] as u32;
@@ -1247,11 +1233,7 @@ mod tests {
 
     fn fake_splash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_splash),
-                ssx3_ee::s09::f_002f4118__generated,
-            );
+            return fall_back(c, prev_cell(fake_splash));
         }
         let ra = c.g[RA][0] as u32;
         c.g[V0][0] = 0;
@@ -1260,11 +1242,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let v = c.bus.read64(CFG + CFG_DELETE_RET);
         let ra = c.g[RA][0] as u32;
@@ -1275,41 +1253,16 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
-                fake_spawn_at,
-                prev_cell(fake_spawn_at),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311AE8),
-                fake_get_layer,
-                prev_cell(fake_get_layer),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EE6F0),
-                fake_weather,
-                prev_cell(fake_weather),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F4118),
-                fake_splash,
-                prev_cell(fake_splash),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
+            hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
+            hook(0x0031_1ae8, fake_get_layer, prev_cell(fake_get_layer));
+            hook(0x002e_e6f0, fake_weather, prev_cell(fake_weather));
+            hook(0x002f_4118, fake_splash, prev_cell(fake_splash));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         });
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1335,13 +1288,7 @@ mod tests {
 
     /// [`pair_v0`] that also dumps the VU0 registers the run leaves ([`dump_vu0`]).
     macro_rules! pair_vu0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-                dump_vu0(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1352,12 +1299,7 @@ mod tests {
     }
 
     macro_rules! pair_fpu {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.f[0] as u64;
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.f[0] as u64;
@@ -1374,12 +1316,7 @@ mod tests {
     // four-quad descriptor); signed table deltas; whole-64 spawn return. Callee unwinds not
     // exercised. The VU0 residue (VF1..VF8, VF12, ACC) is compared by the `_vu0_residue` test.
 
-    pair_v0!(
-        old_emitter4,
-        new_emitter4,
-        ssx3_ee::s09::f_002e1120__generated,
-        a_dynamic_spray_update_emitter4
-    );
+    pair_v0!(new_emitter4, a_dynamic_spray_update_emitter4);
 
     fn setup_emitter4(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_EMITTER4);
@@ -1471,22 +1408,10 @@ mod tests {
     #[test]
     fn dynamic_spray_update_emitter4_boundary() {
         arm();
-        fakes::boundary_mapped(
-            old_emitter4,
-            new_emitter4,
-            48,
-            &setup_emitter4,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_emitter4, 48, &setup_emitter4, fakes::kernel_map, &[]);
     }
 
-    pair_vu0!(
-        old_emitter4_vu0,
-        new_emitter4_vu0,
-        ssx3_ee::s09::f_002e1120__generated,
-        a_dynamic_spray_update_emitter4
-    );
+    pair_vu0!(new_emitter4_vu0, a_dynamic_spray_update_emitter4);
 
     /// The VU0 registers emitter 4 leaves (VF1..VF8, VF12, ACC), on every path of the boundary
     /// fixture.
@@ -1494,7 +1419,6 @@ mod tests {
     fn dynamic_spray_update_emitter4_vu0_residue() {
         arm();
         fakes::boundary_mapped(
-            old_emitter4_vu0,
             new_emitter4_vu0,
             48,
             &setup_emitter4,
@@ -1513,12 +1437,7 @@ mod tests {
     // Callee unwinds not exercised. The VU0 residue (VF3..VF6, ACC.x) is compared by the
     // `_vu0_residue` test.
 
-    pair_v0!(
-        old_emitter5,
-        new_emitter5,
-        ssx3_ee::s09::f_002e1598__generated,
-        a_dynamic_spray_fx_update_emitter5
-    );
+    pair_v0!(new_emitter5, a_dynamic_spray_fx_update_emitter5);
 
     fn setup_emitter5(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_EMITTER5);
@@ -1609,22 +1528,10 @@ mod tests {
     #[test]
     fn dynamic_spray_fx_update_emitter5_boundary() {
         arm();
-        fakes::boundary_mapped(
-            old_emitter5,
-            new_emitter5,
-            96,
-            &setup_emitter5,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_emitter5, 96, &setup_emitter5, fakes::kernel_map, &[]);
     }
 
-    pair_vu0!(
-        old_emitter5_vu0,
-        new_emitter5_vu0,
-        ssx3_ee::s09::f_002e1598__generated,
-        a_dynamic_spray_fx_update_emitter5
-    );
+    pair_vu0!(new_emitter5_vu0, a_dynamic_spray_fx_update_emitter5);
 
     /// The VU0 registers emitter 5 leaves (VF3..VF5, VF6.x, ACC.x), on every path of the
     /// boundary fixture, the long-range throw included (whose scalar `qmtc2` takes stale upper
@@ -1633,7 +1540,6 @@ mod tests {
     fn dynamic_spray_fx_update_emitter5_vu0_residue() {
         arm();
         fakes::boundary_mapped(
-            old_emitter5_vu0,
             new_emitter5_vu0,
             96,
             &setup_emitter5,
@@ -1646,17 +1552,11 @@ mod tests {
     // Leaf, no calls (boundary_mapped with kernel_map). Branches: whole-64 equal 0x20, 0x10, 0x40;
     // signed 64-bit < 33 arm; unknown values including high-word matches and negative values.
 
-    pair_fpu!(
-        old_flare,
-        new_flare,
-        ssx3_ee::s09::f_002e27e8__generated,
-        a_lens_fx_get_flare_size_for_res
-    );
+    pair_fpu!(new_flare, a_lens_fx_get_flare_size_for_res);
 
     #[test]
     fn lens_fx_get_flare_size_for_res_boundary() {
         fakes::boundary_mapped(
-            old_flare,
             new_flare,
             32,
             &|c, seed| {
@@ -1694,18 +1594,12 @@ mod tests {
     // gp+0xa28 cleared. The first virtual call uses the synthetic fixture target (recorded in the
     // call log with a0 only; its stale a3 lane is not passed). Unwind not exercised.
 
-    pair_v0!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s09::f_002e3060__generated,
-        a_lens_fx_base_dtor
-    );
+    pair_v0!(new_dtor, a_lens_fx_base_dtor);
 
     #[test]
     fn lens_fx_base_dtor_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_dtor,
             new_dtor,
             32,
             &|c, seed| {
@@ -1761,17 +1655,11 @@ mod tests {
     // second overwrites the first pushed slot), all four mask words at the new top, and the
     // sign-extended final word is returned in v0. Top is 4-aligned at both mod-8 alignments.
 
-    pair_v0!(
-        old_push,
-        new_push,
-        ssx3_ee::s09::f_002e3578__generated,
-        a_lens_fx_base_push_render_state
-    );
+    pair_v0!(new_push, a_lens_fx_base_push_render_state);
 
     #[test]
     fn lens_fx_base_push_render_state_boundary() {
         fakes::boundary_mapped(
-            old_push,
             new_push,
             64,
             &|c, seed| {
@@ -1796,17 +1684,11 @@ mod tests {
     // Leaf, no calls (boundary_mapped with kernel_map). Branches: none; the new top is stored
     // sign-extended and returned in v0.
 
-    pair_v0!(
-        old_pop,
-        new_pop,
-        ssx3_ee::s09::f_002e3668__generated,
-        a_lens_fx_base_pop_render_state
-    );
+    pair_v0!(new_pop, a_lens_fx_base_pop_render_state);
 
     #[test]
     fn lens_fx_base_pop_render_state_boundary() {
         fakes::boundary_mapped(
-            old_pop,
             new_pop,
             32,
             &|c, seed| {

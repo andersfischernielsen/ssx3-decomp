@@ -619,9 +619,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f030;
@@ -702,7 +700,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -712,7 +710,7 @@ mod tests {
     fake!(
         show,
         PREV_SHOW,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SHOW, 2);
             if c.bus.read32(FLAGS) & MUTATE_SCROLL != 0 {
@@ -725,7 +723,7 @@ mod tests {
     fake!(
         hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, HASH, 1);
             c.g[V0][0] = sx((args[0] as u32) ^ 0x8123_4000);
@@ -751,7 +749,7 @@ mod tests {
     fake!(
         find_state,
         PREV_FIND_STATE,
-        ee::s13::f_0039f9d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_STATE, 2);
             c.g[V0][0] = c.bus.read64(FOUND_STATE);
@@ -760,7 +758,7 @@ mod tests {
     fake!(
         net_event,
         PREV_NET_EVENT,
-        ee::s13::f_003a5b40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, NET_EVENT, 4);
         }
@@ -777,35 +775,35 @@ mod tests {
     simple_fake!(
         song_names,
         PREV_SONG_NAMES,
-        ee::s02::f_00197bc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SONG_NAMES,
         1
     );
     simple_fake!(
         song_icons,
         PREV_SONG_ICONS,
-        ee::s02::f_00197ca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SONG_ICONS,
         1
     );
     simple_fake!(
         scroll,
         PREV_SCROLL,
-        ee::s02::f_00197db8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SCROLL_ARROWS,
         1
     );
     simple_fake!(
         song_count,
         PREV_SONG_COUNT,
-        ee::s02::f_00198118__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SONG_COUNT,
         1
     );
     fake!(
         refresh,
         PREV_REFRESH,
-        ee::s02::f_00197b88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, REFRESH_LIST, 1);
             let first = c.bus.read32(field(args[0], REQUEST_FIRST));
@@ -815,28 +813,28 @@ mod tests {
     simple_fake!(
         now_playing,
         PREV_NOW_PLAYING,
-        ee::s02::f_00197e70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         NOW_PLAYING,
         1
     );
     simple_fake!(
         buttons,
         PREV_BUTTONS,
-        ee::s03::f_00198340__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         BUTTON_TEXT,
         2
     );
     simple_fake!(
         help,
         PREV_HELP,
-        ee::s02::f_001981f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         HELP_TEXT,
         2
     );
     fake!(
         base_activate,
         PREV_BASE_ACTIVATE,
-        ee::s02::f_00186518__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, BASE_ACTIVATE, 2);
             let first = c.bus.read32(field(args[0], REQUEST_FIRST));
@@ -846,56 +844,56 @@ mod tests {
     simple_fake!(
         base_shutdown,
         PREV_BASE_SHUTDOWN,
-        ee::s13::f_0039e4a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STATE_SHUTDOWN,
         1
     );
     simple_fake!(
         be_get,
         PREV_BE_GET,
-        ee::s01::f_0014dc80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         BE_GET,
         0
     );
     simple_fake!(
         be_interface,
         PREV_BE_INTERFACE,
-        ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         BE_INTERFACE,
         2
     );
     simple_fake!(
         set_audio_mode,
         PREV_SET_AUDIO_MODE,
-        ee::s01::f_001587f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SET_AUDIO_MODE,
         4
     );
     simple_fake!(
         push_special,
         PREV_PUSH_SPECIAL,
-        ee::s13::f_0039f320__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         PUSH_SPECIAL,
         4
     );
     simple_fake!(
         switch_state,
         PREV_SWITCH_STATE,
-        ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SWITCH_STATE,
         2
     );
     simple_fake!(
         pop_state,
         PREV_POP_STATE,
-        ee::s13::f_0039f190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         POP_STATE,
         2
     );
     fake!(
         audio_get,
         PREV_AUDIO_GET,
-        ee::s07::f_0028b180__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, AUDIO_GET, 0);
             c.g[V0][0] = AUDIO as u64;
@@ -907,7 +905,7 @@ mod tests {
     fake!(
         audio_set_mode,
         PREV_AUDIO_SET_MODE,
-        ee::s07::f_0028bf78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, AUDIO_SET_MODE, 2);
             if c.bus.read32(FLAGS) & MUTATE_ACTION != 0 {
@@ -919,7 +917,7 @@ mod tests {
     fake!(
         allocate,
         PREV_ALLOCATE,
-        ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, ALLOC, 4);
             c.g[V0][0] = wide(1, REQUEST);
@@ -933,7 +931,7 @@ mod tests {
     fake!(
         request_ctor,
         PREV_REQUEST_CTOR,
-        ee::s02::f_00196b90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, REQUEST_CTOR, 4);
             c.g[V0][0] = wide(2, REQUEST);
@@ -945,7 +943,7 @@ mod tests {
     fake!(
         find_widget,
         PREV_FIND_WIDGET,
-        ee::s13::f_0039d860__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_WIDGET, 2);
             c.g[V0][0] = c.bus.read64(FOUND_WIDGET);
@@ -954,7 +952,7 @@ mod tests {
     fake!(
         set_text,
         PREV_SET_TEXT,
-        ee::s13::f_003a1000__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SET_TEXT, 2);
             if c.bus.read32(FLAGS) & CHANGE_RACE != 0 {
@@ -966,7 +964,7 @@ mod tests {
     fake!(
         enable,
         PREV_ENABLE,
-        ee::s13::f_003a4a28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, ENABLE, 2);
             if c.bus.read32(FLAGS) & MUTATE_ACTION != 0 {
@@ -978,7 +976,7 @@ mod tests {
     fake!(
         next_state,
         PREV_NEXT_STATE,
-        ee::s03::f_001a16c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, NEXT_STATE, 4);
             c.g[V0][0] = c.bus.read64(NEXT_ANSWER);
@@ -990,7 +988,7 @@ mod tests {
     fake!(
         state_ctor,
         PREV_STATE_CTOR,
-        ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, STATE_CTOR, 2);
             for offset in 0..0x48 {
@@ -1002,14 +1000,14 @@ mod tests {
     simple_fake!(
         control_mask,
         PREV_CONTROL_MASK,
-        ee::s03::f_001a1cd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         PLAYER_CONTROL_MASK,
         2
     );
     fake!(
         fill,
         PREV_FILL,
-        ee::s14::f_003e6448__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, FILL, 3);
             assert_eq!(args[2], 0x100);
@@ -1021,7 +1019,7 @@ mod tests {
     fake!(
         find_resource,
         PREV_FIND_RESOURCE,
-        ee::s13::f_00398380__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_RESOURCE, 2);
             if c.bus.read32(FLAGS) & MUTATE_CTOR != 0 {
@@ -1037,7 +1035,7 @@ mod tests {
     fake!(
         get_character,
         PREV_GET_CHARACTER,
-        ee::s01::f_00147488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, GET_CHARACTER, 2);
             c.g[V0][0] = 0x1234_5678_8123_abcd;
@@ -1049,14 +1047,14 @@ mod tests {
     simple_fake!(
         get_money,
         PREV_GET_MONEY,
-        ee::s01::f_00150928__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_MONEY,
         3
     );
     fake!(
         get_owned,
         PREV_GET_OWNED,
-        ee::s01::f_00158728__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, GET_OWNED_SONGS, 3);
             c.g[V0][0] = 0xfedc_ba98_7654_3210;
@@ -1069,7 +1067,7 @@ mod tests {
     fake!(
         get_playlist,
         PREV_GET_PLAYLIST,
-        ee::s01::f_00158750__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, GET_PLAYLIST, 3);
             c.g[V0][0] = 0x0123_4567_89ab_cdef;
@@ -1078,14 +1076,14 @@ mod tests {
     simple_fake!(
         generate_playlist,
         PREV_GENERATE_PLAYLIST,
-        ee::s02::f_00197ad8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GENERATE_PLAYLIST,
         1
     );
     fake!(
         create_screen,
         PREV_CREATE_SCREEN,
-        ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CREATE_SCREEN, 4);
             c.g[V0][0] = c.bus.read64(SCREEN_ANSWER);
@@ -1096,7 +1094,7 @@ mod tests {
     fake!(
         start_screen,
         PREV_START_SCREEN,
-        ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, START_SCREEN, 3);
             c.bus.write32(SELF + REQUEST_MENU, WIDGET);
@@ -1106,7 +1104,7 @@ mod tests {
     simple_fake!(
         reset_scroll,
         PREV_RESET_SCROLL,
-        ee::s13::f_0039b760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RESET_SCROLL,
         2
     );
@@ -1117,7 +1115,11 @@ mod tests {
         c.pc = entry;
         macro_rules! hook {
             ($slot:path, $fake:ident, $previous:ident) => {
-                fakes::hook(addr_of_mut!($slot), $fake, &$previous);
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    &$previous,
+                );
             };
         }
         hook!(ee::s13::OVERRIDE_003A4A88, show, PREV_SHOW);
@@ -1251,10 +1253,7 @@ mod tests {
     }
 
     macro_rules! result_wrappers {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                save_result(c, $generated);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 save_result(c, $adapter);
             }
@@ -1265,7 +1264,7 @@ mod tests {
     // down arrow/count/first position. Both virtual calls can unwind.
     #[test]
     fn scroll_arrows_boundary() {
-        fakes::boundary(ee::s02::f_00197db8__generated, scroll_a, 40, &|c, seed| {
+        fakes::boundary(scroll_a, 40, &|c, seed| {
             setup(c, seed, SCROLL_ARROWS);
             let (first, count) = [
                 (0, 0),
@@ -1287,24 +1286,18 @@ mod tests {
     // Four calls in order, preserving the original whole-register this after clobbers.
     #[test]
     fn refresh_list_boundary() {
-        fakes::boundary(ee::s02::f_00197b88__generated, refresh_a, 24, &|c, seed| {
+        fakes::boundary(refresh_a, 24, &|c, seed| {
             setup(c, seed, REFRESH_LIST);
             sometimes_unwind(c, seed, 4);
         });
     }
 
-    result_wrappers!(
-        old_notify,
-        new_notify,
-        ee::s02::f_00196b08__generated,
-        notify_a
-    );
+    result_wrappers!(new_notify, notify_a);
 
     // All channels, both busy flags, Back/OK, ignored events and noncanonical-wide ids.
     #[test]
     fn widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_notify,
             new_notify,
             256,
             &|c, seed| {
@@ -1325,65 +1318,50 @@ mod tests {
     // arbitrary unwind sites (including the base shutdown).
     #[test]
     fn shutdown_boundary() {
-        fakes::boundary(
-            ee::s02::f_00196e80__generated,
-            shutdown_a,
-            40,
-            &|c, seed| {
-                setup(c, seed, 0x0019_6e80);
-                c.bus.write32(FLAGS, MUTATE_ENGINE);
-                if seed % 4 == 1 {
-                    c.bus.write64(FOUND_STATE, 0);
-                }
-                sometimes_unwind(c, seed, 4);
-            },
-        );
+        fakes::boundary(shutdown_a, 40, &|c, seed| {
+            setup(c, seed, 0x0019_6e80);
+            c.bus.write32(FLAGS, MUTATE_ENGINE);
+            if seed % 4 == 1 {
+                c.bus.write64(FOUND_STATE, 0);
+            }
+            sometimes_unwind(c, seed, 4);
+        });
     }
 
     // Base activation receives the whole incoming payload before the reset;
     // every following callback clobbers args.
     #[test]
     fn activate_boundary() {
-        fakes::boundary(
-            ee::s02::f_00196f00__generated,
-            activate_a,
-            32,
-            &|c, seed| {
-                setup(c, seed, 0x0019_6f00);
-                c.g[A1][0] = [0, 7, 0x0000_0001_0000_0000, 0x1234_5678_8123_abcd, u64::MAX]
-                    [seed as usize % 5];
-                c.bus.write32(SELF + REQUEST_FIRST, 0x1234_5678);
-                sometimes_unwind(c, seed, 5);
-            },
-        );
+        fakes::boundary(activate_a, 32, &|c, seed| {
+            setup(c, seed, 0x0019_6f00);
+            c.g[A1][0] =
+                [0, 7, 0x0000_0001_0000_0000, 0x1234_5678_8123_abcd, u64::MAX][seed as usize % 5];
+            c.bus.write32(SELF + REQUEST_FIRST, 0x1234_5678);
+            sometimes_unwind(c, seed, 5);
+        });
     }
 
     // Every hash arm, the duplicate lookup reached with scripted hash answers,
     // selected/normal icons, no match, cached pre-callback name and a wide nonmatch.
     #[test]
     fn widget_created_boundary() {
-        fakes::boundary(
-            ee::s02::f_00196540__generated,
-            created_a,
-            100,
-            &|c, seed| {
-                setup(c, seed, 0x0019_6540);
-                c.bus.write32(
-                    FLAGS,
-                    SCRIPT_HASH | if seed % 13 == 12 { WIDE_HASH } else { 0 },
-                );
-                c.bus.write32(HASH_MATCH, seed % 11);
-                c.bus.write32(WIDGET + WIDGET_NAME, 0x8123_4000);
-                c.bus.write32(SELF + AUDIO_MODE, (seed / 11) % 4);
-                c.bus.write32(SELF + AUDIO_SELECTED_TEXT, 0x8123_abcd);
-                c.bus.write32(SELF + AUDIO_NORMAL_TEXT, 0xfedc_ba98);
-                if seed % 17 == 16 {
-                    c.g[A1][0] = wide(seed + 1, SELF);
-                    c.bus.write32(SELF + WIDGET_NAME, 0x8123_4000);
-                }
-                sometimes_unwind(c, seed, 10);
-            },
-        );
+        fakes::boundary(created_a, 100, &|c, seed| {
+            setup(c, seed, 0x0019_6540);
+            c.bus.write32(
+                FLAGS,
+                SCRIPT_HASH | if seed % 13 == 12 { WIDE_HASH } else { 0 },
+            );
+            c.bus.write32(HASH_MATCH, seed % 11);
+            c.bus.write32(WIDGET + WIDGET_NAME, 0x8123_4000);
+            c.bus.write32(SELF + AUDIO_MODE, (seed / 11) % 4);
+            c.bus.write32(SELF + AUDIO_SELECTED_TEXT, 0x8123_abcd);
+            c.bus.write32(SELF + AUDIO_NORMAL_TEXT, 0xfedc_ba98);
+            if seed % 17 == 16 {
+                c.g[A1][0] = wide(seed + 1, SELF);
+                c.bus.write32(SELF + WIDGET_NAME, 0x8123_4000);
+            }
+            sometimes_unwind(c, seed, 10);
+        });
     }
 
     // Null/ignored events, every option and description arm, unavailable playlists,
@@ -1391,7 +1369,7 @@ mod tests {
     // of live fields and volatile registers, and unwind at each call depth.
     #[test]
     fn widget_action_boundary() {
-        fakes::boundary(ee::s02::f_001966e0__generated, action_a, 288, &|c, seed| {
+        fakes::boundary(action_a, 288, &|c, seed| {
             setup(c, seed, 0x0019_66e0);
             let case = seed % 144;
             c.g[A2][0] = if case < 64 {
@@ -1441,14 +1419,14 @@ mod tests {
         });
     }
 
-    result_wrappers!(old_ctor, new_ctor, ee::s02::f_00196b90__generated, ctor_a);
+    result_wrappers!(new_ctor, ctor_a);
 
     // Optional custom module, signed-byte player, full-width this/engine/in-store,
     // 64-bit song lists, cached engines during hash callbacks, live identity reloads,
     // complete field initialization and every external-call unwind depth.
     #[test]
     fn request_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 120, &|c, seed| {
+        fakes::boundary(new_ctor, 120, &|c, seed| {
             setup(c, seed, REQUEST_CTOR);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             c.g[A2][0] = wide(seed + 2, [0, 0x7f, 0x80, 0xff][seed as usize % 4]);
@@ -1467,7 +1445,7 @@ mod tests {
     // cached engines before hashing, and menu/count mutations by both UI callbacks.
     #[test]
     fn request_init_boundary() {
-        fakes::boundary(ee::s02::f_00196db0__generated, init_a, 64, &|c, seed| {
+        fakes::boundary(init_a, 64, &|c, seed| {
             setup(c, seed, 0x0019_6db0);
             c.bus.write32(FLAGS, MUTATE_ENGINE);
             if seed % 4 == 1 {
@@ -1480,17 +1458,12 @@ mod tests {
         });
     }
 
-    result_wrappers!(
-        old_transition,
-        new_transition,
-        ee::s02::f_00196f50__generated,
-        transition_a
-    );
+    result_wrappers!(new_transition, transition_a);
 
     // Zero and whole-register nonzero first-time flags; the three callbacks can unwind.
     #[test]
     fn transition_in_boundary() {
-        fakes::boundary(old_transition, new_transition, 32, &|c, seed| {
+        fakes::boundary(new_transition, 32, &|c, seed| {
             setup(c, seed, 0x0019_6f50);
             c.g[A1][0] = [0, 1, 0x1_0000_0000, u64::MAX][seed as usize % 4];
             sometimes_unwind(c, seed, 3);

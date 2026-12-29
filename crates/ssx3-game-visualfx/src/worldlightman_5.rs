@@ -1024,7 +1024,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1055,12 +1054,6 @@ mod tests {
     // range and fills all 680 table words randomly, so every default word is observed; the
     // table pointer is returned to RESULT (whole 64-bit v0). Callee unwind is not applicable.
 
-    fn old_init_part1(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f83b0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_init_part1(c: &mut Cpu) {
         a_attached_emitter_type_data_init_part1(c);
         let v = c.g[V0][0];
@@ -1070,7 +1063,6 @@ mod tests {
     #[test]
     fn attached_emitter_type_data_init_part1_boundary() {
         fakes::boundary_mapped(
-            old_init_part1,
             new_init_part1,
             16,
             &|c, seed| {

@@ -1984,15 +1984,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -2025,7 +2018,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v: u32 = ($body)(&mut *c);
                 answer(c, v);
@@ -2086,10 +2079,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! slots {
             ($(($shard:ident, $slot:ident, $f:ident)),* $(,)?) => {
-                [$((std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $f as fn(&mut Cpu))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $f as fn(&mut Cpu), prev_cell($f))),*]
             };
         }
-        let list: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 16] = slots![
+        let list: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 16] = slots![
             (s10, OVERRIDE_0030AC98, f_call_process_func),
             (s10, OVERRIDE_0030B898, f_is_process_active),
             (s10, OVERRIDE_0030ADA8, f_call_task_func),
@@ -2107,8 +2100,8 @@ mod tests {
             (s10, OVERRIDE_00317E98, f_mem_free),
             (s10, OVERRIDE_00317E50, f_delete),
         ];
-        for (slot, f) in list {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in list {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -2212,22 +2205,16 @@ mod tests {
     /// array; with and without a local table; flags 0..3 (delete, or not).
     #[test]
     fn process_dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_00307738__generated,
-            a_process_dtor,
-            0x0030_7738,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                let count = pick(r, &[0, 1, 2, 3, 4]);
-                process(c, r, count, 0, 0);
-                let tasks = pick(r, &[TASKS, TASKS, 0]);
-                put32(c, PROC + P_TASKS, tasks);
-                let flags = pick(r, &[0, 1, 2, 3]);
-                args(c, &[PROC, flags]);
-                stale_process(c, r);
-            },
-        );
+        run(a_process_dtor, 0x0030_7738, SEEDS, &|c, r, _| {
+            base(c, r);
+            let count = pick(r, &[0, 1, 2, 3, 4]);
+            process(c, r, count, 0, 0);
+            let tasks = pick(r, &[TASKS, TASKS, 0]);
+            put32(c, PROC + P_TASKS, tasks);
+            let flags = pick(r, &[0, 1, 2, 3]);
+            args(c, &[PROC, flags]);
+            stale_process(c, r);
+        });
     }
 
     /// States 0, 1 (becomes 2), 2, 3 and negative (nothing); the running index below, at, past
@@ -2235,28 +2222,21 @@ mod tests {
     /// task's virtual is a fake).
     #[test]
     fn process_update_boundary() {
-        run(
-            ssx3_ee::s10::f_003077f8__generated,
-            a_process_update,
-            0x0030_77f8,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                some_process(c, r);
-                let s = pick(r, &[0, 1, 2, 2, 3, 0xffff_ffff]);
-                put32(c, PROC + P_STATE, s);
-                args(c, &[PROC]);
-                stale_process(c, r);
-            },
-        );
+        run(a_process_update, 0x0030_77f8, SEEDS, &|c, r, _| {
+            base(c, r);
+            some_process(c, r);
+            let s = pick(r, &[0, 1, 2, 2, 3, 0xffff_ffff]);
+            put32(c, PROC + P_STATE, s);
+            args(c, &[PROC]);
+            stale_process(c, r);
+        });
     }
 
     /// Running index below the count (the task's id), at the count, past it, negative.
     #[test]
     fn get_current_task_id_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003079d8__generated);
         store_v0!(t, a_get_current_task_id);
-        run(o, t, 0x0030_79d8, SEEDS, &|c, r, _| {
+        run(t, 0x0030_79d8, SEEDS, &|c, r, _| {
             base(c, r);
             some_process(c, r);
             args(c, &[PROC]);
@@ -2267,74 +2247,50 @@ mod tests {
     /// A task running (the virtual at slot 3 gets the event), none running.
     #[test]
     fn forward_event_to_task_boundary() {
-        run(
-            ssx3_ee::s10::f_00307a10__generated,
-            a_forward_event_to_task,
-            0x0030_7a10,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                some_process(c, r);
-                let ev = r.next_u32();
-                args(c, &[PROC, ev]);
-                stale_process(c, r);
-            },
-        );
+        run(a_forward_event_to_task, 0x0030_7a10, SEEDS, &|c, r, _| {
+            base(c, r);
+            some_process(c, r);
+            let ev = r.next_u32();
+            args(c, &[PROC, ev]);
+            stale_process(c, r);
+        });
     }
 
     /// With and without an end script (the manager runs it), then the terminate call.
     #[test]
     fn process_end_boundary() {
-        run(
-            ssx3_ee::s10::f_00307d30__generated,
-            a_process_end,
-            0x0030_7d30,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                some_process(c, r);
-                args(c, &[PROC]);
-                stale_process(c, r);
-            },
-        );
+        run(a_process_end, 0x0030_7d30, SEEDS, &|c, r, _| {
+            base(c, r);
+            some_process(c, r);
+            args(c, &[PROC]);
+            stale_process(c, r);
+        });
     }
 
     /// The manager answers that the process is active (the virtual at slot 6 runs) or not.
     #[test]
     fn process_complete_boundary() {
-        run(
-            ssx3_ee::s10::f_00307dc8__generated,
-            a_process_complete,
-            0x0030_7dc8,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                some_process(c, r);
-                args(c, &[PROC]);
-                stale_process(c, r);
-            },
-        );
+        run(a_process_complete, 0x0030_7dc8, SEEDS, &|c, r, _| {
+            base(c, r);
+            some_process(c, r);
+            args(c, &[PROC]);
+            stale_process(c, r);
+        });
     }
 
     /// Ended process (nothing); a task after the running one (it starts, the index advances);
     /// the last task (the process's `processComplete`); an index past the count.
     #[test]
     fn next_task_boundary() {
-        run(
-            ssx3_ee::s10::f_00307e10__generated,
-            a_next_task,
-            0x0030_7e10,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                let count = pick(r, &[0, 1, 2, 3, 4]);
-                let running = pick(r, &[0, 1, 2, count.wrapping_sub(1), count]);
-                let state = pick(r, &[0, 1, 2, 3]);
-                process(c, r, count, running, state);
-                args(c, &[PROC]);
-                stale_process(c, r);
-            },
-        );
+        run(a_next_task, 0x0030_7e10, SEEDS, &|c, r, _| {
+            base(c, r);
+            let count = pick(r, &[0, 1, 2, 3, 4]);
+            let running = pick(r, &[0, 1, 2, count.wrapping_sub(1), count]);
+            let state = pick(r, &[0, 1, 2, 3]);
+            process(c, r, count, running, state);
+            args(c, &[PROC]);
+            stale_process(c, r);
+        });
     }
 
     /// An id that matches the first, a later or no task; a running task that is valid (marked
@@ -2349,50 +2305,35 @@ mod tests {
 
     #[test]
     fn jump_to_task_boundary() {
-        run(
-            ssx3_ee::s10::f_00307ec0__generated,
-            a_jump_to_task,
-            0x0030_7ec0,
-            SEEDS,
-            &|c, r, _| jump_fixture(c, r),
-        );
+        run(a_jump_to_task, 0x0030_7ec0, SEEDS, &|c, r, _| {
+            jump_fixture(c, r)
+        });
     }
 
     /// As `jump_to_task`; the running task is ended through its virtual (slot 6).
     #[test]
     fn goto_task_boundary() {
-        run(
-            ssx3_ee::s10::f_00307f58__generated,
-            a_goto_task,
-            0x0030_7f58,
-            SEEDS,
-            &|c, r, _| jump_fixture(c, r),
-        );
+        run(a_goto_task, 0x0030_7f58, SEEDS, &|c, r, _| {
+            jump_fixture(c, r)
+        });
     }
 
     /// With and without a local table (the table is written), zero, one and several tasks (the
     /// per-task save).
     #[test]
     fn process_save_state_boundary() {
-        run(
-            ssx3_ee::s10::f_00308038__generated,
-            a_process_save_state,
-            0x0030_8038,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                some_process(c, r);
-                args(c, &[PROC, STREAM]);
-                stale_process(c, r);
-            },
-        );
+        run(a_process_save_state, 0x0030_8038, SEEDS, &|c, r, _| {
+            base(c, r);
+            some_process(c, r);
+            args(c, &[PROC, STREAM]);
+            stale_process(c, r);
+        });
     }
 
     #[test]
     fn task_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00308228__generated);
         store_v0!(t, a_task_ctor);
-        run(o, t, 0x0030_8228, SEEDS, &|c, r, _| {
+        run(t, 0x0030_8228, SEEDS, &|c, r, _| {
             base(c, r);
             for off in (0..T_SIZE).step_by(4) {
                 let v = r.next_u32();
@@ -2405,163 +2346,109 @@ mod tests {
     /// Random definition words: the id and 13 script ids, resolved by the faked lookup.
     #[test]
     fn task_init_boundary() {
-        run(
-            ssx3_ee::s10::f_00308278__generated,
-            a_task_init,
-            0x0030_8278,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                for i in 0..14 {
-                    let w = r.next_u32();
-                    let v = pick(r, &[0, 0xffff_ffff, 0x4000_0000 + i, w]);
-                    put32(c, DEF + 4 * i, v);
-                }
-                args(c, &[TASKS, PROC, DEF]);
-                stale_process(c, r);
-            },
-        );
+        run(a_task_init, 0x0030_8278, SEEDS, &|c, r, _| {
+            base(c, r);
+            for i in 0..14 {
+                let w = r.next_u32();
+                let v = pick(r, &[0, 0xffff_ffff, 0x4000_0000 + i, w]);
+                put32(c, DEF + 4 * i, v);
+            }
+            args(c, &[TASKS, PROC, DEF]);
+            stale_process(c, r);
+        });
     }
 
     /// States 0, 1, 2, 3 and others.
     #[test]
     fn task_update_boundary() {
-        run(
-            ssx3_ee::s10::f_00308328__generated,
-            a_task_update,
-            0x0030_8328,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                some_process(c, r);
-                let s = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
-                put32(c, TASKS + T_STATE, s);
-                args(c, &[TASKS]);
-                stale_process(c, r);
-            },
-        );
+        run(a_task_update, 0x0030_8328, SEEDS, &|c, r, _| {
+            base(c, r);
+            some_process(c, r);
+            let s = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
+            put32(c, TASKS + T_STATE, s);
+            args(c, &[TASKS]);
+            stale_process(c, r);
+        });
     }
 
     /// Already started (nothing); with a start script (the manager runs it) and without.
     #[test]
     fn task_start_boundary() {
-        run(
-            ssx3_ee::s10::f_003086b0__generated,
-            a_task_start,
-            0x0030_86b0,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                some_process(c, r);
-                args(c, &[TASKS]);
-                stale_process(c, r);
-            },
-        );
+        run(a_task_start, 0x0030_86b0, SEEDS, &|c, r, _| {
+            base(c, r);
+            some_process(c, r);
+            args(c, &[TASKS]);
+            stale_process(c, r);
+        });
     }
 
     /// Already ended (nothing); with an end script and without.
     #[test]
     fn task_stop_boundary() {
-        run(
-            ssx3_ee::s10::f_00308720__generated,
-            a_task_stop,
-            0x0030_8720,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                some_process(c, r);
-                args(c, &[TASKS]);
-                stale_process(c, r);
-            },
-        );
+        run(a_task_stop, 0x0030_8720, SEEDS, &|c, r, _| {
+            base(c, r);
+            some_process(c, r);
+            args(c, &[TASKS]);
+            stale_process(c, r);
+        });
     }
 
     #[test]
     fn task_save_state_boundary() {
-        run(
-            ssx3_ee::s10::f_00308760__generated,
-            a_task_save_state,
-            0x0030_8760,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                args(c, &[TASKS, STREAM]);
-                stale_process(c, r);
-            },
-        );
+        run(a_task_save_state, 0x0030_8760, SEEDS, &|c, r, _| {
+            base(c, r);
+            args(c, &[TASKS, STREAM]);
+            stale_process(c, r);
+        });
     }
 
     #[test]
     fn task_load_state_boundary() {
-        run(
-            ssx3_ee::s10::f_00308798__generated,
-            a_task_load_state,
-            0x0030_8798,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                args(c, &[TASKS, STREAM]);
-                stale_process(c, r);
-            },
-        );
+        run(a_task_load_state, 0x0030_8798, SEEDS, &|c, r, _| {
+            base(c, r);
+            args(c, &[TASKS, STREAM]);
+            stale_process(c, r);
+        });
     }
 
     /// Flags 0..3 (the object is deleted when bit 0 is set).
     #[test]
     fn man_dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_003088d8__generated,
-            a_man_dtor,
-            0x0030_88d8,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                put32(c, GAME_GP + 0xce8, MAN);
-                let flags = pick(r, &[0, 1, 2, 3]);
-                args(c, &[MAN, flags]);
-                stale_man(c, r);
-            },
-        );
+        run(a_man_dtor, 0x0030_88d8, SEEDS, &|c, r, _| {
+            base(c, r);
+            put32(c, GAME_GP + 0xce8, MAN);
+            let flags = pick(r, &[0, 1, 2, 3]);
+            args(c, &[MAN, flags]);
+            stale_man(c, r);
+        });
     }
 
     /// The manager filled with random words: every cleared and set field changes.
     #[test]
     fn man_reset_boundary() {
-        run(
-            ssx3_ee::s10::f_00308988__generated,
-            a_man_reset,
-            0x0030_8988,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                for off in (0..0x498).step_by(4) {
-                    let v = r.next_u32();
-                    put32(c, MAN + off, v);
-                }
-                args(c, &[MAN]);
-                stale_man(c, r);
-            },
-        );
+        run(a_man_reset, 0x0030_8988, SEEDS, &|c, r, _| {
+            base(c, r);
+            for off in (0..0x498).step_by(4) {
+                let v = r.next_u32();
+                put32(c, MAN + off, v);
+            }
+            args(c, &[MAN]);
+            stale_man(c, r);
+        });
     }
 
     /// Some of the 50 tables set, others empty: each destroyed (flags 3) and cleared.
     #[test]
     fn man_free_local_tables_boundary() {
-        run(
-            ssx3_ee::s10::f_00308a48__generated,
-            a_man_free_local_tables,
-            0x0030_8a48,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                for i in 0..50 {
-                    let v = pick(r, &[0, 0, TABLES + 0x10 * i]);
-                    put32(c, MAN + WM_GLOBAL_TABLES + 4 * i, v);
-                }
-                args(c, &[MAN]);
-                stale_man(c, r);
-            },
-        );
+        run(a_man_free_local_tables, 0x0030_8a48, SEEDS, &|c, r, _| {
+            base(c, r);
+            for i in 0..50 {
+                let v = pick(r, &[0, 0, TABLES + 0x10 * i]);
+                put32(c, MAN + WM_GLOBAL_TABLES + 4 * i, v);
+            }
+            args(c, &[MAN]);
+            stale_man(c, r);
+        });
     }
 
     // =================================================================================
@@ -2606,11 +2493,11 @@ mod tests {
             $( fake!($name, $shard, $gen, $body); )*
             fn $arm(c: &mut Cpu) {
                 let list = [$((
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
-                    $name as fn(&mut Cpu),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
+                    $name as fn(&mut Cpu), prev_cell($name),
                 )),*];
-                for (slot, f) in list {
-                    hook(slot, f, prev_cell(f));
+                for (slot, f, prev) in list {
+                    hook(slot, f, prev);
                 }
                 let _ = c;
             }
@@ -2736,43 +2623,30 @@ mod tests {
     /// 2, a zero word at +8, both set): a local table is created for each that has one.
     #[test]
     fn man_create_local_tables_boundary() {
-        run(
-            ssx3_ee::s10::f_00308aa0__generated,
-            a_man_create_local_tables,
-            0x0030_8aa0,
-            SEEDS,
-            &|c, r, _| {
-                base2(c, r);
-                sections(c, r);
-                args(c, &[MAN]);
-                stale_man_and_sections(c, r);
-            },
-        );
+        run(a_man_create_local_tables, 0x0030_8aa0, SEEDS, &|c, r, _| {
+            base2(c, r);
+            sections(c, r);
+            args(c, &[MAN]);
+            stale_man_and_sections(c, r);
+        });
     }
 
     /// No definitions, one, several, negative; two sections.
     #[test]
     fn man_spawn_processes_boundary() {
-        run(
-            ssx3_ee::s10::f_00308be0__generated,
-            a_man_spawn_processes,
-            0x0030_8be0,
-            SEEDS,
-            &|c, r, _| {
-                base2(c, r);
-                let n = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                put32(c, NPROC, n);
-                let section = pick(r, &[0, 1, 7]);
-                args(c, &[MAN, section]);
-                stale_man(c, r);
-            },
-        );
+        run(a_man_spawn_processes, 0x0030_8be0, SEEDS, &|c, r, _| {
+            base2(c, r);
+            let n = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            put32(c, NPROC, n);
+            let section = pick(r, &[0, 1, 7]);
+            args(c, &[MAN, section]);
+            stale_man(c, r);
+        });
     }
 
     #[test]
     fn man_delete_all_processes_boundary() {
         run(
-            ssx3_ee::s10::f_00308f38__generated,
             a_man_delete_all_processes,
             0x0030_8f38,
             SEEDS,
@@ -2788,26 +2662,19 @@ mod tests {
     /// last of the 50.
     #[test]
     fn man_unload_section_boundary() {
-        run(
-            ssx3_ee::s10::f_00308f70__generated,
-            a_man_unload_section,
-            0x0030_8f70,
-            SEEDS,
-            &|c, r, _| {
-                base2(c, r);
-                let section = pick(r, &[0, 1, 3, 49]);
-                let table = pick(r, &[0, TABLES + 0x10]);
-                put32(c, MAN + WM_GLOBAL_TABLES + 4 * section, table);
-                args(c, &[MAN, section]);
-                stale_man(c, r);
-            },
-        );
+        run(a_man_unload_section, 0x0030_8f70, SEEDS, &|c, r, _| {
+            base2(c, r);
+            let section = pick(r, &[0, 1, 3, 49]);
+            let table = pick(r, &[0, TABLES + 0x10]);
+            put32(c, MAN + WM_GLOBAL_TABLES + 4 * section, table);
+            args(c, &[MAN, section]);
+            stale_man(c, r);
+        });
     }
 
     #[test]
     fn man_unload_section_and_free_boundary() {
         run(
-            ssx3_ee::s10::f_00308fe0__generated,
             a_man_unload_section_and_free,
             0x0030_8fe0,
             SEEDS,
@@ -2825,26 +2692,19 @@ mod tests {
     /// Sections with a table (their processes are spawned) and without (unloaded), none, negative.
     #[test]
     fn man_restart_boundary() {
-        run(
-            ssx3_ee::s10::f_00309030__generated,
-            a_man_restart,
-            0x0030_9030,
-            SEEDS,
-            &|c, r, _| {
-                base2(c, r);
-                sections(c, r);
-                args(c, &[MAN]);
-                stale_man_and_sections(c, r);
-            },
-        );
+        run(a_man_restart, 0x0030_9030, SEEDS, &|c, r, _| {
+            base2(c, r);
+            sections(c, r);
+            args(c, &[MAN]);
+            stale_man_and_sections(c, r);
+        });
     }
 
     /// Id -1 (0), 0, odd and even ids (the section's function through a stack word).
     #[test]
     fn man_lookup_func_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00309b70__generated);
         store_v0!(t, a_man_lookup_func);
-        run(o, t, 0x0030_9b70, SEEDS, &|c, r, _| {
+        run(t, 0x0030_9b70, SEEDS, &|c, r, _| {
             base2(c, r);
             let w = r.next_u32();
             let id = pick(r, &[0xffff_ffff, 0, 1, 7, w]);
@@ -2858,7 +2718,6 @@ mod tests {
     #[test]
     fn man_process_pending_request_boundary() {
         run(
-            ssx3_ee::s10::f_00309118__generated,
             a_man_process_pending_request,
             0x0030_9118,
             SEEDS,
@@ -2895,67 +2754,60 @@ mod tests {
     /// dispatch, forward, both or none; the update of each running process.
     #[test]
     fn man_update_boundary() {
-        run(
-            ssx3_ee::s10::f_00309270__generated,
-            a_man_update,
-            0x0030_9270,
-            SEEDS,
-            &|c, r, _| {
-                base2(c, r);
-                scramble_man(c, r);
-                put32(c, MAN + WM_WORLD, WORLD);
-                let nrun = pick(r, &[0, 1, 2, 3]);
+        run(a_man_update, 0x0030_9270, SEEDS, &|c, r, _| {
+            base2(c, r);
+            scramble_man(c, r);
+            put32(c, MAN + WM_WORLD, WORLD);
+            let nrun = pick(r, &[0, 1, 2, 3]);
+            for k in 0..4 {
+                let next = if k + 1 < nrun {
+                    PROCS + WScriptProcess::SIZE * (k + 1)
+                } else {
+                    0
+                };
+                put32(c, PROCS + WScriptProcess::SIZE * k + P_NEXT, next);
+            }
+            let first = if nrun > 0 { PROCS } else { 0 };
+            put32(c, MAN + WScriptMan::ACTIVE_LIST, first);
+            let nstart = pick(r, &[0, 1, 2]);
+            put32(c, NSTART, nstart);
+            put32(c, POPS, 0);
+            put32(c, XOBJ + 8, XTAB);
+            for k in 0..3 {
+                let ent = pick(r, &[0, XENT + 0x40 * k]);
+                put32(c, XTAB + 4 * k, ent);
+                put32(c, XENT + 0x40 * k + 0x1c, XWORDS + 0x40 * k);
+                for j in 0..4 {
+                    let w = r.next_u32();
+                    let v = pick(r, &[0, 0x100, w]);
+                    put32(c, XWORDS + 0x40 * k + 4 * j, v);
+                }
+            }
+            let count = pick(r, &[0, 1, 2, 3, 5]);
+            put32(c, MAN + WScriptMan::EVENT_LIST, count);
+            for i in 0..6 {
+                let kind = pick(r, &[0, 0, 1, 5]);
+                let extra = pick(r, &[0, 0x10000, 0x20000, 0x30000]);
+                put32(c, MAN + 0x44 + CMD_SIZE * i, kind | extra);
+                let k = pick(r, &[0, 1, 2]);
+                let j = pick(r, &[0, 1, 2, 3]);
+                put32(c, MAN + 0x44 + CMD_SIZE * i + 4, (j << 8) | k);
+            }
+            args(c, &[MAN]);
+            // With the manager typed, the four processes are too (their `Next` links).
+            if stale_man(c, r) {
                 for k in 0..4 {
-                    let next = if k + 1 < nrun {
-                        PROCS + WScriptProcess::SIZE * (k + 1)
-                    } else {
-                        0
-                    };
-                    put32(c, PROCS + WScriptProcess::SIZE * k + P_NEXT, next);
+                    adopt_stale::<WScriptProcess>(c, PROCS + WScriptProcess::SIZE * k);
                 }
-                let first = if nrun > 0 { PROCS } else { 0 };
-                put32(c, MAN + WScriptMan::ACTIVE_LIST, first);
-                let nstart = pick(r, &[0, 1, 2]);
-                put32(c, NSTART, nstart);
-                put32(c, POPS, 0);
-                put32(c, XOBJ + 8, XTAB);
-                for k in 0..3 {
-                    let ent = pick(r, &[0, XENT + 0x40 * k]);
-                    put32(c, XTAB + 4 * k, ent);
-                    put32(c, XENT + 0x40 * k + 0x1c, XWORDS + 0x40 * k);
-                    for j in 0..4 {
-                        let w = r.next_u32();
-                        let v = pick(r, &[0, 0x100, w]);
-                        put32(c, XWORDS + 0x40 * k + 4 * j, v);
-                    }
-                }
-                let count = pick(r, &[0, 1, 2, 3, 5]);
-                put32(c, MAN + WScriptMan::EVENT_LIST, count);
-                for i in 0..6 {
-                    let kind = pick(r, &[0, 0, 1, 5]);
-                    let extra = pick(r, &[0, 0x10000, 0x20000, 0x30000]);
-                    put32(c, MAN + 0x44 + CMD_SIZE * i, kind | extra);
-                    let k = pick(r, &[0, 1, 2]);
-                    let j = pick(r, &[0, 1, 2, 3]);
-                    put32(c, MAN + 0x44 + CMD_SIZE * i + 4, (j << 8) | k);
-                }
-                args(c, &[MAN]);
-                // With the manager typed, the four processes are too (their `Next` links).
-                if stale_man(c, r) {
-                    for k in 0..4 {
-                        adopt_stale::<WScriptProcess>(c, PROCS + WScriptProcess::SIZE * k);
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 
     /// An existing table (destroyed first) or none; a few indices.
     #[test]
     fn man_create_local_table_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00308b78__generated);
         store_v0!(t, a_man_create_local_table);
-        run(o, t, 0x0030_8b78, SEEDS, &|c, r, _| {
+        run(t, 0x0030_8b78, SEEDS, &|c, r, _| {
             base2(c, r);
             let i = pick(r, &[0, 1, 49]);
             let table = pick(r, &[0, TABLES + 0x10]);
@@ -2969,24 +2821,18 @@ mod tests {
     /// missions, some, negative. The setup scripts run in every case.
     #[test]
     fn man_spawn_missions_boundary() {
-        run(
-            ssx3_ee::s10::f_00308c60__generated,
-            a_man_spawn_missions,
-            0x0030_8c60,
-            SEEDS,
-            &|c, r, _| {
-                base2(c, r);
-                let mode = pick(r, &[4, 4, 3]);
-                let race = pick(r, &[1, 1, 0]);
-                game_chain(c, mode, race);
-                let n = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                put32(c, NSECT, n);
-                let m = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                put32(c, NMISS, m);
-                args(c, &[MAN]);
-                stale_man(c, r);
-            },
-        );
+        run(a_man_spawn_missions, 0x0030_8c60, SEEDS, &|c, r, _| {
+            base2(c, r);
+            let mode = pick(r, &[4, 4, 3]);
+            let race = pick(r, &[1, 1, 0]);
+            game_chain(c, mode, race);
+            let n = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            put32(c, NSECT, n);
+            let m = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            put32(c, NMISS, m);
+            args(c, &[MAN]);
+            stale_man(c, r);
+        });
     }
 
     /// No sections, some; no missions, some; a definition of the current mission (skipped) and
@@ -2994,7 +2840,6 @@ mod tests {
     #[test]
     fn man_run_mission_setup_scripts_boundary() {
         run(
-            ssx3_ee::s10::f_00308db8__generated,
             a_man_run_mission_setup_scripts,
             0x0030_8db8,
             SEEDS,
@@ -3023,9 +2868,8 @@ mod tests {
     /// The manager filled with random words: the fields the constructor sets change.
     #[test]
     fn man_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003087d0__generated);
         store_v0!(t, a_man_ctor);
-        run(o, t, 0x0030_87d0, SEEDS, &|c, r, _| {
+        run(t, 0x0030_87d0, SEEDS, &|c, r, _| {
             base2(c, r);
             scramble_man(c, r);
             put32(c, GAME_GP + 0xce8, MAN ^ 0x40);
@@ -3037,9 +2881,8 @@ mod tests {
     /// Four argument registers passed on to `WScriptMan_CreateLocalTable` as they are.
     #[test]
     fn man_create_local_table_thunk_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00308b58__generated);
         store_v0!(t, a_man_create_local_table_thunk);
-        run(o, t, 0x0030_8b58, SEEDS, &|c, r, _| {
+        run(t, 0x0030_8b58, SEEDS, &|c, r, _| {
             base2(c, r);
             let i = pick(r, &[0, 1, 49]);
             let (x, y) = (r.next_u32(), r.next_u32());
@@ -3051,9 +2894,8 @@ mod tests {
     /// -1, 0; the old fields overwritten.
     #[test]
     fn process_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00307598__generated);
         store_v0!(t, a_process_ctor);
-        run(o, t, 0x0030_7598, SEEDS, &|c, r, _| {
+        run(t, 0x0030_7598, SEEDS, &|c, r, _| {
             base2(c, r);
             for off in (0..0x60).step_by(4) {
                 let v = r.next_u32();
@@ -3079,7 +2921,6 @@ mod tests {
     #[test]
     fn process_dispatch_event_boundary() {
         run(
-            ssx3_ee::s10::f_003078c0__generated,
             a_process_dispatch_event,
             0x0030_78c0,
             SEEDS,
@@ -3136,46 +2977,30 @@ mod tests {
 
     #[test]
     fn process_v07_boundary() {
-        run(
-            ssx3_ee::s10::f_00307a60__generated,
-            a_process_v07,
-            0x0030_7a60,
-            SEEDS,
-            &|c, r, _| forwarder_fixture(c, r),
-        );
+        run(a_process_v07, 0x0030_7a60, SEEDS, &|c, r, _| {
+            forwarder_fixture(c, r)
+        });
     }
 
     #[test]
     fn process_v08_boundary() {
-        run(
-            ssx3_ee::s10::f_00307a90__generated,
-            a_process_v08,
-            0x0030_7a90,
-            SEEDS,
-            &|c, r, _| forwarder_fixture(c, r),
-        );
+        run(a_process_v08, 0x0030_7a90, SEEDS, &|c, r, _| {
+            forwarder_fixture(c, r)
+        });
     }
 
     #[test]
     fn process_v09_boundary() {
-        run(
-            ssx3_ee::s10::f_00307ac0__generated,
-            a_process_v09,
-            0x0030_7ac0,
-            SEEDS,
-            &|c, r, _| forwarder_fixture(c, r),
-        );
+        run(a_process_v09, 0x0030_7ac0, SEEDS, &|c, r, _| {
+            forwarder_fixture(c, r)
+        });
     }
 
     #[test]
     fn process_v10_boundary() {
-        run(
-            ssx3_ee::s10::f_00307af0__generated,
-            a_process_v10,
-            0x0030_7af0,
-            SEEDS,
-            &|c, r, _| forwarder_fixture(c, r),
-        );
+        run(a_process_v10, 0x0030_7af0, SEEDS, &|c, r, _| {
+            forwarder_fixture(c, r)
+        });
     }
 
     // =================================================================================
@@ -3215,7 +3040,6 @@ mod tests {
                 #[test]
                 fn $name() {
                     run(
-                        ssx3_ee::s10::$gen,
                         $adapter,
                         $entry,
                         SEEDS,
@@ -3253,9 +3077,8 @@ mod tests {
     /// `WScriptMan_LookupFunc` answers by `id & 1`), the result in `v0`.
     #[test]
     fn process_lookup_func_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00308018__generated);
         store_v0!(t, a_process_lookup_func);
-        run(o, t, 0x0030_8018, SEEDS, &|c, r, _| {
+        run(t, 0x0030_8018, SEEDS, &|c, r, _| {
             base2(c, r);
             some_process(c, r);
             let w = r.next_u32();
@@ -3270,54 +3093,48 @@ mod tests {
     /// 0xffff (nothing). The jump table is written from the image.
     #[test]
     fn task_handle_event_boundary() {
-        run(
-            ssx3_ee::s10::f_003083a0__generated,
-            a_task_handle_event,
-            0x0030_83a0,
-            SEEDS,
-            &|c, r, seed| {
-                base2(c, r);
-                for (i, t) in [
-                    0x0030_83e8u32,
-                    0x0030_83f8,
-                    0x0030_8408,
-                    0x0030_8418,
-                    0x0030_844c,
-                    0x0030_845c,
-                    0x0030_846c,
-                    0x0030_847c,
-                    0x0030_848c,
-                    0x0030_84a8,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    put32(c, TASK_EVENT_TABLE + 4 * i as u32, t);
-                }
-                some_process(c, r);
-                put_vtable17(c, r, TVT);
-                let state = if seed % 5 == 4 {
-                    pick(r, &[0, 1, 3, 0xffff_ffff])
-                } else {
-                    2
-                };
-                put32(c, TASKS + T_STATE, state);
-                let w = r.next_u32();
-                put32(c, MAN + WM_EVENT_ARG, w);
-                let kind = if seed % 4 == 3 {
-                    pick(r, &[10, 11, 0xffff])
-                } else {
-                    seed % 10
-                };
-                let hi = r.next_u32() & 0xffff_0000;
-                put32(c, EVENT, hi | kind);
-                let payload = r.next_u32();
-                put32(c, EVENT + 4, payload);
-                args(c, &[TASKS, EVENT]);
-                stale_process(c, r);
-                stale_man(c, r);
-            },
-        );
+        run(a_task_handle_event, 0x0030_83a0, SEEDS, &|c, r, seed| {
+            base2(c, r);
+            for (i, t) in [
+                0x0030_83e8u32,
+                0x0030_83f8,
+                0x0030_8408,
+                0x0030_8418,
+                0x0030_844c,
+                0x0030_845c,
+                0x0030_846c,
+                0x0030_847c,
+                0x0030_848c,
+                0x0030_84a8,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                put32(c, TASK_EVENT_TABLE + 4 * i as u32, t);
+            }
+            some_process(c, r);
+            put_vtable17(c, r, TVT);
+            let state = if seed % 5 == 4 {
+                pick(r, &[0, 1, 3, 0xffff_ffff])
+            } else {
+                2
+            };
+            put32(c, TASKS + T_STATE, state);
+            let w = r.next_u32();
+            put32(c, MAN + WM_EVENT_ARG, w);
+            let kind = if seed % 4 == 3 {
+                pick(r, &[10, 11, 0xffff])
+            } else {
+                seed % 10
+            };
+            let hi = r.next_u32() & 0xffff_0000;
+            put32(c, EVENT, hi | kind);
+            let payload = r.next_u32();
+            put32(c, EVENT + 4, payload);
+            args(c, &[TASKS, EVENT]);
+            stale_process(c, r);
+            stale_man(c, r);
+        });
     }
 
     // =================================================================================
@@ -3346,49 +3163,37 @@ mod tests {
     /// `sp - 0x60`, the typed one at `sp - 0x10`: both are written.
     #[test]
     fn process_load_state_boundary() {
-        run(
-            ssx3_ee::s10::f_00308118__generated,
-            a_process_load_state,
-            0x0030_8118,
-            SEEDS,
-            &|c, r, seed| {
-                base4(c, r);
-                some_process(c, r);
-                let n = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
-                put32(c, PROC + P_NUM_TASKS, n);
-                if seed % 2 == 0 {
-                    put32(c, crate::difftest::SP - 0x60, 1);
-                    put32(c, crate::difftest::SP - 0x10, 1);
-                }
-                let a3 = r.next_u32();
-                args(c, &[PROC, STREAM]);
-                c.g[A3][0] = sx(a3);
-                stale_process(c, r);
-            },
-        );
+        run(a_process_load_state, 0x0030_8118, SEEDS, &|c, r, seed| {
+            base4(c, r);
+            some_process(c, r);
+            let n = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
+            put32(c, PROC + P_NUM_TASKS, n);
+            if seed % 2 == 0 {
+                put32(c, crate::difftest::SP - 0x60, 1);
+                put32(c, crate::difftest::SP - 0x10, 1);
+            }
+            let a3 = r.next_u32();
+            args(c, &[PROC, STREAM]);
+            c.g[A3][0] = sx(a3);
+            stale_process(c, r);
+        });
     }
 
     /// No script (`+0x28`) or one; an old local table or none; no tasks, some, negative (the
     /// first task's `start` virtual runs when the count is positive).
     #[test]
     fn process_v04_boundary() {
-        run(
-            ssx3_ee::s10::f_00307c40__generated,
-            a_process_v04,
-            0x0030_7c40,
-            SEEDS,
-            &|c, r, _| {
-                base4(c, r);
-                some_process(c, r);
-                let n = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
-                put32(c, PROC + P_NUM_TASKS, n);
-                let running = pick(r, &[0, 1, 5, 0xffff_ffff]);
-                put32(c, PROC + P_RUNNING_TASK, running);
-                let script = pick(r, &[0, 0x4000_0001]);
-                put32(c, PROC + 0x28, script);
-                args(c, &[PROC]);
-                stale_process(c, r);
-            },
-        );
+        run(a_process_v04, 0x0030_7c40, SEEDS, &|c, r, _| {
+            base4(c, r);
+            some_process(c, r);
+            let n = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
+            put32(c, PROC + P_NUM_TASKS, n);
+            let running = pick(r, &[0, 1, 5, 0xffff_ffff]);
+            put32(c, PROC + P_RUNNING_TASK, running);
+            let script = pick(r, &[0, 0x4000_0001]);
+            put32(c, PROC + 0x28, script);
+            args(c, &[PROC]);
+            stale_process(c, r);
+        });
     }
 }

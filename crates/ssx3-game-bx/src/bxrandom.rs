@@ -286,7 +286,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -335,7 +334,7 @@ mod tests {
     macro_rules! gated {
         ($c:ident, $name:ident, $gen:path) => {
             if $c.bus.read32(GATE) != MAGIC {
-                return fall_back($c, prev_cell($name), $gen);
+                return fall_back($c, prev_cell($name));
             }
         };
     }
@@ -348,13 +347,21 @@ mod tests {
     // --- Gated fake callees. -------------------------------------------------------------------
 
     fn fake_rand_next(c: &mut Cpu) {
-        gated!(c, fake_rand_next, ssx3_ee::s10::f_00317a08__generated);
+        gated!(
+            c,
+            fake_rand_next,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = c.bus.read64(CFG_NEXT);
         ret(c);
     }
 
     fn fake_rand_seed(c: &mut Cpu) {
-        gated!(c, fake_rand_seed, ssx3_ee::s10::f_00317958__generated);
+        gated!(
+            c,
+            fake_rand_seed,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let state = c.g[A0][0] as u32;
         let seed = c.g[A1][0] as u32;
         for i in 0..6u32 {
@@ -365,7 +372,11 @@ mod tests {
     }
 
     fn fake_rand_next_game(c: &mut Cpu) {
-        gated!(c, fake_rand_next_game, ssx3_ee::s10::f_00317810__generated);
+        gated!(
+            c,
+            fake_rand_next_game,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = c.bus.read64(CFG_NEXT_GAME);
         ret(c);
     }
@@ -374,14 +385,18 @@ mod tests {
         gated!(
             c,
             fake_rand_float_range,
-            ssx3_ee::s10::f_00317830__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         c.f[0] = c.bus.read32(CFG_FLOAT_RANGE);
         ret(c);
     }
 
     fn fake_ea_mem_copy(c: &mut Cpu) {
-        gated!(c, fake_ea_mem_copy, ssx3_ee::s14::f_003e6574__generated);
+        gated!(
+            c,
+            fake_ea_mem_copy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         let n = u32::min(c.g[A2][0] as u32, 0x40);
@@ -394,32 +409,19 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0031_7a08, fake_rand_next, prev_cell(fake_rand_next));
+        hook(0x0031_7958, fake_rand_seed, prev_cell(fake_rand_seed));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317A08),
-            fake_rand_next,
-            prev_cell(fake_rand_next),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317958),
-            fake_rand_seed,
-            prev_cell(fake_rand_seed),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317810),
+            0x0031_7810,
             fake_rand_next_game,
             prev_cell(fake_rand_next_game),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317830),
+            0x0031_7830,
             fake_rand_float_range,
             prev_cell(fake_rand_float_range),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_ea_mem_copy,
-            prev_cell(fake_ea_mem_copy),
-        );
+        hook(0x003e_6574, fake_ea_mem_copy, prev_cell(fake_ea_mem_copy));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -434,12 +436,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -449,12 +446,7 @@ mod tests {
     }
 
     macro_rules! pair_f {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.f[0];
@@ -464,10 +456,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -478,16 +467,11 @@ mod tests {
     // No branches. Reaches Rand_Next with a0 = RAND_MAIN; the fake's whole 64-bit answer is passed
     // through in v0 (low word, sign-extended and noncanonical high words).
 
-    pair_u64!(
-        old_next_main,
-        new_next_main,
-        ssx3_ee::s10::f_003177f0__generated,
-        a_rand_next_main
-    );
+    pair_u64!(new_next_main, a_rand_next_main);
 
     #[test]
     fn rand_next_main_boundary() {
-        fakes::boundary(old_next_main, new_next_main, 16, &|c, seed| {
+        fakes::boundary(new_next_main, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_77f0);
             fill(c, &mut r, RAND_MAIN, 6);
             let next = match seed % 4 {
@@ -504,16 +488,11 @@ mod tests {
     // No branches. Reaches Rand_Next with a0 = RAND_GAME_STATE; varied state words and whole
     // 64-bit answers.
 
-    pair_u64!(
-        old_next_game,
-        new_next_game,
-        ssx3_ee::s10::f_00317810__generated,
-        a_rand_next_game
-    );
+    pair_u64!(new_next_game, a_rand_next_game);
 
     #[test]
     fn rand_next_game_boundary() {
-        fakes::boundary(old_next_game, new_next_game, 16, &|c, seed| {
+        fakes::boundary(new_next_game, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_7810);
             fill(c, &mut r, RAND_GAME_STATE, 6);
             let next = match seed % 4 {
@@ -530,16 +509,11 @@ mod tests {
     // No branches. Reaches EA_MemCopy with (dst, 0x4ff030, 0x18); dst is aligned and unaligned and
     // carries canonical and noncanonical high pointer words.
 
-    pair_void!(
-        old_save_game_state,
-        new_save_game_state,
-        ssx3_ee::s10::f_003178e0__generated,
-        a_rand_save_game_state
-    );
+    pair_void!(new_save_game_state, a_rand_save_game_state);
 
     #[test]
     fn rand_save_game_state_boundary() {
-        fakes::boundary(old_save_game_state, new_save_game_state, 16, &|c, seed| {
+        fakes::boundary(new_save_game_state, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_78e0);
             fill(c, &mut r, RAND_GAME_STATE, 6);
             fill(c, &mut r, DST, 0x40 / 4);
@@ -552,16 +526,11 @@ mod tests {
     // No branches. Reaches Rand_NextGame; varied whole 64-bit answers (zero, mantissa mask,
     // noncanonical high bits) and varied float ranges (normal, edge, equal, inverted).
 
-    pair_f!(
-        old_float_range,
-        new_float_range,
-        ssx3_ee::s10::f_00317830__generated,
-        a_rand_float_range
-    );
+    pair_f!(new_float_range, a_rand_float_range);
 
     #[test]
     fn rand_float_range_boundary() {
-        fakes::boundary(old_float_range, new_float_range, 24, &|c, seed| {
+        fakes::boundary(new_float_range, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_7830);
             fill(c, &mut r, RAND_GAME_STATE, 6);
             let next = match seed % 8 {
@@ -590,16 +559,11 @@ mod tests {
     // No branches. Reaches Rand_Seed with (0x4ff018, whole incoming seed); the seed has canonical,
     // high-word and all-ones/noncanonical values, and the fake writes the state words.
 
-    pair_void!(
-        old_seed_main,
-        new_seed_main,
-        ssx3_ee::s10::f_003177c8__generated,
-        a_rand_seed_main
-    );
+    pair_void!(new_seed_main, a_rand_seed_main);
 
     #[test]
     fn rand_seed_main_boundary() {
-        fakes::boundary(old_seed_main, new_seed_main, 16, &|c, seed| {
+        fakes::boundary(new_seed_main, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_77c8);
             fill(c, &mut r, RAND_MAIN, 6);
             let seed_full = match seed % 4 {
@@ -617,16 +581,11 @@ mod tests {
     // No branches. Reaches Rand_FloatRange with f12 = -1.0, f13 = 1.0; the fake answers varied
     // unit floats and base/spread cover ordinary and edge bit patterns.
 
-    pair_f!(
-        old_float_spread,
-        new_float_spread,
-        ssx3_ee::s10::f_00317890__generated,
-        a_rand_float_spread
-    );
+    pair_f!(new_float_spread, a_rand_float_spread);
 
     #[test]
     fn rand_float_spread_boundary() {
-        fakes::boundary(old_float_spread, new_float_spread, 24, &|c, seed| {
+        fakes::boundary(new_float_spread, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_7890);
             let (base, spread) = if seed % 3 == 0 {
                 (r.edge_f32(), r.edge_f32())
@@ -649,52 +608,32 @@ mod tests {
     // No branches. Reaches EA_MemCopy with (0x4ff030, whole incoming src, 0x18); src is aligned
     // and unaligned with canonical and noncanonical high pointer words.
 
-    pair_void!(
-        old_restore_game_state,
-        new_restore_game_state,
-        ssx3_ee::s10::f_00317908__generated,
-        a_rand_restore_game_state
-    );
+    pair_void!(new_restore_game_state, a_rand_restore_game_state);
 
     #[test]
     fn rand_restore_game_state_boundary() {
-        fakes::boundary(
-            old_restore_game_state,
-            new_restore_game_state,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_7908);
-                fill(c, &mut r, SRC, 0x40 / 4);
-                let src = SRC + (seed % 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | src as u64;
-            },
-        );
+        fakes::boundary(new_restore_game_state, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_7908);
+            fill(c, &mut r, SRC, 0x40 / 4);
+            let src = SRC + (seed % 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | src as u64;
+        });
     }
 
     // --- Rand_GetDefaultState. -----------------------------------------------------------------
     // No branches. Reaches EA_MemCopy with (whole incoming dst, 0x48dcb0, 0x18); dst is aligned
     // and unaligned with canonical and noncanonical high pointer words.
 
-    pair_void!(
-        old_get_default_state,
-        new_get_default_state,
-        ssx3_ee::s10::f_00317930__generated,
-        a_rand_get_default_state
-    );
+    pair_void!(new_get_default_state, a_rand_get_default_state);
 
     #[test]
     fn rand_get_default_state_boundary() {
-        fakes::boundary(
-            old_get_default_state,
-            new_get_default_state,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_7930);
-                fill(c, &mut r, DEFAULT_STATE, 6);
-                fill(c, &mut r, DST, 0x40 / 4);
-                let dst = DST + (seed % 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | dst as u64;
-            },
-        );
+        fakes::boundary(new_get_default_state, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_7930);
+            fill(c, &mut r, DEFAULT_STATE, 6);
+            fill(c, &mut r, DST, 0x40 / 4);
+            let dst = DST + (seed % 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | dst as u64;
+        });
     }
 }

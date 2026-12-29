@@ -123,22 +123,14 @@ mod tests {
 
     fn fake_insert(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_insert),
-                ssx3_ee::s10::f_00328c20__generated,
-            );
+            return fall_back(c, prev_cell(fake_insert));
         }
         checked(c, ROOT)
     }
 
     fn fake_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_remove),
-                ssx3_ee::s10::f_003284b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_remove));
         }
         // The removal is counted before the call, and the root goes along in `t0`.
         assert_eq!(c.bus.read32(HASH + REMOVALS), 8);
@@ -151,11 +143,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let table = c.g[A0][0] as u32;
         c.bus.write32(DELETED, table);
@@ -166,12 +154,11 @@ mod tests {
     fn machine(table: u32, after: u32) -> Box<Cpu> {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            let insert = addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328C20);
+            let insert = 0x0032_8c20;
             hook(insert, fake_insert, prev_cell(fake_insert));
-            let remove = addr_of_mut!(ssx3_ee::s10::OVERRIDE_003284B8);
+            let remove = 0x0032_84b8;
             hook(remove, fake_remove, prev_cell(fake_remove));
-            let delete = addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50);
+            let delete = 0x0031_7e50;
             hook(delete, fake_delete, prev_cell(fake_delete));
         });
         let mut c = fresh();

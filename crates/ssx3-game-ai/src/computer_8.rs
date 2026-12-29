@@ -888,29 +888,14 @@ mod tests {
         c.bus.write32(RET, v);
     }
 
-    fn old_pick(c: &mut Cpu) {
-        ssx3_ee::s00::f_0010cbe0__generated(c);
-        store_v0(c);
-    }
-
     fn new_pick(c: &mut Cpu) {
         a_computer_actor_rider_pick_random_trick(c);
         store_v0(c);
     }
 
-    fn old_flat(c: &mut Cpu) {
-        ssx3_ee::s00::f_00100250__generated(c);
-        store_f0(c);
-    }
-
     fn new_flat(c: &mut Cpu) {
         a_computer_actor_rider_compute_steer_flat(c);
         store_f0(c);
-    }
-
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s00::f_00108c80__generated(c);
-        store_v0(c);
     }
 
     fn new_ctor(c: &mut Cpu) {
@@ -920,15 +905,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1132,7 +1110,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1141,7 +1119,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
                 for k in 0..16 {
                     c.bus.write32(CNT + 4 * k, 0);
@@ -1232,7 +1210,7 @@ mod tests {
     /// the random answers (`rand % 15`, including the wrap of a random word).
     #[test]
     fn computer_actor_rider_pick_random_trick_boundary() {
-        run(old_pick, new_pick, 0x0010_cbe0, 800, &|c, r| {
+        run(new_pick, 0x0010_cbe0, 800, &|c, r| {
             arm(c);
             tables(c, r);
             fill(c, r, THIS, 0x400);
@@ -1255,7 +1233,6 @@ mod tests {
     #[test]
     fn rider_add_wipeout_recovery_boost_boundary() {
         run(
-            ssx3_ee::s00::f_0010f280__generated,
             a_rider_add_wipeout_recovery_boost,
             0x0010_f280,
             200,
@@ -1279,7 +1256,7 @@ mod tests {
     /// (the remainder is zero), arbitrary pool vectors.
     #[test]
     fn computer_actor_rider_compute_steer_flat_boundary() {
-        run(old_flat, new_flat, 0x0010_0250, 1500, &|c, r| {
+        run(new_flat, 0x0010_0250, 1500, &|c, r| {
             arm(c);
             tables(c, r);
             fill(c, r, THIS, 0x400);
@@ -1325,12 +1302,7 @@ mod tests {
     /// The rider array is live, and its block names other rivals.
     #[test]
     fn computer_actor_rider_cruise_chase_rival_boundary() {
-        fn old(c: &mut Cpu) {
-            c.release_object(ARRAY);
-            ssx3_ee::s00::f_00100b90__generated(c)
-        }
         run(
-            old,
             a_computer_actor_rider_cruise_chase_rival,
             0x0010_0b90,
             2500,
@@ -1395,7 +1367,7 @@ mod tests {
     /// sources are random words, so the copies and the adjusted halfwords are checked.
     #[test]
     fn computer_actor_rider_ctor_boundary() {
-        run(old_ctor, new_ctor, 0x0010_8c80, 600, &|c, r| {
+        run(new_ctor, 0x0010_8c80, 600, &|c, r| {
             arm(c);
             tables(c, r);
             fill(c, r, THIS2, 0x600);
@@ -1419,19 +1391,13 @@ mod tests {
     /// the typed side) and the trick counts reset (the real port on the old side).
     #[test]
     fn computer_actor_rider_init_boundary() {
-        run(
-            ssx3_ee::s00::f_00108e88__generated,
-            a_computer_actor_rider_init,
-            0x0010_8e88,
-            400,
-            &|c, r| {
-                arm(c);
-                tables(c, r);
-                fill(c, r, THIS2, 0x500);
-                fill(c, r, THINK_TABLE, 6);
-                fill(c, r, ZERO_VECTOR, 4);
-                args(c, &[THIS2]);
-            },
-        );
+        run(a_computer_actor_rider_init, 0x0010_8e88, 400, &|c, r| {
+            arm(c);
+            tables(c, r);
+            fill(c, r, THIS2, 0x500);
+            fill(c, r, THINK_TABLE, 6);
+            fill(c, r, ZERO_VECTOR, 4);
+            args(c, &[THIS2]);
+        });
     }
 }

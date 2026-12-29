@@ -560,8 +560,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `lightman_6`).
     const GATE: u32 = DATA + 0x3890;
@@ -634,11 +632,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -647,10 +641,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -661,7 +652,7 @@ mod tests {
 
     fn install_spr_fakes() {
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F598),
+            0x0038_f598,
             fake_spr_stream_end_block,
             prev_cell(fake_spr_stream_end_block),
         );
@@ -669,27 +660,23 @@ mod tests {
 
     fn install_filter_fakes() {
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00390458),
+            0x0039_0458,
             fake_reset_color_filter,
             prev_cell(fake_reset_color_filter),
         );
+        hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
-            fake_begin_block,
-            prev_cell(fake_begin_block),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003905E8),
+            0x0039_05e8,
             fake_emit_filter_packet,
             prev_cell(fake_emit_filter_packet),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
+            0x0038_f668,
             fake_end_block_aligned,
             prev_cell(fake_end_block_aligned),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00368138),
+            0x0036_8138,
             fake_emit_path3_window,
             prev_cell(fake_emit_path3_window),
         );
@@ -697,11 +684,7 @@ mod tests {
 
     fn fake_spr_stream_end_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_stream_end_block),
-                ssx3_ee::s12::f_0038f598__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_stream_end_block));
         }
         let ra = c.g[RA][0] as u32;
         let v = c.bus.read64(SPR_CFG);
@@ -714,11 +697,7 @@ mod tests {
 
     fn fake_reset_color_filter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_color_filter),
-                ssx3_ee::s12::f_00390458__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_color_filter));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, PS2_GRAPHICS_MAN_RESET_COLOR_FILTER, ra);
@@ -726,11 +705,7 @@ mod tests {
 
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin_block),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin_block));
         }
         let ra = c.g[RA][0] as u32;
         let v = c.bus.read64(FILTER_CFG + CFG_BEGIN_RET);
@@ -743,11 +718,7 @@ mod tests {
 
     fn fake_emit_filter_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emit_filter_packet),
-                ssx3_ee::s12::f_003905e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_emit_filter_packet));
         }
         let cursor = c.g[A2][0] as u32;
         let cell = c.bus.read32(FILTER_CFG + CFG_EMIT_CELL);
@@ -761,11 +732,7 @@ mod tests {
 
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_end_block_aligned),
-                ssx3_ee::s12::f_0038f668__generated,
-            );
+            return fall_back(c, prev_cell(fake_end_block_aligned));
         }
         let ra = c.g[RA][0] as u32;
         let v = c.bus.read64(FILTER_CFG + CFG_END_RET);
@@ -778,11 +745,7 @@ mod tests {
 
     fn fake_emit_path3_window(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emit_path3_window),
-                ssx3_ee::s12::f_00368138__generated,
-            );
+            return fall_back(c, prev_cell(fake_emit_path3_window));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_MAN_EMIT_PATH3_WINDOW, ra);
@@ -797,177 +760,164 @@ mod tests {
     // Not reached: events due at the loop back-edges (60 Hz fixture). No branch unreachable.
 
     pair!(
-        old_emit_color_filter_packet,
         new_emit_color_filter_packet,
-        ssx3_ee::s12::f_003905e8__generated,
         a_ps2_graphics_man_emit_color_filter_packet
     );
 
     #[test]
     fn ps2_graphics_man_emit_color_filter_packet_boundary() {
-        fakes::boundary(
-            old_emit_color_filter_packet,
-            new_emit_color_filter_packet,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_EMIT);
-                c.bus.write32(GATE, MAGIC);
-                fill(c, &mut r, EMIT_SELF, 0x7000 / 4);
-                fill(c, &mut r, EMIT_VT, 0x100 / 4);
-                fill(c, &mut r, EMIT_BUF, 0x8000 / 4);
-                let idx = seed % 4;
-                let rect = EMIT_SELF
-                    .wrapping_add(GM_RECTS)
-                    .wrapping_add(idx.wrapping_mul(RECT_STRIDE));
-                let x = match (seed / 3) % 5 {
-                    0 => 0,
-                    1 => 0xffff,
-                    2 => (r.next_u32() & 0xffff) as u16,
-                    _ => r.next_u32() as u16,
-                };
-                let y = match (seed / 5) % 5 {
-                    0 => 0,
-                    1 => 0xffff,
-                    2 => 0x8000,
-                    _ => r.next_u32() as u16,
-                };
-                let h = match (seed / 7) % 4 {
-                    0 => 0,
-                    1 => 0xffff,
-                    _ => r.next_u32() as u16,
-                };
-                let w = match seed % 8 {
-                    0 => 0,
-                    1 => 31,
-                    2 => 32,
-                    3 => 63,
-                    4 => 64,
-                    5 => 0x100,
-                    6 => 0x1ff,
-                    _ => r.next_u32() & 0x3ff,
-                };
-                put16(c, rect + RECT_X, x);
-                put16(c, rect + RECT_Y, y);
-                put16(c, rect + RECT_W, w as u16);
-                put16(c, rect + RECT_H, h);
-                let pos = [0.5f32, 0.004, 1.0, 0.0, -0.3, -2.0];
-                let mode = seed % 7;
-                let col = |k: u32| -> u32 {
-                    match mode {
-                        0 => pos[3],
-                        1 => {
-                            if k == 0 {
-                                pos[0]
-                            } else {
-                                pos[4]
-                            }
+        fakes::boundary(new_emit_color_filter_packet, 128, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_EMIT);
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, EMIT_SELF, 0x7000 / 4);
+            fill(c, &mut r, EMIT_VT, 0x100 / 4);
+            fill(c, &mut r, EMIT_BUF, 0x8000 / 4);
+            let idx = seed % 4;
+            let rect = EMIT_SELF
+                .wrapping_add(GM_RECTS)
+                .wrapping_add(idx.wrapping_mul(RECT_STRIDE));
+            let x = match (seed / 3) % 5 {
+                0 => 0,
+                1 => 0xffff,
+                2 => (r.next_u32() & 0xffff) as u16,
+                _ => r.next_u32() as u16,
+            };
+            let y = match (seed / 5) % 5 {
+                0 => 0,
+                1 => 0xffff,
+                2 => 0x8000,
+                _ => r.next_u32() as u16,
+            };
+            let h = match (seed / 7) % 4 {
+                0 => 0,
+                1 => 0xffff,
+                _ => r.next_u32() as u16,
+            };
+            let w = match seed % 8 {
+                0 => 0,
+                1 => 31,
+                2 => 32,
+                3 => 63,
+                4 => 64,
+                5 => 0x100,
+                6 => 0x1ff,
+                _ => r.next_u32() & 0x3ff,
+            };
+            put16(c, rect + RECT_X, x);
+            put16(c, rect + RECT_Y, y);
+            put16(c, rect + RECT_W, w as u16);
+            put16(c, rect + RECT_H, h);
+            let pos = [0.5f32, 0.004, 1.0, 0.0, -0.3, -2.0];
+            let mode = seed % 7;
+            let col = |k: u32| -> u32 {
+                match mode {
+                    0 => pos[3],
+                    1 => {
+                        if k == 0 {
+                            pos[0]
+                        } else {
+                            pos[4]
                         }
-                        2 => {
-                            if k == 1 {
-                                pos[2]
-                            } else {
-                                pos[4]
-                            }
-                        }
-                        3 => {
-                            if k == 2 {
-                                pos[1]
-                            } else {
-                                pos[4]
-                            }
-                        }
-                        4 => {
-                            if k == 2 {
-                                pos[5]
-                            } else {
-                                pos[3]
-                            }
-                        }
-                        5 => match k {
-                            0 => pos[0],
-                            1 => pos[1],
-                            2 => pos[4],
-                            _ => pos[3],
-                        },
-                        _ => pos[((k + seed) as usize) % pos.len()],
                     }
-                    .to_bits()
+                    2 => {
+                        if k == 1 {
+                            pos[2]
+                        } else {
+                            pos[4]
+                        }
+                    }
+                    3 => {
+                        if k == 2 {
+                            pos[1]
+                        } else {
+                            pos[4]
+                        }
+                    }
+                    4 => {
+                        if k == 2 {
+                            pos[5]
+                        } else {
+                            pos[3]
+                        }
+                    }
+                    5 => match k {
+                        0 => pos[0],
+                        1 => pos[1],
+                        2 => pos[4],
+                        _ => pos[3],
+                    },
+                    _ => pos[((k + seed) as usize) % pos.len()],
+                }
+                .to_bits()
+            };
+            let entry = EMIT_SELF
+                .wrapping_add(GM_COLOR_FILTERS)
+                .wrapping_add(idx.wrapping_mul(COLOR_FILTER_STRIDE));
+            for k in 0..3u32 {
+                let v = match (seed + 7 * k) % 5 {
+                    0 => 0u32,
+                    1 => 0xbf80_0000u32,
+                    2 => r.next_u32() & 0x3fff_ffff,
+                    3 => r.edge_f32(),
+                    _ => r.next_u32(),
                 };
-                let entry = EMIT_SELF
-                    .wrapping_add(GM_COLOR_FILTERS)
-                    .wrapping_add(idx.wrapping_mul(COLOR_FILTER_STRIDE));
-                for k in 0..3u32 {
-                    let v = match (seed + 7 * k) % 5 {
-                        0 => 0u32,
-                        1 => 0xbf80_0000u32,
-                        2 => r.next_u32() & 0x3fff_ffff,
-                        3 => r.edge_f32(),
-                        _ => r.next_u32(),
-                    };
-                    put32(c, entry + 4 * k, v);
-                }
-                for k in 0..3u32 {
-                    put32(c, entry + 0x0c + 4 * k, col(k));
-                }
-                put32(c, EMIT_SELF + GM_ZBUF_PAGE, r.next_u32());
-                put32(c, EMIT_SELF + GM_DRAW_FBP, r.next_u32());
-                for k in 0..4u32 {
-                    let v = match (seed / 11 + k) % 4 {
-                        0 => 0u16,
-                        1 => 0xffffu16,
-                        _ => r.next_u32() as u16,
-                    };
-                    put16(c, EMIT_SELF + GM_SCISSOR + 2 * k, v);
-                }
-                let delta50 = match (seed / 13) % 6 {
+                put32(c, entry + 4 * k, v);
+            }
+            for k in 0..3u32 {
+                put32(c, entry + 0x0c + 4 * k, col(k));
+            }
+            put32(c, EMIT_SELF + GM_ZBUF_PAGE, r.next_u32());
+            put32(c, EMIT_SELF + GM_DRAW_FBP, r.next_u32());
+            for k in 0..4u32 {
+                let v = match (seed / 11 + k) % 4 {
                     0 => 0u16,
-                    1 => 4u16,
-                    2 => (-4i16) as u16,
-                    3 => 0x7ffcu16,
-                    4 => i16::MIN as u16,
-                    _ => (r.next_u32() as i16 & !3) as u16,
+                    1 => 0xffffu16,
+                    _ => r.next_u32() as u16,
                 };
-                let delta58 = match (seed / 17) % 6 {
-                    0 => 0u16,
-                    1 => 8u16,
-                    2 => (-8i16) as u16,
-                    3 => 0x7ff4u16,
-                    4 => i16::MIN as u16,
-                    _ => (r.next_u32() as i16 & !3) as u16,
-                };
-                put16(c, EMIT_VT + VIEW_SLOT_WIDTH, delta50);
-                put32(c, EMIT_VT + VIEW_SLOT_WIDTH + VIEW_SLOT_FN, fakes::FAKE);
-                put16(c, EMIT_VT + VIEW_SLOT_HEIGHT, delta58);
-                put32(
-                    c,
-                    EMIT_VT + VIEW_SLOT_HEIGHT + VIEW_SLOT_FN,
-                    fakes::FAKE + 0x10,
-                );
-                put32(c, EMIT_SELF + GM_VIEW_TABLE, EMIT_VT);
-                put32(c, EMIT_CURSOR, EMIT_BUF);
-                c.g[A0][0] = high_bits(&mut r, seed) | EMIT_SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | idx as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | EMIT_CURSOR as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                put16(c, EMIT_SELF + GM_SCISSOR + 2 * k, v);
+            }
+            let delta50 = match (seed / 13) % 6 {
+                0 => 0u16,
+                1 => 4u16,
+                2 => (-4i16) as u16,
+                3 => 0x7ffcu16,
+                4 => i16::MIN as u16,
+                _ => (r.next_u32() as i16 & !3) as u16,
+            };
+            let delta58 = match (seed / 17) % 6 {
+                0 => 0u16,
+                1 => 8u16,
+                2 => (-8i16) as u16,
+                3 => 0x7ff4u16,
+                4 => i16::MIN as u16,
+                _ => (r.next_u32() as i16 & !3) as u16,
+            };
+            put16(c, EMIT_VT + VIEW_SLOT_WIDTH, delta50);
+            put32(c, EMIT_VT + VIEW_SLOT_WIDTH + VIEW_SLOT_FN, fakes::FAKE);
+            put16(c, EMIT_VT + VIEW_SLOT_HEIGHT, delta58);
+            put32(
+                c,
+                EMIT_VT + VIEW_SLOT_HEIGHT + VIEW_SLOT_FN,
+                fakes::FAKE + 0x10,
+            );
+            put32(c, EMIT_SELF + GM_VIEW_TABLE, EMIT_VT);
+            put32(c, EMIT_CURSOR, EMIT_BUF);
+            c.g[A0][0] = high_bits(&mut r, seed) | EMIT_SELF as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | idx as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | EMIT_CURSOR as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- FontStyle_ctor. ----------------------------------------------------------------------
     // Straight-line fill; 4-byte aligned object bases with mod-8 = 0 and 4 exercise the
     // old ldl/ldr/sdl/sdr pairs; the whole 64-bit `self` is returned in RESULT.
 
-    pair!(
-        old_font_style_ctor,
-        new_font_style_ctor,
-        ssx3_ee::s12::f_00391508__generated,
-        a_font_style_ctor
-    );
+    pair!(new_font_style_ctor, a_font_style_ctor);
 
     #[test]
     fn font_style_ctor_boundary() {
         fakes::boundary_mapped(
-            old_font_style_ctor,
             new_font_style_ctor,
             64,
             &|c, seed| {
@@ -985,16 +935,13 @@ mod tests {
     // Straight-line leaf (no calls, no writes); boundary_mapped with the kernel map and no skips.
 
     pair_void!(
-        old_vfx_visual_effects_test_update,
         new_vfx_visual_effects_test_update,
-        ssx3_ee::s12::f_0038f7f8__generated,
         a_vfx_visual_effects_test_update
     );
 
     #[test]
     fn vfx_visual_effects_test_update_boundary() {
         fakes::boundary_mapped(
-            old_vfx_visual_effects_test_update,
             new_vfx_visual_effects_test_update,
             32,
             &|c, seed| {
@@ -1011,51 +958,44 @@ mod tests {
     // and random words; whole 64-bit `self`/`flags` lanes and whole `v0` from EndBlock compared.
 
     pair!(
-        old_sprstream_end_current_block,
         new_sprstream_end_current_block,
-        ssx3_ee::s12::f_0038f560__generated,
         a_sprstream_end_current_block
     );
 
     #[test]
     fn sprstream_end_current_block_boundary() {
         install_spr_fakes();
-        fakes::boundary(
-            old_sprstream_end_current_block,
-            new_sprstream_end_current_block,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_SPR);
-                c.bus.write32(GATE, MAGIC);
-                fill(c, &mut r, SPR_STREAM - 0x40, 0x200 / 4);
-                let index = match seed % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 4,
-                    4 => -1i32,
-                    5 => -4i32,
-                    6 => 0x3fff_ffffu32 as i32,
-                    _ => 0x4000_0001u32 as i32,
-                };
-                put32(c, SPR_STREAM + STREAM_BLOCK, index as u32);
-                let block = SPR_STREAM.wrapping_add((index as u32).wrapping_shl(2));
-                let size = match (seed / 8) % 6 {
-                    0 => 0u32,
-                    1 => 1u32,
-                    2 => 0x0fff_ffffu32,
-                    3 => 0x8000_0000u32,
-                    4 => 0x1234_5678u32,
-                    _ => r.next_u32(),
-                };
-                put32(c, block.wrapping_add(STREAM_BLOCK_SIZES), size);
-                put64(c, SPR_CFG, high_bits(&mut r, seed) | (0x1234_5678u64));
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | SPR_STREAM as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_sprstream_end_current_block, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_SPR);
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, SPR_STREAM - 0x40, 0x200 / 4);
+            let index = match seed % 8 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 4,
+                4 => -1i32,
+                5 => -4i32,
+                6 => 0x3fff_ffffu32 as i32,
+                _ => 0x4000_0001u32 as i32,
+            };
+            put32(c, SPR_STREAM + STREAM_BLOCK, index as u32);
+            let block = SPR_STREAM.wrapping_add((index as u32).wrapping_shl(2));
+            let size = match (seed / 8) % 6 {
+                0 => 0u32,
+                1 => 1u32,
+                2 => 0x0fff_ffffu32,
+                3 => 0x8000_0000u32,
+                4 => 0x1234_5678u32,
+                _ => r.next_u32(),
+            };
+            put32(c, block.wrapping_add(STREAM_BLOCK_SIZES), size);
+            put64(c, SPR_CFG, high_bits(&mut r, seed) | (0x1234_5678u64));
+            c.g[A0][0] = high_bits(&mut r, seed / 2) | SPR_STREAM as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- PS2GraphicsMan_RenderColorFilter. ----------------------------------------------------
@@ -1068,77 +1008,70 @@ mod tests {
     // calls. Not reached: unwinds through the fakes (boundary fakes return).
 
     pair_void!(
-        old_render_color_filter,
         new_render_color_filter,
-        ssx3_ee::s12::f_003904a0__generated,
         a_ps2_graphics_man_render_color_filter
     );
 
     #[test]
     fn ps2_graphics_man_render_color_filter_boundary() {
         install_filter_fakes();
-        fakes::boundary(
-            old_render_color_filter,
-            new_render_color_filter,
-            288,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_FILTER);
-                c.bus.write32(GATE, MAGIC);
-                fill(c, &mut r, FILTER_GS, 0x7000 / 4);
-                fill(c, &mut r, FILTER_HANDLE - 0x20, 0x60 / 4);
-                fill(c, &mut r, FILTER_CFG, 0x40 / 4);
-                let gp = GAME_GP;
-                let enable = seed % 9 != 0;
-                put32(c, gp.wrapping_add(GP_COLOR_FILTER_ENABLE), enable as u32);
-                put32(
-                    c,
-                    gp.wrapping_add(GP_COLOR_FILTER_RESET),
-                    ((seed / 2) % 2) as u32,
-                );
-                put32(c, gp.wrapping_add(GP_STREAM), r.next_u32());
-                let i = (seed / 3) % 3;
-                let fail = ((seed / 9) % 7) as u32;
-                let entry = FILTER_GS
-                    .wrapping_add(GM_COLOR_FILTERS)
-                    .wrapping_add(i.wrapping_mul(COLOR_FILTER_STRIDE));
-                for j in 0..6u32 {
-                    let good = if j < 3 {
-                        1.0f32.to_bits()
-                    } else {
-                        0.0f32.to_bits()
-                    };
-                    let bad = if j < 3 {
-                        2.0f32.to_bits()
-                    } else {
-                        0.5f32.to_bits()
-                    };
-                    let v = if j < fail {
-                        good
-                    } else if j == fail && fail < 6 {
-                        bad
-                    } else {
-                        r.next_u32()
-                    };
-                    put32(c, entry + 4 * j, v);
-                }
-                let alias = seed % 11 == 0;
-                let handle_ptr = if alias {
-                    FILTER_GS.wrapping_add(GM_TEX_MAN)
+        fakes::boundary(new_render_color_filter, 288, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_FILTER);
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, FILTER_GS, 0x7000 / 4);
+            fill(c, &mut r, FILTER_HANDLE - 0x20, 0x60 / 4);
+            fill(c, &mut r, FILTER_CFG, 0x40 / 4);
+            let gp = GAME_GP;
+            let enable = seed % 9 != 0;
+            put32(c, gp.wrapping_add(GP_COLOR_FILTER_ENABLE), enable as u32);
+            put32(
+                c,
+                gp.wrapping_add(GP_COLOR_FILTER_RESET),
+                ((seed / 2) % 2) as u32,
+            );
+            put32(c, gp.wrapping_add(GP_STREAM), r.next_u32());
+            let i = (seed / 3) % 3;
+            let fail = ((seed / 9) % 7) as u32;
+            let entry = FILTER_GS
+                .wrapping_add(GM_COLOR_FILTERS)
+                .wrapping_add(i.wrapping_mul(COLOR_FILTER_STRIDE));
+            for j in 0..6u32 {
+                let good = if j < 3 {
+                    1.0f32.to_bits()
                 } else {
-                    FILTER_HANDLE
+                    0.0f32.to_bits()
                 };
-                put32(c, handle_ptr, r.next_u32());
-                put64(c, FILTER_CFG + CFG_BEGIN_RET, full64(&mut r));
-                put32(c, FILTER_CFG + CFG_EMIT_CELL, r.next_u32());
-                put64(c, FILTER_CFG + CFG_END_RET, full64(&mut r));
-                let pkt = high_bits(&mut r, seed / 3) | (F + 0x1_8000) as u64;
-                c.g[A0][0] = high_bits(&mut r, seed) | FILTER_GS as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | i as u64;
-                c.g[A2][0] = pkt;
-                c.g[A3][0] = high_bits(&mut r, seed / 5) | handle_ptr as u64;
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+                let bad = if j < 3 {
+                    2.0f32.to_bits()
+                } else {
+                    0.5f32.to_bits()
+                };
+                let v = if j < fail {
+                    good
+                } else if j == fail && fail < 6 {
+                    bad
+                } else {
+                    r.next_u32()
+                };
+                put32(c, entry + 4 * j, v);
+            }
+            let alias = seed % 11 == 0;
+            let handle_ptr = if alias {
+                FILTER_GS.wrapping_add(GM_TEX_MAN)
+            } else {
+                FILTER_HANDLE
+            };
+            put32(c, handle_ptr, r.next_u32());
+            put64(c, FILTER_CFG + CFG_BEGIN_RET, full64(&mut r));
+            put32(c, FILTER_CFG + CFG_EMIT_CELL, r.next_u32());
+            put64(c, FILTER_CFG + CFG_END_RET, full64(&mut r));
+            let pkt = high_bits(&mut r, seed / 3) | (F + 0x1_8000) as u64;
+            c.g[A0][0] = high_bits(&mut r, seed) | FILTER_GS as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | i as u64;
+            c.g[A2][0] = pkt;
+            c.g[A3][0] = high_bits(&mut r, seed / 5) | handle_ptr as u64;
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 }

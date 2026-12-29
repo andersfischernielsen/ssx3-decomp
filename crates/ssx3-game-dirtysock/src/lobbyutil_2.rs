@@ -878,7 +878,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -952,11 +951,7 @@ mod tests {
 
     fn fake_hash_grow(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hash_grow),
-                ssx3_ee::s14::f_003ee900__generated,
-            );
+            return fall_back(c, prev_cell(fake_hash_grow));
         }
         let table = c.g[A0][0] as u32;
         let ok = c.bus.read32(CFG + CFG_GROW_OK);
@@ -970,36 +965,24 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE900),
-            fake_hash_grow,
-            prev_cell(fake_hash_grow),
-        );
+        hook(0x003e_e900, fake_hash_grow, prev_cell(fake_hash_grow));
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = setup(c, seed, entry);
             fix(c, &mut r, seed);
         });
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1028,50 +1011,44 @@ mod tests {
 
     #[test]
     fn lobby_hash_add_int_boundary() {
-        run(
-            ssx3_ee::s14::f_003eeda0__generated,
-            a_lobby_hash_add_int,
-            0x003e_eda0,
-            160,
-            &|c, r, seed| {
-                fill(c, r, HASH_TABLE, 0x20 / 4);
-                fill(c, r, HASH_BUCKETS_AT, 8);
-                fill(c, r, HASH_FIRST, 0x30 / 4);
-                fill(c, r, HASH_SECOND, 4);
-                put32(c, HASH_FREE, 0);
-                let bucket_count = [2u32, 3, 4, 8][((seed / 4) % 4) as usize];
-                let mode = seed % 4;
-                let free_head = if mode == 0 { HASH_FREE } else { 0 };
-                let grow_ok = if seed % 8 == 7 { 0 } else { 1 };
-                put32(c, HASH_TABLE + HASH_ENTRY_COUNT, 2 + (seed % 5));
-                put32(c, HASH_TABLE + HASH_BUCKET_COUNT, bucket_count);
-                put32(c, HASH_TABLE + HASH_BUCKETS, HASH_BUCKETS_AT);
-                put32(c, HASH_TABLE + HASH_FREE_HEAD, free_head);
-                put32(c, CFG + CFG_GROW_OK, grow_ok);
-                put32(c, CFG + CFG_GROW_HEAD, HASH_FREE);
-                let key_lo = match seed % 8 {
-                    0 => 0u32,
-                    1 => 7,
-                    2 => (-7i32) as u32,
-                    3 => 0x8000_0000,
-                    4 => 0xffff_ffff,
-                    5 => 0x1234_5678,
-                    6 => 1,
-                    _ => r.next_u32(),
-                };
-                let key = if seed % 16 == 3 {
-                    0xffff_ffff_0000_0000 | key_lo as u64
-                } else {
-                    sx(key_lo)
-                };
-                let rem = test_rem(key, bucket_count);
-                let bucket = HASH_BUCKETS_AT.wrapping_add(rem.wrapping_mul(4));
-                put32(c, bucket, if seed % 5 == 0 { HASH_SECOND } else { 0 });
-                c.g[A0][0] = sx(HASH_TABLE);
-                c.g[A1][0] = key;
-                c.g[A2][0] = sx(r.next_u32() | 1);
-            },
-        );
+        run(a_lobby_hash_add_int, 0x003e_eda0, 160, &|c, r, seed| {
+            fill(c, r, HASH_TABLE, 0x20 / 4);
+            fill(c, r, HASH_BUCKETS_AT, 8);
+            fill(c, r, HASH_FIRST, 0x30 / 4);
+            fill(c, r, HASH_SECOND, 4);
+            put32(c, HASH_FREE, 0);
+            let bucket_count = [2u32, 3, 4, 8][((seed / 4) % 4) as usize];
+            let mode = seed % 4;
+            let free_head = if mode == 0 { HASH_FREE } else { 0 };
+            let grow_ok = if seed % 8 == 7 { 0 } else { 1 };
+            put32(c, HASH_TABLE + HASH_ENTRY_COUNT, 2 + (seed % 5));
+            put32(c, HASH_TABLE + HASH_BUCKET_COUNT, bucket_count);
+            put32(c, HASH_TABLE + HASH_BUCKETS, HASH_BUCKETS_AT);
+            put32(c, HASH_TABLE + HASH_FREE_HEAD, free_head);
+            put32(c, CFG + CFG_GROW_OK, grow_ok);
+            put32(c, CFG + CFG_GROW_HEAD, HASH_FREE);
+            let key_lo = match seed % 8 {
+                0 => 0u32,
+                1 => 7,
+                2 => (-7i32) as u32,
+                3 => 0x8000_0000,
+                4 => 0xffff_ffff,
+                5 => 0x1234_5678,
+                6 => 1,
+                _ => r.next_u32(),
+            };
+            let key = if seed % 16 == 3 {
+                0xffff_ffff_0000_0000 | key_lo as u64
+            } else {
+                sx(key_lo)
+            };
+            let rem = test_rem(key, bucket_count);
+            let bucket = HASH_BUCKETS_AT.wrapping_add(rem.wrapping_mul(4));
+            put32(c, bucket, if seed % 5 == 0 { HASH_SECOND } else { 0 });
+            c.g[A0][0] = sx(HASH_TABLE);
+            c.g[A1][0] = key;
+            c.g[A2][0] = sx(r.next_u32() | 1);
+        });
     }
 
     // --- Lobby_HashFindInt / Lobby_HashDelInt. -------------------------------------------------
@@ -1139,37 +1116,23 @@ mod tests {
 
     #[test]
     fn lobby_hash_find_int_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003eeee8__generated,
-            a_lobby_hash_find_int,
-            0x003e_eee8,
-            96,
-            &|c, r, seed| hash_lookup_fixture(c, r, seed),
-        );
+        run_leaf(a_lobby_hash_find_int, 0x003e_eee8, 96, &|c, r, seed| {
+            hash_lookup_fixture(c, r, seed)
+        });
     }
 
     #[test]
     fn lobby_hash_del_int_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003eef40__generated,
-            a_lobby_hash_del_int,
-            0x003e_ef40,
-            96,
-            &|c, r, seed| hash_lookup_fixture(c, r, seed),
-        );
+        run_leaf(a_lobby_hash_del_int, 0x003e_ef40, 96, &|c, r, seed| {
+            hash_lookup_fixture(c, r, seed)
+        });
     }
 
     // --- ds_timeinsecs. ------------------------------------------------------------------------
 
     #[test]
     fn ds_timeinsecs_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003ef088__generated,
-            a_ds_timeinsecs,
-            0x003e_f088,
-            16,
-            &|_c, _r, _seed| {},
-        );
+        run_leaf(a_ds_timeinsecs, 0x003e_f088, 16, &|_c, _r, _seed| {});
     }
 
     // --- ds_timezone. ---------------------------------------------------------------------------
@@ -1189,7 +1152,6 @@ mod tests {
     fn ds_timezone_boundary() {
         let entry = 0x003e_f090u32;
         fakes::boundary_mapped(
-            ssx3_ee::s14::f_003ef090__generated,
             a_ds_timezone,
             64,
             &|c, seed| {
@@ -1213,20 +1175,14 @@ mod tests {
 
     #[test]
     fn utf8_get_seq_len_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003ef600__generated,
-            a_utf8_get_seq_len,
-            0x003e_f600,
-            96,
-            &|c, _r, seed| {
-                let leads = [
-                    0x00u32, 0x01, 0x7f, 0x80, 0x81, 0xbf, 0xc0, 0xc2, 0xdf, 0xe0, 0xef, 0xf0,
-                    0xf7, 0xf8, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
-                ];
-                let lead = leads[(seed % leads.len() as u32) as usize];
-                c.g[A0][0] = 0x1234_5678_ffff_ff00 | lead as u64;
-            },
-        );
+        run_leaf(a_utf8_get_seq_len, 0x003e_f600, 96, &|c, _r, seed| {
+            let leads = [
+                0x00u32, 0x01, 0x7f, 0x80, 0x81, 0xbf, 0xc0, 0xc2, 0xdf, 0xe0, 0xef, 0xf0, 0xf7,
+                0xf8, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
+            ];
+            let lead = leads[(seed % leads.len() as u32) as usize];
+            c.g[A0][0] = 0x1234_5678_ffff_ff00 | lead as u64;
+        });
     }
 
     // --- Utf8_DecodeCodePt. -------------------------------------------------------------------
@@ -1235,46 +1191,40 @@ mod tests {
 
     #[test]
     fn utf8_decode_code_pt_boundary() {
-        run(
-            ssx3_ee::s14::f_003ef640__generated,
-            a_utf8_decode_code_pt,
-            0x003e_f640,
-            120,
-            &|c, r, seed| {
-                fill(c, r, TEXT_OUT, 0x40 / 4);
-                clear_bytes(c, TEXT_IN, 0x20);
-                match seed % 5 {
-                    0 => {
-                        let b = (seed % 0x80) as u8;
-                        put8(c, TEXT_IN, b);
-                    }
-                    1 => {
-                        let b0 = [0xc2u8, 0xdf, 0xc0, 0xc3][(seed / 5 % 4) as usize];
-                        let b1 = (0x80u8).wrapping_add((seed % 0x40) as u8);
-                        put8(c, TEXT_IN, b0);
-                        put8(c, TEXT_IN + 1, b1);
-                    }
-                    2 => {
-                        let b0 = [0xe2u8, 0xef, 0xe0, 0xe3][(seed / 5 % 4) as usize];
-                        let b1 = (0x80u8).wrapping_add((seed % 0x40) as u8);
-                        let b2 = (0x80u8).wrapping_add(((seed / 2) % 0x40) as u8);
-                        put8(c, TEXT_IN, b0);
-                        put8(c, TEXT_IN + 1, b1);
-                        put8(c, TEXT_IN + 2, b2);
-                    }
-                    3 => {
-                        let lead = [0x80u8, 0xbf, 0xf0, 0xff, 0xf8][(seed / 5 % 5) as usize];
-                        put8(c, TEXT_IN, lead);
-                    }
-                    _ => {
-                        let lead = [0xfeu8, 0x90, 0xf1, 0xf4][(seed / 5 % 4) as usize];
-                        put8(c, TEXT_IN, lead);
-                    }
+        run(a_utf8_decode_code_pt, 0x003e_f640, 120, &|c, r, seed| {
+            fill(c, r, TEXT_OUT, 0x40 / 4);
+            clear_bytes(c, TEXT_IN, 0x20);
+            match seed % 5 {
+                0 => {
+                    let b = (seed % 0x80) as u8;
+                    put8(c, TEXT_IN, b);
                 }
-                c.g[A0][0] = sx(TEXT_OUT);
-                c.g[A1][0] = sx(TEXT_IN);
-            },
-        );
+                1 => {
+                    let b0 = [0xc2u8, 0xdf, 0xc0, 0xc3][(seed / 5 % 4) as usize];
+                    let b1 = (0x80u8).wrapping_add((seed % 0x40) as u8);
+                    put8(c, TEXT_IN, b0);
+                    put8(c, TEXT_IN + 1, b1);
+                }
+                2 => {
+                    let b0 = [0xe2u8, 0xef, 0xe0, 0xe3][(seed / 5 % 4) as usize];
+                    let b1 = (0x80u8).wrapping_add((seed % 0x40) as u8);
+                    let b2 = (0x80u8).wrapping_add(((seed / 2) % 0x40) as u8);
+                    put8(c, TEXT_IN, b0);
+                    put8(c, TEXT_IN + 1, b1);
+                    put8(c, TEXT_IN + 2, b2);
+                }
+                3 => {
+                    let lead = [0x80u8, 0xbf, 0xf0, 0xff, 0xf8][(seed / 5 % 5) as usize];
+                    put8(c, TEXT_IN, lead);
+                }
+                _ => {
+                    let lead = [0xfeu8, 0x90, 0xf1, 0xf4][(seed / 5 % 4) as usize];
+                    put8(c, TEXT_IN, lead);
+                }
+            }
+            c.g[A0][0] = sx(TEXT_OUT);
+            c.g[A1][0] = sx(TEXT_IN);
+        });
     }
 
     // --- Utf8EncodeFromUCS2CodePt. ------------------------------------------------------------
@@ -1284,7 +1234,6 @@ mod tests {
     #[test]
     fn utf8_encode_from_ucs2_code_pt_boundary() {
         run_leaf(
-            ssx3_ee::s14::f_003ef6f8__generated,
             a_utf8_encode_from_ucs2_code_pt,
             0x003e_f6f8,
             80,
@@ -1333,27 +1282,21 @@ mod tests {
 
     #[test]
     fn utf8_translate_code_pt_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003ef770__generated,
-            a_utf8_translate_code_pt,
-            0x003e_f770,
-            128,
-            &|c, r, seed| {
-                write_translation_table(c);
-                fill(c, r, TEXT_OUT, 0x40 / 4);
-                let codes = [
-                    0x0000u32, 0x0040, 0x0041, 0x0042, 0x0043, 0x0044, 0x00ff, 0x0100, 0x0101,
-                    0x0102, 0x0103, 0xffff, 0x12345,
-                ];
-                let repls = [0u32, 0xff, 0x3f, 0x41, 0x80];
-                let code = codes[(seed % codes.len() as u32) as usize];
-                let repl = repls[((seed / 13) % repls.len() as u32) as usize];
-                c.g[A0][0] = sx(TEXT_OUT);
-                c.g[A1][0] = sx(TEXT_TABLE);
-                c.g[A2][0] = sx(code);
-                c.g[A3][0] = 0x1234_5678_0000_0000 | repl as u64 | (r.next_u32() as u64 & 0xff00);
-            },
-        );
+        run_leaf(a_utf8_translate_code_pt, 0x003e_f770, 128, &|c, r, seed| {
+            write_translation_table(c);
+            fill(c, r, TEXT_OUT, 0x40 / 4);
+            let codes = [
+                0x0000u32, 0x0040, 0x0041, 0x0042, 0x0043, 0x0044, 0x00ff, 0x0100, 0x0101, 0x0102,
+                0x0103, 0xffff, 0x12345,
+            ];
+            let repls = [0u32, 0xff, 0x3f, 0x41, 0x80];
+            let code = codes[(seed % codes.len() as u32) as usize];
+            let repl = repls[((seed / 13) % repls.len() as u32) as usize];
+            c.g[A0][0] = sx(TEXT_OUT);
+            c.g[A1][0] = sx(TEXT_TABLE);
+            c.g[A2][0] = sx(code);
+            c.g[A3][0] = 0x1234_5678_0000_0000 | repl as u64 | (r.next_u32() as u64 & 0xff00);
+        });
     }
 
     // --- Utf8Strip. ---------------------------------------------------------------------------
@@ -1382,20 +1325,14 @@ mod tests {
 
     #[test]
     fn utf8_strip_boundary() {
-        run(
-            ssx3_ee::s14::f_003ef808__generated,
-            a_utf8_strip,
-            0x003e_f808,
-            64,
-            &|c, r, seed| {
-                utf8_in_fixture(c, r, seed);
-                let max = [96u32, 1, 2, 3][((seed / 8) % 4) as usize];
-                c.g[A0][0] = sx(TEXT_OUT);
-                c.g[A1][0] = sx(max);
-                c.g[A2][0] = sx(TEXT_IN);
-                c.g[A3][0] = sx(0xff);
-            },
-        );
+        run(a_utf8_strip, 0x003e_f808, 64, &|c, r, seed| {
+            utf8_in_fixture(c, r, seed);
+            let max = [96u32, 1, 2, 3][((seed / 8) % 4) as usize];
+            c.g[A0][0] = sx(TEXT_OUT);
+            c.g[A1][0] = sx(max);
+            c.g[A2][0] = sx(TEXT_IN);
+            c.g[A3][0] = sx(0xff);
+        });
     }
 
     // --- Utf8Replace. ------------------------------------------------------------------------
@@ -1405,21 +1342,15 @@ mod tests {
 
     #[test]
     fn utf8_replace_boundary() {
-        run(
-            ssx3_ee::s14::f_003ef828__generated,
-            a_utf8_replace,
-            0x003e_f828,
-            160,
-            &|c, r, seed| {
-                utf8_in_fixture(c, r, seed);
-                let max = [96u32, 96, 96, 8, 3, 1][((seed / 8) % 6) as usize];
-                let repl = [0u32, 0xff, b'?' as u32, 0x80][((seed / 48) % 4) as usize];
-                c.g[A0][0] = sx(TEXT_OUT);
-                c.g[A1][0] = sx(max);
-                c.g[A2][0] = sx(TEXT_IN);
-                c.g[A3][0] = sx(repl);
-            },
-        );
+        run(a_utf8_replace, 0x003e_f828, 160, &|c, r, seed| {
+            utf8_in_fixture(c, r, seed);
+            let max = [96u32, 96, 96, 8, 3, 1][((seed / 8) % 6) as usize];
+            let repl = [0u32, 0xff, b'?' as u32, 0x80][((seed / 48) % 4) as usize];
+            c.g[A0][0] = sx(TEXT_OUT);
+            c.g[A1][0] = sx(max);
+            c.g[A2][0] = sx(TEXT_IN);
+            c.g[A3][0] = sx(repl);
+        });
     }
 
     // --- Utf8StrLen. -------------------------------------------------------------------------
@@ -1428,28 +1359,22 @@ mod tests {
 
     #[test]
     fn utf8_str_len_boundary() {
-        run(
-            ssx3_ee::s14::f_003ef940__generated,
-            a_utf8_str_len,
-            0x003e_f940,
-            120,
-            &|c, r, seed| {
-                fill(c, r, TEXT_IN, 0x400 / 4);
-                clear_bytes(c, TEXT_IN, 0x400);
-                let cases: [&[u8]; 8] = [
-                    b"\0",
-                    b"A\0",
-                    b"AB\0",
-                    b"\xc2\xa2\0",
-                    b"\xe2\x82\xac\0",
-                    b"A\xc2\xa2z\0",
-                    b"\xf0\x9f\x99\x82AB\0",
-                    b"\xc0\x80\xe0\x80\x80\0",
-                ];
-                fill_bytes(c, TEXT_IN, cases[(seed % 8) as usize]);
-                c.g[A0][0] = sx(TEXT_IN);
-            },
-        );
+        run(a_utf8_str_len, 0x003e_f940, 120, &|c, r, seed| {
+            fill(c, r, TEXT_IN, 0x400 / 4);
+            clear_bytes(c, TEXT_IN, 0x400);
+            let cases: [&[u8]; 8] = [
+                b"\0",
+                b"A\0",
+                b"AB\0",
+                b"\xc2\xa2\0",
+                b"\xe2\x82\xac\0",
+                b"A\xc2\xa2z\0",
+                b"\xf0\x9f\x99\x82AB\0",
+                b"\xc0\x80\xe0\x80\x80\0",
+            ];
+            fill_bytes(c, TEXT_IN, cases[(seed % 8) as usize]);
+            c.g[A0][0] = sx(TEXT_IN);
+        });
     }
 
     // --- Utf8EncodeFromUCS2. -----------------------------------------------------------------
@@ -1459,34 +1384,28 @@ mod tests {
 
     #[test]
     fn utf8_encode_from_ucs2_boundary() {
-        run(
-            ssx3_ee::s14::f_003ef9b8__generated,
-            a_utf8_encode_from_ucs2,
-            0x003e_f9b8,
-            96,
-            &|c, r, seed| {
-                fill(c, r, TEXT_OUT, 0x400 / 4);
-                clear_bytes(c, TEXT_IN, 0x100);
-                let cases: [&[u16]; 8] = [
-                    &[0],
-                    &[0x7f, 0],
-                    &[0x80, 0],
-                    &[0x7ff, 0],
-                    &[0x800, 0],
-                    &[0xffff, 0],
-                    &[0x41, 0x80, 0xffff, 0],
-                    &[0x7f, 0x7ff, 0x800, 0],
-                ];
-                for (i, &cp) in cases[(seed % 8) as usize].iter().enumerate() {
-                    put16(c, TEXT_IN + 2 * i as u32, cp);
-                }
-                let size = [96u32, 8, 4, 3, 1, 0xffff_ffff][((seed / 8) % 6) as usize];
-                c.g[A0][0] = sx(TEXT_OUT);
-                c.g[A1][0] = sx(size);
-                c.g[A2][0] = sx(TEXT_IN);
-                let _ = r;
-            },
-        );
+        run(a_utf8_encode_from_ucs2, 0x003e_f9b8, 96, &|c, r, seed| {
+            fill(c, r, TEXT_OUT, 0x400 / 4);
+            clear_bytes(c, TEXT_IN, 0x100);
+            let cases: [&[u16]; 8] = [
+                &[0],
+                &[0x7f, 0],
+                &[0x80, 0],
+                &[0x7ff, 0],
+                &[0x800, 0],
+                &[0xffff, 0],
+                &[0x41, 0x80, 0xffff, 0],
+                &[0x7f, 0x7ff, 0x800, 0],
+            ];
+            for (i, &cp) in cases[(seed % 8) as usize].iter().enumerate() {
+                put16(c, TEXT_IN + 2 * i as u32, cp);
+            }
+            let size = [96u32, 8, 4, 3, 1, 0xffff_ffff][((seed / 8) % 6) as usize];
+            c.g[A0][0] = sx(TEXT_OUT);
+            c.g[A1][0] = sx(size);
+            c.g[A2][0] = sx(TEXT_IN);
+            let _ = r;
+        });
     }
 }
 
@@ -1495,14 +1414,13 @@ mod sort_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::net_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const SORT: u32 = 0x003e_f210;
     const ITEMS: u32 = OBJECT + 0x3000;
 
     /// The function returns nothing; the original leaves an address of its frame.
     fn old(c: &mut Cpu) {
-        s14::f_003ef210__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
         c.g[V0][0] = 0;
     }
 

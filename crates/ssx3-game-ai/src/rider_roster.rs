@@ -131,8 +131,7 @@ mod tests {
 
     fn fake_is_loaded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            let body = ssx3_ee::s00::f_0011d640__generated;
-            return fall_back(c, prev_cell(fake_is_loaded), body);
+            return fall_back(c, prev_cell(fake_is_loaded));
         }
         let k = c.bus.read32(CALLS);
         c.bus.write32(CALLS, k + 1);
@@ -174,13 +173,7 @@ mod tests {
         c.bus.write64(RESULT + 8, stack_token(c.g[SP][0]));
     }
 
-    fn check(
-        old: GuestFn,
-        typed: GuestFn,
-        entry: u32,
-        seeds: u32,
-        fixture: &dyn Fn(&mut Cpu, u32),
-    ) {
+    fn check(typed: GuestFn, entry: u32, seeds: u32, fixture: &dyn Fn(&mut Cpu, u32)) {
         let setup = |c: &mut Cpu, seed: u32| {
             fakes::machine(c, seed, 0x4129, 0);
             c.pc = entry;
@@ -188,17 +181,13 @@ mod tests {
             c.g[A0][0] = AI as u64;
             fixture(c, seed);
         };
-        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(typed, seeds, &setup, fakes::kernel_map, &[]);
     }
 
     #[test]
     fn ai_get_frame_counter_boundary() {
         const FRAMES: [u32; 4] = [0, 1, 0x7fff_ffff, 0x8000_0000];
         check(
-            |c| {
-                ssx3_ee::s00::f_001298c8__generated(c);
-                journal(c)
-            },
             |c| {
                 frame_counter(c);
                 journal(c)
@@ -237,21 +226,13 @@ mod tests {
         let run = |seeds, stop| {
             check(
                 |c| {
-                    ssx3_ee::s00::f_0012a180__generated(c);
-                    journal(c)
-                },
-                |c| {
                     all_riders_loaded(c);
                     journal(c)
                 },
                 0x0012_a180,
                 seeds,
                 &|c, seed| {
-                    hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011D640),
-                        fake_is_loaded,
-                        prev_cell(fake_is_loaded),
-                    );
+                    hook(0x0011_d640, fake_is_loaded, prev_cell(fake_is_loaded));
                     c.bus.write32(GATE, MAGIC);
                     c.bus.write32(STOP_AT, stop);
                     // The longest one first, for the unwinds.
@@ -300,10 +281,6 @@ mod tests {
         // `players` is a 2-word table (computers follow at +0x48): the game never has a larger count.
         const COUNTS: [u32; 5] = [2, 2, 1, 0, u32::MAX];
         check(
-            |c| {
-                ssx3_ee::s00::f_0012a250__generated(c);
-                journal(c)
-            },
             |c| {
                 all_players_finished(c);
                 journal(c)

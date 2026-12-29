@@ -1120,7 +1120,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1129,7 +1129,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1213,15 +1213,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), the answer tables, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1306,11 +1299,6 @@ mod tests {
 
     // --- Rider_GetStartDistToFinish. -------------------------------------------------------------
 
-    fn old_dist(c: &mut Cpu) {
-        ssx3_ee::s00::f_00113130__generated(c);
-        store_f0(c);
-    }
-
     fn new_dist(c: &mut Cpu) {
         a_rider_get_start_dist_to_finish(c);
         store_f0(c);
@@ -1320,7 +1308,7 @@ mod tests {
     /// alignments of the rider within its words).
     #[test]
     fn rider_get_start_dist_to_finish_boundary() {
-        run(old_dist, new_dist, 0x0011_3130, 60, &|c, r| {
+        run(new_dist, 0x0011_3130, 60, &|c, r| {
             fill(c, r, THIS, 0x400);
             c.g[A0][0] = sx(THIS + 4 * (r.next_u32() % 4));
             let w = rp(r, &FLOATS);
@@ -1329,11 +1317,6 @@ mod tests {
     }
 
     // --- Rider_ResetMissionMetrix. ---------------------------------------------------------------
-
-    fn old_metrix(c: &mut Cpu) {
-        ssx3_ee::s00::f_0010f2b8__generated(c);
-        store_v0(c);
-    }
 
     fn new_metrix(c: &mut Cpu) {
         a_rider_reset_mission_metrix(c);
@@ -1345,7 +1328,7 @@ mod tests {
     /// callee left them).
     #[test]
     fn rider_reset_mission_metrix_boundary() {
-        run(old_metrix, new_metrix, 0x0010_f2b8, 60, &|c, r| {
+        run(new_metrix, 0x0010_f2b8, 60, &|c, r| {
             fill(c, r, THIS, 0x400);
             fill_answers_v(c, r, &[0, 1, 0x40, 0x1_0000_0000, u64::MAX, 0x8000_0000]);
             c.g[A0][0] = sx(THIS);
@@ -1378,25 +1361,13 @@ mod tests {
     /// offset` only.
     #[test]
     fn rider_base_update_fx_boundary() {
-        run(
-            ssx3_ee::s00::f_00111948__generated,
-            a_rider_base_update_fx,
-            0x0011_1948,
-            200,
-            &fx_fixture,
-        );
+        run(a_rider_base_update_fx, 0x0011_1948, 200, &fx_fixture);
     }
 
     /// As the update pass, over the eleven render calls.
     #[test]
     fn rider_base_render_fx_boundary() {
-        run(
-            ssx3_ee::s00::f_001119f8__generated,
-            a_rider_base_render_fx,
-            0x0011_19f8,
-            200,
-            &fx_fixture,
-        );
+        run(a_rider_base_render_fx, 0x0011_19f8, 200, &fx_fixture);
     }
 
     // --- AI_ResetRiderRelations. -----------------------------------------------------------------
@@ -1408,29 +1379,23 @@ mod tests {
     /// default distance any word.
     #[test]
     fn ai_reset_rider_relations_boundary() {
-        run(
-            ssx3_ee::s00::f_0010f3b8__generated,
-            a_ai_reset_rider_relations,
-            0x0010_f3b8,
-            200,
-            &|c, r| {
-                fill(c, r, AI, 0x40);
-                let count = pick(r, &[0, 1, 2, 3, 4, 5, 6, 6, 0xffff_fffd, 0xffff_ffff]);
-                put32(c, AI + AI_RIDER_COUNT, count);
-                put32(c, GAME_GP - LIT_RELATION_DISTANCE, 0x501502f9);
-                for i in 0..8 {
-                    let rider = RIDERS + 0x1000 * i;
-                    fill(c, r, rider, 0x200);
-                    put32(c, AI + AI_RIDERS + 4 * i, rider);
-                    put32(c, rider + R_CONTROLLER, VT);
-                }
-                let delta = pick(r, &[0, 4, 8, 0xfff8]);
-                put_vtable_slot(c, VT, SLOT_CONTROLLER_QUERY, delta, VFN);
-                fill_answers_v(c, r, &[0, 1, 2, 0x1_0000_0000, u64::MAX, 0x8000_0000, 0x40]);
-                fill_answers_f(c, r, &FLOATS);
-                c.g[A0][0] = sx(AI);
-            },
-        );
+        run(a_ai_reset_rider_relations, 0x0010_f3b8, 200, &|c, r| {
+            fill(c, r, AI, 0x40);
+            let count = pick(r, &[0, 1, 2, 3, 4, 5, 6, 6, 0xffff_fffd, 0xffff_ffff]);
+            put32(c, AI + AI_RIDER_COUNT, count);
+            put32(c, GAME_GP - LIT_RELATION_DISTANCE, 0x501502f9);
+            for i in 0..8 {
+                let rider = RIDERS + 0x1000 * i;
+                fill(c, r, rider, 0x200);
+                put32(c, AI + AI_RIDERS + 4 * i, rider);
+                put32(c, rider + R_CONTROLLER, VT);
+            }
+            let delta = pick(r, &[0, 4, 8, 0xfff8]);
+            put_vtable_slot(c, VT, SLOT_CONTROLLER_QUERY, delta, VFN);
+            fill_answers_v(c, r, &[0, 1, 2, 0x1_0000_0000, u64::MAX, 0x8000_0000, 0x40]);
+            fill_answers_f(c, r, &FLOATS);
+            c.g[A0][0] = sx(AI);
+        });
     }
 
     // --- Rider_InitTrackPaths. -------------------------------------------------------------------
@@ -1464,25 +1429,19 @@ mod tests {
     /// `Rider_Place`).
     #[test]
     fn rider_init_track_paths_boundary() {
-        run(
-            ssx3_ee::s00::f_00112180__generated,
-            a_rider_init_track_paths,
-            0x0011_2180,
-            260,
-            &|c, r| {
-                rider_with_paths(c, r);
-                fill_answers_f(c, r, &FLOATS);
-                fill_answers_q(c, r, &SMALL);
-                fill_answers_v(c, r, &[0, 1, 0x80_0000]);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = [0u64, 1, 2, 0x1_0000_0000, u64::MAX, 0, 1, 0xffff_ffff]
-                    [(r.next_u32() % 8) as usize];
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(a_rider_init_track_paths, 0x0011_2180, 260, &|c, r| {
+            rider_with_paths(c, r);
+            fill_answers_f(c, r, &FLOATS);
+            fill_answers_q(c, r, &SMALL);
+            fill_answers_v(c, r, &[0, 1, 0x80_0000]);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = [0u64, 1, 2, 0x1_0000_0000, u64::MAX, 0, 1, 0xffff_ffff]
+                [(r.next_u32() % 8) as usize];
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Rider_SnapToNearestAIPath. --------------------------------------------------------------
@@ -1496,7 +1455,6 @@ mod tests {
     #[test]
     fn rider_snap_to_nearest_ai_path_boundary() {
         run(
-            ssx3_ee::s00::f_00112d58__generated,
             a_rider_snap_to_nearest_ai_path,
             0x0011_2d58,
             400,
@@ -1539,61 +1497,55 @@ mod tests {
     /// cursor records and the ids all take values.
     #[test]
     fn rider_base_load_state_boundary() {
-        run(
-            ssx3_ee::s00::f_00111d98__generated,
-            a_rider_base_load_state,
-            0x0011_1d98,
-            220,
-            &|c, r| {
-                fill(c, r, THIS, 0x400);
-                fill(c, r, PART, 0x400);
-                put32(c, THIS + R_PART, PART);
-                for (k, off) in [P_MODEL, P_ANIM, P_AIR_PREDICTOR, P_METRIX]
-                    .into_iter()
-                    .enumerate()
-                {
-                    put32(c, PART + off, F + 0x5000 + 0x100 * k as u32);
-                }
-                let focus = pick(r, &[0, FOCUS]);
-                put32(c, PART + P_FOCUS_BOX, focus);
-                put32(c, PART + P_RESOURCE_A, RECORDS);
-                put32(c, PART + P_RESOURCE_B, RECORDS + 0x20);
-                put32(c, PART + R_AI_STATE, RECORDS + 0x40);
-                put32(c, PART + R_TRACK_STATE, RECORDS + 0x80);
-                // The resource table: `gp[0x16c8]` -> global -> table -> entries (index 0, 2:
-                // entries; 1: empty; 3: entry with the slots).
-                put32(c, GAME_GP + GP_RESOURCE_TABLE, GLOBAL);
-                put32(c, GLOBAL, TABLE);
-                hold_live::<World>(c, GLOBAL);
-                put32(c, TABLE + 8, ENTRIES);
-                for (i, e) in [ENTRY, 0, ENTRY, ENTRY].into_iter().enumerate() {
-                    put32(c, ENTRIES + 4 * i as u32, e);
-                }
-                put32(c, ENTRY + 0xc, SLOTS);
-                for i in 0..4 {
-                    let any = r.next_u32();
-                    let w = pick(r, &[0, 0x0000_0100, 0x1234_5600, 0x0000_00ff, any]);
-                    put32(c, SLOTS + 4 * i, w);
-                }
-                // The stream and its `read`.
-                put32(c, STREAM, STREAM_VT);
-                let delta = pick(r, &[0, 4, 8, 0xfff8]);
-                put_vtable_slot(c, STREAM_VT, SLOT_STREAM_READ, delta, STREAM_FN);
-                let ids = [
-                    0xffff_ffffu64,
-                    0,
-                    0x0102,
-                    0x0201,
-                    0x0003,
-                    0x0300,
-                    0x0100,
-                    0xffff_ffff,
-                    0x0203,
-                ];
-                fill_answers_v(c, r, &ids);
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = sx(STREAM);
-            },
-        );
+        run(a_rider_base_load_state, 0x0011_1d98, 220, &|c, r| {
+            fill(c, r, THIS, 0x400);
+            fill(c, r, PART, 0x400);
+            put32(c, THIS + R_PART, PART);
+            for (k, off) in [P_MODEL, P_ANIM, P_AIR_PREDICTOR, P_METRIX]
+                .into_iter()
+                .enumerate()
+            {
+                put32(c, PART + off, F + 0x5000 + 0x100 * k as u32);
+            }
+            let focus = pick(r, &[0, FOCUS]);
+            put32(c, PART + P_FOCUS_BOX, focus);
+            put32(c, PART + P_RESOURCE_A, RECORDS);
+            put32(c, PART + P_RESOURCE_B, RECORDS + 0x20);
+            put32(c, PART + R_AI_STATE, RECORDS + 0x40);
+            put32(c, PART + R_TRACK_STATE, RECORDS + 0x80);
+            // The resource table: `gp[0x16c8]` -> global -> table -> entries (index 0, 2:
+            // entries; 1: empty; 3: entry with the slots).
+            put32(c, GAME_GP + GP_RESOURCE_TABLE, GLOBAL);
+            put32(c, GLOBAL, TABLE);
+            hold_live::<World>(c, GLOBAL);
+            put32(c, TABLE + 8, ENTRIES);
+            for (i, e) in [ENTRY, 0, ENTRY, ENTRY].into_iter().enumerate() {
+                put32(c, ENTRIES + 4 * i as u32, e);
+            }
+            put32(c, ENTRY + 0xc, SLOTS);
+            for i in 0..4 {
+                let any = r.next_u32();
+                let w = pick(r, &[0, 0x0000_0100, 0x1234_5600, 0x0000_00ff, any]);
+                put32(c, SLOTS + 4 * i, w);
+            }
+            // The stream and its `read`.
+            put32(c, STREAM, STREAM_VT);
+            let delta = pick(r, &[0, 4, 8, 0xfff8]);
+            put_vtable_slot(c, STREAM_VT, SLOT_STREAM_READ, delta, STREAM_FN);
+            let ids = [
+                0xffff_ffffu64,
+                0,
+                0x0102,
+                0x0201,
+                0x0003,
+                0x0300,
+                0x0100,
+                0xffff_ffff,
+                0x0203,
+            ];
+            fill_answers_v(c, r, &ids);
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = sx(STREAM);
+        });
     }
 }

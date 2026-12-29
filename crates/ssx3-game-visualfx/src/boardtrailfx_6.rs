@@ -540,7 +540,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
@@ -585,7 +584,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor), ssx3_ee::s09::f_002e4d70__generated);
+            return fall_back(c, prev_cell(fake_ctor));
         }
         let this = c.g[A0][0] as u32;
         c.sw(this, BASE_VTABLE as u64);
@@ -606,11 +605,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_dtor),
-                ssx3_ee::s00::f_0011b978__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_dtor));
         }
         c.g[V0][0] = 0;
         if c.bus.read32(CFG_UNWIND) & UNWIND_RIDER_DTOR != 0 {
@@ -622,11 +617,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         c.g[V0][0] = 0;
         if c.bus.read32(CFG_UNWIND) & UNWIND_DELETE != 0 {
@@ -639,27 +630,10 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4D70),
-                fake_ctor,
-                prev_cell(fake_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B978),
-                fake_rider_dtor,
-                prev_cell(fake_rider_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EB938),
-                fake_draw_rect,
-                prev_cell(fake_draw_rect),
-            );
+            hook(0x002e_4d70, fake_ctor, prev_cell(fake_ctor));
+            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x002e_b938, fake_draw_rect, prev_cell(fake_draw_rect));
         });
     }
 
@@ -689,10 +663,6 @@ mod tests {
     // table2+8) and ordinary/negative deltas; unwind at each callee. Event back-edges are not
     // reached at 60 Hz (native code charges no cycles).
 
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002eac60__generated(c);
-    }
-
     fn new_dtor(c: &mut Cpu) {
         a_rider_base_dtor_power_up_trail(c);
     }
@@ -700,7 +670,7 @@ mod tests {
     #[test]
     fn rider_base_dtor_power_up_trail_boundary() {
         const ENTRY: u32 = 0x002e_ac60;
-        fakes::boundary(old_dtor, new_dtor, 64, &|c, seed| {
+        fakes::boundary(new_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, POWER_TABLE_1, 0x48 / 4);
             fill(c, &mut r, POWER_TABLE_2, 0xb0 / 4);
@@ -749,12 +719,6 @@ mod tests {
     // caller-saved f12/f13 clobbers) must not affect the pre-call rect snapshot or float words;
     // noncanonical high bits in a0/a1 and whole 64-bit return value in v0.
 
-    fn old_ctor_random(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ebd88__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ctor_random(c: &mut Cpu) {
         a_transition_effect_ctor_random(c);
         let v = c.g[V0][0];
@@ -764,7 +728,7 @@ mod tests {
     #[test]
     fn transition_effect_ctor_random_boundary() {
         const ENTRY: u32 = 0x002e_bd88;
-        fakes::boundary(old_ctor_random, new_ctor_random, 64, &|c, seed| {
+        fakes::boundary(new_ctor_random, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, RECT, 0x40 / 4);
             fill(c, &mut r, THIS, 0x100 / 4);
@@ -913,10 +877,6 @@ mod tests {
         );
     }
 
-    fn pack_old(c: &mut Cpu) {
-        old_pack(c);
-    }
-
     fn pack_new(c: &mut Cpu) {
         a_pack_vertex(c);
     }
@@ -930,7 +890,6 @@ mod tests {
     #[test]
     fn pack_vertex_boundary() {
         boundary_mapped(
-            pack_old,
             pack_new,
             128,
             &|c, seed| {
@@ -1001,11 +960,7 @@ mod tests {
 
     fn fake_draw_rect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_rect),
-                ssx3_ee::s09::f_002eb938__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_rect));
         }
         // Record both rectangles' words (the typed side must lend the same values).
         let n = c.bus.read32(LOG_R_N);
@@ -1062,10 +1017,6 @@ mod tests {
         }
     }
 
-    fn draw_old(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ec060__generated(c);
-    }
-
     fn draw_new(c: &mut Cpu) {
         a_ccircle_tobj_draw(c);
     }
@@ -1078,7 +1029,6 @@ mod tests {
     #[test]
     fn ccircle_tobj_draw_boundary() {
         boundary_mapped(
-            draw_old,
             draw_new,
             252,
             &|c, seed| {

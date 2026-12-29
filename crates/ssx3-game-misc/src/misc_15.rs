@@ -664,7 +664,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -743,12 +742,6 @@ mod tests {
     // --- HUFF_is. ---
     // Branches: hit on the first through sixth magic compare, and a miss through all six.
 
-    fn old_huff_is(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c84a0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_huff_is(c: &mut Cpu) {
         a_huff_is(c);
         let v = c.g[V0][0];
@@ -757,7 +750,7 @@ mod tests {
 
     #[test]
     fn huff_is_boundary() {
-        fakes::boundary(old_huff_is, new_huff_is, 64, &|c, seed| {
+        fakes::boundary(new_huff_is, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_84a0);
             let magics = [0x30fbu32, 0x31fb, 0x32fb, 0x33fb, 0x34fb, 0x35fb];
             let m = match seed % 8 {
@@ -774,12 +767,6 @@ mod tests {
     // --- HUFF_size. ---
     // Branches: header bit 0x100 set (size at +5) and clear (size at +2); varied 3-byte values.
 
-    fn old_huff_size(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c8550__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_huff_size(c: &mut Cpu) {
         a_huff_size(c);
         let v = c.g[V0][0];
@@ -788,7 +775,7 @@ mod tests {
 
     #[test]
     fn huff_size_boundary() {
-        fakes::boundary(old_huff_size, new_huff_size, 64, &|c, seed| {
+        fakes::boundary(new_huff_size, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_8550);
             let magic: u16 = if seed % 2 == 0 { 0x30fb } else { 0x31fb };
             c.bus.write8(IN, (magic >> 8) as u8);
@@ -806,11 +793,7 @@ mod tests {
 
     fn fake_decode_stream(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_decode_stream),
-                ssx3_ee::s08::f_002c76c0__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_decode_stream));
         }
         if c.bus.read32(CFG_UNWIND) != 0 {
             c.pc = 0xdead_0000;
@@ -822,17 +805,11 @@ mod tests {
 
     fn arm_decode(c: &mut Cpu) {
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C76C0),
+            0x002c_76c0,
             fake_decode_stream,
             fakes::prev_cell(fake_decode_stream),
         );
         c.bus.write32(GATE, MAGIC);
-    }
-
-    fn old_huff_decode(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c85a0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
     }
 
     fn new_huff_decode(c: &mut Cpu) {
@@ -843,7 +820,7 @@ mod tests {
 
     #[test]
     fn huff_decode_boundary() {
-        fakes::boundary(old_huff_decode, new_huff_decode, 64, &|c, seed| {
+        fakes::boundary(new_huff_decode, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_85a0);
             arm_decode(c);
             let pack = IN + 0x20 * (seed % 4);
@@ -867,10 +844,6 @@ mod tests {
     // Branches: empty run (loop skipped) and runs of 1, 2, 4, 8 and 16..47 bytes (loop and
     // back-edge); the event check is not due in 60 Hz fixtures.
 
-    fn old_huff_delta_encode(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c85c0__generated(c);
-    }
-
     fn new_huff_delta_encode(c: &mut Cpu) {
         a_huff_delta_encode(c);
     }
@@ -878,7 +851,6 @@ mod tests {
     #[test]
     fn huff_delta_encode_boundary() {
         fakes::boundary_mapped(
-            old_huff_delta_encode,
             new_huff_delta_encode,
             48,
             &|c, seed| {
@@ -908,17 +880,13 @@ mod tests {
     // Branches: narrow writes that flush no byte, one byte and two bytes; wide writes of 17,
     // 24, 32, 33, 40 and 48 bits (recursive split, including nested splits); event check not due.
 
-    fn old_huff_writebits(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c8600__generated(c);
-    }
-
     fn new_huff_writebits(c: &mut Cpu) {
         a_huff_writebits(c);
     }
 
     #[test]
     fn huff_writebits_boundary() {
-        fakes::boundary(old_huff_writebits, new_huff_writebits, 64, &|c, seed| {
+        fakes::boundary(new_huff_writebits, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_8600);
             let classes: [(u32, u32); 16] = [
                 (0, 3),
@@ -951,17 +919,13 @@ mod tests {
     // Branches: leaf stamp, one internal level and two/three internal levels (both recursive
     // calls), depths 1..5, prefilled bitsarray and dirty neighbouring table words.
 
-    fn old_huff_treechase(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c86f8__generated(c);
-    }
-
     fn new_huff_treechase(c: &mut Cpu) {
         a_huff_treechase(c);
     }
 
     #[test]
     fn huff_treechase_boundary() {
-        fakes::boundary(old_huff_treechase, new_huff_treechase, 64, &|c, seed| {
+        fakes::boundary(new_huff_treechase, 64, &|c, seed| {
             let _r = prepare(c, seed, 0x002c_86f8);
             for i in 0..256u32 {
                 wr32(c, S + BITSARRAY + 4 * i, 0x5a5a_5a5a);
@@ -993,17 +957,13 @@ mod tests {
     // treechase leaf and internal recursion. Unreached: event back-edge delivery (60 Hz fixtures
     // never make an event due); uninitialised id[0] is zero in both (Rust array and zero stack).
 
-    fn old_huff_maketree(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c8770__generated(c);
-    }
-
     fn new_huff_maketree(c: &mut Cpu) {
         a_huff_maketree(c);
     }
 
     #[test]
     fn huff_maketree_boundary() {
-        fakes::boundary(old_huff_maketree, new_huff_maketree, 64, &|c, seed| {
+        fakes::boundary(new_huff_maketree, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_8770);
             fill(c, &mut r, S, 0x31ec / 4);
             for i in 0..256u32 {
@@ -1041,12 +1001,6 @@ mod tests {
     // 1..3 with the repeat code unused (count zero), used with cost below the current best and
     // used with cost above it; remaining 0, 0x5b, 0xfc and 0x10001; recursive calls recorded.
 
-    fn old_huff_minrep(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c8970__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_huff_minrep(c: &mut Cpu) {
         a_huff_minrep(c);
         let v = c.g[V0][0];
@@ -1055,7 +1009,7 @@ mod tests {
 
     #[test]
     fn huff_minrep_boundary() {
-        fakes::boundary(old_huff_minrep, new_huff_minrep, 96, &|c, seed| {
+        fakes::boundary(new_huff_minrep, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_8970);
             init_tables(c, S);
             wr32(c, S + CLUE, 3);
@@ -1104,17 +1058,13 @@ mod tests {
     // fixed bands, including 0x80000000/0xffffffff; pending bit counts 0, 5 and 7; recursive
     // writebits splits for the wide prefixes.
 
-    fn old_huff_writenum(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c8a78__generated(c);
-    }
-
     fn new_huff_writenum(c: &mut Cpu) {
         a_huff_writenum(c);
     }
 
     #[test]
     fn huff_writenum_boundary() {
-        fakes::boundary(old_huff_writenum, new_huff_writenum, 64, &|c, seed| {
+        fakes::boundary(new_huff_writenum, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_8a78);
             let values: [u32; 30] = [
                 0,
@@ -1160,17 +1110,13 @@ mod tests {
     // Branchless: varied clue symbols (0..4 and 255), varied escape values (0..0xffffffff) and
     // pending bit counts; the three calls (writebits, writenum 0, writebits 9) are compared.
 
-    fn old_huff_writeexp(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c8c30__generated(c);
-    }
-
     fn new_huff_writeexp(c: &mut Cpu) {
         a_huff_writeexp(c);
     }
 
     #[test]
     fn huff_writeexp_boundary() {
-        fakes::boundary(old_huff_writeexp, new_huff_writeexp, 48, &|c, seed| {
+        fakes::boundary(new_huff_writeexp, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_8c30);
             setup_writer(c, &mut r, S, seed % 8);
             let clue = [0u32, 1, 2, 3, 4, 255][(seed % 6) as usize];
@@ -1186,17 +1132,13 @@ mod tests {
     // Branches: idx equal to the clue (writeexp path) and different (direct writebits path), with
     // clue values 0..4 and varied pending bits.
 
-    fn old_huff_writecode(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c8ca8__generated(c);
-    }
-
     fn new_huff_writecode(c: &mut Cpu) {
         a_huff_writecode(c);
     }
 
     #[test]
     fn huff_writecode_boundary() {
-        fakes::boundary(old_huff_writecode, new_huff_writecode, 48, &|c, seed| {
+        fakes::boundary(new_huff_writecode, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_8ca8);
             setup_writer(c, &mut r, S, seed % 8);
             let clue = (seed % 5) as u32;
@@ -1215,10 +1157,6 @@ mod tests {
     // --- HUFF_InitNumTables. ---
     // Branchless fill: the six band loops over a dirty 0x31ec-byte context.
 
-    fn old_huff_init_num_tables(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c8cf8__generated(c);
-    }
-
     fn new_huff_init_num_tables(c: &mut Cpu) {
         a_huff_init_num_tables(c);
     }
@@ -1226,7 +1164,6 @@ mod tests {
     #[test]
     fn huff_init_num_tables_boundary() {
         fakes::boundary_mapped(
-            old_huff_init_num_tables,
             new_huff_init_num_tables,
             16,
             &|c, seed| {

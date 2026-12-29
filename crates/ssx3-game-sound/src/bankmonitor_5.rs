@@ -867,7 +867,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -876,7 +876,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -951,15 +951,8 @@ mod tests {
         }
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -989,7 +982,6 @@ mod tests {
     #[test]
     fn path_set_volume_percent_boundary() {
         run(
-            ssx3_ee::s14::f_003d5508__generated,
             a_path_set_volume_percent,
             0x003d_5508,
             300,
@@ -1067,39 +1059,32 @@ mod tests {
     // unaligned 8-byte key copy at +0xc, five payload words, enable.
     #[test]
     fn bankmonitor_timer_set_boundary() {
-        run(
-            ssx3_ee::s08::f_002ad888__generated,
-            a_bankmonitor_timer_set,
-            0x002a_d888,
-            80,
-            &|c, r, seed| {
-                c.pc = 0x002a_d888;
-                let timer = TIMER_REC;
-                fill(c, r, timer, 0x30);
-                c.g[A0][0] = sx(timer);
-                c.g[A1][0] = sx(match seed % 5 {
-                    0 => 0,
-                    1 => 0xffff_ffff,
-                    2 => r.next_u32() % 5000,
-                    _ => r.next_u32(),
-                });
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A3][0] = sx(r.next_u32());
-                c.g[T0][0] = sx(r.next_u32());
-                c.g[T1][0] = sx(r.next_u32());
-                c.g[T2][0] = sx(r.next_u32());
-                c.g[T3][0] = sx(r.next_u32());
-            },
-        );
+        run(a_bankmonitor_timer_set, 0x002a_d888, 80, &|c, r, seed| {
+            c.pc = 0x002a_d888;
+            let timer = TIMER_REC;
+            fill(c, r, timer, 0x30);
+            c.g[A0][0] = sx(timer);
+            c.g[A1][0] = sx(match seed % 5 {
+                0 => 0,
+                1 => 0xffff_ffff,
+                2 => r.next_u32() % 5000,
+                _ => r.next_u32(),
+            });
+            c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A3][0] = sx(r.next_u32());
+            c.g[T0][0] = sx(r.next_u32());
+            c.g[T1][0] = sx(r.next_u32());
+            c.g[T2][0] = sx(r.next_u32());
+            c.g[T3][0] = sx(r.next_u32());
+        });
     }
 
     // Branches: timer is free / not free; the n-th free found before the end (n=1,2,3,47) or
     // not found (n=0, 48, 200, no free timers -> -1); the 48-iteration loop bound.
     #[test]
     fn bank_monitor_find_free_timer_boundary() {
-        wrapped!(old_free, ssx3_ee::s08::f_002adc30__generated);
         wrapped!(new_free, a_bank_monitor_find_free_timer);
-        run(old_free, new_free, 0x002a_dc30, 160, &|c, r, seed| {
+        run(new_free, 0x002a_dc30, 160, &|c, r, seed| {
             c.pc = 0x002a_dc30;
             let self_ = TIMERS_SELF;
             fill(c, r, self_, 0x240);
@@ -1132,9 +1117,8 @@ mod tests {
     // (`enx`, `frm`), and no underscore.
     #[test]
     fn speech_get_language_from_suffix_boundary() {
-        wrapped!(old_lang, ssx3_ee::s08::f_002b03b8__generated);
         wrapped!(new_lang, a_speech_get_language_from_suffix);
-        run(old_lang, new_lang, 0x002b_03b8, 120, &|c, r, seed| {
+        run(new_lang, 0x002b_03b8, 120, &|c, r, seed| {
             c.pc = 0x002b_03b8;
             fill(c, r, STRING - 0x40, 0x60);
             if seed % 9 == 8 {
@@ -1176,9 +1160,8 @@ mod tests {
     // call; not playing -> current request equal (start callback) or different (0).
     #[test]
     fn speech_system_stream_wait_callback_boundary() {
-        wrapped!(old_wait, ssx3_ee::s08::f_002b1348__generated);
         wrapped!(new_wait, a_speech_system_stream_wait_callback);
-        run(old_wait, new_wait, 0x002b_1348, 160, &|c, r, seed| {
+        run(new_wait, 0x002b_1348, 160, &|c, r, seed| {
             c.pc = 0x002b_1348;
             c.bus.write32(GAME_GP + STREAM_GP_SND, P_CHAIN);
             c.bus.write32(P_CHAIN, Q_CHAIN);
@@ -1241,9 +1224,8 @@ mod tests {
     // nonzero; matched at each table position and no match; 64-bit id/key high words.
     #[test]
     fn speech_system_apply_event_context_boundary() {
-        wrapped!(old_apply, ssx3_ee::s08::f_002b1520__generated);
         wrapped!(new_apply, a_speech_system_apply_event_context);
-        run(old_apply, new_apply, 0x002b_1520, 260, &|c, r, seed| {
+        run(new_apply, 0x002b_1520, 260, &|c, r, seed| {
             c.pc = 0x002b_1520;
             let self_ = SELF_AE;
             c.bus.write32(self_ + SPEECH_INSTANCES, SLOTS_ARR);
@@ -1318,9 +1300,8 @@ mod tests {
     // with the entry's stream index) and ClearPrebuffer's answer returned.
     #[test]
     fn speech_system_stream_start_callback_boundary() {
-        wrapped!(old_start, ssx3_ee::s08::f_002b1268__generated);
         wrapped!(new_start, a_speech_system_stream_start_callback);
-        run(old_start, new_start, 0x002b_1268, 200, &|c, r, seed| {
+        run(new_start, 0x002b_1268, 200, &|c, r, seed| {
             c.pc = 0x002b_1268;
             let self_ = SELF_A;
             let msg = MSG;
@@ -1380,7 +1361,6 @@ mod tests {
     #[test]
     fn bank_monitor_timer_kill_boundary() {
         run(
-            ssx3_ee::s08::f_002ad940__generated,
             a_bank_monitor_timer_kill,
             0x002a_d940,
             50,
@@ -1397,9 +1377,8 @@ mod tests {
     // index including 0x40000000 wrapping to slot 0.
     #[test]
     fn speech_system_is_instance_ready_boundary() {
-        wrapped!(old_ready, ssx3_ee::s08::f_002b0e28__generated);
         wrapped!(new_ready, a_speech_system_is_instance_ready);
-        run(old_ready, new_ready, 0x002b_0e28, 120, &|c, _r, seed| {
+        run(new_ready, 0x002b_0e28, 120, &|c, _r, seed| {
             c.pc = 0x002b_0e28;
             let self_ = SELF_A;
             let instances = INSTANCES;
@@ -1435,9 +1414,8 @@ mod tests {
     // called) or not; callback target is the real cRiderIface leaf returning 0.
     #[test]
     fn speech_system_on_spch_event_boundary() {
-        wrapped!(old_on, ssx3_ee::s08::f_002b0f48__generated);
         wrapped!(new_on, a_speech_system_on_spch_event);
-        run(old_on, new_on, 0x002b_0f48, 160, &|c, r, seed| {
+        run(new_on, 0x002b_0f48, 160, &|c, r, seed| {
             c.pc = 0x002b_0f48;
             let self_ = SELF_A;
             let instances = INSTANCES;
@@ -1482,9 +1460,8 @@ mod tests {
     // passed through (positive, negative, -1).
     #[test]
     fn speech_system_spch_event_callback_boundary() {
-        wrapped!(old_cb, ssx3_ee::s08::f_002af8a8__generated);
         wrapped!(new_cb, a_speech_system_spch_event_callback);
-        run(old_cb, new_cb, 0x002af8a8, 80, &|c, r, seed| {
+        run(new_cb, 0x002af8a8, 80, &|c, r, seed| {
             c.pc = 0x002a_f8a8;
             c.bus.write32(
                 GAME_GP + STREAM_GP_SPCH_BLOCKED,
@@ -1500,7 +1477,6 @@ mod tests {
     #[test]
     fn speech_system_clear_prebuffer_boundary() {
         run(
-            ssx3_ee::s08::f_002b1248__generated,
             a_speech_system_clear_prebuffer,
             0x002b_1248,
             80,

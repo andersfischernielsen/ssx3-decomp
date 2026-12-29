@@ -678,7 +678,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, adopt_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::inseq_state::{InSeq, NODE_PLAYER, ScriptMainNode};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 100;
@@ -726,15 +725,8 @@ mod tests {
         }
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -769,7 +761,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -777,30 +769,30 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gate_fakes! {
-        (fk_static_init, PV_STATIC_INIT, REPLAY_STATIC_INIT_DESTROY, ssx3_ee::s07::OVERRIDE_002718E8, ssx3_ee::s07::f_002718e8__generated),
-        (fk_heap_delete, PV_HEAP_DELETE, INSEQ_HEAP_DELETE, ssx3_ee::s07::OVERRIDE_002724E8, ssx3_ee::s07::f_002724e8__generated),
-        (fk_free_sequence, PV_FREE_SEQUENCE, INSEQ_FREE_SEQUENCE, ssx3_ee::s07::OVERRIDE_002729A8, ssx3_ee::s07::f_002729a8__generated),
-        (fk_play, PV_PLAY, INSEQ_PLAY, ssx3_ee::s07::OVERRIDE_00272AD0, ssx3_ee::s07::f_00272ad0__generated),
-        (fk_stop, PV_STOP, INSEQ_STOP, ssx3_ee::s07::OVERRIDE_00272B58, ssx3_ee::s07::f_00272b58__generated),
-        (fk_pause, PV_PAUSE, INSEQ_PAUSE, ssx3_ee::s07::OVERRIDE_00272BD0, ssx3_ee::s07::f_00272bd0__generated),
-        (fk_resume, PV_RESUME, INSEQ_RESUME, ssx3_ee::s07::OVERRIDE_00272C48, ssx3_ee::s07::f_00272c48__generated),
-        (fk_get_instance, PV_GET_INSTANCE, INSEQ_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_00272CC0, ssx3_ee::s07::f_00272cc0__generated),
-        (fk_block_field4, PV_BLOCK_FIELD4, INSEQ_BLOCK_GET_FIELD4, ssx3_ee::s07::OVERRIDE_00274398, ssx3_ee::s07::f_00274398__generated),
-        (fk_release, PV_RELEASE, INSEQ_INSTANCE_RELEASE, ssx3_ee::s07::OVERRIDE_002746F8, ssx3_ee::s07::f_002746f8__generated),
-        (fk_inst_pause, PV_INST_PAUSE, INSEQ_INSTANCE_PAUSE, ssx3_ee::s07::OVERRIDE_002749E8, ssx3_ee::s07::f_002749e8__generated),
-        (fk_inst_resume, PV_INST_RESUME, INSEQ_INSTANCE_RESUME, ssx3_ee::s07::OVERRIDE_00274A08, ssx3_ee::s07::f_00274a08__generated),
-        (fk_inst_data, PV_INST_DATA, INSEQ_INSTANCE_GET_DATA, ssx3_ee::s07::OVERRIDE_00274C58, ssx3_ee::s07::f_00274c58__generated),
-        (fk_inst_owner, PV_INST_OWNER, INSEQ_INSTANCE_GET_OWNER, ssx3_ee::s07::OVERRIDE_00274C60, ssx3_ee::s07::f_00274c60__generated),
-        (fk_channel_count, PV_CHANNEL_COUNT, INSEQ_GET_CHANNEL_COUNT, ssx3_ee::s07::OVERRIDE_00274C68, ssx3_ee::s07::f_00274c68__generated),
-        (fk_find_channel, PV_FIND_CHANNEL, INSEQ_FIND_CHANNEL_DATA, ssx3_ee::s07::OVERRIDE_00274D90, ssx3_ee::s07::f_00274d90__generated),
-        (fk_delete, PV_DELETE, OPERATOR_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
+        (fk_static_init, PV_STATIC_INIT, REPLAY_STATIC_INIT_DESTROY, ssx3_ee::s07::OVERRIDE_002718E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_heap_delete, PV_HEAP_DELETE, INSEQ_HEAP_DELETE, ssx3_ee::s07::OVERRIDE_002724E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_free_sequence, PV_FREE_SEQUENCE, INSEQ_FREE_SEQUENCE, ssx3_ee::s07::OVERRIDE_002729A8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_play, PV_PLAY, INSEQ_PLAY, ssx3_ee::s07::OVERRIDE_00272AD0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_stop, PV_STOP, INSEQ_STOP, ssx3_ee::s07::OVERRIDE_00272B58, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_pause, PV_PAUSE, INSEQ_PAUSE, ssx3_ee::s07::OVERRIDE_00272BD0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_resume, PV_RESUME, INSEQ_RESUME, ssx3_ee::s07::OVERRIDE_00272C48, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_instance, PV_GET_INSTANCE, INSEQ_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_00272CC0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_block_field4, PV_BLOCK_FIELD4, INSEQ_BLOCK_GET_FIELD4, ssx3_ee::s07::OVERRIDE_00274398, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_release, PV_RELEASE, INSEQ_INSTANCE_RELEASE, ssx3_ee::s07::OVERRIDE_002746F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_inst_pause, PV_INST_PAUSE, INSEQ_INSTANCE_PAUSE, ssx3_ee::s07::OVERRIDE_002749E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_inst_resume, PV_INST_RESUME, INSEQ_INSTANCE_RESUME, ssx3_ee::s07::OVERRIDE_00274A08, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_inst_data, PV_INST_DATA, INSEQ_INSTANCE_GET_DATA, ssx3_ee::s07::OVERRIDE_00274C58, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_inst_owner, PV_INST_OWNER, INSEQ_INSTANCE_GET_OWNER, ssx3_ee::s07::OVERRIDE_00274C60, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_channel_count, PV_CHANNEL_COUNT, INSEQ_GET_CHANNEL_COUNT, ssx3_ee::s07::OVERRIDE_00274C68, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_find_channel, PV_FIND_CHANNEL, INSEQ_FIND_CHANNEL_DATA, ssx3_ee::s07::OVERRIDE_00274D90, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_delete, PV_DELETE, OPERATOR_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// A used list of `len` nodes (0 to 4) at `THIS + 0x1c`, each with a random id at `+4` and
@@ -832,46 +824,33 @@ mod tests {
     /// copies, the constants and the pair table are all compared.
     #[test]
     fn replay_static_init_destroy_boundary() {
-        run(
-            ssx3_ee::s07::f_002718e8__generated,
-            a_static_init_destroy,
-            0x0027_18e8,
-            60,
-            &|c, r, seed| {
-                fill(c, r, GP_VALUE - 0x4920, 0x50);
-                fill(c, r, 0x004d_33f0, 0x100);
-                fill(c, r, GP_VALUE + 0x2070, 0x20);
-                let (construct, priority) = match seed % 5 {
-                    0 | 1 => (1, 0xffff),
-                    2 => (0, 0xffff),
-                    3 => (1, pick(r, &[0, 0xfffe, 0x1_ffff])),
-                    _ => (pick(r, &[2, 0x8000_0000]), 0xffff),
-                };
-                args(c, &[construct, priority]);
-            },
-        );
+        run(a_static_init_destroy, 0x0027_18e8, 60, &|c, r, seed| {
+            fill(c, r, GP_VALUE - 0x4920, 0x50);
+            fill(c, r, 0x004d_33f0, 0x100);
+            fill(c, r, GP_VALUE + 0x2070, 0x20);
+            let (construct, priority) = match seed % 5 {
+                0 | 1 => (1, 0xffff),
+                2 => (0, 0xffff),
+                3 => (1, pick(r, &[0, 0xfffe, 0x1_ffff])),
+                _ => (pick(r, &[2, 0x8000_0000]), 0xffff),
+            };
+            args(c, &[construct, priority]);
+        });
     }
 
     #[test]
     fn replay_global_ctors_boundary() {
-        run(
-            ssx3_ee::s07::f_002722c0__generated,
-            a_global_ctors,
-            0x0027_22c0,
-            4,
-            &|c, _, _| {
-                arm(c);
-                args(c, &[]);
-            },
-        );
+        run(a_global_ctors, 0x0027_22c0, 4, &|c, _, _| {
+            arm(c);
+            args(c, &[]);
+        });
     }
 
     /// The thunks pass all four argument registers on and answer the callee's result.
     #[test]
     fn insseq_heap_delete_thunk_boundary() {
         store_v0!(t, a_heap_delete_thunk);
-        store_v0!(o, ssx3_ee::s07::f_00272530__generated);
-        run(o, t, 0x0027_2530, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2530, SEEDS, &|c, r, _| {
             arm(c);
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -880,8 +859,7 @@ mod tests {
     #[test]
     fn insseq_heap_delete_thunk2_boundary() {
         store_v0!(t, a_heap_delete_thunk);
-        store_v0!(o, ssx3_ee::s07::f_00272550__generated);
-        run(o, t, 0x0027_2550, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2550, SEEDS, &|c, r, _| {
             arm(c);
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -890,85 +868,54 @@ mod tests {
     /// Lists of 0 to 4 nodes (empty list, one node, several).
     #[test]
     fn insseq_free_all_boundary() {
-        run(
-            ssx3_ee::s07::f_00272a50__generated,
-            a_free_all,
-            0x0027_2a50,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                channels(c, r, seed);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_free_all, 0x0027_2a50, SEEDS, &|c, r, seed| {
+            arm(c);
+            channels(c, r, seed);
+            args(c, &[THIS]);
+        });
     }
 
     #[test]
     fn insseq_play_all_boundary() {
-        run(
-            ssx3_ee::s07::f_00272b00__generated,
-            a_play_all,
-            0x0027_2b00,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                channels(c, r, seed);
-                let p = r.next_u32();
-                args(c, &[THIS, p]);
-            },
-        );
+        run(a_play_all, 0x0027_2b00, SEEDS, &|c, r, seed| {
+            arm(c);
+            channels(c, r, seed);
+            let p = r.next_u32();
+            args(c, &[THIS, p]);
+        });
     }
 
     #[test]
     fn insseq_stop_all_boundary() {
-        run(
-            ssx3_ee::s07::f_00272b80__generated,
-            a_stop_all,
-            0x0027_2b80,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                channels(c, r, seed);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_stop_all, 0x0027_2b80, SEEDS, &|c, r, seed| {
+            arm(c);
+            channels(c, r, seed);
+            args(c, &[THIS]);
+        });
     }
 
     #[test]
     fn insseq_pause_all_boundary() {
-        run(
-            ssx3_ee::s07::f_00272bf8__generated,
-            a_pause_all,
-            0x0027_2bf8,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                channels(c, r, seed);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_pause_all, 0x0027_2bf8, SEEDS, &|c, r, seed| {
+            arm(c);
+            channels(c, r, seed);
+            args(c, &[THIS]);
+        });
     }
 
     #[test]
     fn insseq_resume_all_boundary() {
-        run(
-            ssx3_ee::s07::f_00272c70__generated,
-            a_resume_all,
-            0x0027_2c70,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                channels(c, r, seed);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_resume_all, 0x0027_2c70, SEEDS, &|c, r, seed| {
+            arm(c);
+            channels(c, r, seed);
+            args(c, &[THIS]);
+        });
     }
 
     #[test]
     fn insseq_pause_boundary() {
         store_v0!(t, a_pause);
-        store_v0!(o, ssx3_ee::s07::f_00272bd0__generated);
-        run(o, t, 0x0027_2bd0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2bd0, SEEDS, &|c, r, _| {
             arm(c);
             args(c, &[r.next_u32(), r.next_u32()]);
         });
@@ -977,8 +924,7 @@ mod tests {
     #[test]
     fn insseq_resume_boundary() {
         store_v0!(t, a_resume);
-        store_v0!(o, ssx3_ee::s07::f_00272c48__generated);
-        run(o, t, 0x0027_2c48, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2c48, SEEDS, &|c, r, _| {
             arm(c);
             args(c, &[r.next_u32(), r.next_u32()]);
         });
@@ -987,8 +933,7 @@ mod tests {
     #[test]
     fn insseq_get_instance_data_boundary() {
         store_v0!(t, a_get_instance_data);
-        store_v0!(o, ssx3_ee::s07::f_00272ce0__generated);
-        run(o, t, 0x0027_2ce0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2ce0, SEEDS, &|c, r, _| {
             arm(c);
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -997,8 +942,7 @@ mod tests {
     #[test]
     fn insseq_get_instance_owner_boundary() {
         store_v0!(t, a_get_instance_owner);
-        store_v0!(o, ssx3_ee::s07::f_00272d00__generated);
-        run(o, t, 0x0027_2d00, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2d00, SEEDS, &|c, r, _| {
             arm(c);
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -1007,8 +951,7 @@ mod tests {
     #[test]
     fn insseq_get_channel_count_boundary() {
         store_v0!(t, a_get_channel_count);
-        store_v0!(o, ssx3_ee::s07::f_00272d20__generated);
-        run(o, t, 0x0027_2d20, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2d20, SEEDS, &|c, r, _| {
             arm(c);
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -1017,8 +960,7 @@ mod tests {
     #[test]
     fn insseq_get_channel_block_field4_boundary() {
         store_v0!(t, a_get_channel_block_field4);
-        store_v0!(o, ssx3_ee::s07::f_00272d40__generated);
-        run(o, t, 0x0027_2d40, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2d40, SEEDS, &|c, r, _| {
             arm(c);
             args(c, &[r.next_u32(), r.next_u32()]);
         });
@@ -1029,8 +971,7 @@ mod tests {
     #[test]
     fn in_seq_get_block_payload_boundary() {
         store_v0!(t, a_get_block_payload);
-        store_v0!(o, ssx3_ee::s07::f_00274318__generated);
-        run(o, t, 0x0027_4318, SEEDS, &|c, r, _| {
+        run(t, 0x0027_4318, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x80);
             let index = pick(r, &[0, 1, 2, 3, 0x4000_0000]);
             let offset = pick(r, &[0x40, 0x44, 0x80, 0xffff_ffc0]);
@@ -1045,8 +986,7 @@ mod tests {
     #[test]
     fn in_seq_block_get_field4_boundary() {
         store_v0!(t, a_block_get_field4);
-        store_v0!(o, ssx3_ee::s07::f_00274398__generated);
-        run(o, t, 0x0027_4398, SEEDS, &|c, r, _| {
+        run(t, 0x0027_4398, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x10);
             args(c, &[THIS]);
         });
@@ -1055,8 +995,7 @@ mod tests {
     #[test]
     fn in_seq_block_get_size_boundary() {
         store_v0!(t, a_block_get_size);
-        store_v0!(o, ssx3_ee::s07::f_002743c0__generated);
-        run(o, t, 0x0027_43c0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_43c0, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x10);
             args(c, &[THIS]);
         });
@@ -1065,37 +1004,25 @@ mod tests {
     /// Flags with bit 0 clear (release only) and set (release, then delete), and other bits.
     #[test]
     fn in_seq_instance_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00274578__generated,
-            a_instance_dtor,
-            0x0027_4578,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, THIS, 0x20);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_fffe, 0xffff_ffff]);
-                args(c, &[THIS, flags]);
-            },
-        );
+        run(a_instance_dtor, 0x0027_4578, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, THIS, 0x20);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_fffe, 0xffff_ffff]);
+            args(c, &[THIS, flags]);
+        });
     }
 
     /// Random speed bit patterns, NaNs included; the player's node typed (stale) on odd seeds.
     #[test]
     fn in_seq_instance_set_speed_boundary() {
-        run(
-            ssx3_ee::s07::f_00274808__generated,
-            a_instance_set_speed,
-            0x0027_4808,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, THIS, 0x20);
-                let word = r.next_u32();
-                c.f[12] = pick(r, &[0, 0x3f80_0000, 0x7fc0_0001, 0xff80_0000, word]);
-                args(c, &[THIS]);
-                if seed % 2 == 1 {
-                    adopt_stale::<ScriptMainNode>(c, THIS - NODE_PLAYER);
-                }
-            },
-        );
+        run(a_instance_set_speed, 0x0027_4808, SEEDS, &|c, r, seed| {
+            fill(c, r, THIS, 0x20);
+            let word = r.next_u32();
+            c.f[12] = pick(r, &[0, 0x3f80_0000, 0x7fc0_0001, 0xff80_0000, word]);
+            args(c, &[THIS]);
+            if seed % 2 == 1 {
+                adopt_stale::<ScriptMainNode>(c, THIS - NODE_PLAYER);
+            }
+        });
     }
 }

@@ -122,7 +122,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -227,11 +226,6 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    fn old_get(c: &mut Cpu) {
-        ssx3_ee::s14::f_003dbb68__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_get(c: &mut Cpu) {
         a_loc_string_table_get_string_ptr(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -244,6 +238,6 @@ mod tests {
     // results; unaligned header/table addresses.
     #[test]
     fn loc_string_table_get_string_ptr_boundary() {
-        fakes::boundary(old_get, new_get, 480, &|c, seed| loc_setup(c, seed));
+        fakes::boundary(new_get, 480, &|c, seed| loc_setup(c, seed));
     }
 }

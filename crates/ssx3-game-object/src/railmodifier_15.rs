@@ -371,10 +371,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_15`).
     const GATE: u32 = DATA + 0x2e10;
@@ -420,7 +418,7 @@ mod tests {
 
     fn fake_sync(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_sync), ssx3_ee::s15::f_00424698__generated);
+            return fall_back(c, prev_cell(fake_sync));
         }
         c.g[V0][0] = 0x1234_5678_9abc_def0;
         c.pc = c.g[RA][0] as u32;
@@ -431,11 +429,7 @@ mod tests {
     /// it between chunk iterations).
     fn fake_begin_upload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin_upload),
-                ssx3_ee::s12::f_0038f4f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin_upload));
         }
         let src = c.g[A1][0] as u32;
         let idx = src
@@ -449,11 +443,7 @@ mod tests {
 
     fn fake_next_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_next_index),
-                ssx3_ee::s12::f_0038f6a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_next_index));
         }
         c.g[V0][0] = 0x1111_2222_3333_4444;
         c.pc = c.g[RA][0] as u32;
@@ -461,7 +451,7 @@ mod tests {
 
     fn fake_wait(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_wait), ssx3_ee::s12::f_0038f7b0__generated);
+            return fall_back(c, prev_cell(fake_wait));
         }
         c.g[V0][0] = 0x5555_6666_7777_8888;
         c.pc = c.g[RA][0] as u32;
@@ -471,11 +461,7 @@ mod tests {
     /// arguments (`self`, record pointer, hash).
     fn fake_intern_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_intern_state),
-                ssx3_ee::s13::f_00394ed0__generated,
-            );
+            return fall_back(c, prev_cell(fake_intern_state));
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(17) ^ c.g[A2][0]);
         c.g[V0][0] = h;
@@ -486,11 +472,7 @@ mod tests {
     /// (full lane) selected by the whole argument hash.
     fn fake_find_bucket(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_bucket),
-                ssx3_ee::s13::f_00395000__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_bucket));
         }
         let h = fakes::mix(
             c.g[A0][0] ^ c.g[A1][0].rotate_left(13) ^ c.g[A2][0] ^ c.g[A3][0] ^ c.g[T0][0],
@@ -509,11 +491,7 @@ mod tests {
 
     fn fake_compute_sort_key(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_compute_sort_key),
-                ssx3_ee::s12::f_00364240__generated,
-            );
+            return fall_back(c, prev_cell(fake_compute_sort_key));
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(7) ^ 0x1234_5678_9abc_def0);
         c.g[V0][0] = h;
@@ -523,11 +501,7 @@ mod tests {
     /// `DeferMan_AppendPacket`: journals the whole argument lanes into fixture RAM.
     fn fake_append_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_append_packet),
-                ssx3_ee::s12::f_00362978__generated,
-            );
+            return fall_back(c, prev_cell(fake_append_packet));
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(7) ^ c.g[A2][0].rotate_left(29));
         let prev = c.bus.read64(CFG_APPEND_JOURNAL);
@@ -539,43 +513,19 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0042_4698, fake_sync, prev_cell(fake_sync));
+            hook(0x0038_f4f8, fake_begin_upload, prev_cell(fake_begin_upload));
+            hook(0x0038_f6a8, fake_next_index, prev_cell(fake_next_index));
+            hook(0x0038_f7b0, fake_wait, prev_cell(fake_wait));
+            hook(0x0039_4ed0, fake_intern_state, prev_cell(fake_intern_state));
+            hook(0x0039_5000, fake_find_bucket, prev_cell(fake_find_bucket));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424698),
-                fake_sync,
-                prev_cell(fake_sync),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F4F8),
-                fake_begin_upload,
-                prev_cell(fake_begin_upload),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F6A8),
-                fake_next_index,
-                prev_cell(fake_next_index),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F7B0),
-                fake_wait,
-                prev_cell(fake_wait),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00394ED0),
-                fake_intern_state,
-                prev_cell(fake_intern_state),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395000),
-                fake_find_bucket,
-                prev_cell(fake_find_bucket),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00364240),
+                0x0036_4240,
                 fake_compute_sort_key,
                 prev_cell(fake_compute_sort_key),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362978),
+                0x0036_2978,
                 fake_append_packet,
                 prev_cell(fake_append_packet),
             );
@@ -591,11 +541,6 @@ mod tests {
         put64(c, CFG_APPEND_JOURNAL, 0);
         arm(c);
         r
-    }
-
-    fn old_build(c: &mut Cpu) {
-        ssx3_ee::s12::f_00362de8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_build(c: &mut Cpu) {
@@ -620,7 +565,7 @@ mod tests {
 
     #[test]
     fn deferman_build_buckets_boundary() {
-        fakes::boundary(old_build, new_build, 160, &|c, seed| {
+        fakes::boundary(new_build, 160, &|c, seed| {
             let mut r = prepare(c, seed);
 
             let chunk = match seed % 11 {

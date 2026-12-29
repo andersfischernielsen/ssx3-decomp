@@ -224,13 +224,13 @@ mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $address:literal;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$body);
+                    return fall_back(c, prev_cell($name));
                 }
                 callee(c, $address)
             })*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -274,7 +274,7 @@ mod tests {
 
     /// Existing objects, every pair of answers, calls without one, then each call unwinding. The
     /// initialiser is a fake function, or a word with the top bit set, where no code is.
-    fn check(old: GuestFn, typed: GuestFn, entry: u32, offset: u32, calls: u32) {
+    fn check(typed: GuestFn, entry: u32, offset: u32, calls: u32) {
         let setup = |c: &mut Cpu, seed: u32, existing: u32, stop: u32| {
             fakes::machine(c, seed, 0x5147, 0);
             arm(c);
@@ -299,7 +299,7 @@ mod tests {
             c.bus.write32(CHARACTER_VTABLE + 0x14, init);
         };
         let run = |seeds, setup: &dyn Fn(&mut Cpu, u32)| {
-            fakes::boundary_mapped(old, typed, seeds, setup, fakes::kernel_map, &[]);
+            fakes::boundary_mapped(typed, seeds, setup, fakes::kernel_map, &[]);
         };
         const EXISTING: [u32; 3] = [1, OBJECT, 0x8000_0000];
         run(3, &|c, seed| setup(c, seed, EXISTING[seed as usize], NEVER));
@@ -318,10 +318,6 @@ mod tests {
             $(#[test]
             fn $name() {
                 check(
-                    |c| {
-                        ssx3_ee::s01::$old(c);
-                        journal(c)
-                    },
                     |c| {
                         $typed(c);
                         journal(c)

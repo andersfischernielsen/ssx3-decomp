@@ -955,15 +955,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`) with the
     /// game's image, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -986,11 +979,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let v = c.bus.read32(ALLOC_ANSWER);
         answer(c, v);
@@ -998,11 +987,7 @@ mod tests {
 
     fn fake_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_matrix),
-                ssx3_ee::s09::f_002d9c00__generated,
-            );
+            return fall_back(c, prev_cell(fake_matrix));
         }
         let v = c.bus.read32(MATRIX_ANSWER);
         answer(c, v);
@@ -1011,18 +996,12 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 2] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D9C00),
-                fake_matrix,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 2] = [
+            (0x0031_7d70, fake_alloc, prev_cell(fake_alloc)),
+            (0x002d_9c00, fake_matrix, prev_cell(fake_matrix)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -1031,9 +1010,8 @@ mod tests {
 
     #[test]
     fn world_get_instances_man_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1ce0__generated);
         store_v0!(t, a_world_get_instances_man);
-        run(o, t, 0x002d_1ce0, 50, &|c, r, _| {
+        run(t, 0x002d_1ce0, 50, &|c, r, _| {
             let (world, man) = (DATA + 0x100, DATA + 0x200);
             put32(c, WORLD_PTR, world);
             put32(c, world + WORLD_INSTANCES_MAN, man);
@@ -1043,9 +1021,8 @@ mod tests {
 
     #[test]
     fn stats_man_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d21c0__generated);
         store_v0!(t, a_stats_man_ctor);
-        run(o, t, 0x002d_21c0, 50, &|c, r, _| {
+        run(t, 0x002d_21c0, 50, &|c, r, _| {
             let this = DATA + 0x100 + 16 * (r.next_u32() % 64);
             args(c, &[this]);
         });
@@ -1056,9 +1033,8 @@ mod tests {
     /// random bits.
     #[test]
     fn world_is_occluded_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d2058__generated);
         store_v0!(t, a_world_is_occluded);
-        run(o, t, 0x002d_2058, SEEDS, &|c, r, seed| {
+        run(t, 0x002d_2058, SEEDS, &|c, r, seed| {
             ssx3_ps2::platform::machine_of(&mut c.bus.plat)
                 .hw
                 .vu0
@@ -1108,9 +1084,8 @@ mod tests {
     /// The faked allocator answers; the real constructor publishes the singleton.
     #[test]
     fn stats_man_create_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d2100__generated);
         store_v0!(t, a_stats_man_create);
-        run(o, t, 0x002d_2100, 60, &|c, r, _| {
+        run(t, 0x002d_2100, 60, &|c, r, _| {
             arm(c);
             put32(c, ALLOC_ANSWER, DATA + 0x4000 + 16 * (r.next_u32() % 64));
         });
@@ -1118,24 +1093,12 @@ mod tests {
 
     #[test]
     fn stats_process_render_stub_boundary() {
-        run(
-            ssx3_ee::s09::f_002d21b8__generated,
-            a_empty,
-            0x002d_21b8,
-            20,
-            &|_, _, _| {},
-        );
+        run(a_empty, 0x002d_21b8, 20, &|_, _, _| {});
     }
 
     #[test]
     fn stats_process_update_stub_boundary() {
-        run(
-            ssx3_ee::s09::f_002d21b0__generated,
-            a_empty,
-            0x002d_21b0,
-            20,
-            &|_, _, _| {},
-        );
+        run(a_empty, 0x002d_21b0, 20, &|_, _, _| {});
     }
 
     /// Culled (a fake or the real `return 0` method for the visibility test), no spin and spin,
@@ -1144,55 +1107,48 @@ mod tests {
     #[test]
     fn halo_draw_quad_boundary() {
         const RETURN_ZERO: u32 = 0x003a_5ab0;
-        run(
-            ssx3_ee::s09::f_002d1d10__generated,
-            a_halo_draw_quad,
-            0x002d_1d10,
-            300,
-            &|c, r, seed| {
-                let (world, wvt, ctx, cvt, tex, pos) = (
-                    DATA + 0x10000,
-                    DATA + 0x14000,
-                    DATA + 0x18000,
-                    DATA + 0x1c000,
-                    DATA + 0x100,
-                    DATA + 0x200,
-                );
-                let cur = DATA + 0x2000 + 4 * (seed % 4);
-                put32(c, WORLD_DRAWER_PTR, world);
-                put32(c, world + CTX_DRAWER, wvt);
-                c.bus.write16(wvt + 0x2d8, (r.next_u32() & 0x7c) as u16);
-                put32(
-                    c,
-                    wvt + 0x2dc,
-                    if seed % 5 == 0 { FAKE } else { RETURN_ZERO },
-                );
-                put32(c, RENDER_CTX_PTR, ctx);
-                fill(c, r, ctx + CTX_TEXTURES, 0x30);
-                put32(c, ctx + CTX_PACKET, cur);
-                put32(c, ctx + CTX_DRAWER, cvt);
-                for (k, off) in [0x270u32, 0x278].into_iter().enumerate() {
-                    c.bus.write16(cvt + off, (r.next_u32() & 0x7c) as u16);
-                    put32(c, cvt + off + 4, FAKE + 0x10 * (k as u32 + 1));
-                }
-                fill(c, r, cur - 0x20, 0x20);
-                fill(c, r, STATE_TEMPLATE, 6);
-                fill(c, r, tex, 4);
-                fill(c, r, pos, 4);
-                put32(c, SPIN_SCALE, r.f32(1.0));
-                args(c, &[pos, tex, (seed / 2) % 6]);
-                c.f[12] = r.f32(50.0);
-                c.f[13] = if seed % 3 == 0 { 0 } else { r.f32(6.0) };
-            },
-        );
+        run(a_halo_draw_quad, 0x002d_1d10, 300, &|c, r, seed| {
+            let (world, wvt, ctx, cvt, tex, pos) = (
+                DATA + 0x10000,
+                DATA + 0x14000,
+                DATA + 0x18000,
+                DATA + 0x1c000,
+                DATA + 0x100,
+                DATA + 0x200,
+            );
+            let cur = DATA + 0x2000 + 4 * (seed % 4);
+            put32(c, WORLD_DRAWER_PTR, world);
+            put32(c, world + CTX_DRAWER, wvt);
+            c.bus.write16(wvt + 0x2d8, (r.next_u32() & 0x7c) as u16);
+            put32(
+                c,
+                wvt + 0x2dc,
+                if seed % 5 == 0 { FAKE } else { RETURN_ZERO },
+            );
+            put32(c, RENDER_CTX_PTR, ctx);
+            fill(c, r, ctx + CTX_TEXTURES, 0x30);
+            put32(c, ctx + CTX_PACKET, cur);
+            put32(c, ctx + CTX_DRAWER, cvt);
+            for (k, off) in [0x270u32, 0x278].into_iter().enumerate() {
+                c.bus.write16(cvt + off, (r.next_u32() & 0x7c) as u16);
+                put32(c, cvt + off + 4, FAKE + 0x10 * (k as u32 + 1));
+            }
+            fill(c, r, cur - 0x20, 0x20);
+            fill(c, r, STATE_TEMPLATE, 6);
+            fill(c, r, tex, 4);
+            fill(c, r, pos, 4);
+            put32(c, SPIN_SCALE, r.f32(1.0));
+            args(c, &[pos, tex, (seed / 2) % 6]);
+            c.f[12] = r.f32(50.0);
+            c.f[13] = if seed % 3 == 0 { 0 } else { r.f32(6.0) };
+        });
     }
 
     /// A variadic do-nothing: it answers its first argument whatever the others hold.
     #[test]
     fn stats_man_debug_printf_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d2948__generated);
         store_v0!(t, a_stats_man_debug_printf);
-        run(o, t, 0x002d_2948, 60, &|c, r, _| {
+        run(t, 0x002d_2948, 60, &|c, r, _| {
             let v = r.next_u32();
             args(c, &[v, r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -1203,7 +1159,6 @@ mod tests {
     #[test]
     fn stats_man_static_init_destroy_boundary() {
         run(
-            ssx3_ee::s09::f_002d2988__generated,
             a_stats_man_static_init_destroy,
             0x002d_2988,
             60,
@@ -1223,9 +1178,8 @@ mod tests {
     /// a value).
     #[test]
     fn world_get_avalanche_matrix_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1cf0__generated);
         store_v0!(t, a_world_get_avalanche_matrix);
-        run(o, t, 0x002d_1cf0, 60, &|c, r, _| {
+        run(t, 0x002d_1cf0, 60, &|c, r, _| {
             arm(c);
             put32(c, MATRIX_ANSWER, DATA + 0x4000 + 16 * (r.next_u32() % 64));
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
@@ -1236,13 +1190,7 @@ mod tests {
     /// sides).
     #[test]
     fn stats_man_global_ctors_boundary() {
-        run(
-            ssx3_ee::s09::f_002d4060__generated,
-            a_stats_man_global_ctors,
-            0x002d_4060,
-            40,
-            &|_, _, _| {},
-        );
+        run(a_stats_man_global_ctors, 0x002d_4060, 40, &|_, _, _| {});
     }
 
     // The game's `gp`, as the fixtures' machine sets it.

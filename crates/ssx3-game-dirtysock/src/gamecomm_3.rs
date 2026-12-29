@@ -1197,7 +1197,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
@@ -1270,7 +1269,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $ans:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let f: fn(&mut Cpu) -> u64 = $ans;
                 let v = f(c);
@@ -1301,11 +1300,7 @@ mod tests {
     /// `PopPacket` answers from the config word, or (`CFG_N47 + 8`) runs for real.
     fn fake_pop_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(CFG_N47 + 8) != 0 {
-            return fall_back(
-                c,
-                prev_cell(fake_pop_packet),
-                ssx3_ee::s06::f_00257bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_pop_packet));
         }
         let v = cfg64(c, 13);
         c.g[V0][0] = v;
@@ -1455,11 +1450,7 @@ mod tests {
 
     fn fake_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_interface));
         }
         let idx = if (c.g[A1][0] as u32) == 7 { 0 } else { 1 };
         let v = cfg64(c, idx);
@@ -1469,11 +1460,7 @@ mod tests {
 
     fn fake_channel_latency(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_channel_latency),
-                ssx3_ee::s06::f_00255d88__generated,
-            );
+            return fall_back(c, prev_cell(fake_channel_latency));
         }
         c.f[0] = c.bus.read32(CFG_LATENCY);
         c.g[V0][0] = 0;
@@ -1482,11 +1469,7 @@ mod tests {
 
     fn fake_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update),
-                ssx3_ee::s06::f_002570d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_update));
         }
         let self_p = c.g[A0][0] as u32;
         let n = c.bus.read32(CNT);
@@ -1504,181 +1487,81 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static HOOKED: Once = Once::new();
         HOOKED.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255D88),
+                0x0025_5d88,
                 fake_channel_latency,
                 prev_cell(fake_channel_latency),
             );
+            hook(0x0025_5e00, fake_channel_send, prev_cell(fake_channel_send));
+            hook(0x0025_7bd8, fake_pop_packet, prev_cell(fake_pop_packet));
+            hook(0x0025_7e98, fake_send_packet, prev_cell(fake_send_packet));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255E00),
-                fake_channel_send,
-                prev_cell(fake_channel_send),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257BD8),
-                fake_pop_packet,
-                prev_cell(fake_pop_packet),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257E98),
-                fake_send_packet,
-                prev_cell(fake_send_packet),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257CD8),
+                0x0025_7cd8,
                 fake_receive_packets,
                 prev_cell(fake_receive_packets),
             );
+            hook(0x0025_81b8, fake_free_packet, prev_cell(fake_free_packet));
+            hook(0x0025_8870, fake_set_timeout, prev_cell(fake_set_timeout));
+            hook(0x0025_88a8, fake_update_idle, prev_cell(fake_update_idle));
+            hook(0x0025_70d8, fake_update, prev_cell(fake_update));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002581B8),
-                fake_free_packet,
-                prev_cell(fake_free_packet),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258870),
-                fake_set_timeout,
-                prev_cell(fake_set_timeout),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002588A8),
-                fake_update_idle,
-                prev_cell(fake_update_idle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002570D8),
-                fake_update,
-                prev_cell(fake_update),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257678),
+                0x0025_7678,
                 fake_latch_result_flags,
                 prev_cell(fake_latch_result_flags),
             );
+            hook(0x0025_78f8, fake_end_session, prev_cell(fake_end_session));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002578F8),
-                fake_end_session,
-                prev_cell(fake_end_session),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00237CB0),
+                0x0023_7cb0,
                 fake_game_rand_seed,
                 prev_cell(fake_game_rand_seed),
             );
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+            hook(0x0031_78e0, fake_rand_save, prev_cell(fake_rand_save));
+            hook(0x0031_7908, fake_rand_restore, prev_cell(fake_rand_restore));
+            hook(0x0031_7810, fake_rand_next, prev_cell(fake_rand_next));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003178E0),
-                fake_rand_save,
-                prev_cell(fake_rand_save),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317908),
-                fake_rand_restore,
-                prev_cell(fake_rand_restore),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317810),
-                fake_rand_next,
-                prev_cell(fake_rand_next),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_get_interface,
                 prev_cell(fake_get_interface),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014E9F8),
+                0x0014_e9f8,
                 fake_prepare_net_profiles,
                 prev_cell(fake_prepare_net_profiles),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F898),
+                0x0014_f898,
                 fake_cbe_rules_swap,
                 prev_cell(fake_cbe_rules_swap),
             );
+            hook(0x0014_e2c8, fake_be_pack, prev_cell(fake_be_pack));
+            hook(0x0014_e5c8, fake_be_unpack, prev_cell(fake_be_unpack));
+            hook(0x0014_dc80, fake_be_get_be, prev_cell(fake_be_get_be));
+            hook(0x0014_7318, fake_be_get_pad, prev_cell(fake_be_get_pad));
+            hook(0x0014_72c8, fake_be_set_pad, prev_cell(fake_be_set_pad));
+            hook(0x0014_ea90, fake_be_postinit, prev_cell(fake_be_postinit));
+            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+            hook(0x003e_52b0, fake_yield_ticks, prev_cell(fake_yield_ticks));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014E2C8),
-                fake_be_pack,
-                prev_cell(fake_be_pack),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014E5C8),
-                fake_be_unpack,
-                prev_cell(fake_be_unpack),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get_be,
-                prev_cell(fake_be_get_be),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147318),
-                fake_be_get_pad,
-                prev_cell(fake_be_get_pad),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001472C8),
-                fake_be_set_pad,
-                prev_cell(fake_be_set_pad),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014EA90),
-                fake_be_postinit,
-                prev_cell(fake_be_postinit),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E52B0),
-                fake_yield_ticks,
-                prev_cell(fake_yield_ticks),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E7450),
+                0x003e_7450,
                 fake_proto_ping_request,
                 prev_cell(fake_proto_ping_request),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416CE0),
-                fake_strncpy,
-                prev_cell(fake_strncpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416B18),
-                fake_strncmp,
-                prev_cell(fake_strncmp),
-            );
+            hook(0x0041_6ce0, fake_strncpy, prev_cell(fake_strncpy));
+            hook(0x0041_6b18, fake_strncmp, prev_cell(fake_strncmp));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! plain_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $newf:path $(,)?) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
             }
@@ -1686,11 +1569,7 @@ mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path $(,)?) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1699,11 +1578,7 @@ mod tests {
     }
 
     macro_rules! f0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write32(RESULT, c.f[0]);
-            }
+        ($new:ident, $newf:path $(,)?) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write32(RESULT, c.f[0]);
@@ -1718,12 +1593,7 @@ mod tests {
     // with 33/35 wrap rounding (loop back-edge and second send), a negative tail (`-2`) taking
     // the `S3 < tail` false arm and aliasing head as slot, and tail>head signed false.
 
-    plain_pair!(
-        old_flush,
-        new_flush,
-        ssx3_ee::s06::f_00257dc0__generated,
-        a_c_game_comm_flush_send_queue,
-    );
+    plain_pair!(new_flush, a_c_game_comm_flush_send_queue);
 
     fn flush_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_7dc0);
@@ -1765,19 +1635,14 @@ mod tests {
 
     #[test]
     fn c_game_comm_flush_send_queue_boundary() {
-        fakes::boundary(old_flush, new_flush, 80, &flush_fixture);
+        fakes::boundary(new_flush, 80, &flush_fixture);
     }
 
     // --- cGameComm_RecvGamePacket. -------------------------------------------------------------
     // Branches: PopPacket's positive/zero/negative/high-word answers and whole a0/a1/a2 lanes
     // forwarded as (self, 1, a1, a2).
 
-    result_pair!(
-        old_recv_game_packet,
-        new_recv_game_packet,
-        ssx3_ee::s06::f_00258160__generated,
-        a_c_game_comm_recv_game_packet,
-    );
+    result_pair!(new_recv_game_packet, a_c_game_comm_recv_game_packet);
 
     fn recv_game_packet_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_8160);
@@ -1812,24 +1677,14 @@ mod tests {
 
     #[test]
     fn c_game_comm_recv_game_packet_boundary() {
-        fakes::boundary(
-            old_recv_game_packet,
-            new_recv_game_packet,
-            64,
-            &recv_game_packet_fixture,
-        );
+        fakes::boundary(new_recv_game_packet, 64, &recv_game_packet_fixture);
     }
 
     // --- cGameComm_AllocPacket. ----------------------------------------------------------------
     // Branches: straight-line; the allocator's whole-64-bit answer (null, pointer, high-bit,
     // high-word-only) returned whole; all four argument lanes set.
 
-    result_pair!(
-        old_alloc_packet,
-        new_alloc_packet,
-        ssx3_ee::s06::f_00258188__generated,
-        a_c_game_comm_alloc_packet,
-    );
+    result_pair!(new_alloc_packet, a_c_game_comm_alloc_packet);
 
     fn alloc_packet_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_8188);
@@ -1848,24 +1703,14 @@ mod tests {
 
     #[test]
     fn c_game_comm_alloc_packet_boundary() {
-        fakes::boundary(
-            old_alloc_packet,
-            new_alloc_packet,
-            32,
-            &alloc_packet_fixture,
-        );
+        fakes::boundary(new_alloc_packet, 32, &alloc_packet_fixture);
     }
 
     // --- cGameComm_FreePacket. -----------------------------------------------------------------
     // Branches: straight-line; a1 forwarded whole as delete's a0; the delete answer is the
     // returned whole v0.
 
-    result_pair!(
-        old_free_packet,
-        new_free_packet,
-        ssx3_ee::s06::f_002581b8__generated,
-        a_c_game_comm_free_packet,
-    );
+    result_pair!(new_free_packet, a_c_game_comm_free_packet);
 
     fn free_packet_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_81b8);
@@ -1882,7 +1727,7 @@ mod tests {
 
     #[test]
     fn c_game_comm_free_packet_boundary() {
-        fakes::boundary(old_free_packet, new_free_packet, 32, &free_packet_fixture);
+        fakes::boundary(new_free_packet, 32, &free_packet_fixture);
     }
 
     // --- Timer leaves. ------------------------------------------------------------------------
@@ -1890,12 +1735,7 @@ mod tests {
     // is true only for zero). SetTimer*: both stores, order, and low-word truncation of a1/a2,
     // including a non-canonical high word on the object pointer.
 
-    result_pair!(
-        old_is_timer_a124_idle,
-        new_is_timer_a124_idle,
-        ssx3_ee::s06::f_002581d8__generated,
-        a_c_game_comm_is_timer_a124_idle,
-    );
+    result_pair!(new_is_timer_a124_idle, a_c_game_comm_is_timer_a124_idle);
 
     fn timer_a_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_81d8);
@@ -1916,7 +1756,6 @@ mod tests {
     #[test]
     fn c_game_comm_is_timer_a124_idle_boundary() {
         fakes::boundary_mapped(
-            old_is_timer_a124_idle,
             new_is_timer_a124_idle,
             32,
             &timer_a_fixture,
@@ -1925,12 +1764,7 @@ mod tests {
         );
     }
 
-    plain_pair!(
-        old_set_timer_a124,
-        new_set_timer_a124,
-        ssx3_ee::s06::f_002581e8__generated,
-        a_c_game_comm_set_timer_a124,
-    );
+    plain_pair!(new_set_timer_a124, a_c_game_comm_set_timer_a124);
 
     fn set_timer_a_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_81e8);
@@ -1949,7 +1783,6 @@ mod tests {
     #[test]
     fn c_game_comm_set_timer_a124_boundary() {
         fakes::boundary_mapped(
-            old_set_timer_a124,
             new_set_timer_a124,
             32,
             &set_timer_a_fixture,
@@ -1958,12 +1791,7 @@ mod tests {
         );
     }
 
-    result_pair!(
-        old_is_timer_b12c_idle,
-        new_is_timer_b12c_idle,
-        ssx3_ee::s06::f_00258280__generated,
-        a_c_game_comm_is_timer_b12c_idle,
-    );
+    result_pair!(new_is_timer_b12c_idle, a_c_game_comm_is_timer_b12c_idle);
 
     fn timer_b_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_8280);
@@ -1984,7 +1812,6 @@ mod tests {
     #[test]
     fn c_game_comm_is_timer_b12c_idle_boundary() {
         fakes::boundary_mapped(
-            old_is_timer_b12c_idle,
             new_is_timer_b12c_idle,
             32,
             &timer_b_fixture,
@@ -1993,12 +1820,7 @@ mod tests {
         );
     }
 
-    plain_pair!(
-        old_set_timer_b12c,
-        new_set_timer_b12c,
-        ssx3_ee::s06::f_00258290__generated,
-        a_c_game_comm_set_timer_b12c,
-    );
+    plain_pair!(new_set_timer_b12c, a_c_game_comm_set_timer_b12c);
 
     fn set_timer_b_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_8290);
@@ -2017,7 +1839,6 @@ mod tests {
     #[test]
     fn c_game_comm_set_timer_b12c_boundary() {
         fakes::boundary_mapped(
-            old_set_timer_b12c,
             new_set_timer_b12c,
             32,
             &set_timer_b_fixture,
@@ -2032,12 +1853,7 @@ mod tests {
     // size positive (loop for a second pull), at/below zero and negative (zero both fields);
     // event back-edge check (not triggered at 60 Hz as native code charges no cycles).
 
-    plain_pair!(
-        old_recv_bulk_data,
-        new_recv_bulk_data,
-        ssx3_ee::s06::f_002581f8__generated,
-        a_c_game_comm_recv_bulk_data,
-    );
+    plain_pair!(new_recv_bulk_data, a_c_game_comm_recv_bulk_data);
 
     fn recv_bulk_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_81f8);
@@ -2079,12 +1895,7 @@ mod tests {
 
     #[test]
     fn c_game_comm_recv_bulk_data_boundary() {
-        fakes::boundary(
-            old_recv_bulk_data,
-            new_recv_bulk_data,
-            64,
-            &recv_bulk_fixture,
-        );
+        fakes::boundary(new_recv_bulk_data, 64, &recv_bulk_fixture);
     }
 
     // --- cGameComm_SendBulkData. ---------------------------------------------------------------
@@ -2093,12 +1904,7 @@ mod tests {
     // advances cursor and subtracts size, with positive remaining kept and zero/negative
     // remaining clearing both fields.
 
-    plain_pair!(
-        old_send_bulk_data,
-        new_send_bulk_data,
-        ssx3_ee::s06::f_002582a0__generated,
-        a_c_game_comm_send_bulk_data,
-    );
+    plain_pair!(new_send_bulk_data, a_c_game_comm_send_bulk_data);
 
     fn send_bulk_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_82a0);
@@ -2146,24 +1952,14 @@ mod tests {
 
     #[test]
     fn c_game_comm_send_bulk_data_boundary() {
-        fakes::boundary(
-            old_send_bulk_data,
-            new_send_bulk_data,
-            64,
-            &send_bulk_fixture,
-        );
+        fakes::boundary(new_send_bulk_data, 64, &send_bulk_fixture);
     }
 
     // --- cGameComm_GetInputDelay. --------------------------------------------------------------
     // Branches: straight-line; PS2 cvt.s.w of the sample count (0..100, -1, INT_MIN/MAX), edge
     // float bits for the frame period and the callee's f0 return, and PS2 mul.s/add.s ordering.
 
-    f0_pair!(
-        old_get_input_delay,
-        new_get_input_delay,
-        ssx3_ee::s06::f_00258360__generated,
-        a_c_game_comm_get_input_delay,
-    );
+    f0_pair!(new_get_input_delay, a_c_game_comm_get_input_delay);
 
     fn get_input_delay_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_8360);
@@ -2188,12 +1984,7 @@ mod tests {
 
     #[test]
     fn c_game_comm_get_input_delay_boundary() {
-        fakes::boundary(
-            old_get_input_delay,
-            new_get_input_delay,
-            96,
-            &get_input_delay_fixture,
-        );
+        fakes::boundary(new_get_input_delay, 96, &get_input_delay_fixture);
     }
 
     // --- cGameComm_PingServer. -----------------------------------------------------------------
@@ -2202,12 +1993,7 @@ mod tests {
     // timer (`a2_low * 60` low word sign-extended) written; comm system broadband non-zero keeps
     // mPingReceived clear while zero sets it.
 
-    plain_pair!(
-        old_ping_server,
-        new_ping_server,
-        ssx3_ee::s06::f_002583a8__generated,
-        a_c_game_comm_ping_server,
-    );
+    plain_pair!(new_ping_server, a_c_game_comm_ping_server);
 
     fn ping_server_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_83a8);
@@ -2258,7 +2044,7 @@ mod tests {
 
     #[test]
     fn c_game_comm_ping_server_boundary() {
-        fakes::boundary(old_ping_server, new_ping_server, 96, &ping_server_fixture);
+        fakes::boundary(new_ping_server, 96, &ping_server_fixture);
     }
 
     // --- cGameComm_ExchangeSetupData. ----------------------------------------------------------
@@ -2271,12 +2057,7 @@ mod tests {
     // mClientBroadBand zero/non-zero (`+0x100` branch / mNumSamples=2); signature compare equal
     // vs different (whole 64-bit answer, high-word-only non-zero) selecting Latch+EndSession.
 
-    plain_pair!(
-        old_exchange_setup_data,
-        new_exchange_setup_data,
-        ssx3_ee::s06::f_00258448__generated,
-        a_c_game_comm_exchange_setup_data,
-    );
+    plain_pair!(new_exchange_setup_data, a_c_game_comm_exchange_setup_data);
 
     fn exchange_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_8448);
@@ -2395,12 +2176,7 @@ mod tests {
 
     #[test]
     fn c_game_comm_exchange_setup_data_boundary() {
-        fakes::boundary(
-            old_exchange_setup_data,
-            new_exchange_setup_data,
-            96,
-            &exchange_fixture,
-        );
+        fakes::boundary(new_exchange_setup_data, 96, &exchange_fixture);
     }
 
     // --- cGameComm_WaitForPeerReady. -----------------------------------------------------------
@@ -2412,12 +2188,7 @@ mod tests {
     // only loading, and with error zero + flag clear send the second sync-wait command before
     // clearing loading.
 
-    plain_pair!(
-        old_wait_for_peer_ready,
-        new_wait_for_peer_ready,
-        ssx3_ee::s06::f_002586b0__generated,
-        a_c_game_comm_wait_for_peer_ready,
-    );
+    plain_pair!(new_wait_for_peer_ready, a_c_game_comm_wait_for_peer_ready);
 
     fn wait_peer_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_86b0);
@@ -2465,12 +2236,7 @@ mod tests {
 
     #[test]
     fn c_game_comm_wait_for_peer_ready_boundary() {
-        fakes::boundary(
-            old_wait_for_peer_ready,
-            new_wait_for_peer_ready,
-            128,
-            &wait_peer_fixture,
-        );
+        fakes::boundary(new_wait_for_peer_ready, 128, &wait_peer_fixture);
     }
 
     // --- cGameComm_SendPauseState. -------------------------------------------------------------
@@ -2480,12 +2246,7 @@ mod tests {
     // (UpdateIdleKickTimer + Send); resuming before countdown (SetTimeout 0x708/0 + Send);
     // pausing flag tested whole 64-bit.
 
-    plain_pair!(
-        old_send_pause_state,
-        new_send_pause_state,
-        ssx3_ee::s06::f_00258790__generated,
-        a_c_game_comm_send_pause_state,
-    );
+    plain_pair!(new_send_pause_state, a_c_game_comm_send_pause_state);
 
     fn send_pause_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_8790);
@@ -2519,12 +2280,7 @@ mod tests {
 
     #[test]
     fn c_game_comm_send_pause_state_boundary() {
-        fakes::boundary(
-            old_send_pause_state,
-            new_send_pause_state,
-            64,
-            &send_pause_fixture,
-        );
+        fakes::boundary(new_send_pause_state, 64, &send_pause_fixture);
     }
 
     // --- cGameComm_UpdateIdleKickTimer. --------------------------------------------------------
@@ -2534,10 +2290,8 @@ mod tests {
     // local pause and peer pause exit; only when every gate passes is `+0x3fc` armed to 0xb4.
 
     plain_pair!(
-        old_update_idle_kick_timer,
         new_update_idle_kick_timer,
-        ssx3_ee::s06::f_002588a8__generated,
-        a_c_game_comm_update_idle_kick_timer,
+        a_c_game_comm_update_idle_kick_timer
     );
 
     fn update_idle_fixture(c: &mut Cpu, seed: u32) {
@@ -2602,17 +2356,9 @@ mod tests {
         wr32(c, AUX_RACE + 0x1c, cool);
     }
 
-    /// The generated body reads the blocks: they are written back first.
-    fn old_update_idle_written_back(c: &mut Cpu) {
-        c.release_object(AUX_MODULE);
-        c.release_object(AUX_RACE);
-        old_update_idle_kick_timer(c)
-    }
-
     #[test]
     fn c_game_comm_update_idle_kick_timer_boundary() {
         fakes::boundary_mapped(
-            old_update_idle_written_back,
             new_update_idle_kick_timer,
             48,
             &update_idle_fixture,
@@ -2625,12 +2371,7 @@ mod tests {
     // Branches: leaf; sets the wait notice 0, alone word 1, race-active flag 0, leaves v0 = 1;
     // the low 32 bits of a0 address the object even with a non-canonical high word.
 
-    result_pair!(
-        old_on_race_start_reset,
-        new_on_race_start_reset,
-        ssx3_ee::s06::f_00258950__generated,
-        a_c_game_comm_on_race_start_reset,
-    );
+    result_pair!(new_on_race_start_reset, a_c_game_comm_on_race_start_reset);
 
     fn on_race_start_reset_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_8950);
@@ -2650,7 +2391,6 @@ mod tests {
     #[test]
     fn c_game_comm_on_race_start_reset_boundary() {
         fakes::boundary_mapped(
-            old_on_race_start_reset,
             new_on_race_start_reset,
             16,
             &on_race_start_reset_fixture,
@@ -2664,12 +2404,7 @@ mod tests {
     // deadline and marks the start gate; state at/above 15 (15, 16, 20, 0x7fff_ffff) does neither;
     // v0 is 1 on both paths.
 
-    result_pair!(
-        old_on_countdown_start,
-        new_on_countdown_start,
-        ssx3_ee::s06::f_00258968__generated,
-        a_c_game_comm_on_countdown_start,
-    );
+    result_pair!(new_on_countdown_start, a_c_game_comm_on_countdown_start);
 
     fn on_countdown_start_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_8968);
@@ -2694,7 +2429,6 @@ mod tests {
     #[test]
     fn c_game_comm_on_countdown_start_boundary() {
         fakes::boundary_mapped(
-            old_on_countdown_start,
             new_on_countdown_start,
             32,
             &on_countdown_start_fixture,
@@ -2715,12 +2449,7 @@ mod tests {
     // `EA_MemCopy` (payload into its stack buffer) is the typed side's Rust read of the source:
     // dropped from the old call list.
 
-    result_pair!(
-        old_send_packet,
-        new_send_packet,
-        ssx3_ee::s06::f_00257e98__generated,
-        a_c_game_comm_send_packet,
-    );
+    result_pair!(new_send_packet, a_c_game_comm_send_packet);
 
     const SEND_SRC: u32 = BUF + 0x100;
     const SEND_BLOCK: u32 = BUF2 + 0x800;
@@ -2780,7 +2509,6 @@ mod tests {
     #[test]
     fn c_game_comm_send_packet_boundary() {
         fakes::boundary_mapped(
-            old_send_packet,
             new_send_packet,
             360,
             &send_packet_fixture,
@@ -2800,12 +2528,7 @@ mod tests {
     // remote end time zero/set, divide by zero hz, error set/clear, state below/above 15;
     // an error word that ends the pop at once (no packet).
 
-    plain_pair!(
-        old_process_control,
-        new_process_control,
-        ssx3_ee::s06::f_00257f98__generated,
-        a_c_game_comm_process_control_packets,
-    );
+    plain_pair!(new_process_control, a_c_game_comm_process_control_packets);
 
     const CTL_PACKETS: u32 = BUF2 + 0x1000;
     const CTL_TABLE: u32 = 0x0048_0590;
@@ -2898,7 +2621,6 @@ mod tests {
     #[test]
     fn c_game_comm_process_control_packets_boundary() {
         fakes::boundary_mapped(
-            old_process_control,
             new_process_control,
             512,
             &process_control_fixture,

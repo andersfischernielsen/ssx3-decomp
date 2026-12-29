@@ -580,7 +580,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -589,7 +589,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -627,10 +627,6 @@ mod tests {
         fake_boost s00 OVERRIDE_0010E098 f_0010e098__generated |c| {
             0
         }
-    }
-
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s00::f_00114298__generated(c);
     }
 
     fn new(c: &mut Cpu) {
@@ -671,7 +667,6 @@ mod tests {
     #[test]
     fn rider_launch_into_air_boundary() {
         fakes::boundary_mapped(
-            old,
             new,
             3000,
             &|c, seed| {

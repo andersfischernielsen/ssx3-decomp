@@ -966,7 +966,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1042,7 +1041,7 @@ mod tests {
     /// The real `SpatialKey_FromAABB`, folded: the typed side takes the key from its
     /// owned-result core (proven against the generated body in the intersect crate).
     fn fake_findkey_body(c: &mut Cpu) {
-        fakes::fold(c, ssx3_ee::s10::f_00328f28__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_node_matrix_body(c: &mut Cpu) {
@@ -1061,7 +1060,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $body:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 $body(c);
             }
@@ -1184,98 +1183,32 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0034_7d90, fake_flex_ctor, prev_cell(fake_flex_ctor));
+            hook(0x0034_7ea8, fake_flex_ctor_2, prev_cell(fake_flex_ctor_2));
+            hook(0x0034_92a8, fake_float_mats, prev_cell(fake_float_mats));
+            hook(0x0034_9110, fake_float_bounds, prev_cell(fake_float_bounds));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00347D90),
-                fake_flex_ctor,
-                prev_cell(fake_flex_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00347EA8),
-                fake_flex_ctor_2,
-                prev_cell(fake_flex_ctor_2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003492A8),
-                fake_float_mats,
-                prev_cell(fake_float_mats),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00349110),
-                fake_float_bounds,
-                prev_cell(fake_float_bounds),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00348B90),
+                0x0034_8b90,
                 fake_space_register,
                 prev_cell(fake_space_register),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00349220),
-                fake_reset_pos,
-                prev_cell(fake_reset_pos),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034A028),
-                fake_spring_init,
-                prev_cell(fake_spring_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034A0B0),
-                fake_spring_v48,
-                prev_cell(fake_spring_v48),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00349F18),
-                fake_spring_v50,
-                prev_cell(fake_spring_v50),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new,
-                prev_cell(fake_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BD8),
-                fake_world,
-                prev_cell(fake_world),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BE0),
-                fake_cell,
-                prev_cell(fake_cell),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328F28),
-                fake_findkey,
-                prev_cell(fake_findkey),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003284B8),
-                fake_hash_remove,
-                prev_cell(fake_hash_remove),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FED8),
-                fake_node_matrix,
-                prev_cell(fake_node_matrix),
-            );
+            hook(0x0034_9220, fake_reset_pos, prev_cell(fake_reset_pos));
+            hook(0x0034_a028, fake_spring_init, prev_cell(fake_spring_init));
+            hook(0x0034_a0b0, fake_spring_v48, prev_cell(fake_spring_v48));
+            hook(0x0034_9f18, fake_spring_v50, prev_cell(fake_spring_v50));
+            hook(0x0031_7e30, fake_new, prev_cell(fake_new));
+            hook(0x002d_1bd8, fake_world, prev_cell(fake_world));
+            hook(0x002d_1be0, fake_cell, prev_cell(fake_cell));
+            hook(0x0032_8f28, fake_findkey, prev_cell(fake_findkey));
+            hook(0x0032_84b8, fake_hash_remove, prev_cell(fake_hash_remove));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0034_fed8, fake_node_matrix, prev_cell(fake_node_matrix));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1285,10 +1218,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1301,47 +1231,40 @@ mod tests {
     // node's force cleared to the zero quad. Event back-edges are not reached at 60 Hz.
 
     pair_void!(
-        old_spring_rail_node_update_nodes,
         new_spring_rail_node_update_nodes,
-        ssx3_ee::s11::f_0034a8c8__generated,
         a_spring_rail_node_update_nodes
     );
 
     #[test]
     fn spring_rail_node_update_nodes_boundary() {
         const ENTRY: u32 = 0x0034_a8c8;
-        fakes::boundary(
-            old_spring_rail_node_update_nodes,
-            new_spring_rail_node_update_nodes,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = F + 0x1000;
-                let nodes = F + 0x2000;
-                let world = F + 0x3000;
-                fill(c, &mut r, this, 0x80 / 4);
-                fill(c, &mut r, nodes, 8 * 0x60 / 4);
-                fill(c, &mut r, ZERO_QUAD, 4);
-                let count = match seed % 6 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 4,
-                    _ => 5,
-                };
-                c.bus.write32(this + RAIL_COUNT, count);
-                c.bus.write32(this + RAIL_BLOCK_60, r.edge_f32());
-                c.bus.write32(this + RAIL_K1, r.edge_f32());
-                c.bus.write32(this + RAIL_ELEMS, nodes);
-                c.bus.write32(GAME_GP - 0x848, world);
-                c.bus.write32(world + 0x14, r.edge_f32());
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_spring_rail_node_update_nodes, 240, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = F + 0x1000;
+            let nodes = F + 0x2000;
+            let world = F + 0x3000;
+            fill(c, &mut r, this, 0x80 / 4);
+            fill(c, &mut r, nodes, 8 * 0x60 / 4);
+            fill(c, &mut r, ZERO_QUAD, 4);
+            let count = match seed % 6 {
+                0 => 0u32,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 4,
+                _ => 5,
+            };
+            c.bus.write32(this + RAIL_COUNT, count);
+            c.bus.write32(this + RAIL_BLOCK_60, r.edge_f32());
+            c.bus.write32(this + RAIL_K1, r.edge_f32());
+            c.bus.write32(this + RAIL_ELEMS, nodes);
+            c.bus.write32(GAME_GP - 0x848, world);
+            c.bus.write32(world + 0x14, r.edge_f32());
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- FloatRail_ctor_2. --------------------------------------------------------------------
@@ -1350,45 +1273,35 @@ mod tests {
     // stream v-table; the whole incoming a0..a3 forwarded to the base constructor; returns the
     // whole incoming self.
 
-    pair_u64!(
-        old_float_rail_ctor_2,
-        new_float_rail_ctor_2,
-        ssx3_ee::s11::f_00348fa0__generated,
-        a_float_rail_ctor_2
-    );
+    pair_u64!(new_float_rail_ctor_2, a_float_rail_ctor_2);
 
     #[test]
     fn float_rail_ctor_2_boundary() {
         const ENTRY: u32 = 0x0034_8fa0;
-        fakes::boundary(
-            old_float_rail_ctor_2,
-            new_float_rail_ctor_2,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = F + 0x6000;
-                let stream = F + 0x7000;
-                let record = F + 0x7100;
-                fill(c, &mut r, this, 0x80 / 4);
-                fill(c, &mut r, stream, 0x10 / 4);
-                fill(c, &mut r, record, 0x20 / 4);
-                fill(c, &mut r, ALLOC, 0x400 / 4);
-                c.bus.write32(this + RAIL_COUNT, seed % 5);
-                c.bus.write32(stream, record);
-                let delta: i32 = match seed % 4 {
-                    0 => 0,
-                    1 => 4,
-                    2 => -4,
-                    _ => ((r.next_u32() as i16) & !3_i16) as i32,
-                };
-                c.bus.write16(record + STREAM_SLOT_DELTA, delta as u16);
-                c.bus.write32(record + STREAM_SLOT_FN, fakes::FAKE + 0x40);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_float_rail_ctor_2, 160, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = F + 0x6000;
+            let stream = F + 0x7000;
+            let record = F + 0x7100;
+            fill(c, &mut r, this, 0x80 / 4);
+            fill(c, &mut r, stream, 0x10 / 4);
+            fill(c, &mut r, record, 0x20 / 4);
+            fill(c, &mut r, ALLOC, 0x400 / 4);
+            c.bus.write32(this + RAIL_COUNT, seed % 5);
+            c.bus.write32(stream, record);
+            let delta: i32 = match seed % 4 {
+                0 => 0,
+                1 => 4,
+                2 => -4,
+                _ => ((r.next_u32() as i16) & !3_i16) as i32,
+            };
+            c.bus.write16(record + STREAM_SLOT_DELTA, delta as u16);
+            c.bus.write32(record + STREAM_SLOT_FN, fakes::FAKE + 0x40);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- FloatRail_ctor. ----------------------------------------------------------------------
@@ -1396,17 +1309,12 @@ mod tests {
     // 0 vs nonzero, node loop 0 vs nonzero, reset-position call per node, posB = posA copy);
     // whole incoming self/bucket/desc forwarded to the base; signed edge spring constants.
 
-    pair_u64!(
-        old_float_rail_ctor,
-        new_float_rail_ctor,
-        ssx3_ee::s11::f_00348d98__generated,
-        a_float_rail_ctor
-    );
+    pair_u64!(new_float_rail_ctor, a_float_rail_ctor);
 
     #[test]
     fn float_rail_ctor_boundary() {
         const ENTRY: u32 = 0x0034_8d98;
-        fakes::boundary(old_float_rail_ctor, new_float_rail_ctor, 200, &|c, seed| {
+        fakes::boundary(new_float_rail_ctor, 200, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x9000;
             let desc = F + 0x9400;
@@ -1445,68 +1353,61 @@ mod tests {
     // translation row is written to node+0x20 and node+0x30.
 
     pair_void!(
-        old_float_rail_reset_pos_from_instance,
         new_float_rail_reset_pos_from_instance,
-        ssx3_ee::s11::f_00349220__generated,
         a_float_rail_reset_pos_from_instance_2
     );
 
     #[test]
     fn float_rail_reset_pos_from_instance_boundary() {
         const ENTRY: u32 = 0x0034_9220;
-        fakes::boundary(
-            old_float_rail_reset_pos_from_instance,
-            new_float_rail_reset_pos_from_instance,
-            200,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = F + 0xa000;
-                let node = F + 0xa100;
-                let world_obj = F + 0xa300;
-                let sets = F + 0xa400;
-                let set_obj = F + 0xa500;
-                let refs = F + 0xa600;
-                let model_marker = F + 0xa707;
-                fill(c, &mut r, this, 0x40 / 4);
-                fill(c, &mut r, node, 0x60 / 4);
-                fill(c, &mut r, world_obj, 0x20 / 4);
-                fill(c, &mut r, sets, 4);
-                fill(c, &mut r, set_obj, 0x40 / 4);
-                fill(c, &mut r, refs, 4);
-                fill(c, &mut r, WCELL, 4);
-                let lo = (seed % 4) as u32;
-                let hi = ((seed / 4) % 4) as u32;
-                c.bus.write32(node + NODE_LINK_ID, (hi << 8) | lo);
-                c.bus.write32(node + NODE_BONE, r.next_u32());
-                c.bus.write32(WCELL, world_obj);
-                hold_live::<World>(c, WCELL);
-                c.bus.write32(world_obj + 8, sets);
-                let mode = seed % 5;
-                for i in 0..4u32 {
-                    c.bus.write32(sets + 4 * i, 0);
-                }
-                if mode != 0 {
-                    c.bus.write32(sets + 4 * lo, set_obj);
-                }
-                c.bus.write32(set_obj + 0x1c, refs);
-                for h in 0..4u32 {
-                    let word = match mode {
-                        0 => 0,
-                        1 => r.next_u32() & 0xff,
-                        2 => 0,
-                        _ => ((model_marker >> 2) << 8) | (r.next_u32() & 0xff),
-                    };
-                    // Modes 1 and 2 both have the second level's high bits zero (a nonzero low
-                    // byte and zero respectively); modes 3 and 4 give a valid model pointer with
-                    // a low byte below the shifted model field.
-                    c.bus.write32(refs + 4 * h, word);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | node as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_float_rail_reset_pos_from_instance, 200, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = F + 0xa000;
+            let node = F + 0xa100;
+            let world_obj = F + 0xa300;
+            let sets = F + 0xa400;
+            let set_obj = F + 0xa500;
+            let refs = F + 0xa600;
+            let model_marker = F + 0xa707;
+            fill(c, &mut r, this, 0x40 / 4);
+            fill(c, &mut r, node, 0x60 / 4);
+            fill(c, &mut r, world_obj, 0x20 / 4);
+            fill(c, &mut r, sets, 4);
+            fill(c, &mut r, set_obj, 0x40 / 4);
+            fill(c, &mut r, refs, 4);
+            fill(c, &mut r, WCELL, 4);
+            let lo = (seed % 4) as u32;
+            let hi = ((seed / 4) % 4) as u32;
+            c.bus.write32(node + NODE_LINK_ID, (hi << 8) | lo);
+            c.bus.write32(node + NODE_BONE, r.next_u32());
+            c.bus.write32(WCELL, world_obj);
+            hold_live::<World>(c, WCELL);
+            c.bus.write32(world_obj + 8, sets);
+            let mode = seed % 5;
+            for i in 0..4u32 {
+                c.bus.write32(sets + 4 * i, 0);
+            }
+            if mode != 0 {
+                c.bus.write32(sets + 4 * lo, set_obj);
+            }
+            c.bus.write32(set_obj + 0x1c, refs);
+            for h in 0..4u32 {
+                let word = match mode {
+                    0 => 0,
+                    1 => r.next_u32() & 0xff,
+                    2 => 0,
+                    _ => ((model_marker >> 2) << 8) | (r.next_u32() & 0xff),
+                };
+                // Modes 1 and 2 both have the second level's high bits zero (a nonzero low
+                // byte and zero respectively); modes 3 and 4 give a valid model pointer with
+                // a low byte below the shifted model field.
+                c.bus.write32(refs + 4 * h, word);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | node as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- SpringRail_ctor. ---------------------------------------------------------------------
@@ -1515,51 +1416,41 @@ mod tests {
     // call; the direction loop skipped for count <= 1 and run count-1 times for count >= 2;
     // matrices, bound box and space-registration calls; returns the whole incoming self.
 
-    pair_u64!(
-        old_spring_rail_ctor,
-        new_spring_rail_ctor,
-        ssx3_ee::s11::f_00349b48__generated,
-        a_spring_rail_ctor_3
-    );
+    pair_u64!(new_spring_rail_ctor, a_spring_rail_ctor_3);
 
     #[test]
     fn spring_rail_ctor_boundary() {
         const ENTRY: u32 = 0x0034_9b48;
-        fakes::boundary(
-            old_spring_rail_ctor,
-            new_spring_rail_ctor,
-            200,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = F + 0xb000;
-                let desc = F + 0xb400;
-                fill(c, &mut r, this, 0x80 / 4);
-                fill(c, &mut r, desc, 0x58 / 4);
-                fill(c, &mut r, ALLOC, 0x400 / 4);
-                fill(c, &mut r, ZERO_QUAD, 4);
-                let used = seed % 9;
-                let mut left = used;
-                for i in 0..8u32 {
-                    let take = left > 0 && r.next_u32() % (8 - i) < left;
-                    let id = if take {
-                        left -= 1;
-                        (r.next_u32() & 0xffff) | 1
-                    } else {
-                        0xffff_ffff
-                    };
-                    c.bus.write32(desc + 4 + 4 * i, id);
-                    c.bus.write32(desc + 0x24 + 4 * i, r.next_u32());
-                }
-                for k in 0..3u32 {
-                    c.bus.write32(desc + 0x48 + 4 * k, r.edge_f32());
-                }
-                c.bus.write32(this + RAIL_COUNT, used);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | desc as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_spring_rail_ctor, 200, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = F + 0xb000;
+            let desc = F + 0xb400;
+            fill(c, &mut r, this, 0x80 / 4);
+            fill(c, &mut r, desc, 0x58 / 4);
+            fill(c, &mut r, ALLOC, 0x400 / 4);
+            fill(c, &mut r, ZERO_QUAD, 4);
+            let used = seed % 9;
+            let mut left = used;
+            for i in 0..8u32 {
+                let take = left > 0 && r.next_u32() % (8 - i) < left;
+                let id = if take {
+                    left -= 1;
+                    (r.next_u32() & 0xffff) | 1
+                } else {
+                    0xffff_ffff
+                };
+                c.bus.write32(desc + 4 + 4 * i, id);
+                c.bus.write32(desc + 0x24 + 4 * i, r.next_u32());
+            }
+            for k in 0..3u32 {
+                c.bus.write32(desc + 0x48 + 4 * k, r.edge_f32());
+            }
+            c.bus.write32(this + RAIL_COUNT, used);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | desc as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- SpringRail_ctor_2. -------------------------------------------------------------------
@@ -1567,45 +1458,35 @@ mod tests {
     // virtual reads reload the v-table; all four incoming lanes forwarded to the base
     // constructor; matrices and space registration called; returns the whole incoming self.
 
-    pair_u64!(
-        old_spring_rail_ctor_2,
-        new_spring_rail_ctor_2,
-        ssx3_ee::s11::f_00349db0__generated,
-        a_spring_rail_ctor_2_2
-    );
+    pair_u64!(new_spring_rail_ctor_2, a_spring_rail_ctor_2_2);
 
     #[test]
     fn spring_rail_ctor_2_boundary() {
         const ENTRY: u32 = 0x0034_9db0;
-        fakes::boundary(
-            old_spring_rail_ctor_2,
-            new_spring_rail_ctor_2,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = F + 0xc000;
-                let stream = F + 0xc400;
-                let record = F + 0xc500;
-                fill(c, &mut r, this, 0x80 / 4);
-                fill(c, &mut r, stream, 0x10 / 4);
-                fill(c, &mut r, record, 0x20 / 4);
-                fill(c, &mut r, ALLOC, 0x400 / 4);
-                c.bus.write32(this + RAIL_COUNT, seed % 7);
-                c.bus.write32(stream, record);
-                let delta: i32 = match seed % 4 {
-                    0 => 0,
-                    1 => 4,
-                    2 => -4,
-                    _ => ((r.next_u32() as i16) & !3_i16) as i32,
-                };
-                c.bus.write16(record + STREAM_SLOT_DELTA, delta as u16);
-                c.bus.write32(record + STREAM_SLOT_FN, fakes::FAKE + 0x40);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_spring_rail_ctor_2, 160, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = F + 0xc000;
+            let stream = F + 0xc400;
+            let record = F + 0xc500;
+            fill(c, &mut r, this, 0x80 / 4);
+            fill(c, &mut r, stream, 0x10 / 4);
+            fill(c, &mut r, record, 0x20 / 4);
+            fill(c, &mut r, ALLOC, 0x400 / 4);
+            c.bus.write32(this + RAIL_COUNT, seed % 7);
+            c.bus.write32(stream, record);
+            let delta: i32 = match seed % 4 {
+                0 => 0,
+                1 => 4,
+                2 => -4,
+                _ => ((r.next_u32() as i16) & !3_i16) as i32,
+            };
+            c.bus.write16(record + STREAM_SLOT_DELTA, delta as u16);
+            c.bus.write32(record + STREAM_SLOT_FN, fakes::FAKE + 0x40);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- FlexRail_UnregisterSpaceNode. ----------------------------------------------------------
@@ -1620,13 +1501,8 @@ mod tests {
 
     #[test]
     fn flex_rail_unregister_space_node_boundary() {
-        pair_void!(
-            old_unregister,
-            new_unregister,
-            ssx3_ee::s11::f_00348c48__generated,
-            a_flex_rail_unregister_space_node
-        );
-        fakes::boundary(old_unregister, new_unregister, 96, &|c, seed| {
+        pair_void!(new_unregister, a_flex_rail_unregister_space_node);
+        fakes::boundary(new_unregister, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_8c48);
             let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][(seed % 4) as usize];
             let margin = [0.2f32, 0.05, 0.5][((seed / 4) % 3) as usize];

@@ -320,10 +320,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic.
     const GATE: u32 = DATA + 0x3010;
@@ -359,11 +357,7 @@ mod tests {
 
     fn fake_be_get_event_record_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_be_get_event_record_index),
-                ssx3_ee::s01::f_0014ab68__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_get_event_record_index));
         }
         c.g[V0][0] = c.bus.read64(CFG_TYPE);
         c.pc = c.g[RA][0] as u32;
@@ -371,7 +365,7 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014AB68),
+            0x0014_ab68,
             fake_be_get_event_record_index,
             prev_cell(fake_be_get_event_record_index),
         );
@@ -388,12 +382,7 @@ mod tests {
     }
 
     macro_rules! pair_u32 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -409,16 +398,11 @@ mod tests {
     // full-64 stat values (high word only, -1, 6 with high bits); full-64 value with high bits
     // only and negative stored word; both score write (return 1) and no write (return 0).
 
-    pair_u32!(
-        old_score,
-        new_score,
-        ssx3_ee::s01::f_00152460__generated,
-        a_be_record_char_profile_event_score
-    );
+    pair_u32!(new_score, a_be_record_char_profile_event_score);
 
     #[test]
     fn be_record_char_profile_event_score_boundary() {
-        fakes::boundary(old_score, new_score, 160, &|c, seed| {
+        fakes::boundary(new_score, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_2460);
             arm(c);
             let g = seed / 8; // 0..19
@@ -477,17 +461,11 @@ mod tests {
     // the mask, and random (both true and false results); high bits in `self` and `kind`
     // ignored by the 32-bit address/shift. The old stack copy is not compared (stack window).
 
-    pair_u32!(
-        old_flag,
-        new_flag,
-        ssx3_ee::s01::f_001523e8__generated,
-        a_be_test_char_profile_flag
-    );
+    pair_u32!(new_flag, a_be_test_char_profile_flag);
 
     #[test]
     fn be_test_char_profile_flag_boundary() {
         fakes::boundary_mapped(
-            old_flag,
             new_flag,
             48,
             &|c, seed| {
@@ -527,16 +505,11 @@ mod tests {
     // as found; record slots 0..25 including high-word type variants; 0xffff_ffff low word;
     // whole 64-bit a/b forwarded to the callee.
 
-    pair_u32!(
-        old_record,
-        new_record,
-        ssx3_ee::s01::f_00152398__generated,
-        a_be_get_char_profile_event_record
-    );
+    pair_u32!(new_record, a_be_get_char_profile_event_record);
 
     #[test]
     fn be_get_char_profile_event_record_boundary() {
-        fakes::boundary(old_record, new_record, 64, &|c, seed| {
+        fakes::boundary(new_record, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_2398);
             arm(c);
             let type_full = match seed % 8 {
@@ -563,17 +536,11 @@ mod tests {
     // bits 0, 1, 30, 31, 32 and 0xffffffc0 (masked & 31); random flag words; sign-extended
     // written word return; high bits in `self` and `bit` ignored.
 
-    pair_u32!(
-        old_set,
-        new_set,
-        ssx3_ee::s01::f_00152430__generated,
-        a_be_set_char_profile_flag
-    );
+    pair_u32!(new_set, a_be_set_char_profile_flag);
 
     #[test]
     fn be_set_char_profile_flag_boundary() {
         fakes::boundary_mapped(
-            old_set,
             new_set,
             64,
             &|c, seed| {
@@ -615,16 +582,11 @@ mod tests {
     // event high-word variants still indexing by the low word; category 0 overlap ordering;
     // random event/category/profile high bits.
 
-    pair_u32!(
-        old_place,
-        new_place,
-        ssx3_ee::s01::f_00152528__generated,
-        a_be_record_char_profile_event_place_medals
-    );
+    pair_u32!(new_place, a_be_record_char_profile_event_place_medals);
 
     #[test]
     fn be_record_char_profile_event_place_medals_boundary() {
-        fakes::boundary(old_place, new_place, 240, &|c, seed| {
+        fakes::boundary(new_place, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_2528);
             arm(c);
             let scenario = seed % 24;

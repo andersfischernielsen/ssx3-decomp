@@ -715,7 +715,6 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::inseq_state::ScriptChannelSpline;
     use ssx3_game_base::script_engine::ScriptBankInfo;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 300;
@@ -810,9 +809,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -886,7 +884,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -894,7 +892,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine, every answer unscripted.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(COUNTER, 0);
                 c.bus.write32(VCOUNT, 0);
@@ -909,24 +907,24 @@ mod tests {
     }
 
     gate_fakes! {
-        (fk_load_into, PV_LOAD_INTO, ASYNC_FILE_LOAD_INTO, ssx3_ee::s14::OVERRIDE_003DF748, ssx3_ee::s14::f_003df748__generated),
-        (fk_load, PV_LOAD, ASYNC_FILE_LOAD, ssx3_ee::s14::OVERRIDE_003DF690, ssx3_ee::s14::f_003df690__generated),
-        (fk_cancel, PV_CANCEL, ASYNC_FILE_CANCEL, ssx3_ee::s14::OVERRIDE_003DFAF0, ssx3_ee::s14::f_003dfaf0__generated),
-        (fk_get_result, PV_GET_RESULT, ASYNC_FILE_GET_RESULT, ssx3_ee::s14::OVERRIDE_003DF9D8, ssx3_ee::s14::f_003df9d8__generated),
-        (fk_clear_slot, PV_CLEAR_SLOT, CLEAR_SLOT, ssx3_ee::s07::OVERRIDE_00277F08, ssx3_ee::s07::f_00277f08__generated),
-        (fk_detach, PV_DETACH, DETACH_DATA, ssx3_ee::s07::OVERRIDE_00275A20, ssx3_ee::s07::f_00275a20__generated),
-        (fk_attach, PV_ATTACH, ATTACH_DATA, ssx3_ee::s07::OVERRIDE_00275920, ssx3_ee::s07::f_00275920__generated),
-        (fk_mem_free, PV_MEM_FREE, MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
-        (fk_sprintf, PV_SPRINTF, SPRINTF, ssx3_ee::s15::OVERRIDE_00417828, ssx3_ee::s15::f_00417828__generated),
-        (fk_poll, PV_POLL, POLL_ASYNC_LOADS, ssx3_ee::s07::OVERRIDE_00278918, ssx3_ee::s07::f_00278918__generated),
-        (fk_audio_instance, PV_AUDIO_INSTANCE, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_ee::s07::f_0028b180__generated),
-        (fk_end_music, PV_END_MUSIC, AUDIO_END_SCRIPT_MUSIC, ssx3_ee::s07::OVERRIDE_0028E888, ssx3_ee::s07::f_0028e888__generated),
-        (fk_surface_mode, PV_SURFACE_MODE, SET_SCRIPT_SURFACE_MODE, ssx3_ee::s09::OVERRIDE_002EF368, ssx3_ee::s09::f_002ef368__generated),
-        (fk_binding_ctor, PV_BINDING_CTOR, SCRIPT_BINDING_CTOR, ssx3_ee::s07::OVERRIDE_00282F60, ssx3_ee::s07::f_00282f60__generated),
-        (fk_obj_ctor, PV_OBJ_CTOR, SCRIPT_OBJ_CTOR, ssx3_ee::s07::OVERRIDE_00283200, ssx3_ee::s07::f_00283200__generated),
-        (fk_obj_deactivate, PV_OBJ_DEACTIVATE, SCRIPT_OBJ_DEACTIVATE, ssx3_ee::s07::OVERRIDE_00283440, ssx3_ee::s07::f_00283440__generated),
-        (fk_dummy_read, PV_DUMMY_READ, DUMMY_READ_FIELDS, ssx3_ee::s07::OVERRIDE_0027CBB0, ssx3_ee::s07::f_0027cbb0__generated),
-        (fk_get_track, PV_GET_TRACK, CHANNEL_GET_TRACK, ssx3_ee::s07::OVERRIDE_002742C8, ssx3_ee::s07::f_002742c8__generated),
+        (fk_load_into, PV_LOAD_INTO, ASYNC_FILE_LOAD_INTO, ssx3_ee::s14::OVERRIDE_003DF748, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_load, PV_LOAD, ASYNC_FILE_LOAD, ssx3_ee::s14::OVERRIDE_003DF690, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_cancel, PV_CANCEL, ASYNC_FILE_CANCEL, ssx3_ee::s14::OVERRIDE_003DFAF0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_result, PV_GET_RESULT, ASYNC_FILE_GET_RESULT, ssx3_ee::s14::OVERRIDE_003DF9D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_clear_slot, PV_CLEAR_SLOT, CLEAR_SLOT, ssx3_ee::s07::OVERRIDE_00277F08, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_detach, PV_DETACH, DETACH_DATA, ssx3_ee::s07::OVERRIDE_00275A20, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_attach, PV_ATTACH, ATTACH_DATA, ssx3_ee::s07::OVERRIDE_00275920, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_mem_free, PV_MEM_FREE, MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_sprintf, PV_SPRINTF, SPRINTF, ssx3_ee::s15::OVERRIDE_00417828, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_poll, PV_POLL, POLL_ASYNC_LOADS, ssx3_ee::s07::OVERRIDE_00278918, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_audio_instance, PV_AUDIO_INSTANCE, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_end_music, PV_END_MUSIC, AUDIO_END_SCRIPT_MUSIC, ssx3_ee::s07::OVERRIDE_0028E888, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_surface_mode, PV_SURFACE_MODE, SET_SCRIPT_SURFACE_MODE, ssx3_ee::s09::OVERRIDE_002EF368, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_binding_ctor, PV_BINDING_CTOR, SCRIPT_BINDING_CTOR, ssx3_ee::s07::OVERRIDE_00282F60, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_obj_ctor, PV_OBJ_CTOR, SCRIPT_OBJ_CTOR, ssx3_ee::s07::OVERRIDE_00283200, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_obj_deactivate, PV_OBJ_DEACTIVATE, SCRIPT_OBJ_DEACTIVATE, ssx3_ee::s07::OVERRIDE_00283440, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_dummy_read, PV_DUMMY_READ, DUMMY_READ_FIELDS, ssx3_ee::s07::OVERRIDE_0027CBB0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_track, PV_GET_TRACK, CHANNEL_GET_TRACK, ssx3_ee::s07::OVERRIDE_002742C8, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// Script the answer of the callee at `addr`.
@@ -1008,24 +1006,19 @@ mod tests {
     /// meanwhile, which no fake does: not reached.
     #[test]
     fn load_bank_async_boundary() {
-        run(
-            ssx3_ee::s07::f_0027b370__generated,
-            a_load_bank_async,
-            0x0027_b370,
-            &|c, r| {
-                engine(c, r);
-                let bank = pick(r, &[0, 1, 2, 5, 9]);
-                let into = pick(r, &[0, DATA + 0x3400]);
-                let (size, offset, a6) = (r.next_u32(), r.next_u32(), r.next_u32());
-                let name = r.next_u32();
-                let file_into = pick(r, &[0, HASHV]);
-                ans(c, ASYNC_FILE_LOAD_INTO, file_into);
-                let file = pick(r, &[0, HASHV]);
-                ans(c, ASYNC_FILE_LOAD, file);
-                stale_engine(c, r);
-                args8(c, r, &[ENGINE, bank, name, size, offset, into, a6]);
-            },
-        );
+        run(a_load_bank_async, 0x0027_b370, &|c, r| {
+            engine(c, r);
+            let bank = pick(r, &[0, 1, 2, 5, 9]);
+            let into = pick(r, &[0, DATA + 0x3400]);
+            let (size, offset, a6) = (r.next_u32(), r.next_u32(), r.next_u32());
+            let name = r.next_u32();
+            let file_into = pick(r, &[0, HASHV]);
+            ans(c, ASYNC_FILE_LOAD_INTO, file_into);
+            let file = pick(r, &[0, HASHV]);
+            ans(c, ASYNC_FILE_LOAD, file);
+            stale_engine(c, r);
+            args8(c, r, &[ENGINE, bank, name, size, offset, into, a6]);
+        });
     }
 
     /// A slot with a data handle (the data instance detached; freed when the slot is a plain load
@@ -1033,54 +1026,43 @@ mod tests {
     /// fetched, counted out) or without one (just cleared); `a2`/`a3` random.
     #[test]
     fn unload_bank_boundary() {
-        run(
-            ssx3_ee::s07::f_0027b410__generated,
-            a_unload_bank,
-            0x0027_b410,
-            &|c, r| {
-                engine(c, r);
-                let index = pick(r, &[0, 1, 2, 3, 9]);
-                let s = slot_addr(index);
-                let handle = pick(r, &[0, 0x1234_5670]);
-                put32(c, s + SLOT_DATA, handle);
-                let plain = pick(r, &[0, 1]);
-                put32(c, s + SLOT_PLAIN, plain);
-                let file = pick(r, &[0, 0x2222_0000]);
-                put32(c, s + SLOT_FILE, file);
-                let instance = pick(r, &[0, HASHV]);
-                ans(c, DETACH_DATA, instance);
-                stale_engine(c, r);
-                args8(c, r, &[ENGINE, index]);
-            },
-        );
+        run(a_unload_bank, 0x0027_b410, &|c, r| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 2, 3, 9]);
+            let s = slot_addr(index);
+            let handle = pick(r, &[0, 0x1234_5670]);
+            put32(c, s + SLOT_DATA, handle);
+            let plain = pick(r, &[0, 1]);
+            put32(c, s + SLOT_PLAIN, plain);
+            let file = pick(r, &[0, 0x2222_0000]);
+            put32(c, s + SLOT_FILE, file);
+            let instance = pick(r, &[0, HASHV]);
+            ans(c, DETACH_DATA, instance);
+            stale_engine(c, r);
+            args8(c, r, &[ENGINE, index]);
+        });
     }
 
     /// A slot with an async file (cancelled, result fetched, counted out, cleared) or without
     /// (nothing); `a2`/`a3` random.
     #[test]
     fn cancel_bank_load_boundary() {
-        run(
-            ssx3_ee::s07::f_0027b4b8__generated,
-            a_cancel_bank_load,
-            0x0027_b4b8,
-            &|c, r| {
-                engine(c, r);
-                let index = pick(r, &[0, 1, 2, 3, 9]);
-                let file = pick(r, &[0, 0x2222_0000]);
-                put32(c, slot_addr(index) + SLOT_FILE, file);
-                stale_engine(c, r);
-                args8(c, r, &[ENGINE, index]);
-            },
-        );
+        run(a_cancel_bank_load, 0x0027_b4b8, &|c, r| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 2, 3, 9]);
+            let file = pick(r, &[0, 0x2222_0000]);
+            put32(c, slot_addr(index) + SLOT_FILE, file);
+            stale_engine(c, r);
+            args8(c, r, &[ENGINE, index]);
+        });
     }
 
     /// The first free slot (neither a handle nor an async file) is 2, 3, 5, 9 or none (-1);
     /// slots 0 and 1 and those after it random.
     #[test]
     fn find_free_bank_slot_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027b528__generated);
         store_v0!(t, a_find_free_bank_slot);
-        run(o, t, 0x0027_b528, &|c, r| {
+        run(t, 0x0027_b528, &|c, r| {
             engine(c, r);
             let first = pick(r, &[2, 3, 5, 9, 10]);
             for i in 0..BANK_SLOT_COUNT {
@@ -1111,9 +1093,8 @@ mod tests {
     /// use and has the key (keys 1 to 3, the argument 1 to 3 or 7: no match).
     #[test]
     fn find_bank_slot_by_id_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027b578__generated);
         store_v0!(t, a_find_bank_slot_by_id);
-        run(o, t, 0x0027_b578, &|c, r| {
+        run(t, 0x0027_b578, &|c, r| {
             engine(c, r);
             for i in 0..BANK_SLOT_COUNT {
                 let s = slot_addr(i);
@@ -1136,58 +1117,47 @@ mod tests {
     /// slot is cleared) or 0x40 (named, attached).
     #[test]
     fn on_bank_loaded_boundary() {
-        run(
-            ssx3_ee::s07::f_0027b5d8__generated,
-            a_on_bank_loaded,
-            0x0027_b5d8,
-            &|c, r| {
-                engine(c, r);
-                for i in 0..BANK_SLOT_COUNT {
-                    let f = pick(r, &[0, 0x7000_0001, 0x7000_0002, 0x7000_0003]);
-                    put32(c, slot_addr(i) + SLOT_FILE, f);
-                }
-                let bank = 0x7000_0001 + pick(r, &[0, 1, 2, 0xfe]);
-                let size = pick(r, &[0, 0x40]);
-                result_words(c, DATA + 0x3400, size);
-                stale_engine(c, r);
-                args8(c, r, &[ENGINE, bank]);
-            },
-        );
+        run(a_on_bank_loaded, 0x0027_b5d8, &|c, r| {
+            engine(c, r);
+            for i in 0..BANK_SLOT_COUNT {
+                let f = pick(r, &[0, 0x7000_0001, 0x7000_0002, 0x7000_0003]);
+                put32(c, slot_addr(i) + SLOT_FILE, f);
+            }
+            let bank = 0x7000_0001 + pick(r, &[0, 1, 2, 0xfe]);
+            let size = pick(r, &[0, 0x40]);
+            result_words(c, DATA + 0x3400, size);
+            stale_engine(c, r);
+            args8(c, r, &[ENGINE, bank]);
+        });
     }
 
     /// The result words: the filter data (a count of -1, 0, 1, 3 or 4; four entries whose first
     /// word is 0 or set) and a size of 0 (nothing) or 8; `a2`/`a3` random.
     #[test]
     fn on_filter_loaded_boundary() {
-        run(
-            ssx3_ee::s07::f_0027b6b0__generated,
-            a_on_filter_loaded,
-            0x0027_b6b0,
-            &|c, r| {
-                engine(c, r);
-                let count = pick(r, &[0xffff_ffff, 0, 1, 3, 4]);
-                put32(c, FILTER, count);
-                for e in 0..4 {
-                    let first = pick(r, &[0, 0x1111_1110, 0x2222_2220]);
-                    put32(c, FILTER + 4 + 8 * e, first);
-                    let second = r.next_u32();
-                    put32(c, FILTER + 8 + 8 * e, second);
-                }
-                let size = pick(r, &[0, 8]);
-                result_words(c, FILTER, size);
-                let file = r.next_u32();
-                stale_engine(c, r);
-                args8(c, r, &[ENGINE, file]);
-            },
-        );
+        run(a_on_filter_loaded, 0x0027_b6b0, &|c, r| {
+            engine(c, r);
+            let count = pick(r, &[0xffff_ffff, 0, 1, 3, 4]);
+            put32(c, FILTER, count);
+            for e in 0..4 {
+                let first = pick(r, &[0, 0x1111_1110, 0x2222_2220]);
+                put32(c, FILTER + 4 + 8 * e, first);
+                let second = r.next_u32();
+                put32(c, FILTER + 8 + 8 * e, second);
+            }
+            let size = pick(r, &[0, 8]);
+            result_words(c, FILTER, size);
+            let file = r.next_u32();
+            stale_engine(c, r);
+            args8(c, r, &[ENGINE, file]);
+        });
     }
 
     /// A head node with a random link (never null: the old body would read word 0x10).
     #[test]
     fn pop_free_node_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027bd78__generated);
         store_v0!(t, a_pop_free_node);
-        run(o, t, 0x0027_bd78, &|c, r| {
+        run(t, 0x0027_bd78, &|c, r| {
             engine(c, r);
             put32(c, ENGINE + E_FREE_NODES, NODE_A);
             random_block(c, r, NODE_A, 8);
@@ -1199,9 +1169,8 @@ mod tests {
     /// A random head; a node with random words (all set to -1 and linked).
     #[test]
     fn push_free_node_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027bd90__generated);
         store_v0!(t, a_push_free_node);
-        run(o, t, 0x0027_bd90, &|c, r| {
+        run(t, 0x0027_bd90, &|c, r| {
             engine(c, r);
             random_block(c, r, NODE_B, 8);
             stale_engine(c, r);
@@ -1212,9 +1181,8 @@ mod tests {
     /// Slot 0, 1, 5 or 9 with an async file (0, 1 or a negative word); the poll's answer random.
     #[test]
     fn is_bank_slot_loaded_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027bf50__generated);
         store_v0!(t, a_is_bank_slot_loaded);
-        run(o, t, 0x0027_bf50, &|c, r| {
+        run(t, 0x0027_bf50, &|c, r| {
             engine(c, r);
             let slot = pick(r, &[0, 1, 5, 9]);
             let file = pick(r, &[0, 1, 0x8000_0000]);
@@ -1228,28 +1196,22 @@ mod tests {
     /// cleared) or 2 (already off: nothing); `a1..a3` random.
     #[test]
     fn exit_script_mode_boundary() {
-        run(
-            ssx3_ee::s07::f_0027bf90__generated,
-            a_exit_script_mode,
-            0x0027_bf90,
-            &|c, r| {
-                engine(c, r);
-                let active = pick(r, &[0, 1, 2, 2, 3]);
-                put32(c, ENGINE + E_ACTIVE, active);
-                let instance = pick(r, &[0, HASHV]);
-                ans(c, AUDIO_GET_INSTANCE, instance);
-                stale_engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_exit_script_mode, 0x0027_bf90, &|c, r| {
+            engine(c, r);
+            let active = pick(r, &[0, 1, 2, 2, 3]);
+            put32(c, ENGINE + E_ACTIVE, active);
+            let instance = pick(r, &[0, HASHV]);
+            ans(c, AUDIO_GET_INSTANCE, instance);
+            stale_engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// A random object (the vtables overwrite words 0 and 6); `a1..a3` random.
     #[test]
     fn dummy_obj_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027bfd0__generated);
         store_v0!(t, a_dummy_obj_ctor);
-        run(o, t, 0x0027_bfd0, &|c, r| {
+        run(t, 0x0027_bfd0, &|c, r| {
             engine(c, r);
             random_block(c, r, DUMMY, 32);
             args8(c, r, &[DUMMY]);
@@ -1259,9 +1221,8 @@ mod tests {
     /// The deactivate's answer comes back; `a1..a3` random.
     #[test]
     fn dummy_obj_deactivate_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027c020__generated);
         store_v0!(t, a_dummy_obj_deactivate);
-        run(o, t, 0x0027_c020, &|c, r| {
+        run(t, 0x0027_c020, &|c, r| {
             engine(c, r);
             args8(c, r, &[DUMMY]);
         });
@@ -1270,9 +1231,8 @@ mod tests {
     /// The command 6 is accepted; 0, 5, 7, -6 and a random word are not.
     #[test]
     fn dummy_obj_accept_command_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027c040__generated);
         store_v0!(t, a_dummy_obj_accept_command);
-        run(o, t, 0x0027_c040, &|c, r| {
+        run(t, 0x0027_c040, &|c, r| {
             engine(c, r);
             let random = r.next_u32();
             let which = pick(r, &[6, 6, 0, 5, 7, 0xffff_fffa, random]);
@@ -1284,87 +1244,57 @@ mod tests {
     /// `a2`, `a3`) random.
     #[test]
     fn dummy_obj_apply_boundary() {
-        run(
-            ssx3_ee::s07::f_0027c050__generated,
-            a_dummy_obj_apply,
-            0x0027_c050,
-            &|c, r| {
-                engine(c, r);
-                let args = r.next_u32();
-                args8(c, r, &[DUMMY, args]);
-            },
-        );
+        run(a_dummy_obj_apply, 0x0027_c050, &|c, r| {
+            engine(c, r);
+            let args = r.next_u32();
+            args8(c, r, &[DUMMY, args]);
+        });
     }
 
     /// Ten tracks; the track's vtable deltas 0, 8, 0x10, -8; the values read through the
     /// virtual calls' answers (the float block) land in the ten output words.
     #[test]
     fn cam_read_manual_fields_boundary() {
-        run(
-            ssx3_ee::s07::f_0027c0f0__generated,
-            a_cam_read_manual_fields,
-            0x0027_c0f0,
-            &|c, r| {
-                track_fixture(c, r);
-                args8(c, r, &[CHAN, OUT]);
-            },
-        );
+        run(a_cam_read_manual_fields, 0x0027_c0f0, &|c, r| {
+            track_fixture(c, r);
+            args8(c, r, &[CHAN, OUT]);
+        });
     }
 
     /// As the manual camera's: ten values.
     #[test]
     fn cam_read_target_fields_boundary() {
-        run(
-            ssx3_ee::s07::f_0027c300__generated,
-            a_cam_read_target_fields,
-            0x0027_c300,
-            &|c, r| {
-                track_fixture(c, r);
-                args8(c, r, &[CHAN, OUT]);
-            },
-        );
+        run(a_cam_read_target_fields, 0x0027_c300, &|c, r| {
+            track_fixture(c, r);
+            args8(c, r, &[CHAN, OUT]);
+        });
     }
 
     /// Nine values (the tenth output word keeps its old content).
     #[test]
     fn cam_read_subject_fields_boundary() {
-        run(
-            ssx3_ee::s07::f_0027c510__generated,
-            a_cam_read_subject_fields,
-            0x0027_c510,
-            &|c, r| {
-                track_fixture(c, r);
-                args8(c, r, &[CHAN, OUT]);
-            },
-        );
+        run(a_cam_read_subject_fields, 0x0027_c510, &|c, r| {
+            track_fixture(c, r);
+            args8(c, r, &[CHAN, OUT]);
+        });
     }
 
     /// As the subject camera's: nine values.
     #[test]
     fn cam_read_algorithmic_fields_boundary() {
-        run(
-            ssx3_ee::s07::f_0027c6f8__generated,
-            a_cam_read_algorithmic_fields,
-            0x0027_c6f8,
-            &|c, r| {
-                track_fixture(c, r);
-                args8(c, r, &[CHAN, OUT]);
-            },
-        );
+        run(a_cam_read_algorithmic_fields, 0x0027_c6f8, &|c, r| {
+            track_fixture(c, r);
+            args8(c, r, &[CHAN, OUT]);
+        });
     }
 
     /// Two reads: the word the first virtual call's answer points at, and the second answer
     /// itself.
     #[test]
     fn view_read_fields_boundary() {
-        run(
-            ssx3_ee::s07::f_0027c8e0__generated,
-            a_view_read_fields,
-            0x0027_c8e0,
-            &|c, r| {
-                track_fixture(c, r);
-                args8(c, r, &[CHAN, OUT]);
-            },
-        );
+        run(a_view_read_fields, 0x0027_c8e0, &|c, r| {
+            track_fixture(c, r);
+            args8(c, r, &[CHAN, OUT]);
+        });
     }
 }

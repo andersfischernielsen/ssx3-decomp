@@ -990,7 +990,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1059,11 +1058,7 @@ mod tests {
 
     fn fake_crypt_md5_transform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_crypt_md5_transform),
-                ssx3_ee::s14::f_003f2220__generated,
-            );
+            return fall_back(c, prev_cell(fake_crypt_md5_transform));
         }
         let slot = next_journal(c, J_XFORM_COUNT, J_XFORM_A0, 8, 8);
         c.bus.write64(slot, c.g[A0][0]);
@@ -1072,11 +1067,7 @@ mod tests {
 
     fn fake_lobby_cipher_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_cipher_init),
-                ssx3_ee::s14::f_003f33b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_lobby_cipher_init));
         }
         let base = next_journal(c, J_CIPHER_COUNT, J_CIPHER_LOG, 0x20, 4);
         for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
@@ -1087,22 +1078,14 @@ mod tests {
 
     fn fake_dirty_rpc_init_request(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dirty_rpc_init_request),
-                ssx3_ee::s14::f_003f4c98__generated,
-            );
+            return fall_back(c, prev_cell(fake_dirty_rpc_init_request));
         }
         answer(c, 0);
     }
 
     fn fake_dirty_rpc_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dirty_rpc_call),
-                ssx3_ee::s14::f_003f4c68__generated,
-            );
+            return fall_back(c, prev_cell(fake_dirty_rpc_call));
         }
         let base = next_journal(c, J_CALL_COUNT, J_CALL_LOG, 0x80, 8);
         for (i, r) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
@@ -1118,11 +1101,7 @@ mod tests {
 
     fn fake_net_rpc_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_net_rpc_alloc),
-                ssx3_ee::s06::f_00256bb0__generated,
-            );
+            return fall_back(c, prev_cell(fake_net_rpc_alloc));
         }
         let v = c.bus.read64(CFG + CFG_ALLOC);
         answer_u64(c, v);
@@ -1130,11 +1109,7 @@ mod tests {
 
     fn fake_net_rpc_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_net_rpc_free),
-                ssx3_ee::s06::f_00256bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_net_rpc_free));
         }
         let slot = next_journal(c, J_NET_FREE_COUNT, J_NET_FREE_LOG, 8, 4);
         c.bus.write64(slot, c.g[A0][0]);
@@ -1143,11 +1118,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         c.bus.write64(J_MEMSET_A0, c.g[A0][0]);
         let dst = c.g[A0][0] as u32;
@@ -1161,11 +1132,7 @@ mod tests {
 
     fn fake_socket_lookup_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_socket_lookup_create),
-                ssx3_ee::s14::f_003f39c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_socket_lookup_create));
         }
         let base = next_journal(c, J_CREATE_COUNT, J_CREATE_LOG, 0x10, 4);
         c.bus.write64(base, c.g[A0][0]);
@@ -1176,11 +1143,7 @@ mod tests {
 
     fn fake_socket_lookup_done(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_socket_lookup_done),
-                ssx3_ee::s14::f_003f3860__generated,
-            );
+            return fall_back(c, prev_cell(fake_socket_lookup_done));
         }
         let slot = next_journal(c, J_DONE_COUNT, J_DONE_LOG, 8, 8);
         c.bus.write64(slot, c.g[A0][0]);
@@ -1195,11 +1158,7 @@ mod tests {
 
     fn fake_socket_lookup_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_socket_lookup_free),
-                ssx3_ee::s14::f_003f3940__generated,
-            );
+            return fall_back(c, prev_cell(fake_socket_lookup_free));
         }
         let slot = next_journal(c, J_FREE_CB_COUNT, J_FREE_CB_LOG, 8, 4);
         c.bus.write64(slot, c.g[A0][0]);
@@ -1212,54 +1171,45 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F2220),
+                0x003f_2220,
                 fake_crypt_md5_transform,
                 prev_cell(fake_crypt_md5_transform),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F33B0),
+                0x003f_33b0,
                 fake_lobby_cipher_init,
                 prev_cell(fake_lobby_cipher_init),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C98),
+                0x003f_4c98,
                 fake_dirty_rpc_init_request,
                 prev_cell(fake_dirty_rpc_init_request),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C68),
+                0x003f_4c68,
                 fake_dirty_rpc_call,
                 prev_cell(fake_dirty_rpc_call),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256BB0),
+                0x0025_6bb0,
                 fake_net_rpc_alloc,
                 prev_cell(fake_net_rpc_alloc),
             );
+            hook(0x0025_6bd8, fake_net_rpc_free, prev_cell(fake_net_rpc_free));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256BD8),
-                fake_net_rpc_free,
-                prev_cell(fake_net_rpc_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F39C8),
+                0x003f_39c8,
                 fake_socket_lookup_create,
                 prev_cell(fake_socket_lookup_create),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F3860),
+                0x003f_3860,
                 fake_socket_lookup_done,
                 prev_cell(fake_socket_lookup_done),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F3940),
+                0x003f_3940,
                 fake_socket_lookup_free,
                 prev_cell(fake_socket_lookup_free),
             );
@@ -1267,14 +1217,8 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1285,14 +1229,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1309,11 +1251,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1325,30 +1263,19 @@ mod tests {
     // Leaf: writes the four seed words and the zero count at the context pointer; returns the
     // initial D word in v0.
 
-    v0_pair!(
-        old_md5_init,
-        new_md5_init,
-        ssx3_ee::s14::f_003f30f0__generated,
-        a_crypt_md5_init
-    );
+    v0_pair!(new_md5_init, a_crypt_md5_init);
 
     #[test]
     fn crypt_md5_init_boundary() {
         const CTX: u32 = OBJ;
-        run_leaf(
-            old_md5_init,
-            new_md5_init,
-            0x003f_30f0,
-            16,
-            &|c, r, seed| {
-                fill(c, r, CTX, 0x20 / 4);
-                if seed % 2 == 0 {
-                    c.g[A0][0] = sx(CTX);
-                } else {
-                    c.g[A0][0] = (0x0000_0002u64 << 32) | CTX as u64;
-                }
-            },
-        );
+        run_leaf(new_md5_init, 0x003f_30f0, 16, &|c, r, seed| {
+            fill(c, r, CTX, 0x20 / 4);
+            if seed % 2 == 0 {
+                c.g[A0][0] = sx(CTX);
+            } else {
+                c.g[A0][0] = (0x0000_0002u64 << 32) | CTX as u64;
+            }
+        });
     }
 
     // --- CryptMD5_Update. ---------------------------------------------------------------------
@@ -1375,32 +1302,26 @@ mod tests {
             (false, 0x0000_0001_0000_0002, 0, 63),
             (false, 2, 0, 63),
         ];
-        run(
-            ssx3_ee::s14::f_003f3128__generated,
-            a_crypt_md5_update,
-            0x003f_3128,
-            120,
-            &|c, r, seed| {
-                fill(c, r, CTX, 0x200 / 4);
-                fill(c, r, DATA_BUF, 0x100 / 4);
-                let (scan, len, str_len, cursor) = CASES[(seed % 12) as usize];
-                put32(c, CTX + MD5_COUNT, cursor);
-                if scan {
-                    for i in 0..str_len {
-                        c.bus.write8(DATA_BUF + i, b'a' + (i % 20) as u8);
-                    }
-                    c.bus.write8(DATA_BUF + str_len, 0);
+        run(a_crypt_md5_update, 0x003f_3128, 120, &|c, r, seed| {
+            fill(c, r, CTX, 0x200 / 4);
+            fill(c, r, DATA_BUF, 0x100 / 4);
+            let (scan, len, str_len, cursor) = CASES[(seed % 12) as usize];
+            put32(c, CTX + MD5_COUNT, cursor);
+            if scan {
+                for i in 0..str_len {
+                    c.bus.write8(DATA_BUF + i, b'a' + (i % 20) as u8);
                 }
-                let ctx = if seed % 3 == 0 {
-                    (0x0000_0003u64 << 32) | CTX as u64
-                } else {
-                    CTX as u64
-                };
-                c.g[A0][0] = ctx;
-                c.g[A1][0] = sx(DATA_BUF);
-                c.g[A2][0] = len;
-            },
-        );
+                c.bus.write8(DATA_BUF + str_len, 0);
+            }
+            let ctx = if seed % 3 == 0 {
+                (0x0000_0003u64 << 32) | CTX as u64
+            } else {
+                CTX as u64
+            };
+            c.g[A0][0] = ctx;
+            c.g[A1][0] = sx(DATA_BUF);
+            c.g[A2][0] = len;
+        });
     }
 
     // --- CryptMD5_Final. ----------------------------------------------------------------------
@@ -1410,12 +1331,7 @@ mod tests {
     // context pointer forwarded whole. Positive sizes below 33 other than 16 are left out
     // because the old body's clear loop never terminates for them.
 
-    v0_pair!(
-        old_md5_final,
-        new_md5_final,
-        ssx3_ee::s14::f_003f31f8__generated,
-        a_crypt_md5_final
-    );
+    v0_pair!(new_md5_final, a_crypt_md5_final);
 
     #[test]
     fn crypt_md5_final_boundary() {
@@ -1448,28 +1364,22 @@ mod tests {
             0x0000_0038,
             0x0000_003f,
         ];
-        run(
-            old_md5_final,
-            new_md5_final,
-            0x003f_31f8,
-            120,
-            &|c, r, seed| {
-                elf_image(c);
-                fill(c, r, CTX, 0x200 / 4);
-                fill(c, r, OUT, 0x80 / 4);
-                let count = COUNTS[(seed % 12) as usize];
-                put32(c, CTX + MD5_COUNT, count);
-                let size = SIZES[((seed / 10) % 12) as usize];
-                let ctx = if seed % 4 == 0 {
-                    (0x0000_0002u64 << 32) | CTX as u64
-                } else {
-                    CTX as u64
-                };
-                c.g[A0][0] = ctx;
-                c.g[A1][0] = sx(OUT);
-                c.g[A2][0] = size;
-            },
-        );
+        run(new_md5_final, 0x003f_31f8, 120, &|c, r, seed| {
+            elf_image(c);
+            fill(c, r, CTX, 0x200 / 4);
+            fill(c, r, OUT, 0x80 / 4);
+            let count = COUNTS[(seed % 12) as usize];
+            put32(c, CTX + MD5_COUNT, count);
+            let size = SIZES[((seed / 10) % 12) as usize];
+            let ctx = if seed % 4 == 0 {
+                (0x0000_0002u64 << 32) | CTX as u64
+            } else {
+                CTX as u64
+            };
+            c.g[A0][0] = ctx;
+            c.g[A1][0] = sx(OUT);
+            c.g[A2][0] = size;
+        });
     }
 
     // --- Lobby_CipherInit. --------------------------------------------------------------------
@@ -1500,36 +1410,30 @@ mod tests {
             0xffff_ffff_0000_0001,
             1,
         ];
-        run(
-            ssx3_ee::s14::f_003f33b0__generated,
-            a_lobby_cipher_init,
-            0x003f_33b0,
-            120,
-            &|c, r, seed| {
-                elf_image(c);
-                fill(c, r, STATE, 0x110 / 4);
-                fill(c, r, KEY, 0x40 / 4);
-                let key_len = KEY_LENS[((seed / 2) % 6) as usize];
-                let rounds = ROUNDS[((seed / 12) % 8) as usize];
-                let key_bytes: &[u8] = match (seed / 2) % 6 {
-                    0 => b"",
-                    1 => b"",
-                    2 => b"secret",
-                    _ => b"key",
-                };
-                put_cstr(c, KEY, key_bytes);
-                let gp = c.g[GP][0] as u32;
-                put32(
-                    c,
-                    gp.wrapping_add(LOBBY_CIPHER_INITIALIZED_GP),
-                    if seed % 2 == 0 { 0 } else { 1 },
-                );
-                c.g[A0][0] = sx(STATE);
-                c.g[A1][0] = sx(KEY);
-                c.g[A2][0] = key_len;
-                c.g[A3][0] = rounds;
-            },
-        );
+        run(a_lobby_cipher_init, 0x003f_33b0, 120, &|c, r, seed| {
+            elf_image(c);
+            fill(c, r, STATE, 0x110 / 4);
+            fill(c, r, KEY, 0x40 / 4);
+            let key_len = KEY_LENS[((seed / 2) % 6) as usize];
+            let rounds = ROUNDS[((seed / 12) % 8) as usize];
+            let key_bytes: &[u8] = match (seed / 2) % 6 {
+                0 => b"",
+                1 => b"",
+                2 => b"secret",
+                _ => b"key",
+            };
+            put_cstr(c, KEY, key_bytes);
+            let gp = c.g[GP][0] as u32;
+            put32(
+                c,
+                gp.wrapping_add(LOBBY_CIPHER_INITIALIZED_GP),
+                if seed % 2 == 0 { 0 } else { 1 },
+            );
+            c.g[A0][0] = sx(STATE);
+            c.g[A1][0] = sx(KEY);
+            c.g[A2][0] = key_len;
+            c.g[A3][0] = rounds;
+        });
     }
 
     // --- Lobby_CipherApply. -------------------------------------------------------------------
@@ -1553,23 +1457,17 @@ mod tests {
             8,
             4,
         ];
-        run_leaf(
-            ssx3_ee::s14::f_003f3530__generated,
-            a_lobby_cipher_apply,
-            0x003f_3530,
-            120,
-            &|c, r, seed| {
-                elf_image(c);
-                fill(c, r, STATE, 0x110 / 4);
-                fill(c, r, BUF, 0x40 / 4);
-                let cursor = [0u32, 1, 0xfe, 0xff][(seed / 10 % 4) as usize];
-                c.bus.write8(STATE + LOBBY_CIPHER_CURSOR, cursor as u8);
-                let len = LENS[(seed % 10) as usize];
-                c.g[A0][0] = sx(STATE);
-                c.g[A1][0] = sx(BUF);
-                c.g[A2][0] = len;
-            },
-        );
+        run_leaf(a_lobby_cipher_apply, 0x003f_3530, 120, &|c, r, seed| {
+            elf_image(c);
+            fill(c, r, STATE, 0x110 / 4);
+            fill(c, r, BUF, 0x40 / 4);
+            let cursor = [0u32, 1, 0xfe, 0xff][(seed / 10 % 4) as usize];
+            c.bus.write8(STATE + LOBBY_CIPHER_CURSOR, cursor as u8);
+            let len = LENS[(seed % 10) as usize];
+            c.g[A0][0] = sx(STATE);
+            c.g[A1][0] = sx(BUF);
+            c.g[A2][0] = len;
+        });
     }
 
     // --- SocketLookup_Done. -------------------------------------------------------------------
@@ -1578,35 +1476,24 @@ mod tests {
     // two stack words handed to DirtyRpc_Call; the remote handle is sign-extended from the
     // object's word.
 
-    v0_pair!(
-        old_lookup_done,
-        new_lookup_done,
-        ssx3_ee::s14::f_003f3860__generated,
-        a_socket_lookup_done
-    );
+    v0_pair!(new_lookup_done, a_socket_lookup_done);
 
     #[test]
     fn socket_lookup_done_boundary() {
         const LOOKUP: u32 = OBJ;
         const STATUSES: [u32; 6] = [0, 1, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff, 0x1234_5678];
-        run(
-            old_lookup_done,
-            new_lookup_done,
-            0x003f_3860,
-            80,
-            &|c, r, seed| {
-                fill(c, r, LOOKUP, 0x80 / 4);
-                let status = STATUSES[(seed % 6) as usize];
-                put32(c, LOOKUP + LOOKUP_STATUS, status);
-                let remote = if seed % 2 == 0 {
-                    r.next_u32()
-                } else {
-                    0x8000_0000 | (r.next_u32() & 0x7fff)
-                };
-                put32(c, LOOKUP + LOOKUP_REMOTE_HANDLE, remote);
-                c.g[A0][0] = sx(LOOKUP);
-            },
-        );
+        run(new_lookup_done, 0x003f_3860, 80, &|c, r, seed| {
+            fill(c, r, LOOKUP, 0x80 / 4);
+            let status = STATUSES[(seed % 6) as usize];
+            put32(c, LOOKUP + LOOKUP_STATUS, status);
+            let remote = if seed % 2 == 0 {
+                r.next_u32()
+            } else {
+                0x8000_0000 | (r.next_u32() & 0x7fff)
+            };
+            put32(c, LOOKUP + LOOKUP_REMOTE_HANDLE, remote);
+            c.g[A0][0] = sx(LOOKUP);
+        });
     }
 
     // --- SocketLookup_Free. -------------------------------------------------------------------
@@ -1616,23 +1503,17 @@ mod tests {
     #[test]
     fn socket_lookup_free_boundary() {
         const LOOKUP: u32 = OBJ;
-        run(
-            ssx3_ee::s14::f_003f3940__generated,
-            a_socket_lookup_free,
-            0x003f_3940,
-            40,
-            &|c, r, seed| {
-                fill(c, r, LOOKUP, 0x80 / 4);
-                let remote = r.next_u32();
-                put32(c, LOOKUP + LOOKUP_REMOTE_HANDLE, remote);
-                let lookup = if seed % 2 == 0 {
-                    LOOKUP as u64
-                } else {
-                    (0x0000_0002u64 << 32) | LOOKUP as u64
-                };
-                c.g[A0][0] = lookup;
-            },
-        );
+        run(a_socket_lookup_free, 0x003f_3940, 40, &|c, r, seed| {
+            fill(c, r, LOOKUP, 0x80 / 4);
+            let remote = r.next_u32();
+            put32(c, LOOKUP + LOOKUP_REMOTE_HANDLE, remote);
+            let lookup = if seed % 2 == 0 {
+                LOOKUP as u64
+            } else {
+                (0x0000_0002u64 << 32) | LOOKUP as u64
+            };
+            c.g[A0][0] = lookup;
+        });
     }
 
     // --- SocketLookup_Create. -----------------------------------------------------------------
@@ -1640,76 +1521,54 @@ mod tests {
     // canonical or noncanonical pointer (MEMSET, callback stores, `name.look` init, then
     // DirtyRpc_Call with host in T0, service in A3 and -1 in T1); returned pointer whole.
 
-    v0_pair!(
-        old_lookup_create,
-        new_lookup_create,
-        ssx3_ee::s14::f_003f39c8__generated,
-        a_socket_lookup_create
-    );
+    v0_pair!(new_lookup_create, a_socket_lookup_create);
 
     #[test]
     fn socket_lookup_create_boundary() {
         const LOOKUP: u32 = OBJ;
-        run(
-            old_lookup_create,
-            new_lookup_create,
-            0x003f_39c8,
-            60,
-            &|c, r, seed| {
-                fill(c, r, LOOKUP, 0x80 / 4);
-                let alloc = match seed % 3 {
-                    0 => 0u64,
-                    1 => LOOKUP as u64,
-                    _ => (0x0000_0001u64 << 32) | LOOKUP as u64,
-                };
-                c.bus.write64(CFG + CFG_ALLOC, alloc);
-                let host = match seed % 5 {
-                    0 => 0u64,
-                    1 => 0xffff_ffff_ffff_ffff,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                let service = match seed % 7 {
-                    0 => 0u64,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.g[A0][0] = host;
-                c.g[A1][0] = service;
-            },
-        );
+        run(new_lookup_create, 0x003f_39c8, 60, &|c, r, seed| {
+            fill(c, r, LOOKUP, 0x80 / 4);
+            let alloc = match seed % 3 {
+                0 => 0u64,
+                1 => LOOKUP as u64,
+                _ => (0x0000_0001u64 << 32) | LOOKUP as u64,
+            };
+            c.bus.write64(CFG + CFG_ALLOC, alloc);
+            let host = match seed % 5 {
+                0 => 0u64,
+                1 => 0xffff_ffff_ffff_ffff,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            let service = match seed % 7 {
+                0 => 0u64,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.g[A0][0] = host;
+            c.g[A1][0] = service;
+        });
     }
 
     // --- SocketLookup. ------------------------------------------------------------------------
     // Forwarding wrapper: host/service forwarded whole to SocketLookup_Create, and the full
     // 64-bit answer returned unchanged (0, canonical pointer, noncanonical pointer).
 
-    v0_pair!(
-        old_socket_lookup,
-        new_socket_lookup,
-        ssx3_ee::s14::f_003f3a98__generated,
-        a_socket_lookup
-    );
+    v0_pair!(new_socket_lookup, a_socket_lookup);
 
     #[test]
     fn socket_lookup_boundary() {
         const LOOKUP: u32 = OBJ;
-        run(
-            old_socket_lookup,
-            new_socket_lookup,
-            0x003f_3a98,
-            40,
-            &|c, r, seed| {
-                let result = match seed % 3 {
-                    0 => 0u64,
-                    1 => LOOKUP as u64,
-                    _ => (0x0000_0004u64 << 32) | LOOKUP as u64,
-                };
-                c.bus.write64(CFG + CFG_LOOKUP, result);
-                let host = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                let service = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A0][0] = host;
-                c.g[A1][0] = service;
-            },
-        );
+        run(new_socket_lookup, 0x003f_3a98, 40, &|c, r, seed| {
+            let result = match seed % 3 {
+                0 => 0u64,
+                1 => LOOKUP as u64,
+                _ => (0x0000_0004u64 << 32) | LOOKUP as u64,
+            };
+            c.bus.write64(CFG + CFG_LOOKUP, result);
+            let host = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            let service = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A0][0] = host;
+            c.g[A1][0] = service;
+        });
     }
 
     // --- SocketLookupSync. --------------------------------------------------------------------
@@ -1718,43 +1577,32 @@ mod tests {
     // callback receives the whole lookup pointer and mutates the address field, while the
     // returned address is the value read before that free call.
 
-    v0_pair!(
-        old_socket_lookup_sync,
-        new_socket_lookup_sync,
-        ssx3_ee::s14::f_003f3ab8__generated,
-        a_socket_lookup_sync
-    );
+    v0_pair!(new_socket_lookup_sync, a_socket_lookup_sync);
 
     #[test]
     fn socket_lookup_sync_boundary() {
         const LOOKUP: u32 = OBJ;
-        run(
-            old_socket_lookup_sync,
-            new_socket_lookup_sync,
-            0x003f_3ab8,
-            120,
-            &|c, r, seed| {
-                fill(c, r, LOOKUP, 0x80 / 4);
-                let made = match seed % 4 {
-                    0 => 0u64,
-                    1 => LOOKUP as u64,
-                    2 => (0x0000_0002u64 << 32) | LOOKUP as u64,
-                    _ => (0xffff_ffffu64 << 32) | LOOKUP as u64,
-                };
-                c.bus.write64(CFG + CFG_LOOKUP, made);
-                put32(c, LOOKUP + LOOKUP_DONE_CALLBACK, LOOKUP_DONE_ADDR);
-                put32(c, LOOKUP + LOOKUP_FREE_CALLBACK, LOOKUP_FREE_ADDR);
-                let original = r.next_u32();
-                put32(c, LOOKUP + LOOKUP_ADDRESS, original);
-                put32(c, CFG + CFG_FREE_MUTATE, r.next_u32());
-                let left = [0u32, 1, 2, 3][((seed / 4) % 4) as usize];
-                put32(c, CFG + CFG_DONE_LEFT, left);
-                let host = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                let service = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A0][0] = host;
-                c.g[A1][0] = service;
-            },
-        );
+        run(new_socket_lookup_sync, 0x003f_3ab8, 120, &|c, r, seed| {
+            fill(c, r, LOOKUP, 0x80 / 4);
+            let made = match seed % 4 {
+                0 => 0u64,
+                1 => LOOKUP as u64,
+                2 => (0x0000_0002u64 << 32) | LOOKUP as u64,
+                _ => (0xffff_ffffu64 << 32) | LOOKUP as u64,
+            };
+            c.bus.write64(CFG + CFG_LOOKUP, made);
+            put32(c, LOOKUP + LOOKUP_DONE_CALLBACK, LOOKUP_DONE_ADDR);
+            put32(c, LOOKUP + LOOKUP_FREE_CALLBACK, LOOKUP_FREE_ADDR);
+            let original = r.next_u32();
+            put32(c, LOOKUP + LOOKUP_ADDRESS, original);
+            put32(c, CFG + CFG_FREE_MUTATE, r.next_u32());
+            let left = [0u32, 1, 2, 3][((seed / 4) % 4) as usize];
+            put32(c, CFG + CFG_DONE_LEFT, left);
+            let host = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            let service = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A0][0] = host;
+            c.g[A1][0] = service;
+        });
     }
 }
 
@@ -1763,7 +1611,6 @@ mod encrypt_tests {
     use super::*;
     use crate::difftest::{GAME_GP, Rng};
     use crate::net_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const DEST: u32 = OBJECT;
     const KEY: &[u8] = b"Kaori & Zoe";
@@ -1811,7 +1658,6 @@ mod encrypt_tests {
 
     const ENCRYPT: Row = Row {
         entry: 0x003f_35d0,
-        old: s14::f_003f35d0__generated,
         table: TYPED,
         seeds: 48,
         fixture: encrypt,
@@ -1847,7 +1693,6 @@ mod encrypt_tests {
 
     const DECRYPT: Row = Row {
         entry: 0x003f_3748,
-        old: s14::f_003f3748__generated,
         table: TYPED,
         seeds: 96,
         fixture: decrypt,
@@ -1859,11 +1704,30 @@ mod encrypt_tests {
         check(DECRYPT);
     }
 
+    /// What the cipher reads from the executable, which the synthetic image does not hold: the
+    /// CRC-32 table (the reflected polynomial `0xedb88320`), the shared cipher's key and the text
+    /// that stirs it.
+    fn cipher_data(c: &mut Cpu) {
+        for i in 0..256u32 {
+            let crc = (0..8).fold(i, |crc, _| {
+                if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                }
+            });
+            c.bus.write32(LOBBY_CIPHER_CRC_TABLE + 4 * i, crc);
+        }
+        put_text(c, LOBBY_CIPHER_STATIC_KEY, b"hello world");
+        put_text(c, LOBBY_CIPHER_STIR_TEXT, b"ru paranoid?");
+    }
+
     /// Texts that another implementation made of a text and of none.
     #[test]
     fn lobby_encrypt_string_known_text() {
         fn known(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
             encrypt(c, r, s, 0);
+            cipher_data(c);
             let source = text(c, 0, b"Mountain Pass 7");
             let key = text(c, 1, KEY);
             let (source, size) = if seed == 0 { (source, 0x21) } else { (0, 12) };

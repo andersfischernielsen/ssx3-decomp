@@ -308,7 +308,6 @@ mod tests {
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f048;
     const MAGIC: u32 = 0x6e12_0007;
@@ -378,7 +377,7 @@ mod tests {
         ($fake:ident, $generated:path, $body:expr) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 ($body)(c);
             }
@@ -387,7 +386,7 @@ mod tests {
 
     gated!(
         fake_hash,
-        ssx3_ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, HASH_ARGS, &[A0]);
             c.bus.write32(OBJECT + STATE_ENGINE, ENGINE_AFTER_HASH);
@@ -400,7 +399,7 @@ mod tests {
 
     gated!(
         fake_create,
-        ssx3_ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CREATE_ARGS, &[A0, A1, A2, A3]);
             c.bus.write32(OBJECT + STATE_ENGINE, ENGINE);
@@ -413,7 +412,7 @@ mod tests {
 
     gated!(
         fake_play,
-        ssx3_ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, PLAY_ARGS, &[A0, A1, A2]);
             let published = c.bus.read32(OBJECT + STATE_SCREEN);
@@ -426,7 +425,7 @@ mod tests {
 
     gated!(
         fake_overlay,
-        ssx3_ee::s05::f_0020a380__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, OVERLAY_ARGS, &[A0]);
             let published = c.bus.read32(OBJECT + STATE_SCREEN);
@@ -438,7 +437,7 @@ mod tests {
 
     gated!(
         fake_be_instance,
-        ssx3_ee::s01::f_0014dc80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let answer = c.bus.read64(LIBRARY_RESULT);
             fakes::fake_call(c, BE_INSTANCE);
@@ -449,7 +448,7 @@ mod tests {
 
     gated!(
         fake_be_interface,
-        ssx3_ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, BE_ARGS, &[A0, A1]);
             let answer = c.bus.read64(INTERFACE_RESULT);
@@ -461,7 +460,7 @@ mod tests {
 
     gated!(
         fake_be_location,
-        ssx3_ee::s01::f_00144bc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, BE_ARGS + 16, &[A0]);
             let answer = c.bus.read64(LOCATION_RESULT);
@@ -473,17 +472,17 @@ mod tests {
 
     gated!(
         old_object_color,
-        ssx3_ee::s13::f_003a4af8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ssx3_ee::s13::f_003a4af8__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
 
     gated!(
         old_vector_color,
-        ssx3_ee::s13::f_003a3398__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ssx3_ee::s13::f_003a3398__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
 
@@ -505,7 +504,7 @@ mod tests {
 
     gated!(
         fake_custom_create,
-        ssx3_ee::s03::f_001a0830__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             custom_call(c, CREATE_STATE);
         }
@@ -513,7 +512,7 @@ mod tests {
 
     gated!(
         fake_custom_previous,
-        ssx3_ee::s03::f_001a16c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             custom_call(c, PREVIOUS_STATE);
         }
@@ -521,7 +520,7 @@ mod tests {
 
     gated!(
         fake_switch,
-        ssx3_ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SWITCH_ARGS, &[A0, A1]);
             fakes::fake_call(c, SWITCH_STATE);
@@ -534,7 +533,7 @@ mod tests {
 
     gated!(
         fake_ctor,
-        ssx3_ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CTOR_ARGS, &[A0, A1]);
             let this = c.g[A0][0];
@@ -558,7 +557,7 @@ mod tests {
 
     gated!(
         fake_dtor,
-        ssx3_ee::s13::f_0039e390__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, DTOR_ARGS, &[A0, A1]);
             let this = c.g[A0][0];
@@ -573,7 +572,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! install {
             ($slot:path, $fake:ident) => {
-                hook(addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    prev_cell($fake),
+                );
             };
         }
         install!(ssx3_ee::s10::OVERRIDE_00317670, fake_hash);
@@ -632,43 +635,33 @@ mod tests {
     // before playback, playback mutation preserved, and all volatile argument clobbers.
     #[test]
     fn popup_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s05::f_00200218__generated,
-            popup_init_a,
-            30,
-            &|c, seed| setup(c, seed, 0x0020_0218),
-        );
+        fakes::boundary(popup_init_a, 30, &|c, seed| setup(c, seed, 0x0020_0218));
     }
 
     // Styles 0/1 skip the lookup; 2, larger positive values and sign-extended negatives
     // perform the complete lookup. Whole-register pointer returns survive volatile clobbers.
     #[test]
     fn event_select_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s05::f_002006b8__generated,
-            event_select_init_a,
-            30,
-            &|c, seed| {
-                setup(c, seed, 0x0020_06b8);
-                let gp = c.g[GP][0] as u32;
-                let style = [0, 1, 2, 3, 0x8000_0000, u32::MAX][seed as usize % 6];
-                c.bus.write32(gp.wrapping_add_signed(MAP_STYLE_GP), style);
-                c.bus
-                    .write32(gp.wrapping_add_signed(MAP_PEAK_GP), 0xfeed_1234);
-                c.bus.write32(
-                    LOCATION + LOCATION_SEGMENT_ID,
-                    0xabcd_0000 ^ seed.wrapping_mul(0x9e37_79b9),
-                );
-                let high = if seed % 2 == 0 {
-                    0
-                } else {
-                    0x1234_5678_0000_0000
-                };
-                c.bus.write64(LIBRARY_RESULT, high | LIBRARY as u64);
-                c.bus.write64(INTERFACE_RESULT, high | INTERFACE as u64);
-                c.bus.write64(LOCATION_RESULT, high | LOCATION as u64);
-            },
-        );
+        fakes::boundary(event_select_init_a, 30, &|c, seed| {
+            setup(c, seed, 0x0020_06b8);
+            let gp = c.g[GP][0] as u32;
+            let style = [0, 1, 2, 3, 0x8000_0000, u32::MAX][seed as usize % 6];
+            c.bus.write32(gp.wrapping_add_signed(MAP_STYLE_GP), style);
+            c.bus
+                .write32(gp.wrapping_add_signed(MAP_PEAK_GP), 0xfeed_1234);
+            c.bus.write32(
+                LOCATION + LOCATION_SEGMENT_ID,
+                0xabcd_0000 ^ seed.wrapping_mul(0x9e37_79b9),
+            );
+            let high = if seed % 2 == 0 {
+                0
+            } else {
+                0x1234_5678_0000_0000
+            };
+            c.bus.write64(LIBRARY_RESULT, high | LIBRARY as u64);
+            c.bus.write64(INTERFACE_RESULT, high | INTERFACE as u64);
+            c.bus.write64(LOCATION_RESULT, high | LOCATION as u64);
+        });
     }
 
     // Every kind/table and fallback (including high-word-only kinds), both copy
@@ -676,16 +669,11 @@ mod tests {
     // and wide destination returns. No guest calls are made.
     #[test]
     fn event_record_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_00200388__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn native(c: &mut Cpu) {
             event_record_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old,
             native,
             128,
             &|c, seed| {
@@ -769,41 +757,26 @@ mod tests {
     // Custom-create, previous-state and switch unwinds compare the exit PC as well.
     #[test]
     fn popup_action_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_00200288__generated(c);
-            c.bus.write32(ACTION_PC, c.pc);
-        }
         fn native(c: &mut Cpu) {
             popup_action_a(c);
             c.bus.write32(ACTION_PC, c.pc);
         }
         fakes::boundary_mapped(
-            old,
             native,
             48,
             &|c, seed| {
                 setup(c, seed, 0x0020_0288);
                 crate::difftest::elf_image(c);
-                assert_eq!(
-                    c.bus
-                        .read32(REAL_OBJECT_TABLE + WIDGET_COLOR_SLOT + VIRTUAL_FUNCTION),
-                    OBJECT_SET_COLOR,
-                );
-                assert_eq!(
-                    c.bus
-                        .read32(REAL_VECTOR_TABLE + WIDGET_COLOR_SLOT + VIRTUAL_FUNCTION),
-                    VECTOR_SET_COLOR,
-                );
-                assert_eq!(
-                    c.bus
-                        .read32(REAL_CUSTOM_TABLE + CUSTOM_CREATE_SLOT + VIRTUAL_FUNCTION),
-                    CREATE_STATE,
-                );
-                assert_eq!(
-                    c.bus
-                        .read32(REAL_CUSTOM_TABLE + CUSTOM_PREVIOUS_SLOT + VIRTUAL_FUNCTION),
-                    PREVIOUS_STATE,
-                );
+                // The game's own vtables (game data, not in the synthetic image) hold these
+                // methods; the fixture's tables below copy them with deltas of their own.
+                for (at, method) in [
+                    (REAL_OBJECT_TABLE + WIDGET_COLOR_SLOT, OBJECT_SET_COLOR),
+                    (REAL_VECTOR_TABLE + WIDGET_COLOR_SLOT, VECTOR_SET_COLOR),
+                    (REAL_CUSTOM_TABLE + CUSTOM_CREATE_SLOT, CREATE_STATE),
+                    (REAL_CUSTOM_TABLE + CUSTOM_PREVIOUS_SLOT, PREVIOUS_STATE),
+                ] {
+                    c.bus.write32(at + VIRTUAL_FUNCTION, method);
+                }
                 let color = if seed / 12 % 2 == 0 {
                     OBJECT_SET_COLOR
                 } else {
@@ -899,15 +872,11 @@ mod tests {
     // default-frame word changed during construction rather than cached beforehand.
     #[test]
     fn popup_ctor_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_00222100__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn native(c: &mut Cpu) {
             popup_ctor_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        fakes::boundary(old, native, 28, &|c, seed| ctor_setup(c, seed, 0x0022_2100));
+        fakes::boundary(native, 28, &|c, seed| ctor_setup(c, seed, 0x0022_2100));
     }
 
     // The engine is forwarded whole; overlay ids (including noncanonical high words)
@@ -915,15 +884,11 @@ mod tests {
     // changed during the base-constructor call, as in the default constructor.
     #[test]
     fn popup_ctor_with_engine_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_00222160__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn native(c: &mut Cpu) {
             popup_ctor_with_engine_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        fakes::boundary(old, native, 28, &|c, seed| {
+        fakes::boundary(native, 28, &|c, seed| {
             ctor_setup(c, seed, 0x0022_2160);
             c.g[A1][0] = if seed % 3 == 0 {
                 0
@@ -943,14 +908,9 @@ mod tests {
     // the base table is visible before the call and the callee's mutation survives it.
     #[test]
     fn popup_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s05::f_002221c8__generated,
-            popup_dtor_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x0022_21c8);
-                c.g[A1][0] = [0, 1, 2, 3, u64::MAX, 0x1234_5678_0000_0001][seed as usize % 6];
-            },
-        );
+        fakes::boundary(popup_dtor_a, 24, &|c, seed| {
+            setup(c, seed, 0x0022_21c8);
+            c.g[A1][0] = [0, 1, 2, 3, u64::MAX, 0x1234_5678_0000_0001][seed as usize % 6];
+        });
     }
 }

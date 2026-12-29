@@ -776,7 +776,6 @@ mod tests {
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ps2f::FpuF32;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
@@ -885,12 +884,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -900,10 +894,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -914,7 +905,7 @@ mod tests {
         ($name:ident, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
                 fakes::may_unwind($c);
@@ -922,73 +913,109 @@ mod tests {
         };
     }
 
-    gated_fake!(fake_bolt_this, ssx3_ee::s01::f_0014abe0__generated, |c| {
-        c.g[V0][0] = c.bus.read64(CFG + CFG_BOLT_THIS);
-        c.pc = c.g[RA][0] as u32;
-    });
-
-    gated_fake!(fake_bolt_ad50, ssx3_ee::s01::f_0014ad50__generated, |c| {
-        let a0 = c.g[A0][0];
-        let a1 = c.g[A1][0];
-        journal(c, &[a0, a1]);
-        let addr = c.bus.read32(CFG + CFG_MUT_ADDR);
-        if addr != 0 {
-            let v = c.bus.read32(CFG + CFG_MUT_VAL);
-            c.bus.write32(addr, v);
+    gated_fake!(
+        fake_bolt_this,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_BOLT_THIS);
+            c.pc = c.g[RA][0] as u32;
         }
-        c.g[V0][0] = c.bus.read64(CFG + CFG_AD50);
-        c.pc = c.g[RA][0] as u32;
-    });
+    );
 
-    gated_fake!(fake_identity, ssx3_ee::s00::f_00123168__generated, |c| {
-        journal(c, &[c.g[A0][0] as u32 as u64]);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ID1);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_bolt_ad50,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0];
+            let a1 = c.g[A1][0];
+            journal(c, &[a0, a1]);
+            let addr = c.bus.read32(CFG + CFG_MUT_ADDR);
+            if addr != 0 {
+                let v = c.bus.read32(CFG + CFG_MUT_VAL);
+                c.bus.write32(addr, v);
+            }
+            c.g[V0][0] = c.bus.read64(CFG + CFG_AD50);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_character, ssx3_ee::s00::f_00123128__generated, |c| {
-        journal(c, &[c.g[A0][0] as u32 as u64]);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ID2);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_identity,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            journal(c, &[c.g[A0][0] as u32 as u64]);
+            c.g[V0][0] = c.bus.read64(CFG + CFG_ID1);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_ui_state, ssx3_ee::s13::f_0039fa88__generated, |c| {
-        c.g[V0][0] = c.bus.read64(CFG + CFG_UI);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_character,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            journal(c, &[c.g[A0][0] as u32 as u64]);
+            c.g[V0][0] = c.bus.read64(CFG + CFG_ID2);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_bolt_ad28, ssx3_ee::s01::f_0014ad28__generated, |c| {
-        let a1 = c.g[A1][0] as u32 as u64;
-        let a2 = c.g[A2][0] as u32 as u64;
-        journal(c, &[a1, a2]);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_AD28);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_ui_state,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_UI);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_bolt_bdb8, ssx3_ee::s01::f_0014bdb8__generated, |c| {
-        c.g[V0][0] = c.bus.read64(CFG + CFG_DB);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_bolt_ad28,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a1 = c.g[A1][0] as u32 as u64;
+            let a2 = c.g[A2][0] as u32 as u64;
+            journal(c, &[a1, a2]);
+            c.g[V0][0] = c.bus.read64(CFG + CFG_AD28);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_bolt_d988, ssx3_ee::s01::f_0014d988__generated, |c| {
-        let a0 = c.g[A0][0] as u32 as u64;
-        let a1 = c.g[A1][0] as u32 as u64;
-        journal(c, &[a0, a1]);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_COUNT);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_bolt_bdb8,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_DB);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_bolt_d998, ssx3_ee::s01::f_0014d998__generated, |c| {
-        let a0 = c.g[A0][0] as u32 as u64;
-        let a1 = c.g[A1][0] as u32 as u64;
-        journal(c, &[a0, a1]);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ENTRIES);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_bolt_d988,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0] as u32 as u64;
+            let a1 = c.g[A1][0] as u32 as u64;
+            journal(c, &[a0, a1]);
+            c.g[V0][0] = c.bus.read64(CFG + CFG_COUNT);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
+
+    gated_fake!(
+        fake_bolt_d998,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0] as u32 as u64;
+            let a1 = c.g[A1][0] as u32 as u64;
+            journal(c, &[a0, a1]);
+            c.g[V0][0] = c.bus.read64(CFG + CFG_ENTRIES);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
     gated_fake!(
         fake_find_emitter,
-        ssx3_ee::s09::f_002ecbc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0];
             let a1 = c.g[A1][0];
@@ -1005,7 +1032,7 @@ mod tests {
 
     gated_fake!(
         fake_destroy_emitter,
-        ssx3_ee::s09::f_002f2218__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0] as u32 as u64;
             let a1 = c.g[A1][0] as u32 as u64;
@@ -1015,17 +1042,21 @@ mod tests {
         }
     );
 
-    gated_fake!(fake_lensfx_ctor, ssx3_ee::s09::f_002ec418__generated, |c| {
-        let a0 = c.g[A0][0];
-        journal(c, &[a0]);
-        let xor = c.bus.read64(CFG + CFG_CTOR_XOR);
-        c.g[V0][0] = a0 ^ xor;
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_lensfx_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0];
+            journal(c, &[a0]);
+            let xor = c.bus.read64(CFG + CFG_CTOR_XOR);
+            c.g[V0][0] = a0 ^ xor;
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
     gated_fake!(
         fake_operator_new,
-        ssx3_ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0] as u32 as u64;
             let a1 = c.g[A1][0] as u32 as u64;
@@ -1038,7 +1069,7 @@ mod tests {
 
     gated_fake!(
         fake_lensfx_base_ctor,
-        ssx3_ee::s09::f_002e2e18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0];
             journal(c, &[a0]);
@@ -1052,7 +1083,7 @@ mod tests {
 
     gated_fake!(
         fake_lensfx_base_dtor,
-        ssx3_ee::s09::f_002e3060__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0];
             let a1 = c.g[A1][0];
@@ -1065,7 +1096,7 @@ mod tests {
 
     gated_fake!(
         fake_query_create,
-        ssx3_ee::s08::f_002c0a58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             journal(c, &[c.g[A1][0] as u32 as u64]);
             let n = c.bus.read32(CFG + CFG_QUERY_N);
@@ -1078,7 +1109,7 @@ mod tests {
 
     gated_fake!(
         fake_irradiance_name3,
-        ssx3_ee::s09::f_002ef1f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0] as u32 as u64;
             journal(c, &[a0]);
@@ -1090,7 +1121,7 @@ mod tests {
 
     gated_fake!(
         fake_irradiance_entry,
-        ssx3_ee::s09::f_002ee010__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0];
             journal(c, &[a0]);
@@ -1099,25 +1130,37 @@ mod tests {
         }
     );
 
-    gated_fake!(fake_fixunssfsi, ssx3_ee::s15::f_004139f8__generated, |c| {
-        let v = FpuF32(c.f[12]).to_i32() as u32;
-        c.g[V0][0] = sx(v);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_fixunssfsi,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let v = FpuF32(c.f[12]).to_i32() as u32;
+            c.g[V0][0] = sx(v);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_flush_cache, ssx3_ee::s15::f_00424020__generated, |c| {
-        journal(c, &[c.g[A0][0] as u32 as u64]);
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_flush_cache,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            journal(c, &[c.g[A0][0] as u32 as u64]);
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_sync_path, ssx3_ee::s15::f_003fdb18__generated, |c| {
-        let a0 = c.g[A0][0] as u32 as u64;
-        let a1 = c.g[A1][0] as u32 as u64;
-        journal(c, &[a0, a1]);
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_sync_path,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0] as u32 as u64;
+            let a1 = c.g[A1][0] as u32 as u64;
+            journal(c, &[a0, a1]);
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
     fn vif1_fifo_busy(c: &mut Cpu) {
         let direct = 0x5000_0002u128 | 0x11u128 << 32 | 0x22u128 << 64 | 0x33u128 << 96;
@@ -1125,142 +1168,77 @@ mod tests {
         c.next_event = c.next_event.min(c.cycles.saturating_add(30));
     }
 
-    gated_fake!(fake_send_gif, ssx3_ee::s12::f_00371940__generated, |c| {
-        let a0 = c.g[A0][0] as u32 as u64;
-        let a1 = c.g[A1][0] as u32 as u64;
-        let a2 = c.g[A2][0] as u32 as u64;
-        journal(c, &[a0, a1, a2]);
-        let options = c.bus.read32(CFG + CFG_V4_OPT);
-        if a1 == 2 {
-            if options & OPT_FINISH_EARLY != 0 {
-                ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-                    .hw
-                    .gs
-                    .raise_event(2);
-            } else {
-                c.next_event = c.next_event.min(c.cycles.saturating_add(30));
+    gated_fake!(
+        fake_send_gif,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0] as u32 as u64;
+            let a1 = c.g[A1][0] as u32 as u64;
+            let a2 = c.g[A2][0] as u32 as u64;
+            journal(c, &[a0, a1, a2]);
+            let options = c.bus.read32(CFG + CFG_V4_OPT);
+            if a1 == 2 {
+                if options & OPT_FINISH_EARLY != 0 {
+                    ssx3_ps2::platform::machine_of(&mut c.bus.plat)
+                        .hw
+                        .gs
+                        .raise_event(2);
+                } else {
+                    c.next_event = c.next_event.min(c.cycles.saturating_add(30));
+                }
+            } else if a1 == 5 && options & OPT_FIFO_BUSY_AFTER_DMA != 0 {
+                vif1_fifo_busy(c);
             }
-        } else if a1 == 5 && options & OPT_FIFO_BUSY_AFTER_DMA != 0 {
-            vif1_fifo_busy(c);
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
         }
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    });
+    );
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_abe0, fake_bolt_this, prev_cell(fake_bolt_this));
+            hook(0x0014_ad50, fake_bolt_ad50, prev_cell(fake_bolt_ad50));
+            hook(0x0012_3168, fake_identity, prev_cell(fake_identity));
+            hook(0x0012_3128, fake_character, prev_cell(fake_character));
+            hook(0x0039_fa88, fake_ui_state, prev_cell(fake_ui_state));
+            hook(0x0014_ad28, fake_bolt_ad28, prev_cell(fake_bolt_ad28));
+            hook(0x0014_bdb8, fake_bolt_bdb8, prev_cell(fake_bolt_bdb8));
+            hook(0x0014_d988, fake_bolt_d988, prev_cell(fake_bolt_d988));
+            hook(0x0014_d998, fake_bolt_d998, prev_cell(fake_bolt_d998));
+            hook(0x002e_cbc0, fake_find_emitter, prev_cell(fake_find_emitter));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014ABE0),
-                fake_bolt_this,
-                prev_cell(fake_bolt_this),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014AD50),
-                fake_bolt_ad50,
-                prev_cell(fake_bolt_ad50),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00123168),
-                fake_identity,
-                prev_cell(fake_identity),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00123128),
-                fake_character,
-                prev_cell(fake_character),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FA88),
-                fake_ui_state,
-                prev_cell(fake_ui_state),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014AD28),
-                fake_bolt_ad28,
-                prev_cell(fake_bolt_ad28),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014BDB8),
-                fake_bolt_bdb8,
-                prev_cell(fake_bolt_bdb8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D988),
-                fake_bolt_d988,
-                prev_cell(fake_bolt_d988),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D998),
-                fake_bolt_d998,
-                prev_cell(fake_bolt_d998),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002ECBC0),
-                fake_find_emitter,
-                prev_cell(fake_find_emitter),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F2218),
+                0x002f_2218,
                 fake_destroy_emitter,
                 prev_cell(fake_destroy_emitter),
             );
+            hook(0x002e_c418, fake_lensfx_ctor, prev_cell(fake_lensfx_ctor));
+            hook(0x0031_7d70, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EC418),
-                fake_lensfx_ctor,
-                prev_cell(fake_lensfx_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2E18),
+                0x002e_2e18,
                 fake_lensfx_base_ctor,
                 prev_cell(fake_lensfx_base_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E3060),
+                0x002e_3060,
                 fake_lensfx_base_dtor,
                 prev_cell(fake_lensfx_base_dtor),
             );
+            hook(0x002c_0a58, fake_query_create, prev_cell(fake_query_create));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C0A58),
-                fake_query_create,
-                prev_cell(fake_query_create),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EF1F0),
+                0x002e_f1f0,
                 fake_irradiance_name3,
                 prev_cell(fake_irradiance_name3),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EE010),
+                0x002e_e010,
                 fake_irradiance_entry,
                 prev_cell(fake_irradiance_entry),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004139F8),
-                fake_fixunssfsi,
-                prev_cell(fake_fixunssfsi),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424020),
-                fake_flush_cache,
-                prev_cell(fake_flush_cache),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FDB18),
-                fake_sync_path,
-                prev_cell(fake_sync_path),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371940),
-                fake_send_gif,
-                prev_cell(fake_send_gif),
-            );
+            hook(0x0041_39f8, fake_fixunssfsi, prev_cell(fake_fixunssfsi));
+            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
+            hook(0x003f_db18, fake_sync_path, prev_cell(fake_sync_path));
+            hook(0x0037_1940, fake_send_gif, prev_cell(fake_send_gif));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1278,176 +1256,169 @@ mod tests {
     // up read the slots from a live typed "Profile Bolts Map".
 
     pair_void!(
-        old_refresh_emitters,
         new_refresh_emitters,
-        ssx3_ee::s09::f_002eccb8__generated,
         a_c_bolt_on_fx_interface_refresh_emitters
     );
 
     #[test]
     fn c_bolt_on_fx_interface_refresh_emitters_boundary() {
-        fakes::boundary(
-            old_refresh_emitters,
-            new_refresh_emitters,
-            192,
-            &|c, seed| {
-                c.pc = 0x002e_ccb8;
-                let mut r = prepare(c, seed, 0x002e_ccb8);
-                put64(
-                    c,
-                    CFG + CFG_BOLT_THIS,
-                    high_bits(&mut r, seed) | (F + 0x25000) as u64,
-                );
-                put64(c, CFG + CFG_AD50, TBL as u64);
-                put64(
-                    c,
-                    CFG + CFG_DB,
-                    high_bits(&mut r, seed / 2) | (F + 0x25100) as u64,
-                );
-                put32(c, CFG + CFG_FIND_BASE, 1 + seed % 14);
-                put64(c, CFG + CFG_ENTRIES, RECS as u64);
-                put32(c, CFG + CFG_COUNT, 0);
-                put64(c, CFG + CFG_UI, UI_STATE as u64);
-                put64(c, CFG + CFG_AD28, TBL as u64);
-                // Table lookup and flag words.
-                fill(c, &mut r, TBL + 0x290, 0x40 / 4);
-                put32(c, TBL + 0x288, LOOKUP);
-                for i in 0..24u32 {
-                    let s: i16 = if r.next_u32() % 4 == 0 {
-                        -1
-                    } else {
-                        (r.next_u32() % 8) as i16
-                    };
-                    c.bus.write16(LOOKUP + 2 * i, s as u16);
-                }
-                let flags = [0x0000u32, 0x0000, 0x0010, 0x0010];
-                for i in 0..8u32 {
-                    put32(
-                        c,
-                        TBL + 0x290 + 4 * i,
-                        flags[(i as usize + seed as usize) % flags.len()],
-                    );
-                }
-                // Refresh self and emitter entries.
-                fill(c, &mut r, REFRESH_SELF, 0x100 / 4);
-                put32(c, REFRESH_SELF + FX_ACTIVE, r.next_u32() | 1);
-                put32(c, REFRESH_SELF + FX_SYS, FX_OBJ);
-                for i in 0..FX_ENTRY_COUNT as u32 {
-                    let e = REFRESH_SELF + FX_ENTRY_BASE + FX_ENTRY_STRIDE * i;
-                    let id = if i == 0 || r.next_u32() % 3 == 0 {
-                        0xffff_ffff
-                    } else {
-                        1 + i
-                    };
-                    put32(c, e, id);
-                    put32(c, e + 4, r.next_u32());
-                    put32(c, e + 8, r.next_u32());
-                }
-                let find_base = 1 + seed % 14;
+        fakes::boundary(new_refresh_emitters, 192, &|c, seed| {
+            c.pc = 0x002e_ccb8;
+            let mut r = prepare(c, seed, 0x002e_ccb8);
+            put64(
+                c,
+                CFG + CFG_BOLT_THIS,
+                high_bits(&mut r, seed) | (F + 0x25000) as u64,
+            );
+            put64(c, CFG + CFG_AD50, TBL as u64);
+            put64(
+                c,
+                CFG + CFG_DB,
+                high_bits(&mut r, seed / 2) | (F + 0x25100) as u64,
+            );
+            put32(c, CFG + CFG_FIND_BASE, 1 + seed % 14);
+            put64(c, CFG + CFG_ENTRIES, RECS as u64);
+            put32(c, CFG + CFG_COUNT, 0);
+            put64(c, CFG + CFG_UI, UI_STATE as u64);
+            put64(c, CFG + CFG_AD28, TBL as u64);
+            // Table lookup and flag words.
+            fill(c, &mut r, TBL + 0x290, 0x40 / 4);
+            put32(c, TBL + 0x288, LOOKUP);
+            for i in 0..24u32 {
+                let s: i16 = if r.next_u32() % 4 == 0 {
+                    -1
+                } else {
+                    (r.next_u32() % 8) as i16
+                };
+                c.bus.write16(LOOKUP + 2 * i, s as u16);
+            }
+            let flags = [0x0000u32, 0x0000, 0x0010, 0x0010];
+            for i in 0..8u32 {
                 put32(
                     c,
-                    REFRESH_SELF + FX_ENTRY_BASE + FX_ENTRY_STRIDE * find_base,
-                    13,
+                    TBL + 0x290 + 4 * i,
+                    flags[(i as usize + seed as usize) % flags.len()],
                 );
-                let have_rider = seed % 4 != 0;
-                if have_rider {
-                    put32(c, REFRESH_SELF + FX_RIDER, RIDER_A);
-                    put32(c, REFRESH_SELF + FX_UI_ENTRY, 0);
-                    put32(c, RIDER_A + 0x6c0, VT);
-                    put32(c, RIDER_B + 0x6c0, VT);
-                    let delta: i16 = [-4i16, 0, 8, 16][((seed / 4) % 4) as usize];
-                    c.bus.write16(VT + 0x38, delta as u16);
-                    put32(c, VT + 0x3c, fakes::FAKE);
-                    put32(c, CFG + CFG_MUT_ADDR, REFRESH_SELF + FX_RIDER);
-                    put32(c, CFG + CFG_MUT_VAL, RIDER_B);
-                    let id1 = match (seed / 4) % 6 {
-                        0 => 5u64,
-                        1 => 10u64,
-                        2 => 0xffff_ffff_ffff_fff6u64,
-                        3 => 0x0000_0001_0000_0005u64,
-                        4 => 0xffff_ffff_0000_0005u64,
-                        _ => full64(&mut r),
-                    };
-                    put64(c, CFG + CFG_ID1, id1);
-                    put64(c, CFG + CFG_ID2, high_bits(&mut r, seed / 3) | 3u64);
+            }
+            // Refresh self and emitter entries.
+            fill(c, &mut r, REFRESH_SELF, 0x100 / 4);
+            put32(c, REFRESH_SELF + FX_ACTIVE, r.next_u32() | 1);
+            put32(c, REFRESH_SELF + FX_SYS, FX_OBJ);
+            for i in 0..FX_ENTRY_COUNT as u32 {
+                let e = REFRESH_SELF + FX_ENTRY_BASE + FX_ENTRY_STRIDE * i;
+                let id = if i == 0 || r.next_u32() % 3 == 0 {
+                    0xffff_ffff
                 } else {
-                    put32(c, REFRESH_SELF + FX_RIDER, 0);
-                    match (seed / 4) % 3 {
-                        0 => put32(c, REFRESH_SELF + FX_UI_ENTRY, 0),
-                        sub => {
-                            put32(c, REFRESH_SELF + FX_UI_ENTRY, CHAR_PTR);
-                            put32(c, CHAR_PTR, (sub as u32) * 5 + 2);
-                            let world = F + 0x25200;
-                            put32(c, GAME_GP.wrapping_sub(GP_WORLD), world);
-                            put32(c, world + 0x7c, F + 0x25300);
-                            put32(c, F + 0x25300 + 0x0c, F + 0x25400);
-                            put32(
-                                c,
-                                UI_STATE + 0x44,
-                                [0u32, 5, 0x80, 0xff][((seed / 12) % 4) as usize],
-                            );
-                            put64(c, CFG + CFG_AD28, TBL as u64);
-                        }
-                    }
-                }
-                let count: i32 = match ((seed / 24) % 4) as u32 {
-                    0 => 0,
-                    1 => 1,
-                    2 => -(1 + ((seed / 3) as i32 % 2)),
-                    _ => 4,
+                    1 + i
                 };
-                put64(
-                    c,
-                    CFG + CFG_COUNT,
-                    high_bits(&mut r, seed / 5) | count as u32 as u64,
-                );
-                let nrec = if count > 0 { count as u32 } else { 0 };
-                for k in 0..4u32 {
-                    let rec = RECS + 0x38 * k;
-                    fill(c, &mut r, rec, 0x38 / 4);
-                    c.bus.write16(rec + 4, (r.next_u32() % 24) as u16);
-                    let kind: i8 = match (k + seed as u32) % 6 {
-                        0 => -1,
-                        1 => 5,
-                        2 => 49,
-                        3 => 50,
-                        4 => 64,
-                        _ => -128,
-                    };
-                    c.bus.write8(rec + 0x11, kind as u8);
-                    let ida: i8 = match (k + seed / 7) % 4 {
-                        0 => -1,
-                        1 => 2,
-                        2 => 7,
-                        _ => 9,
-                    };
-                    let idb: i8 = match (k + seed / 11) % 3 {
-                        0 => -1,
-                        1 => 4,
-                        _ => 0,
-                    };
-                    c.bus.write8(rec + 0x12, ida as u8);
-                    c.bus.write8(rec + 0x13, idb as u8);
-                    if k >= nrec {
-                        // unused records are outside the requested count
+                put32(c, e, id);
+                put32(c, e + 4, r.next_u32());
+                put32(c, e + 8, r.next_u32());
+            }
+            let find_base = 1 + seed % 14;
+            put32(
+                c,
+                REFRESH_SELF + FX_ENTRY_BASE + FX_ENTRY_STRIDE * find_base,
+                13,
+            );
+            let have_rider = seed % 4 != 0;
+            if have_rider {
+                put32(c, REFRESH_SELF + FX_RIDER, RIDER_A);
+                put32(c, REFRESH_SELF + FX_UI_ENTRY, 0);
+                put32(c, RIDER_A + 0x6c0, VT);
+                put32(c, RIDER_B + 0x6c0, VT);
+                let delta: i16 = [-4i16, 0, 8, 16][((seed / 4) % 4) as usize];
+                c.bus.write16(VT + 0x38, delta as u16);
+                put32(c, VT + 0x3c, fakes::FAKE);
+                put32(c, CFG + CFG_MUT_ADDR, REFRESH_SELF + FX_RIDER);
+                put32(c, CFG + CFG_MUT_VAL, RIDER_B);
+                let id1 = match (seed / 4) % 6 {
+                    0 => 5u64,
+                    1 => 10u64,
+                    2 => 0xffff_ffff_ffff_fff6u64,
+                    3 => 0x0000_0001_0000_0005u64,
+                    4 => 0xffff_ffff_0000_0005u64,
+                    _ => full64(&mut r),
+                };
+                put64(c, CFG + CFG_ID1, id1);
+                put64(c, CFG + CFG_ID2, high_bits(&mut r, seed / 3) | 3u64);
+            } else {
+                put32(c, REFRESH_SELF + FX_RIDER, 0);
+                match (seed / 4) % 3 {
+                    0 => put32(c, REFRESH_SELF + FX_UI_ENTRY, 0),
+                    sub => {
+                        put32(c, REFRESH_SELF + FX_UI_ENTRY, CHAR_PTR);
+                        put32(c, CHAR_PTR, (sub as u32) * 5 + 2);
+                        let world = F + 0x25200;
+                        put32(c, GAME_GP.wrapping_sub(GP_WORLD), world);
+                        put32(c, world + 0x7c, F + 0x25300);
+                        put32(c, F + 0x25300 + 0x0c, F + 0x25400);
+                        put32(
+                            c,
+                            UI_STATE + 0x44,
+                            [0u32, 5, 0x80, 0xff][((seed / 12) % 4) as usize],
+                        );
+                        put64(c, CFG + CFG_AD28, TBL as u64);
                     }
                 }
-                c.g[A0][0] = high_bits(&mut r, seed / 3) | REFRESH_SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                // Half of the seeds adopt the "Profile Bolts Map" (a fixture-sized block), after
-                // every raw write, then leave other halfwords in its block: the typed side must
-                // read the typed slots.
-                if seed >= 96 {
-                    c.note_block(LOOKUP, LOOKUP_BYTES);
-                    adopt_profile_bolts_map(c, LOOKUP);
-                    for i in 0..LOOKUP_BYTES / 2 {
-                        c.bus.write16(LOOKUP + 2 * i, 0x7fff);
-                    }
+            }
+            let count: i32 = match ((seed / 24) % 4) as u32 {
+                0 => 0,
+                1 => 1,
+                2 => -(1 + ((seed / 3) as i32 % 2)),
+                _ => 4,
+            };
+            put64(
+                c,
+                CFG + CFG_COUNT,
+                high_bits(&mut r, seed / 5) | count as u32 as u64,
+            );
+            let nrec = if count > 0 { count as u32 } else { 0 };
+            for k in 0..4u32 {
+                let rec = RECS + 0x38 * k;
+                fill(c, &mut r, rec, 0x38 / 4);
+                c.bus.write16(rec + 4, (r.next_u32() % 24) as u16);
+                let kind: i8 = match (k + seed as u32) % 6 {
+                    0 => -1,
+                    1 => 5,
+                    2 => 49,
+                    3 => 50,
+                    4 => 64,
+                    _ => -128,
+                };
+                c.bus.write8(rec + 0x11, kind as u8);
+                let ida: i8 = match (k + seed / 7) % 4 {
+                    0 => -1,
+                    1 => 2,
+                    2 => 7,
+                    _ => 9,
+                };
+                let idb: i8 = match (k + seed / 11) % 3 {
+                    0 => -1,
+                    1 => 4,
+                    _ => 0,
+                };
+                c.bus.write8(rec + 0x12, ida as u8);
+                c.bus.write8(rec + 0x13, idb as u8);
+                if k >= nrec {
+                    // unused records are outside the requested count
                 }
-            },
-        );
+            }
+            c.g[A0][0] = high_bits(&mut r, seed / 3) | REFRESH_SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            // Half of the seeds adopt the "Profile Bolts Map" (a fixture-sized block), after
+            // every raw write, then leave other halfwords in its block: the typed side must
+            // read the typed slots.
+            if seed >= 96 {
+                c.note_block(LOOKUP, LOOKUP_BYTES);
+                adopt_profile_bolts_map(c, LOOKUP);
+                for i in 0..LOOKUP_BYTES / 2 {
+                    c.bus.write16(LOOKUP + 2 * i, 0x7fff);
+                }
+            }
+        });
     }
 
     // --- LensFX_Create. ------------------------------------------------------------------------
@@ -1455,16 +1426,11 @@ mod tests {
     // 64-bit value with nonzero upper word, forwarded whole to LensFX_ctor whose whole 64-bit
     // answer is returned.
 
-    pair_u64!(
-        old_lens_fx_create,
-        new_lens_fx_create,
-        ssx3_ee::s09::f_002ec3e0__generated,
-        a_lens_fx_create
-    );
+    pair_u64!(new_lens_fx_create, a_lens_fx_create);
 
     #[test]
     fn lens_fx_create_boundary() {
-        fakes::boundary(old_lens_fx_create, new_lens_fx_create, 48, &|c, seed| {
+        fakes::boundary(new_lens_fx_create, 48, &|c, seed| {
             c.pc = 0x002e_c3e0;
             let mut r = prepare(c, seed, 0x002e_c3e0);
             let ret = high_bits(&mut r, seed) | (F + 0x26000) as u64;
@@ -1480,16 +1446,11 @@ mod tests {
     // self+0x649c, which is overwritten by the LensFX vtable afterwards; whole incoming self is
     // returned.
 
-    pair_u64!(
-        old_lens_fx_ctor,
-        new_lens_fx_ctor,
-        ssx3_ee::s09::f_002ec418__generated,
-        a_lens_fx_ctor
-    );
+    pair_u64!(new_lens_fx_ctor, a_lens_fx_ctor);
 
     #[test]
     fn lens_fx_ctor_boundary() {
-        fakes::boundary(old_lens_fx_ctor, new_lens_fx_ctor, 48, &|c, seed| {
+        fakes::boundary(new_lens_fx_ctor, 48, &|c, seed| {
             c.pc = 0x002e_c418;
             let mut r = prepare(c, seed, 0x002e_c418);
             let obj = F + 0x26100;
@@ -1507,17 +1468,11 @@ mod tests {
     // Leaf (boundary_mapped with kernel_map, no skipped ranges). Branches: none; whole incoming
     // pointer returned, low 32 bits at *handle set to -1 with surrounding bytes preserved.
 
-    pair_u64!(
-        old_init_handle,
-        new_init_handle,
-        ssx3_ee::s09::f_002ec9d0__generated,
-        a_bolt_on_fx_interface_init_handle
-    );
+    pair_u64!(new_init_handle, a_bolt_on_fx_interface_init_handle);
 
     #[test]
     fn c_bolt_on_fx_interface_init_handle_boundary() {
         fakes::boundary_mapped(
-            old_init_handle,
             new_init_handle,
             48,
             &|c, seed| {
@@ -1540,42 +1495,32 @@ mod tests {
     // gp-relative region pointer, its low 32-bit answer stored in q[0..9]; tunnel word cleared and
     // both colour vectors set to 1.0; gp+0xa64 set to 1 and returns 1.
 
-    pair_u64!(
-        old_create_view_queries,
-        new_create_view_queries,
-        ssx3_ee::s09::f_002ed048__generated,
-        a_world_painter_create_view_queries
-    );
+    pair_u64!(new_create_view_queries, a_world_painter_create_view_queries);
 
     #[test]
     fn world_painter_create_view_queries_boundary() {
-        fakes::boundary(
-            old_create_view_queries,
-            new_create_view_queries,
-            48,
-            &|c, seed| {
-                c.pc = 0x002e_d048;
-                let mut r = prepare(c, seed, 0x002e_d048);
-                let world = F + 0x27000;
-                let x = F + 0x27100;
-                let pm = F + 0x27200;
-                put32(c, GAME_GP.wrapping_sub(0x848), world);
-                put32(c, world + 0x84, x);
-                put32(c, x + 0x10, F + 0x27300);
-                put32(c, F + 0x27300 + 0x08, pm);
-                hold_live::<World>(c, F + 0x27300);
-                put32(c, CFG + CFG_QUERY_BASE, (F + 0x28000) | 0x0f00_0000);
-                put32(c, GAME_GP + 0xa64, 0xdead_beef);
-                // The real view table is guest RAM; seed it with garbage so every store is visible.
-                for off in 0..(VIEW_COUNT * VIEW_STRIDE / 4) {
-                    c.bus.write32(VIEW_TABLE + 4 * off, r.next_u32());
-                }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_create_view_queries, 48, &|c, seed| {
+            c.pc = 0x002e_d048;
+            let mut r = prepare(c, seed, 0x002e_d048);
+            let world = F + 0x27000;
+            let x = F + 0x27100;
+            let pm = F + 0x27200;
+            put32(c, GAME_GP.wrapping_sub(0x848), world);
+            put32(c, world + 0x84, x);
+            put32(c, x + 0x10, F + 0x27300);
+            put32(c, F + 0x27300 + 0x08, pm);
+            hold_live::<World>(c, F + 0x27300);
+            put32(c, CFG + CFG_QUERY_BASE, (F + 0x28000) | 0x0f00_0000);
+            put32(c, GAME_GP + 0xa64, 0xdead_beef);
+            // The real view table is guest RAM; seed it with garbage so every store is visible.
+            for off in 0..(VIEW_COUNT * VIEW_STRIDE / 4) {
+                c.bus.write32(VIEW_TABLE + 4 * off, r.next_u32());
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- LensFX_dtor. --------------------------------------------------------------------------
@@ -1583,16 +1528,11 @@ mod tests {
     // in its journal, receives both whole 64-bit self and flags, and its whole 64-bit answer is
     // returned.
 
-    pair_u64!(
-        old_lens_fx_dtor,
-        new_lens_fx_dtor,
-        ssx3_ee::s09::f_002ec450__generated,
-        a_lens_fx_dtor
-    );
+    pair_u64!(new_lens_fx_dtor, a_lens_fx_dtor);
 
     #[test]
     fn lens_fx_dtor_boundary() {
-        fakes::boundary(old_lens_fx_dtor, new_lens_fx_dtor, 48, &|c, seed| {
+        fakes::boundary(new_lens_fx_dtor, 48, &|c, seed| {
             c.pc = 0x002e_c450;
             let mut r = prepare(c, seed, 0x002e_c450);
             let obj = F + 0x29000;
@@ -1609,16 +1549,11 @@ mod tests {
     // Branches: none; incoming whole 64-bit a0 is passed to the name getter, whose whole 64-bit
     // result is forwarded to IrradianceRef_GetEntry, whose whole 64-bit result is returned.
 
-    pair_u64!(
-        old_get_irradiance3,
-        new_get_irradiance3,
-        ssx3_ee::s09::f_002ee390__generated,
-        a_world_painter_get_irradiance3
-    );
+    pair_u64!(new_get_irradiance3, a_world_painter_get_irradiance3);
 
     #[test]
     fn world_painter_get_irradiance3_boundary() {
-        fakes::boundary(old_get_irradiance3, new_get_irradiance3, 48, &|c, seed| {
+        fakes::boundary(new_get_irradiance3, 48, &|c, seed| {
             c.pc = 0x002e_e390;
             let mut r = prepare(c, seed, 0x002e_e390);
             put64(
@@ -1645,12 +1580,7 @@ mod tests {
     // the wait timeouts. Calls: __fixunssfsi (with f12 threshold), FlushCache, two
     // sceGsSyncPath, two Dma_SendGifNormal, in order.
 
-    pair_u64!(
-        old_lens_fx_v04,
-        new_lens_fx_v04,
-        ssx3_ee::s09::f_002ec478__generated,
-        a_lens_fx_v04
-    );
+    pair_u64!(new_lens_fx_v04, a_lens_fx_v04);
 
     fn v4_event(c: &mut Cpu) -> bool {
         assert!(
@@ -1742,10 +1672,9 @@ mod tests {
             c.g[A2][0] = high_bits(&mut r, seed / 3) | OUT as u64;
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(old_lens_fx_v04, new_lens_fx_v04, 240, &setup);
+        fakes::boundary(new_lens_fx_v04, 240, &setup);
         // And with each call in turn not coming back.
         fakes::boundary_mapped_unwinding(
-            old_lens_fx_v04,
             new_lens_fx_v04,
             480,
             8,

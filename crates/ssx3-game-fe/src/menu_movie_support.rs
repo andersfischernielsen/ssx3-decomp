@@ -232,9 +232,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3, V1};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f1d0;
@@ -297,7 +295,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 callback(c, $target);
             }
@@ -308,19 +306,19 @@ mod tests {
         fake_audio_done,
         PREVIOUS_AUDIO_DONE,
         AUDIO_IS_DONE,
-        ee::s13::f_003aefa8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_set_rate,
         PREVIOUS_SET_RATE,
         PLAYER_SET_RATE,
-        ee::s13::f_003ae888__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_release_frame,
         PREVIOUS_RELEASE_FRAME,
         SONY_RELEASE_FRAME,
-        ee::s13::f_003b1140__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
@@ -369,21 +367,9 @@ mod tests {
                 0xfedc_ba98_7654_3210 ^ u64::from(seed) ^ index as u64,
             ];
         }
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003AEFA8),
-            fake_audio_done,
-            &PREVIOUS_AUDIO_DONE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003AE888),
-            fake_set_rate,
-            &PREVIOUS_SET_RATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B1140),
-            fake_release_frame,
-            &PREVIOUS_RELEASE_FRAME,
-        );
+        fakes::hook(0x003a_efa8, fake_audio_done, &PREVIOUS_AUDIO_DONE);
+        fakes::hook(0x003a_e888, fake_set_rate, &PREVIOUS_SET_RATE);
+        fakes::hook(0x003b_1140, fake_release_frame, &PREVIOUS_RELEASE_FRAME);
     }
 
     fn run(c: &mut Cpu, body: GuestFn, returns_value: bool) {
@@ -400,10 +386,6 @@ mod tests {
         }
     }
 
-    fn old_audio_done(c: &mut Cpu) {
-        run(c, ee::s13::f_003ae860__generated, true);
-    }
-
     fn new_audio_done(c: &mut Cpu) {
         run(c, audio_done_adapter, true);
     }
@@ -412,17 +394,13 @@ mod tests {
     fn av_player_is_audio_done_boundary() {
         // Null/non-null audio; full-width zero/positive/negative answers;
         // the callback mutates live pointers, clobbers lanes, or unwinds.
-        fakes::boundary(old_audio_done, new_audio_done, 48, &|c, seed| {
+        fakes::boundary(new_audio_done, 48, &|c, seed| {
             setup(c, seed, 0x003a_e860);
             c.g[A0][0] = 0x1234_5678_0000_0000 | u64::from(PLAYER);
             if seed % 4 == 0 {
                 c.sw(PLAYER + PLAYER_AUDIO, 0);
             }
         });
-    }
-
-    fn old_pause(c: &mut Cpu) {
-        run(c, ee::s13::f_003ae938__generated, false);
     }
 
     fn new_pause(c: &mut Cpu) {
@@ -432,14 +410,10 @@ mod tests {
     #[test]
     fn av_player_pause_boundary() {
         // Full-width this, fixed zero rate, callback mutation and unwind.
-        fakes::boundary(old_pause, new_pause, 24, &|c, seed| {
+        fakes::boundary(new_pause, 24, &|c, seed| {
             setup(c, seed, 0x003a_e938);
             c.g[A0][0] = 0x8123_4567_0000_0000 | u64::from(PLAYER);
         });
-    }
-
-    fn old_resume(c: &mut Cpu) {
-        run(c, ee::s13::f_003ae958__generated, false);
     }
 
     fn new_resume(c: &mut Cpu) {
@@ -449,14 +423,10 @@ mod tests {
     #[test]
     fn av_player_resume_boundary() {
         // Full-width this, fixed 0x1000 rate, callback mutation and unwind.
-        fakes::boundary(old_resume, new_resume, 24, &|c, seed| {
+        fakes::boundary(new_resume, 24, &|c, seed| {
             setup(c, seed, 0x003a_e958);
             c.g[A0][0] = 0xfedc_ba98_0000_0000 | u64::from(PLAYER);
         });
-    }
-
-    fn old_reset(c: &mut Cpu) {
-        run(c, ee::s13::f_003b0680__generated, false);
     }
 
     fn new_reset(c: &mut Cpu) {
@@ -467,7 +437,7 @@ mod tests {
     fn rcmp_decoder_reset_boundary() {
         // The real Sony ReleaseFrame slot, plus signed this-adjustment;
         // full-width frame forwarding, pointer mutation and call unwind.
-        fakes::boundary(old_reset, new_reset, 32, &|c, seed| {
+        fakes::boundary(new_reset, 32, &|c, seed| {
             setup(c, seed, 0x003b_0680);
             c.g[A0][0] = 0x1234_5678_0000_0000 | u64::from(DECODER);
             c.g[A1][0] = [
@@ -593,40 +563,24 @@ mod tests {
     }
 
     fn shutdown_fake<const TARGET: u32>(c: &mut Cpu) {
-        let original: GuestFn = match TARGET {
-            DECODER_DESTROY => ee::s13::f_003b04a0__generated,
-            AUDIO_DESTROY => ee::s13::f_003aee30__generated,
-            STREAM_DESTROY => ee::s14::f_003e0a28__generated,
-            EA_FREE => ee::s10::f_00317e98__generated,
-            BUILTIN_DELETE => ee::s10::f_00317e50__generated,
-            _ => unreachable!(),
-        };
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 1 {
-            return fakes::fall_back(c, fakes::prev_cell(shutdown_fake::<TARGET>), original);
+            return fakes::fall_back(c, fakes::prev_cell(shutdown_fake::<TARGET>));
         }
         shutdown_callback(c, TARGET);
     }
 
     fn real_shutdown_settings(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 1 {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(real_shutdown_settings),
-                ee::s14::f_003de928__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(real_shutdown_settings));
         }
-        ee::s14::f_003de928__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn real_shutdown_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 1 {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(real_shutdown_copy),
-                ee::s14::f_003e6574__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(real_shutdown_copy));
         }
-        ee::s14::f_003e6574__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn shutdown_map(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
@@ -726,7 +680,7 @@ mod tests {
         macro_rules! install {
             ($shard:ident, $slot:ident, $target:ident) => {
                 fakes::hook(
-                    addr_of_mut!(ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                     shutdown_fake::<$target>,
                     fakes::prev_cell(shutdown_fake::<$target>),
                 );
@@ -738,19 +692,15 @@ mod tests {
         install!(s10, OVERRIDE_00317E98, EA_FREE);
         install!(s10, OVERRIDE_00317E50, BUILTIN_DELETE);
         fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003DE928),
+            0x003d_e928,
             real_shutdown_settings,
             fakes::prev_cell(real_shutdown_settings),
         );
         fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E6574),
+            0x003e_6574,
             real_shutdown_copy,
             fakes::prev_cell(real_shutdown_copy),
         );
-    }
-
-    fn old_shutdown(c: &mut Cpu) {
-        run(c, ee::s13::f_003ae300__generated, false);
     }
 
     fn new_shutdown(c: &mut Cpu) {
@@ -763,14 +713,7 @@ mod tests {
         // decoder adjustment, full-width player deletion, mutable fields and
         // allocator/settings hooks, and unwind at each of the ten call sites.
         // Only the real settings producer and its copy become internal.
-        fakes::boundary_mapped(
-            old_shutdown,
-            new_shutdown,
-            96,
-            &shutdown_setup,
-            shutdown_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_shutdown, 96, &shutdown_setup, shutdown_map, &[]);
     }
 
     const SND_LOCK: u32 = 0x003b_58a0;
@@ -912,33 +855,15 @@ mod tests {
     }
 
     fn audio_fake<const TARGET: u32>(c: &mut Cpu) {
-        let original: GuestFn = match TARGET {
-            DEFAULT_LOCK => ee::s13::f_003b5860__generated,
-            DEFAULT_UNLOCK => ee::s13::f_003b5880__generated,
-            GET_STREAM => ee::s13::f_003b6a38__generated,
-            FIND_REQUEST => ee::s13::f_003b7a70__generated,
-            BUFFERED_BYTES => ee::s13::f_003c6c98__generated,
-            CHANNEL_BYTES => ee::s14::f_003e14c8__generated,
-            UMUL => ee::s13::f_003c6380__generated,
-            UDIV => ee::s13::f_003c64a8__generated,
-            _ => unreachable!(),
-        };
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 2 {
-            return fakes::fall_back(c, fakes::prev_cell(audio_fake::<TARGET>), original);
+            return fakes::fall_back(c, fakes::prev_cell(audio_fake::<TARGET>));
         }
         audio_callback(c, TARGET);
     }
 
     fn real_audio_producer<const TARGET: u32>(c: &mut Cpu) {
-        let original: GuestFn = match TARGET {
-            SND_LOCK => ee::s13::f_003b58a0__generated,
-            SND_UNLOCK => ee::s13::f_003b58d8__generated,
-            STREAM_STATUS => ee::s13::f_003b7b48__generated,
-            REQUEST_STATUS => ee::s13::f_003b7c40__generated,
-            _ => unreachable!(),
-        };
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 2 {
-            return fakes::fall_back(c, fakes::prev_cell(real_audio_producer::<TARGET>), original);
+            return fakes::fall_back(c, fakes::prev_cell(real_audio_producer::<TARGET>));
         }
         let return_address = c.g[RA][0];
         let result = match TARGET {
@@ -1036,7 +961,7 @@ mod tests {
         macro_rules! install_fake {
             ($shard:ident, $slot:ident, $target:ident) => {
                 fakes::hook(
-                    addr_of_mut!(ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                     audio_fake::<$target>,
                     fakes::prev_cell(audio_fake::<$target>),
                 );
@@ -1053,7 +978,7 @@ mod tests {
         macro_rules! install_producer {
             ($slot:ident, $target:ident) => {
                 fakes::hook(
-                    addr_of_mut!(ee::s13::$slot),
+                    ssx3_game_base::ports::named(stringify!(ee::s13::$slot)),
                     real_audio_producer::<$target>,
                     fakes::prev_cell(real_audio_producer::<$target>),
                 );
@@ -1063,10 +988,6 @@ mod tests {
         install_producer!(OVERRIDE_003B58D8, SND_UNLOCK);
         install_producer!(OVERRIDE_003B7B48, STREAM_STATUS);
         install_producer!(OVERRIDE_003B7C40, REQUEST_STATUS);
-    }
-
-    fn old_av_audio_done(c: &mut Cpu) {
-        run(c, ee::s13::f_003aefa8__generated, true);
     }
 
     fn new_av_audio_done(c: &mut Cpu) {
@@ -1080,13 +1001,6 @@ mod tests {
         // current/queued, zero/nonzero remaining time, buffered/file fallback,
         // lock-depth wrap, callback mutation, full-width products and unwinds.
         // Their external calls and consumed-argument journals remain compared.
-        fakes::boundary_mapped(
-            old_av_audio_done,
-            new_av_audio_done,
-            96,
-            &audio_setup,
-            audio_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_av_audio_done, 96, &audio_setup, audio_map, &[]);
     }
 }

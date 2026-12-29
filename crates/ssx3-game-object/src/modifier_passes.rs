@@ -271,7 +271,6 @@ mod tests {
     use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
     use crate::difftest::maybe_stale;
     use crate::difftest::{Rng, fresh};
-    use crate::ssx3_ee::s11;
     use ssx3_game_base::obj_node::ModLink;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees, tick};
@@ -392,7 +391,7 @@ mod tests {
 
     #[test]
     fn modifier_block_update_boundary() {
-        compare(old_block, new_block, 600, (6, 0), &[], &|c, seed| {
+        compare(new_block, 600, (6, 0), &[], &|c, seed| {
             let mut r = setup(c, seed, UPDATE_BLOCK, 6);
             let present = if seed % 2 == 0 { r.next_u32() } else { 0xf };
             for (i, at) in [TRANSFORM, UV_SCROLL, TEXTURE_FLIP, BOOST]
@@ -468,7 +467,6 @@ mod tests {
     #[test]
     fn modifier_block_post_update_boundary() {
         compare(
-            old_post,
             new_post,
             500,
             (6, 0),
@@ -479,14 +477,9 @@ mod tests {
 
     #[test]
     fn modifier_block_render_boundary() {
-        compare(
-            old_render,
-            new_render,
-            400,
-            (4, 0),
-            &[0x0035_2df8],
-            &|c, seed| list_fixture(c, seed, 0x0035_2dd0, 4),
-        );
+        compare(new_render, 400, (4, 0), &[0x0035_2df8], &|c, seed| {
+            list_fixture(c, seed, 0x0035_2dd0, 4)
+        });
     }
 
     fn object_fixture(c: &mut Cpu, r: &mut Rng) {
@@ -505,7 +498,7 @@ mod tests {
 
     #[test]
     fn mod_obj_update_modifiers_boundary() {
-        compare(old_mods, new_mods, 200, (2, 0), &[], &|c, seed| {
+        compare(new_mods, 200, (2, 0), &[], &|c, seed| {
             let mut r = setup(c, seed, UPDATE_MODIFIERS, 2);
             object_fixture(c, &mut r);
             match r.next_u32() % 3 {
@@ -519,7 +512,7 @@ mod tests {
 
     #[test]
     fn mod_obj_post_update_modifiers_boundary() {
-        compare(old_post_mods, new_post_mods, 60, (1, 0), &[], &|c, seed| {
+        compare(new_post_mods, 60, (1, 0), &[], &|c, seed| {
             let mut r = setup(c, seed, POST_UPDATE_MODIFIERS, 1);
             object_fixture(c, &mut r);
             maybe_stale::<ModPart>(c, &mut r, OBJECT);
@@ -528,7 +521,7 @@ mod tests {
 
     #[test]
     fn mod_obj_update_boundary() {
-        compare(old_object, new_object, 2000, (9, 0), &[], &|c, seed| {
+        compare(new_object, 2000, (9, 0), &[], &|c, seed| {
             let mut r = setup(c, seed, 0x0035_6198, 9);
             object_fixture(c, &mut r);
             if seed % 4 == 3 {
@@ -589,7 +582,7 @@ mod tests {
                     answer(c, i, v);
                 }
             };
-            compare(old_object, new_object, 8, (0, 0), &[], &fixture);
+            compare(new_object, 8, (0, 0), &[], &fixture);
             for registered in [false, true] {
                 let mut c = fresh();
                 if registered {
@@ -611,35 +604,34 @@ mod tests {
 
     /// A generated method of the object in `a0`: it reads the blocks, so what is live there is
     /// written back while it runs.
-    fn on_the_blocks(c: &mut Cpu, fake: fn(&mut Cpu), generated: fn(&mut Cpu)) {
+    fn on_the_blocks(c: &mut Cpu, fake: impl Fn(&mut Cpu) + Copy + 'static) {
         let object = c.g[A0][0] as u32;
         let block = block_of(c, object) as u32;
-        c.lend_whole(&[object, block], |c| {
-            fall_back(c, prev_cell(fake), generated)
-        });
+        c.lend_whole(&[object, block], |c| fall_back(c, prev_cell(fake)));
     }
 
     fn has_focus_count(c: &mut Cpu) {
-        on_the_blocks(c, has_focus_count, s11::f_00356bf0__generated);
+        on_the_blocks(c, has_focus_count);
     }
 
     fn focus_count(c: &mut Cpu) {
-        on_the_blocks(c, focus_count, s11::f_00356d48__generated);
+        on_the_blocks(c, focus_count);
     }
 
     /// With the three methods most moving objects have, which ask the transform modifier.
     #[test]
     fn mod_obj_update_with_real_methods() {
-        for (slot, method) in [
+        for (slot, method, prev) in [
             (
-                std::ptr::addr_of_mut!(s11::OVERRIDE_00356BF0),
+                0x0035_6bf0,
                 has_focus_count as fn(&mut Cpu),
+                prev_cell(has_focus_count),
             ),
-            (std::ptr::addr_of_mut!(s11::OVERRIDE_00356D48), focus_count),
+            (0x0035_6d48, focus_count, prev_cell(focus_count)),
         ] {
-            hook(slot, method, prev_cell(method));
+            hook(slot, method, prev);
         }
-        compare(old_object, new_object, 200, (0, 0), &[], &|c, seed| {
+        compare(new_object, 200, (0, 0), &[], &|c, seed| {
             let mut r = setup(c, seed, 0x0035_6198, 0);
             object_fixture(c, &mut r);
             for (slot, method) in [
@@ -667,7 +659,7 @@ mod tests {
 
     #[test]
     fn spline_owner_call_boundary() {
-        compare(old_owner, new_owner, 40, (1, 0), &[], &|c, seed| {
+        compare(new_owner, 40, (1, 0), &[], &|c, seed| {
             setup(c, seed, 0x0035_abf0, 1);
             put(c, OBJECT + SPLINE_HOLDER, HOLDER);
             crate::difftest::adopt_stale::<MultiSplineModifier>(c, OBJECT);

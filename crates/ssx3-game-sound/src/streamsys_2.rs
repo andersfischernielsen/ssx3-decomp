@@ -818,11 +818,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{
-        self, BIG_ENTRIES, LOCK, OBJECT, OTHER, Returns, Row, STREAM_SHAPES, UNLOCK,
-    };
+    use crate::driver_fakes::{self, BIG_ENTRIES, LOCK, OBJECT, OTHER, Row, STREAM_SHAPES, UNLOCK};
     use crate::sound_state::adopt_stale;
-    use crate::ssx3_ee;
     use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `streamsys_2`).
@@ -893,7 +890,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $gen);
+                        return fall_back(c, &$prev);
                     }
                     let v = $ans(c);
                     c.g[V0][0] = sx(v);
@@ -901,8 +898,7 @@ mod tests {
                 }
             )*
             fn arm_fakes(c: &mut Cpu) {
-                use std::ptr::addr_of_mut;
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -913,154 +909,154 @@ mod tests {
             fk_snd_lock,
             PREV_SND_LOCK,
             ssx3_ee::s13::OVERRIDE_003B58A0,
-            ssx3_ee::s13::f_003b58a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_snd_unlock,
             PREV_SND_UNLOCK,
             ssx3_ee::s13::OVERRIDE_003B58D8,
-            ssx3_ee::s13::f_003b58d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_memset,
             PREV_MEMSET,
             ssx3_ee::s15::OVERRIDE_00416210,
-            ssx3_ee::s15::f_00416210__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_memset
         ),
         (
             fk_play_patch,
             PREV_PLAY_PATCH,
             ssx3_ee::s13::OVERRIDE_003B6820,
-            ssx3_ee::s13::f_003b6820__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
         (
             fk_midi_play,
             PREV_MIDI_PLAY,
             ssx3_ee::s13::OVERRIDE_003B9A00,
-            ssx3_ee::s13::f_003b9a00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
         (
             fk_snd_vol,
             PREV_SND_VOL,
             ssx3_ee::s13::OVERRIDE_003B85F0,
-            ssx3_ee::s13::f_003b85f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_snd_autovol,
             PREV_SND_AUTOVOL,
             ssx3_ee::s13::OVERRIDE_003B8530,
-            ssx3_ee::s13::f_003b8530__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_snd_seq_vol,
             PREV_SND_SEQ_VOL,
             ssx3_ee::s13::OVERRIDE_003B9E48,
-            ssx3_ee::s13::f_003b9e48__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_snd_seq_autovol,
             PREV_SND_SEQ_AUTOVOL,
             ssx3_ee::s13::OVERRIDE_003B9F38,
-            ssx3_ee::s13::f_003b9f38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_stream_stop,
             PREV_STREAM_STOP,
             ssx3_ee::s08::OVERRIDE_002AA408,
-            ssx3_ee::s08::f_002aa408__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_set_base_volume,
             PREV_SET_BASE_VOLUME,
             ssx3_ee::s08::OVERRIDE_002A9F30,
-            ssx3_ee::s08::f_002a9f30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_get_current_request,
             PREV_GET_CURRENT_REQUEST,
             ssx3_ee::s08::OVERRIDE_002AA210,
-            ssx3_ee::s08::f_002aa210__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
         (
             fk_set3d_pos,
             PREV_SET3D_POS,
             ssx3_ee::s13::OVERRIDE_003B7F60,
-            ssx3_ee::s13::f_003b7f60__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_stream_queue,
             PREV_STREAM_QUEUE,
             ssx3_ee::s08::OVERRIDE_002AA320,
-            ssx3_ee::s08::f_002aa320__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
         (
             fk_pitchmult,
             PREV_PITCHMULT,
             ssx3_ee::s13::OVERRIDE_003B7FB8,
-            ssx3_ee::s13::f_003b7fb8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_strm_queue,
             PREV_STRM_QUEUE,
             ssx3_ee::s13::OVERRIDE_003B78D8,
-            ssx3_ee::s13::f_003b78d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
         (
             fk_strcpy,
             PREV_STRCPY,
             ssx3_ee::s15::OVERRIDE_004166F4,
-            ssx3_ee::s15::f_004166f4__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_strcpy
         ),
         (
             fk_set_prebuffer,
             PREV_SET_PREBUFFER,
             ssx3_ee::s13::OVERRIDE_003B7D80,
-            ssx3_ee::s13::f_003b7d80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_overhead,
             PREV_OVERHEAD,
             ssx3_ee::s13::OVERRIDE_003B7B00,
-            ssx3_ee::s13::f_003b7b00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_overhead
         ),
         (
             fk_new,
             PREV_NEW,
             ssx3_ee::s10::OVERRIDE_00317E30,
-            ssx3_ee::s10::f_00317e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_new
         ),
         (
             fk_create,
             PREV_CREATE,
             ssx3_ee::s13::OVERRIDE_003B7818,
-            ssx3_ee::s13::f_003b7818__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_create
         ),
         (
             fk_purge,
             PREV_PURGE,
             ssx3_ee::s13::OVERRIDE_003B78F8,
-            ssx3_ee::s13::f_003b78f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
     );
@@ -1076,12 +1072,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0] as u32;
-                c.bus.write32(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0] as u32;
@@ -1091,29 +1082,12 @@ mod tests {
     }
 
     v0_pair!(
-        old_sa_get_current_request,
         new_sa_get_current_request,
-        ssx3_ee::s08::f_002ab150__generated,
         a_stream_array_get_current_request
     );
-    v0_pair!(
-        old_sa_queue,
-        new_sa_queue,
-        ssx3_ee::s08::f_002aad78__generated,
-        a_stream_array_queue
-    );
-    v0_pair!(
-        old_speech_clear,
-        new_speech_clear,
-        ssx3_ee::s08::f_002ab1a0__generated,
-        a_speech_system_clear_prebuffer_callback
-    );
-    v0_pair!(
-        old_sb_ctor,
-        new_sb_ctor,
-        ssx3_ee::s08::f_002a99d8__generated,
-        a_stream_buffer_ctor
-    );
+    v0_pair!(new_sa_queue, a_stream_array_queue);
+    v0_pair!(new_speech_clear, a_speech_system_clear_prebuffer_callback);
+    v0_pair!(new_sb_ctor, a_stream_buffer_ctor);
 
     // --- BankMonitorInstance_Play.
 
@@ -1199,15 +1173,10 @@ mod tests {
 
     #[test]
     fn bank_monitor_instance_play_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002ac220__generated,
-            a_bank_monitor_instance_play,
-            256,
-            &|c, seed| {
-                c.pc = 0x002a_c220;
-                play_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_bank_monitor_instance_play, 256, &|c, seed| {
+            c.pc = 0x002a_c220;
+            play_fixture(c, seed)
+        });
     }
 
     // `MIDIBanks_Play` attaches the bank and the sample to the live slot, and a restart of the
@@ -1226,14 +1195,6 @@ mod tests {
             play(c);
         }
         fakes::boundary(
-            |c| {
-                c.release_object(SLOT);
-                attach_then_play(
-                    c,
-                    ssx3_ee::s08::f_002abd38__generated,
-                    ssx3_ee::s08::f_002ac220__generated,
-                );
-            },
             |c| {
                 attach_then_play(
                     c,
@@ -1296,15 +1257,10 @@ mod tests {
 
     #[test]
     fn bank_monitor_instance_fade_volume_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002acb80__generated,
-            a_bank_monitor_instance_fade_volume,
-            300,
-            &|c, seed| {
-                c.pc = 0x002a_cb80;
-                fade_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_bank_monitor_instance_fade_volume, 300, &|c, seed| {
+            c.pc = 0x002a_cb80;
+            fade_fixture(c, seed)
+        });
     }
 
     // --- StreamBuffer_SetPan.
@@ -1322,15 +1278,10 @@ mod tests {
 
     #[test]
     fn stream_buffer_set_pan_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a9ed8__generated,
-            a_stream_buffer_set_pan,
-            64,
-            &|c, seed| {
-                c.pc = 0x002a_9ed8;
-                set_pan_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_stream_buffer_set_pan, 64, &|c, seed| {
+            c.pc = 0x002a_9ed8;
+            set_pan_fixture(c, seed)
+        });
     }
 
     // --- StreamBuffer_GetCurrentRequest. --------------------------------------------------------
@@ -1340,9 +1291,7 @@ mod tests {
     fn stream_buffer_get_current_request_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a210,
-            old: ssx3_ee::s08::f_002aa210__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 120,
             unwind_seeds: 24,
             fixture: |c, r, s, seed| {
@@ -1379,15 +1328,10 @@ mod tests {
 
     #[test]
     fn stream_array_get_current_request_boundary() {
-        fakes::boundary(
-            old_sa_get_current_request,
-            new_sa_get_current_request,
-            200,
-            &|c, seed| {
-                c.pc = 0x002a_b150;
-                array_get_current_request_fixture(c, seed)
-            },
-        );
+        fakes::boundary(new_sa_get_current_request, 200, &|c, seed| {
+            c.pc = 0x002a_b150;
+            array_get_current_request_fixture(c, seed)
+        });
     }
 
     // --- StreamBuffer_SetPitch.
@@ -1404,15 +1348,10 @@ mod tests {
 
     #[test]
     fn stream_buffer_set_pitch_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a9f38__generated,
-            a_stream_buffer_set_pitch,
-            64,
-            &|c, seed| {
-                c.pc = 0x002a_9f38;
-                set_pitch_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_stream_buffer_set_pitch, 64, &|c, seed| {
+            c.pc = 0x002a_9f38;
+            set_pitch_fixture(c, seed)
+        });
     }
 
     // --- StreamBuffer_Queue. --------------------------------------------------------------------
@@ -1423,9 +1362,7 @@ mod tests {
     fn stream_buffer_queue_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a320,
-            old: ssx3_ee::s08::f_002aa320__generated,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 120,
             unwind_seeds: 24,
             fixture: |c, r, s, seed| {
@@ -1476,18 +1413,13 @@ mod tests {
 
     #[test]
     fn stream_array_queue_boundary() {
-        fakes::boundary(old_sa_queue, new_sa_queue, 200, &|c, seed| {
+        fakes::boundary(new_sa_queue, 200, &|c, seed| {
             c.pc = 0x002a_ad78;
             array_queue_fixture(c, seed)
         });
     }
 
     // --- SoundRequest_SetStream.
-
-    fn old_set_stream(c: &mut Cpu) {
-        c.release_object(DATA + 0x20000);
-        ssx3_ee::s08::f_002abcf8__generated(c);
-    }
 
     // Branches: none; store the id, copy name (the strcpy fake), store the offset.
     fn sound_request_set_stream_fixture(c: &mut Cpu, seed: u32) {
@@ -1518,15 +1450,10 @@ mod tests {
 
     #[test]
     fn sound_request_set_stream_boundary() {
-        fakes::boundary(
-            old_set_stream,
-            a_sound_request_set_stream,
-            100,
-            &|c, seed| {
-                c.pc = 0x002a_bcf8;
-                sound_request_set_stream_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_sound_request_set_stream, 100, &|c, seed| {
+            c.pc = 0x002a_bcf8;
+            sound_request_set_stream_fixture(c, seed)
+        });
     }
 
     #[test]
@@ -1554,7 +1481,7 @@ mod tests {
 
     #[test]
     fn speech_system_clear_prebuffer_callback_boundary() {
-        fakes::boundary(old_speech_clear, new_speech_clear, 64, &|c, seed| {
+        fakes::boundary(new_speech_clear, 64, &|c, seed| {
             c.pc = 0x002a_b1a0;
             speech_fixture(c, seed)
         });
@@ -1653,7 +1580,7 @@ mod tests {
 
     #[test]
     fn stream_buffer_ctor_boundary() {
-        fakes::boundary(old_sb_ctor, new_sb_ctor, 240, &|c, seed| {
+        fakes::boundary(new_sb_ctor, 240, &|c, seed| {
             c.pc = 0x002a_99d8;
             ctor_fixture(c, seed)
         });
@@ -1672,14 +1599,9 @@ mod tests {
 
     #[test]
     fn stream_buffer_stop_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002aa408__generated,
-            a_stream_buffer_stop,
-            64,
-            &|c, seed| {
-                c.pc = 0x002a_a408;
-                stop_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_stream_buffer_stop, 64, &|c, seed| {
+            c.pc = 0x002a_a408;
+            stop_fixture(c, seed)
+        });
     }
 }

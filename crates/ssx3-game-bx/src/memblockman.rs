@@ -1092,7 +1092,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1172,7 +1171,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body;
                     $c.pc = $c.g[RA][0] as u32;
@@ -1187,7 +1186,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1325,12 +1324,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1340,10 +1334,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1407,16 +1398,13 @@ mod tests {
     // values (no branches).
 
     pair_u64!(
-        old_mem_get_heap_block_overhead,
         new_mem_get_heap_block_overhead,
-        ssx3_ee::s06::f_00252960__generated,
         a_mem_get_heap_block_overhead
     );
 
     #[test]
     fn mem_get_heap_block_overhead_boundary() {
         fakes::boundary_mapped(
-            old_mem_get_heap_block_overhead,
             new_mem_get_heap_block_overhead,
             128,
             &|c, seed| {
@@ -1442,16 +1430,11 @@ mod tests {
     // the initialised store and MEM_InitSmallBlockPools; gated callees return full 64-bit
     // results.
 
-    pair_void!(
-        old_mem_init,
-        new_mem_init,
-        ssx3_ee::s10::f_00319a30__generated,
-        a_mem_init
-    );
+    pair_void!(new_mem_init, a_mem_init);
 
     #[test]
     fn mem_init_boundary() {
-        fakes::boundary(old_mem_init, new_mem_init, 48, &|c, seed| {
+        fakes::boundary(new_mem_init, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_9a30, 0);
             arm(c);
             put64(c, CFG_RET, full64(&mut r));
@@ -1469,81 +1452,55 @@ mod tests {
     // Branches: pool size non-zero (return it whole 64 bits, including high-word-only
     // non-zero) and zero (DLHeap_UsableSize answer).
 
-    pair_u64!(
-        old_mem_get_block_size,
-        new_mem_get_block_size,
-        ssx3_ee::s10::f_00319b98__generated,
-        a_mem_get_block_size
-    );
+    pair_u64!(new_mem_get_block_size, a_mem_get_block_size);
 
     #[test]
     fn mem_get_block_size_boundary() {
-        fakes::boundary(
-            old_mem_get_block_size,
-            new_mem_get_block_size,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_9b98, 0);
-                arm(c);
-                let ptr = PRIV + 0x2000 + (r.next_u32() & 0xff0);
-                let size = match seed % 3 {
-                    0 => {
-                        let v = full64(&mut r);
-                        if v == 0 { 1 } else { v }
-                    }
-                    1 => 0,
-                    _ => (1u64 << 32) | r.next_u32() as u64,
-                };
-                put64(c, CFG_POOL_BLOCK, size);
-                put64(c, CFG_RET, full64(&mut r));
-                c.g[A0][0] = if seed % 4 == 3 {
-                    high_bits(&mut r, seed) | ptr as u64
-                } else {
-                    sx(ptr) as u64
-                };
-            },
-        );
+        fakes::boundary(new_mem_get_block_size, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_9b98, 0);
+            arm(c);
+            let ptr = PRIV + 0x2000 + (r.next_u32() & 0xff0);
+            let size = match seed % 3 {
+                0 => {
+                    let v = full64(&mut r);
+                    if v == 0 { 1 } else { v }
+                }
+                1 => 0,
+                _ => (1u64 << 32) | r.next_u32() as u64,
+            };
+            put64(c, CFG_POOL_BLOCK, size);
+            put64(c, CFG_RET, full64(&mut r));
+            c.g[A0][0] = if seed % 4 == 3 {
+                high_bits(&mut r, seed) | ptr as u64
+            } else {
+                sx(ptr) as u64
+            };
+        });
     }
 
     // --- 4. MEM_ReportStatsLocked. ----------------------------------------------------------
     // Straight line: MUTEX_lock, MEM_ReportPoolStats, MUTEX_unlock on the manager address.
 
-    pair_void!(
-        old_mem_report_stats_locked,
-        new_mem_report_stats_locked,
-        ssx3_ee::s10::f_00319cc8__generated,
-        a_mem_report_stats_locked
-    );
+    pair_void!(new_mem_report_stats_locked, a_mem_report_stats_locked);
 
     #[test]
     fn mem_report_stats_locked_boundary() {
-        fakes::boundary(
-            old_mem_report_stats_locked,
-            new_mem_report_stats_locked,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_9cc8, 0);
-                arm(c);
-                put64(c, CFG_RET, full64(&mut r));
-            },
-        );
+        fakes::boundary(new_mem_report_stats_locked, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_9cc8, 0);
+            arm(c);
+            put64(c, CFG_RET, full64(&mut r));
+        });
     }
 
     // --- 5. MEM_IsPoolPointer. --------------------------------------------------------------
     // Leaf: inside and outside boundaries of all seven pools plus a non-pool pointer (each
     // pool first-hit order included by the disjoint base values).
 
-    pair_u64!(
-        old_mem_is_pool_pointer,
-        new_mem_is_pool_pointer,
-        ssx3_ee::s10::f_0031a088__generated,
-        a_mem_is_pool_pointer
-    );
+    pair_u64!(new_mem_is_pool_pointer, a_mem_is_pool_pointer);
 
     #[test]
     fn mem_is_pool_pointer_boundary() {
         fakes::boundary_mapped(
-            old_mem_is_pool_pointer,
             new_mem_is_pool_pointer,
             145,
             &|c, seed| {
@@ -1566,17 +1523,11 @@ mod tests {
     // --- 6. MEM_GetPoolBlockSize. -----------------------------------------------------------
     // Leaf: the same pool boundary candidates, exercising every return size (8..512) and 0.
 
-    pair_u64!(
-        old_mem_get_pool_block_size,
-        new_mem_get_pool_block_size,
-        ssx3_ee::s10::f_0031a130__generated,
-        a_mem_get_pool_block_size
-    );
+    pair_u64!(new_mem_get_pool_block_size, a_mem_get_pool_block_size);
 
     #[test]
     fn mem_get_pool_block_size_boundary() {
         fakes::boundary_mapped(
-            old_mem_get_pool_block_size,
             new_mem_get_pool_block_size,
             145,
             &|c, seed| {
@@ -1600,35 +1551,25 @@ mod tests {
     // Branches: pool allocator disabled (no calls) and enabled (seven report calls in order,
     // each with the pool base loaded just before its call).
 
-    pair_void!(
-        old_mem_report_pool_stats,
-        new_mem_report_pool_stats,
-        ssx3_ee::s10::f_0031a200__generated,
-        a_mem_report_pool_stats
-    );
+    pair_void!(new_mem_report_pool_stats, a_mem_report_pool_stats);
 
     #[test]
     fn mem_report_pool_stats_boundary() {
-        fakes::boundary(
-            old_mem_report_pool_stats,
-            new_mem_report_pool_stats,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_a200, 0);
-                arm(c);
-                put64(c, CFG_RET, full64(&mut r));
-                put32(
-                    c,
-                    GAME_GP + GP_POOLS_ENABLED,
-                    if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                for off in [
-                    GP_POOL16, GP_POOL32, GP_POOL64, GP_POOL128, GP_POOL256, GP_POOL512, GP_POOL8,
-                ] {
-                    put32(c, GAME_GP + off, r.next_u32());
-                }
-            },
-        );
+        fakes::boundary(new_mem_report_pool_stats, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_a200, 0);
+            arm(c);
+            put64(c, CFG_RET, full64(&mut r));
+            put32(
+                c,
+                GAME_GP + GP_POOLS_ENABLED,
+                if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
+            );
+            for off in [
+                GP_POOL16, GP_POOL32, GP_POOL64, GP_POOL128, GP_POOL256, GP_POOL512, GP_POOL8,
+            ] {
+                put32(c, GAME_GP + off, r.next_u32());
+            }
+        });
     }
 
     // --- 8. VU0_SetSignedUnitVector. --------------------------------------------------------
@@ -1637,17 +1578,11 @@ mod tests {
     // ACC and Q compare equal; the MAC/status flags of its multiply are not kept (compared
     // softly).
 
-    pair_void!(
-        old_vu0_set_signed_unit_vector,
-        new_vu0_set_signed_unit_vector,
-        ssx3_ee::s10::f_0031a268__generated,
-        a_vu0_set_signed_unit_vector
-    );
+    pair_void!(new_vu0_set_signed_unit_vector, a_vu0_set_signed_unit_vector);
 
     #[test]
     fn vu0_set_signed_unit_vector_boundary() {
         fakes::boundary_mapped(
-            old_vu0_set_signed_unit_vector,
             new_vu0_set_signed_unit_vector,
             64,
             &|c, seed| {
@@ -1679,17 +1614,11 @@ mod tests {
     // --- 9. ssx_ClearTrayOpened. ------------------------------------------------------------
     // Leaf: clears the latch word at gp+0xde0 (zero and non-zero initial values).
 
-    pair_void!(
-        old_ssx_clear_tray_opened,
-        new_ssx_clear_tray_opened,
-        ssx3_ee::s10::f_0031ad18__generated,
-        a_ssx_clear_tray_opened
-    );
+    pair_void!(new_ssx_clear_tray_opened, a_ssx_clear_tray_opened);
 
     #[test]
     fn ssx_clear_tray_opened_boundary() {
         fakes::boundary_mapped(
-            old_ssx_clear_tray_opened,
             new_ssx_clear_tray_opened,
             32,
             &|c, seed| {
@@ -1711,27 +1640,20 @@ mod tests {
     // unwinds (the trampoline returns at once with the callee's v0).
 
     pair_u64!(
-        old_ps2_exec_man_vblank_end_intc,
         new_ps2_exec_man_vblank_end_intc,
-        ssx3_ee::s10::f_0031a490__generated,
         a_ps2_exec_man_vblank_end_intc
     );
 
     #[test]
     fn ps2_exec_man_vblank_end_intc_boundary() {
-        fakes::boundary(
-            old_ps2_exec_man_vblank_end_intc,
-            new_ps2_exec_man_vblank_end_intc,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_a490, 1);
-                c.cop0[12] = r.next_u32();
-                c.g[A0][0] = (PRIV + 0x2000 + (seed % 4) * 0x10) as u64;
-                c.g[A1][0] = fakes::FAKE as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ps2_exec_man_vblank_end_intc, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_a490, 1);
+            c.cop0[12] = r.next_u32();
+            c.g[A0][0] = (PRIV + 0x2000 + (seed % 4) * 0x10) as u64;
+            c.g[A1][0] = fakes::FAKE as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 11. ssx_CdTrayCallback. ------------------------------------------------------------
@@ -1739,94 +1661,69 @@ mod tests {
     // (bit 2 alone and bit 4 alone also covered); second tray answer zero/non-zero (opened latch
     // set or not); returns 0. The scratch out-words are the old 0x40-byte frame.
 
-    pair_u64!(
-        old_ssx_cd_tray_callback,
-        new_ssx_cd_tray_callback,
-        ssx3_ee::s10::f_0031ad20__generated,
-        a_ssx_cd_tray_callback
-    );
+    pair_u64!(new_ssx_cd_tray_callback, a_ssx_cd_tray_callback);
 
     #[test]
     fn ssx_cd_tray_callback_boundary() {
-        fakes::boundary(
-            old_ssx_cd_tray_callback,
-            new_ssx_cd_tray_callback,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_ad20, 0);
-                arm(c);
-                c.g[GP][0] = sx(GAME_GP) as u64;
-                put64(c, CFG_RET, full64(&mut r));
-                put32(
-                    c,
-                    CFG_TRAY_OUT,
-                    if (seed / 8) % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() | 1
-                    },
-                );
-                put32(
-                    c,
-                    GAME_GP + GP_TRAY_PENDING,
-                    if seed % 2 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                put32(c, GAME_GP + GP_TRAY_OPENED, r.next_u32());
-                let status = r.next_u32();
-                let status = match (seed / 2) % 4 {
-                    0 => status & !CD_REMOUNT_BITS,
-                    1 => (status & !4) | 2,
-                    2 => (status & !2) | 4,
-                    _ => status | CD_REMOUNT_BITS,
-                };
-                put32(c, CD_STATUS, status);
-            },
-        );
+        fakes::boundary(new_ssx_cd_tray_callback, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_ad20, 0);
+            arm(c);
+            c.g[GP][0] = sx(GAME_GP) as u64;
+            put64(c, CFG_RET, full64(&mut r));
+            put32(
+                c,
+                CFG_TRAY_OUT,
+                if (seed / 8) % 2 == 0 {
+                    0
+                } else {
+                    r.next_u32() | 1
+                },
+            );
+            put32(
+                c,
+                GAME_GP + GP_TRAY_PENDING,
+                if seed % 2 == 0 { 0 } else { r.next_u32() | 1 },
+            );
+            put32(c, GAME_GP + GP_TRAY_OPENED, r.next_u32());
+            let status = r.next_u32();
+            let status = match (seed / 2) % 4 {
+                0 => status & !CD_REMOUNT_BITS,
+                1 => (status & !4) | 2,
+                2 => (status & !2) | 4,
+                _ => status | CD_REMOUNT_BITS,
+            };
+            put32(c, CD_STATUS, status);
+        });
     }
 
     // --- 12. MEM_HeapMemalign. --------------------------------------------------------------
     // Tail forwarder: whole incoming lanes reach DLHeap_Memalign (a0..a2 compared, a3 stale),
     // and its whole 64-bit result is returned.
 
-    pair_u64!(
-        old_mem_heap_memalign,
-        new_mem_heap_memalign,
-        ssx3_ee::s10::f_00320058__generated,
-        a_mem_heap_memalign
-    );
+    pair_u64!(new_mem_heap_memalign, a_mem_heap_memalign);
 
     #[test]
     fn mem_heap_memalign_boundary() {
-        fakes::boundary(
-            old_mem_heap_memalign,
-            new_mem_heap_memalign,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0032_0058, 0);
-                arm(c);
-                put64(c, CFG_RET, full64(&mut r));
-                let hi = |r: &mut Rng| full64(r) & 0xffff_ffff_0000_0000;
-                c.g[A0][0] = hi(&mut r) | (PRIV + 0x2000) as u64;
-                c.g[A1][0] = hi(&mut r) | 8u64;
-                c.g[A2][0] = hi(&mut r) | 0x100u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_mem_heap_memalign, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0032_0058, 0);
+            arm(c);
+            put64(c, CFG_RET, full64(&mut r));
+            let hi = |r: &mut Rng| full64(r) & 0xffff_ffff_0000_0000;
+            c.g[A0][0] = hi(&mut r) | (PRIV + 0x2000) as u64;
+            c.g[A1][0] = hi(&mut r) | 8u64;
+            c.g[A2][0] = hi(&mut r) | 0x100u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 13. MEM_HeapFree. ------------------------------------------------------------------
     // Tail forwarder: heap/mem reach DLHeap_Free and its whole 64-bit v0 is left in v0.
 
-    pair_u64!(
-        old_mem_heap_free,
-        new_mem_heap_free,
-        ssx3_ee::s10::f_003200c0__generated,
-        a_mem_heap_free
-    );
+    pair_u64!(new_mem_heap_free, a_mem_heap_free);
 
     #[test]
     fn mem_heap_free_boundary() {
-        fakes::boundary(old_mem_heap_free, new_mem_heap_free, 80, &|c, seed| {
+        fakes::boundary(new_mem_heap_free, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0032_00c0, 0);
             arm(c);
             put64(c, CFG_RET, full64(&mut r));
@@ -1840,55 +1737,35 @@ mod tests {
     // --- 14. ssx_MountSlusOvfBig. -----------------------------------------------------------
     // Straight line: EAFile_MountBig("data/config/slusovf.big", 0, 100, gp-0x21c).
 
-    pair_u64!(
-        old_ssx_mount_slus_ovf_big,
-        new_ssx_mount_slus_ovf_big,
-        ssx3_ee::s06::f_00256188__generated,
-        a_ssx_mount_slus_ovf_big
-    );
+    pair_u64!(new_ssx_mount_slus_ovf_big, a_ssx_mount_slus_ovf_big);
 
     #[test]
     fn ssx_mount_slus_ovf_big_boundary() {
-        fakes::boundary(
-            old_ssx_mount_slus_ovf_big,
-            new_ssx_mount_slus_ovf_big,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_6188, 0);
-                arm(c);
-                put64(c, CFG_RET, full64(&mut r));
-                c.g[GP][0] = sx(GAME_GP) as u64;
-            },
-        );
+        fakes::boundary(new_ssx_mount_slus_ovf_big, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_6188, 0);
+            arm(c);
+            put64(c, CFG_RET, full64(&mut r));
+            c.g[GP][0] = sx(GAME_GP) as u64;
+        });
     }
 
     // --- 15. ssx_GetModulesDir. -------------------------------------------------------------
     // Straight line: the real sprintf formats the modules directory into the caller's buffer
     // (the incoming a0 is ignored; a1 is the output).
 
-    pair_void!(
-        old_ssx_get_modules_dir,
-        new_ssx_get_modules_dir,
-        ssx3_ee::s10::f_00319660__generated,
-        a_ssx_get_modules_dir
-    );
+    pair_void!(new_ssx_get_modules_dir, a_ssx_get_modules_dir);
 
     #[test]
     fn ssx_get_modules_dir_boundary() {
-        fakes::boundary(
-            old_ssx_get_modules_dir,
-            new_ssx_get_modules_dir,
-            60,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_9660, 0);
-                c.g[A0][0] = (PRIV + 0x100) as u64;
-                c.g[A1][0] = (PRIV + 0x1000 + (r.next_u32() & 0xf0)) as u64;
-                put_module_strings(c);
-                if seed % 4 == 3 {
-                    put_cstr(c, STR_CDROM0, b"host0:");
-                }
-            },
-        );
+        fakes::boundary(new_ssx_get_modules_dir, 60, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_9660, 0);
+            c.g[A0][0] = (PRIV + 0x100) as u64;
+            c.g[A1][0] = (PRIV + 0x1000 + (r.next_u32() & 0xf0)) as u64;
+            put_module_strings(c);
+            if seed % 4 == 3 {
+                put_cstr(c, STR_CDROM0, b"host0:");
+            }
+        });
     }
 
     // --- 16. ssx_BuildModulePath. -----------------------------------------------------------
@@ -1896,33 +1773,23 @@ mod tests {
     // (`strchr` null -> `ssx_GetModulesDir` into the 0x140-byte frame then `sprintf` with the
     // suffix in t0).
 
-    pair_void!(
-        old_ssx_build_module_path,
-        new_ssx_build_module_path,
-        ssx3_ee::s10::f_00319690__generated,
-        a_ssx_build_module_path
-    );
+    pair_void!(new_ssx_build_module_path, a_ssx_build_module_path);
 
     #[test]
     fn ssx_build_module_path_boundary() {
-        fakes::boundary(
-            old_ssx_build_module_path,
-            new_ssx_build_module_path,
-            90,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_9690, 0);
-                c.g[A0][0] = (PRIV + 0x100) as u64;
-                c.g[A1][0] = (PRIV + 0x3000 + (r.next_u32() & 0xf0)) as u64;
-                c.g[A2][0] = (PRIV + 0x1000) as u64;
-                put_module_strings(c);
-                let name: &[u8] = match seed % 3 {
-                    0 => b"mod.irx",
-                    1 => b"host0:mod.irx",
-                    _ => b"",
-                };
-                put_cstr(c, PRIV + 0x1000, name);
-            },
-        );
+        fakes::boundary(new_ssx_build_module_path, 90, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_9690, 0);
+            c.g[A0][0] = (PRIV + 0x100) as u64;
+            c.g[A1][0] = (PRIV + 0x3000 + (r.next_u32() & 0xf0)) as u64;
+            c.g[A2][0] = (PRIV + 0x1000) as u64;
+            put_module_strings(c);
+            let name: &[u8] = match seed % 3 {
+                0 => b"mod.irx",
+                1 => b"host0:mod.irx",
+                _ => b"",
+            };
+            put_cstr(c, PRIV + 0x1000, name);
+        });
     }
 
     // --- 17. ssx_LoadIopModule. -------------------------------------------------------------
@@ -1931,115 +1798,85 @@ mod tests {
     // any other negative (stop and return it). Gated path builder and load-module sequence
     // fakes; loop time advances a scanline per retry.
 
-    pair_u64!(
-        old_ssx_load_iop_module,
-        new_ssx_load_iop_module,
-        ssx3_ee::s10::f_00319718__generated,
-        a_ssx_load_iop_module
-    );
+    pair_u64!(new_ssx_load_iop_module, a_ssx_load_iop_module);
 
     #[test]
     fn ssx_load_iop_module_boundary() {
-        fakes::boundary(
-            old_ssx_load_iop_module,
-            new_ssx_load_iop_module,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_9718, 0);
-                arm(c);
-                put64(c, CFG_RET, full64(&mut r));
-                let retry = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x1_0000_0000,
-                    3 => u64::MAX,
-                    4 => 0,
-                    _ => 2,
-                };
-                let table: &[i32] = match (seed / 6) % 4 {
-                    0 => &[5],
-                    1 => &[-1, 7],
-                    2 => &[-204, -204, 9],
-                    _ => &[-204, -1, 11],
-                };
-                for i in 0..8usize {
-                    put32(
-                        c,
-                        CFG_LOAD_TABLE + 4 * i as u32,
-                        table.get(i).copied().unwrap_or(1) as u32,
-                    );
-                }
-                put32(c, CFG_LOAD_IDX, 0);
-                c.g[A0][0] = sx(PRIV + 0x100) as u64;
-                c.g[A1][0] = sx(PRIV + 0x2000) as u64;
-                c.g[A2][0] = retry;
-                c.g[A3][0] = full64(&mut r);
-                c.g[T0][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ssx_load_iop_module, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_9718, 0);
+            arm(c);
+            put64(c, CFG_RET, full64(&mut r));
+            let retry = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 0x1_0000_0000,
+                3 => u64::MAX,
+                4 => 0,
+                _ => 2,
+            };
+            let table: &[i32] = match (seed / 6) % 4 {
+                0 => &[5],
+                1 => &[-1, 7],
+                2 => &[-204, -204, 9],
+                _ => &[-204, -1, 11],
+            };
+            for i in 0..8usize {
+                put32(
+                    c,
+                    CFG_LOAD_TABLE + 4 * i as u32,
+                    table.get(i).copied().unwrap_or(1) as u32,
+                );
+            }
+            put32(c, CFG_LOAD_IDX, 0);
+            c.g[A0][0] = sx(PRIV + 0x100) as u64;
+            c.g[A1][0] = sx(PRIV + 0x2000) as u64;
+            c.g[A2][0] = retry;
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = full64(&mut r);
+        });
     }
 
     // --- 18. ssx_LoadMsifrpc. ---------------------------------------------------------------
     // Straight line: loads bxIop_instance from gp+0xda4 and calls ssx_LoadIopModule with
     // "MSIFRPC.IRX", retry 1, args 0, arg_len 0.
 
-    pair_u64!(
-        old_ssx_load_msifrpc,
-        new_ssx_load_msifrpc,
-        ssx3_ee::s10::f_003197d0__generated,
-        a_ssx_load_msifrpc
-    );
+    pair_u64!(new_ssx_load_msifrpc, a_ssx_load_msifrpc);
 
     #[test]
     fn ssx_load_msifrpc_boundary() {
-        fakes::boundary(
-            old_ssx_load_msifrpc,
-            new_ssx_load_msifrpc,
-            60,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_97d0, 0);
-                arm(c);
-                put64(c, CFG_RET, full64(&mut r));
-                let io = (PRIV + 0x200) | (r.next_u32() & 0xf0);
-                put32(c, GAME_GP + GP_IOP_INSTANCE, io);
-                c.g[A0][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ssx_load_msifrpc, 60, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_97d0, 0);
+            arm(c);
+            put64(c, CFG_RET, full64(&mut r));
+            let io = (PRIV + 0x200) | (r.next_u32() & 0xf0);
+            put32(c, GAME_GP + GP_IOP_INSTANCE, io);
+            c.g[A0][0] = full64(&mut r);
+        });
     }
 
     // --- 19. PS2ExecMan_SetCallback. --------------------------------------------------------
     // Branches: slot handler returns normally (object words written in the old order, adjusted
     // this called) and unwinds. Signed delta extremes; high words in this/cb/arg stored low.
 
-    pair_u64!(
-        old_ps2_exec_man_set_callback,
-        new_ps2_exec_man_set_callback,
-        ssx3_ee::s10::f_00317478__generated,
-        a_ps2_exec_man_set_callback
-    );
+    pair_u64!(new_ps2_exec_man_set_callback, a_ps2_exec_man_set_callback);
 
     #[test]
     fn ps2_exec_man_set_callback_boundary() {
-        fakes::boundary(
-            old_ps2_exec_man_set_callback,
-            new_ps2_exec_man_set_callback,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_7478, 1);
-                let obj = PRIV + 0x200;
-                let tab = PRIV + 0x400;
-                fill(c, &mut r, obj, 0x10);
-                fill(c, &mut r, tab, 0x40);
-                put32(c, obj + EXEC_VTABLE, tab);
-                let off = delta_for(seed, &mut r);
-                put16(c, tab + 0x68, off as u16);
-                put32(c, tab + 0x6c, fakes::FAKE);
-                c.g[A0][0] = high_bits(&mut r, seed) | obj as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ps2_exec_man_set_callback, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_7478, 1);
+            let obj = PRIV + 0x200;
+            let tab = PRIV + 0x400;
+            fill(c, &mut r, obj, 0x10);
+            fill(c, &mut r, tab, 0x40);
+            put32(c, obj + EXEC_VTABLE, tab);
+            let off = delta_for(seed, &mut r);
+            put16(c, tab + 0x68, off as u16);
+            put32(c, tab + 0x6c, fakes::FAKE);
+            c.g[A0][0] = high_bits(&mut r, seed) | obj as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     fn forward_slot_setup(c: &mut Cpu, seed: u32, entry: u32, half: u32, word: u32) -> Rng {
@@ -2067,22 +1904,15 @@ mod tests {
     // +0x28/+0x2c.
 
     pair_u64!(
-        old_ps2_exec_man_forward_slot05,
         new_ps2_exec_man_forward_slot05,
-        ssx3_ee::s10::f_003209c0__generated,
         a_ps2_exec_man_forward_slot05
     );
 
     #[test]
     fn ps2_exec_man_forward_slot05_boundary() {
-        fakes::boundary(
-            old_ps2_exec_man_forward_slot05,
-            new_ps2_exec_man_forward_slot05,
-            100,
-            &|c, seed| {
-                let _ = forward_slot_setup(c, seed, 0x0032_09c0, 0x28, 0x2c);
-            },
-        );
+        fakes::boundary(new_ps2_exec_man_forward_slot05, 100, &|c, seed| {
+            let _ = forward_slot_setup(c, seed, 0x0032_09c0, 0x28, 0x2c);
+        });
     }
 
     // --- 21. PS2ExecMan_ForwardSlot04. ------------------------------------------------------
@@ -2090,22 +1920,15 @@ mod tests {
     // +0x20/+0x24.
 
     pair_u64!(
-        old_ps2_exec_man_forward_slot04,
         new_ps2_exec_man_forward_slot04,
-        ssx3_ee::s10::f_003209f0__generated,
         a_ps2_exec_man_forward_slot04
     );
 
     #[test]
     fn ps2_exec_man_forward_slot04_boundary() {
-        fakes::boundary(
-            old_ps2_exec_man_forward_slot04,
-            new_ps2_exec_man_forward_slot04,
-            100,
-            &|c, seed| {
-                let _ = forward_slot_setup(c, seed, 0x0032_09f0, 0x20, 0x24);
-            },
-        );
+        fakes::boundary(new_ps2_exec_man_forward_slot04, 100, &|c, seed| {
+            let _ = forward_slot_setup(c, seed, 0x0032_09f0, 0x20, 0x24);
+        });
     }
 
     // --- 22. PS2ExecMan_ForwardSlot06. ------------------------------------------------------
@@ -2113,41 +1936,34 @@ mod tests {
     // return and unwind); signed delta extremes.
 
     pair_u64!(
-        old_ps2_exec_man_forward_slot06,
         new_ps2_exec_man_forward_slot06,
-        ssx3_ee::s10::f_00320a20__generated,
         a_ps2_exec_man_forward_slot06
     );
 
     #[test]
     fn ps2_exec_man_forward_slot06_boundary() {
-        fakes::boundary(
-            old_ps2_exec_man_forward_slot06,
-            new_ps2_exec_man_forward_slot06,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0032_0a20, 1);
-                let holder = PRIV + 0x200;
-                let obj = PRIV + 0x400;
-                let vt = PRIV + 0x600;
-                fill(c, &mut r, holder, 0x10);
-                fill(c, &mut r, obj, 0x10);
-                fill(c, &mut r, vt, 0x40);
-                if seed % 2 == 0 {
-                    put32(c, holder + FORWARD_OBJ, 0);
-                } else {
-                    put32(c, holder + FORWARD_OBJ, obj);
-                    put32(c, obj + FORWARD_DELTA_FIELD, vt);
-                    let off = delta_for(seed, &mut r);
-                    put16(c, vt + 0x30, off as u16);
-                    put32(c, vt + 0x34, fakes::FAKE);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | holder as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ps2_exec_man_forward_slot06, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0032_0a20, 1);
+            let holder = PRIV + 0x200;
+            let obj = PRIV + 0x400;
+            let vt = PRIV + 0x600;
+            fill(c, &mut r, holder, 0x10);
+            fill(c, &mut r, obj, 0x10);
+            fill(c, &mut r, vt, 0x40);
+            if seed % 2 == 0 {
+                put32(c, holder + FORWARD_OBJ, 0);
+            } else {
+                put32(c, holder + FORWARD_OBJ, obj);
+                put32(c, obj + FORWARD_DELTA_FIELD, vt);
+                let off = delta_for(seed, &mut r);
+                put16(c, vt + 0x30, off as u16);
+                put32(c, vt + 0x34, fakes::FAKE);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | holder as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 23. PS2ExecMan_ForwardSlot11. ------------------------------------------------------
@@ -2155,22 +1971,15 @@ mod tests {
     // +0x58/+0x5c.
 
     pair_u64!(
-        old_ps2_exec_man_forward_slot11,
         new_ps2_exec_man_forward_slot11,
-        ssx3_ee::s10::f_00320a60__generated,
         a_ps2_exec_man_forward_slot11
     );
 
     #[test]
     fn ps2_exec_man_forward_slot11_boundary() {
-        fakes::boundary(
-            old_ps2_exec_man_forward_slot11,
-            new_ps2_exec_man_forward_slot11,
-            100,
-            &|c, seed| {
-                let _ = forward_slot_setup(c, seed, 0x0032_0a60, 0x58, 0x5c);
-            },
-        );
+        fakes::boundary(new_ps2_exec_man_forward_slot11, 100, &|c, seed| {
+            let _ = forward_slot_setup(c, seed, 0x0032_0a60, 0x58, 0x5c);
+        });
     }
 
     // --- 24. PS2ExecMan_ForwardSlot12. ------------------------------------------------------
@@ -2178,63 +1987,41 @@ mod tests {
     // +0x60/+0x64.
 
     pair_u64!(
-        old_ps2_exec_man_forward_slot12,
         new_ps2_exec_man_forward_slot12,
-        ssx3_ee::s10::f_00320a90__generated,
         a_ps2_exec_man_forward_slot12
     );
 
     #[test]
     fn ps2_exec_man_forward_slot12_boundary() {
-        fakes::boundary(
-            old_ps2_exec_man_forward_slot12,
-            new_ps2_exec_man_forward_slot12,
-            100,
-            &|c, seed| {
-                let _ = forward_slot_setup(c, seed, 0x0032_0a90, 0x60, 0x64);
-            },
-        );
+        fakes::boundary(new_ps2_exec_man_forward_slot12, 100, &|c, seed| {
+            let _ = forward_slot_setup(c, seed, 0x0032_0a90, 0x60, 0x64);
+        });
     }
 
     // --- 25. ssx_LoadNetGuiElf. -------------------------------------------------------------
     // Straight line: shutdownAndLoadExec("cdrom0:\\NETGUI\\NTGUI.ELF", 1, gp-0x230).
 
-    pair_u64!(
-        old_ssx_load_net_gui_elf,
-        new_ssx_load_net_gui_elf,
-        ssx3_ee::s06::f_00256088__generated,
-        a_ssx_load_net_gui_elf
-    );
+    pair_u64!(new_ssx_load_net_gui_elf, a_ssx_load_net_gui_elf);
 
     #[test]
     fn ssx_load_net_gui_elf_boundary() {
-        fakes::boundary(
-            old_ssx_load_net_gui_elf,
-            new_ssx_load_net_gui_elf,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_6088, 0);
-                arm(c);
-                put64(c, CFG_RET, full64(&mut r));
-                c.g[GP][0] = sx(GAME_GP) as u64;
-            },
-        );
+        fakes::boundary(new_ssx_load_net_gui_elf, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_6088, 0);
+            arm(c);
+            put64(c, CFG_RET, full64(&mut r));
+            c.g[GP][0] = sx(GAME_GP) as u64;
+        });
     }
 
     // --- 26. ssx_IopInit. -------------------------------------------------------------------
     // Straight line: func_00426408(0), sceSifInitIopHeap, ssx_IopReboot(self), sceCdInit(0),
     // sceCdMmode(2), sceFsReset.
 
-    pair_u64!(
-        old_ssx_iop_init,
-        new_ssx_iop_init,
-        ssx3_ee::s10::f_00319610__generated,
-        a_ssx_iop_init
-    );
+    pair_u64!(new_ssx_iop_init, a_ssx_iop_init);
 
     #[test]
     fn ssx_iop_init_boundary() {
-        fakes::boundary(old_ssx_iop_init, new_ssx_iop_init, 80, &|c, seed| {
+        fakes::boundary(new_ssx_iop_init, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_9610, 0);
             arm(c);
             put64(c, CFG_RET, full64(&mut r));
@@ -2246,70 +2033,44 @@ mod tests {
     // Straight line: sceSifStopModule(fd, 0, 0, frame scratch) then sceSifUnloadModule(fd),
     // with fd from the incoming a1 and the old 0x30-byte frame for the scratch pointer.
 
-    pair_u64!(
-        old_ssx_unload_iop_module,
-        new_ssx_unload_iop_module,
-        ssx3_ee::s10::f_00319790__generated,
-        a_ssx_unload_iop_module
-    );
+    pair_u64!(new_ssx_unload_iop_module, a_ssx_unload_iop_module);
 
     #[test]
     fn ssx_unload_iop_module_boundary() {
-        fakes::boundary(
-            old_ssx_unload_iop_module,
-            new_ssx_unload_iop_module,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_9790, 0);
-                arm(c);
-                put64(c, CFG_RET, full64(&mut r));
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] =
-                    high_bits(&mut r, seed) | (PRIV + 0x200 + 0x10 * (seed % 4) as u32) as u64;
-            },
-        );
+        fakes::boundary(new_ssx_unload_iop_module, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_9790, 0);
+            arm(c);
+            put64(c, CFG_RET, full64(&mut r));
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed) | (PRIV + 0x200 + 0x10 * (seed % 4) as u32) as u64;
+        });
     }
 
     // --- 28. ssx_ExitMsifRpc. ---------------------------------------------------------------
     // Straight line: sceSifMExitRpc receives the incoming a0.
 
-    pair_u64!(
-        old_ssx_exit_msif_rpc,
-        new_ssx_exit_msif_rpc,
-        ssx3_ee::s10::f_00319800__generated,
-        a_ssx_exit_msif_rpc
-    );
+    pair_u64!(new_ssx_exit_msif_rpc, a_ssx_exit_msif_rpc);
 
     #[test]
     fn ssx_exit_msif_rpc_boundary() {
-        fakes::boundary(
-            old_ssx_exit_msif_rpc,
-            new_ssx_exit_msif_rpc,
-            60,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_9800, 0);
-                arm(c);
-                put64(c, CFG_RET, full64(&mut r));
-                c.g[A0][0] = (full64(&mut r) & 0xffff_ffff_0000_0000) | (PRIV + 0x300) as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ssx_exit_msif_rpc, 60, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_9800, 0);
+            arm(c);
+            put64(c, CFG_RET, full64(&mut r));
+            c.g[A0][0] = (full64(&mut r) & 0xffff_ffff_0000_0000) | (PRIV + 0x300) as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- 29. ssx_IopReboot. -----------------------------------------------------------------
     // Branches: reboot answers 0 (retried) then non-zero; sync answers 0 (retried) then
     // non-zero; path built into the old 0x120-byte frame; final RPC re-init.
 
-    pair_u64!(
-        old_ssx_iop_reboot,
-        new_ssx_iop_reboot,
-        ssx3_ee::s10::f_00319820__generated,
-        a_ssx_iop_reboot
-    );
+    pair_u64!(new_ssx_iop_reboot, a_ssx_iop_reboot);
 
     #[test]
     fn ssx_iop_reboot_boundary() {
-        fakes::boundary(old_ssx_iop_reboot, new_ssx_iop_reboot, 120, &|c, seed| {
+        fakes::boundary(new_ssx_iop_reboot, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_9820, 0);
             arm(c);
             put64(c, CFG_RET, full64(&mut r));
@@ -2324,17 +2085,11 @@ mod tests {
     // Straight line: stores VF1..VF31, the accumulator (VF1 at +0x1f0 after the madd),
     // vi17/vi16/vi22/vi18 at +0x200..+0x20c into the 0x210-byte context record.
 
-    pair_void!(
-        old_vu0_save_context,
-        new_vu0_save_context,
-        ssx3_ee::s10::f_0031a308__generated,
-        a_vu0_save_context
-    );
+    pair_void!(new_vu0_save_context, a_vu0_save_context);
 
     #[test]
     fn vu0_save_context_boundary() {
         fakes::boundary_mapped(
-            old_vu0_save_context,
             new_vu0_save_context,
             128,
             &|c, seed| {

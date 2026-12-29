@@ -153,7 +153,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -184,12 +183,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -199,10 +193,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -215,47 +206,31 @@ mod tests {
     // are reached by the random flags). The harness compares VF1..VF31, ACC, Q, clip and the
     // VI registers bit for bit; the MAC/status flags softly (the old `vaddax` sets them).
 
-    pair_void!(
-        old_vu0_restore_context,
-        new_vu0_restore_context,
-        ssx3_ee::s10::f_0031a3c0__generated,
-        a_vu0_restore_context
-    );
+    pair_void!(new_vu0_restore_context, a_vu0_restore_context);
 
     #[test]
     fn vu0_restore_context_boundary() {
-        fakes::boundary(
-            old_vu0_restore_context,
-            new_vu0_restore_context,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_a3c0);
-                fill(c, &mut r, CTX, 0x210 / 4);
-                put32(c, GAME_GP.wrapping_sub(GP_VU_SMALL), r.edge_f32());
-                put32(c, GAME_GP.wrapping_sub(GP_VU_LARGE), r.edge_f32());
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | CTX as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_vu0_restore_context, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_a3c0);
+            fill(c, &mut r, CTX, 0x210 / 4);
+            put32(c, GAME_GP.wrapping_sub(GP_VU_SMALL), r.edge_f32());
+            put32(c, GAME_GP.wrapping_sub(GP_VU_LARGE), r.edge_f32());
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | CTX as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- 2. PS2ExecMan_v07. -----------------------------------------------------------------
     // Straight-line leaf: no branches, all arguments ignored, every register (including v0)
     // left untouched.
 
-    pair_void!(
-        old_ps2_exec_man_v07_0031abc0,
-        new_ps2_exec_man_v07_0031abc0,
-        ssx3_ee::s10::f_0031abc0__generated,
-        a_ps2_exec_man_v07_0031abc0
-    );
+    pair_void!(new_ps2_exec_man_v07_0031abc0, a_ps2_exec_man_v07_0031abc0);
 
     #[test]
     fn ps2_exec_man_v07_0031abc0_boundary() {
         fakes::boundary_mapped(
-            old_ps2_exec_man_v07_0031abc0,
             new_ps2_exec_man_v07_0031abc0,
             32,
             &|c, seed| {
@@ -274,16 +249,13 @@ mod tests {
     // Straight-line leaf: no branches, all arguments ignored, returns 60 (0x3c) in v0.
 
     pair_u64!(
-        old_ps2_exec_man_get_frame_rate_0031abc8,
         new_ps2_exec_man_get_frame_rate_0031abc8,
-        ssx3_ee::s10::f_0031abc8__generated,
         a_ps2_exec_man_get_frame_rate_0031abc8
     );
 
     #[test]
     fn ps2_exec_man_get_frame_rate_0031abc8_boundary() {
         fakes::boundary_mapped(
-            old_ps2_exec_man_get_frame_rate_0031abc8,
             new_ps2_exec_man_get_frame_rate_0031abc8,
             32,
             &|c, seed| {

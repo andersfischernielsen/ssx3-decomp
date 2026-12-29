@@ -939,11 +939,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_2fe810_10`).
     const GATE: u32 = DATA + 0x4630;
@@ -1022,11 +1020,7 @@ mod tests {
 
     fn fake_dintr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dintr),
-                ssx3_ee::s15::f_0042c078__generated,
-            );
+            return fall_back(c, prev_cell(fake_dintr));
         }
         c.g[V0][0] = cfg64(c, CFG_DINTR);
         c.pc = c.g[RA][0] as u32;
@@ -1034,11 +1028,7 @@ mod tests {
 
     fn fake_eintr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_eintr),
-                ssx3_ee::s15::f_0042c0c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_eintr));
         }
         c.g[V0][0] = cfg64(c, CFG_EINTR);
         c.pc = c.g[RA][0] as u32;
@@ -1046,11 +1036,7 @@ mod tests {
 
     fn fake_callback_nodata(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_callback_nodata),
-                ssx3_ee::s15::f_00402c80__generated,
-            );
+            return fall_back(c, prev_cell(fake_callback_nodata));
         }
         let n = cfg32(c, CFG_CALLBACK_COUNT);
         c.bus.write32(CFG + CFG_CALLBACK_COUNT, n.wrapping_add(1));
@@ -1062,11 +1048,7 @@ mod tests {
 
     fn fake_dispatch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dispatch),
-                ssx3_ee::s15::f_00402c30__generated,
-            );
+            return fall_back(c, prev_cell(fake_dispatch));
         }
         let ev_ptr = c.g[A1][0] as u32;
         let ev = c.bus.read32(ev_ptr);
@@ -1101,11 +1083,7 @@ mod tests {
 
     fn fake_ipu_wait_busy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ipu_wait_busy),
-                ssx3_ee::s15::f_00406e20__generated,
-            );
+            return fall_back(c, prev_cell(fake_ipu_wait_busy));
         }
         c.g[V0][0] = cfg64(c, CFG_WAIT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1113,11 +1091,7 @@ mod tests {
 
     fn fake_ipu_command(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ipu_command),
-                ssx3_ee::s15::f_00406df0__generated,
-            );
+            return fall_back(c, prev_cell(fake_ipu_command));
         }
         c.g[V0][0] = cfg64(c, CFG_CMD_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1125,11 +1099,7 @@ mod tests {
 
     fn fake_ipu_wait_cmd(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ipu_wait_cmd),
-                ssx3_ee::s15::f_00406ec8__generated,
-            );
+            return fall_back(c, prev_cell(fake_ipu_wait_cmd));
         }
         c.g[V0][0] = cfg64(c, CFG_WAITCMD_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1137,11 +1107,7 @@ mod tests {
 
     fn fake_stop_dma(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_stop_dma),
-                ssx3_ee::s15::f_00409400__generated,
-            );
+            return fall_back(c, prev_cell(fake_stop_dma));
         }
         c.g[V0][0] = cfg64(c, CFG_STOP_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1149,11 +1115,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_error),
-                ssx3_ee::s15::f_004034a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_error));
         }
         c.g[V0][0] = cfg64(c, CFG_ERROR_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1161,11 +1123,7 @@ mod tests {
 
     fn fake_errorf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_errorf),
-                ssx3_ee::s15::f_00403470__generated,
-            );
+            return fall_back(c, prev_cell(fake_errorf));
         }
         c.g[V0][0] = cfg64(c, CFG_ERRORF_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1173,11 +1131,7 @@ mod tests {
 
     fn fake_next_start(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_next_start),
-                ssx3_ee::s15::f_00407438__generated,
-            );
+            return fall_back(c, prev_cell(fake_next_start));
         }
         c.g[V0][0] = cfg64(c, CFG_NEXT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1185,11 +1139,7 @@ mod tests {
 
     fn fake_show_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_show_bits),
-                ssx3_ee::s15::f_004070f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_show_bits));
         }
         c.g[V0][0] = cfg64(c, CFG_SHOW_BITS);
         c.pc = c.g[RA][0] as u32;
@@ -1197,11 +1147,7 @@ mod tests {
 
     fn fake_flush_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flush_bits),
-                ssx3_ee::s15::f_004071f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_flush_bits));
         }
         c.g[V0][0] = cfg64(c, CFG_FLUSH_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1209,11 +1155,7 @@ mod tests {
 
     fn fake_slice_tail(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_slice_tail),
-                ssx3_ee::s15::f_004074b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_slice_tail));
         }
         c.g[V0][0] = cfg64(c, CFG_ROW_EXT);
         c.pc = c.g[RA][0] as u32;
@@ -1221,11 +1163,7 @@ mod tests {
 
     fn fake_mb_inc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mb_inc),
-                ssx3_ee::s15::f_00405fb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_mb_inc));
         }
         let v = cfg64(c, CFG_MB_INC);
         if cfg32(c, CFG_MB_FLAG) != 0 {
@@ -1239,91 +1177,34 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0042_c078, fake_dintr, prev_cell(fake_dintr));
+            hook(0x0042_c0c0, fake_eintr, prev_cell(fake_eintr));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C078),
-                fake_dintr,
-                prev_cell(fake_dintr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0C0),
-                fake_eintr,
-                prev_cell(fake_eintr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C80),
+                0x0040_2c80,
                 fake_callback_nodata,
                 prev_cell(fake_callback_nodata),
             );
+            hook(0x0040_2c30, fake_dispatch, prev_cell(fake_dispatch));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C30),
-                fake_dispatch,
-                prev_cell(fake_dispatch),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406E20),
+                0x0040_6e20,
                 fake_ipu_wait_busy,
                 prev_cell(fake_ipu_wait_busy),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406DF0),
-                fake_ipu_command,
-                prev_cell(fake_ipu_command),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406EC8),
-                fake_ipu_wait_cmd,
-                prev_cell(fake_ipu_wait_cmd),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00409400),
-                fake_stop_dma,
-                prev_cell(fake_stop_dma),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-                fake_error,
-                prev_cell(fake_error),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403470),
-                fake_errorf,
-                prev_cell(fake_errorf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407438),
-                fake_next_start,
-                prev_cell(fake_next_start),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004070F0),
-                fake_show_bits,
-                prev_cell(fake_show_bits),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004071F8),
-                fake_flush_bits,
-                prev_cell(fake_flush_bits),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004074B8),
-                fake_slice_tail,
-                prev_cell(fake_slice_tail),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00405FB8),
-                fake_mb_inc,
-                prev_cell(fake_mb_inc),
-            );
+            hook(0x0040_6df0, fake_ipu_command, prev_cell(fake_ipu_command));
+            hook(0x0040_6ec8, fake_ipu_wait_cmd, prev_cell(fake_ipu_wait_cmd));
+            hook(0x0040_9400, fake_stop_dma, prev_cell(fake_stop_dma));
+            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
+            hook(0x0040_3470, fake_errorf, prev_cell(fake_errorf));
+            hook(0x0040_7438, fake_next_start, prev_cell(fake_next_start));
+            hook(0x0040_70f0, fake_show_bits, prev_cell(fake_show_bits));
+            hook(0x0040_71f8, fake_flush_bits, prev_cell(fake_flush_bits));
+            hook(0x0040_74b8, fake_slice_tail, prev_cell(fake_slice_tail));
+            hook(0x0040_5fb8, fake_mb_inc, prev_cell(fake_mb_inc));
         });
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1333,10 +1214,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1355,18 +1233,12 @@ mod tests {
     // callback event 4 through the one-word record. Not reached: the bodies of the two
     // no-callback busy waits and the DMA STR wait (the fixture leaves the IPU idle and the
     // Dispatch fake clears D3_CHCR; those loops have no callback to clear them).
-    pair_void!(
-        old_ipu_csc,
-        new_ipu_csc,
-        ssx3_ee::s15::f_00408b80__generated,
-        a_libmpeg_ipu_csc
-    );
+    pair_void!(new_ipu_csc, a_libmpeg_ipu_csc);
 
     #[test]
     fn libmpeg_ipu_csc_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ipu_csc,
             new_ipu_csc,
             64,
             &|c, seed| {
@@ -1424,12 +1296,7 @@ mod tests {
     // is not entered; the handler's own steps are tested in `seg_2fe810_11`. Not reached: the
     // bodies of the two IPU waits and the chunk wait (the fixture IPU is idle and the handler
     // finished before the wait).
-    pair_void!(
-        old_ipu_csc_dma,
-        new_ipu_csc_dma,
-        ssx3_ee::s15::f_00408df0__generated,
-        a_libmpeg_ipu_csc_dma
-    );
+    pair_void!(new_ipu_csc_dma, a_libmpeg_ipu_csc_dma);
 
     /// The old body's kernel calls as the typed side makes them: handler registration with
     /// argument 0 (the old body passed a stack pointer); the guarded `Enable/DisableDmac`
@@ -1451,7 +1318,6 @@ mod tests {
     fn libmpeg_ipu_csc_dma_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ipu_csc_dma,
             new_ipu_csc_dma,
             64,
             &|c, seed| {
@@ -1507,17 +1373,11 @@ mod tests {
     // --- libmpeg_ClearFrameFlags. ------------------------------------------------------------
     // Branches: each of the six slots present (record nonzero, flag cleared) or absent (zero);
     // all 64 presence patterns are visited.
-    pair_u64!(
-        old_clear_frame_flags,
-        new_clear_frame_flags,
-        ssx3_ee::s15::f_00402bb0__generated,
-        a_libmpeg_clear_frame_flags
-    );
+    pair_u64!(new_clear_frame_flags, a_libmpeg_clear_frame_flags);
 
     #[test]
     fn libmpeg_clear_frame_flags_boundary() {
         fakes::boundary_mapped(
-            old_clear_frame_flags,
             new_clear_frame_flags,
             64,
             &|c, seed| {
@@ -1550,17 +1410,11 @@ mod tests {
 
     // --- leaf_003fd908. Leaf (no calls): boundary_mapped with the kernel map and no skips.
     // The return word is stored to compare that v0 is left untouched.
-    pair_u64!(
-        old_leaf_003fd908,
-        new_leaf_003fd908,
-        ssx3_ee::s15::f_003fd908__generated,
-        a_leaf_003fd908
-    );
+    pair_u64!(new_leaf_003fd908, a_leaf_003fd908);
 
     #[test]
     fn leaf_003fd908_boundary() {
         fakes::boundary_mapped(
-            old_leaf_003fd908,
             new_leaf_003fd908,
             32,
             &|c, seed| {
@@ -1577,17 +1431,11 @@ mod tests {
     // width and height (including overflow wraps), base masking and uncached bit; aliased
     // output pointers and the late read of the ninth (stack) output pointer. Stores happen in
     // the original order.
-    pair_void!(
-        old_setup_frame_buffers,
-        new_setup_frame_buffers,
-        ssx3_ee::s15::f_004039f0__generated,
-        a_libmpeg_setup_frame_buffers
-    );
+    pair_void!(new_setup_frame_buffers, a_libmpeg_setup_frame_buffers);
 
     #[test]
     fn libmpeg_setup_frame_buffers_boundary() {
         fakes::boundary_mapped(
-            old_setup_frame_buffers,
             new_setup_frame_buffers,
             96,
             &|c, seed| {
@@ -1651,18 +1499,12 @@ mod tests {
     // Branches: DIntr whole-word zero/nonzero (EIntr or not), callback object reload after the
     // first Dispatch fake may replace sys+0x858 (second event uses the new pointer), source
     // address masking, event records 2 and 3 written to the fixture journal.
-    pair_void!(
-        old_load_iq_matrix,
-        new_load_iq_matrix,
-        ssx3_ee::s15::f_00403ad0__generated,
-        a_libmpeg_load_iq_matrix
-    );
+    pair_void!(new_load_iq_matrix, a_libmpeg_load_iq_matrix);
 
     #[test]
     fn libmpeg_load_iq_matrix_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_load_iq_matrix,
             new_load_iq_matrix,
             64,
             &|c, seed| {
@@ -1704,14 +1546,13 @@ mod tests {
     // Branches: straight-line tail call to libmpeg_Error with the whole incoming self lane and
     // the message pointer; the fake returns a full 64-bit v0 which is kept whole.
     macro_rules! stub_boundary {
-        ($test:ident, $old:ident, $new:ident, $entry:expr, $gen:expr, $adm:ident) => {
-            pair_u64!($old, $new, $gen, $adm);
+        ($test:ident, $new:ident, $entry:expr, $adm:ident) => {
+            pair_u64!($new, $adm);
 
             #[test]
             fn $test() {
                 install_fakes();
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     32,
                     &|c, seed| {
@@ -1731,55 +1572,41 @@ mod tests {
 
     stub_boundary!(
         libmpeg_sequence_scalable_extension_boundary,
-        old_sequence_scalable,
         new_sequence_scalable,
         0x0040_3d70,
-        ssx3_ee::s15::f_00403d70__generated,
         a_libmpeg_sequence_scalable_extension
     );
 
     stub_boundary!(
         libmpeg_unknown_extension_boundary,
-        old_unknown_extension,
         new_unknown_extension,
         0x0040_3d80,
-        ssx3_ee::s15::f_00403d80__generated,
         a_libmpeg_unknown_extension
     );
 
     stub_boundary!(
         libmpeg_picture_spatial_scalable_extension_boundary,
-        old_picture_spatial,
         new_picture_spatial,
         0x0040_3d90,
-        ssx3_ee::s15::f_00403d90__generated,
         a_libmpeg_picture_spatial_scalable_extension
     );
 
     stub_boundary!(
         libmpeg_picture_temporal_scalable_extension_boundary,
-        old_picture_temporal,
         new_picture_temporal,
         0x0040_3da0,
-        ssx3_ee::s15::f_00403da0__generated,
         a_libmpeg_picture_temporal_scalable_extension
     );
 
     // --- libmpeg_StopDmaCallback. ------------------------------------------------------------
     // Branches: none (straight line); sys+0x40 sub-object pointer plus 0x4c sign-extended into
     // the sceIpuStopDMA argument, including values that cross bit 31; result 1.
-    pair_u64!(
-        old_stop_dma_callback,
-        new_stop_dma_callback,
-        ssx3_ee::s15::f_00403db0__generated,
-        a_libmpeg_stop_dma_callback
-    );
+    pair_u64!(new_stop_dma_callback, a_libmpeg_stop_dma_callback);
 
     #[test]
     fn libmpeg_stop_dma_callback_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_stop_dma_callback,
             new_stop_dma_callback,
             48,
             &|c, seed| {
@@ -1811,18 +1638,12 @@ mod tests {
     // inside range with MBFlag fake setting self+0x11c (Error, return 1), success (return 0,
     // stores to mbAddress/mbIncrement/self+0x1b0 and predictor order), aliased outputs,
     // noncanonical high words on ShowBits v0 (Errorf a2 whole lane) and row/mb increment.
-    pair_u64!(
-        old_slice_header,
-        new_slice_header,
-        ssx3_ee::s15::f_004061e8__generated,
-        a_libmpeg_slice_header
-    );
+    pair_u64!(new_slice_header, a_libmpeg_slice_header);
 
     #[test]
     fn libmpeg_slice_header_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_slice_header,
             new_slice_header,
             160,
             &|c, seed| {
@@ -1884,17 +1705,11 @@ mod tests {
     // --- libmpeg_IpuCommand. Leaf (no calls): boundary_mapped. Branches: every command type
     // nibble 0..15 reads its table word at 0x4532c0; low command bits and full 64-bit A1 with
     // high bits; table words with the sign bit set exercise the sign-extended v0 return.
-    pair_u64!(
-        old_ipu_command,
-        new_ipu_command,
-        ssx3_ee::s15::f_00406df0__generated,
-        a_libmpeg_ipu_command
-    );
+    pair_u64!(new_ipu_command, a_libmpeg_ipu_command);
 
     #[test]
     fn libmpeg_ipu_command_boundary() {
         fakes::boundary_mapped(
-            old_ipu_command,
             new_ipu_command,
             64,
             &|c, seed| {
@@ -1922,18 +1737,12 @@ mod tests {
     // Branches reached: idle IPU (immediate return, no callback) and busy IPU (starved VDEC
     // command: 5002 polls then one CallbackNodata which resets the IPU). The error-bit part of
     // the busy mask is not separately reached (the fixture never sets IPU ECD).
-    pair_void!(
-        old_ipu_wait_busy,
-        new_ipu_wait_busy,
-        ssx3_ee::s15::f_00406e20__generated,
-        a_libmpeg_ipu_wait_busy
-    );
+    pair_void!(new_ipu_wait_busy, a_libmpeg_ipu_wait_busy);
 
     #[test]
     fn libmpeg_ipu_wait_busy_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ipu_wait_busy,
             new_ipu_wait_busy,
             48,
             &|c, seed| {
@@ -1960,18 +1769,12 @@ mod tests {
     // window/bits choice (negative 64-bit TOP word: TOP_BUSY reports busy or an empty FIFO),
     // result low-16 sign extension. Not reachable on this platform: the negative-command
     // wait loop (the model's high word of the 64-bit IPU_CMD read is always zero).
-    pair_u64!(
-        old_ipu_vdec,
-        new_ipu_vdec,
-        ssx3_ee::s15::f_00406f78__generated,
-        a_libmpeg_ipu_vdec
-    );
+    pair_u64!(new_ipu_vdec, a_libmpeg_ipu_vdec);
 
     #[test]
     fn libmpeg_ipu_vdec_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ipu_vdec,
             new_ipu_vdec,
             96,
             &|c, seed| {
@@ -2021,18 +1824,12 @@ mod tests {
     // Branches reached: pending command word nonzero (wait), bit count below n (wait), enough
     // cached bits (no wait), IPU idle and busy with the callback resetting it in the wait
     // path, sign-extended wait result, every shift amount from edge n values.
-    pair_u64!(
-        old_show_bits,
-        new_show_bits,
-        ssx3_ee::s15::f_004070f0__generated,
-        a_libmpeg_show_bits
-    );
+    pair_u64!(new_show_bits, a_libmpeg_show_bits);
 
     #[test]
     fn libmpeg_show_bits_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_show_bits,
             new_show_bits,
             96,
             &|c, seed| {
@@ -2077,18 +1874,12 @@ mod tests {
     // Branches reached: IPU idle and busy (callback resetting the IPU), all command table
     // nibbles 0..15 from edge n values, sign-extended wait result stored at d+0x838 and 0x20
     // stored at d+0x83c.
-    pair_void!(
-        old_flush_bits,
-        new_flush_bits,
-        ssx3_ee::s15::f_004071f8__generated,
-        a_libmpeg_flush_bits
-    );
+    pair_void!(new_flush_bits, a_libmpeg_flush_bits);
 
     #[test]
     fn libmpeg_flush_bits_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_flush_bits,
             new_flush_bits,
             64,
             &|c, seed| {

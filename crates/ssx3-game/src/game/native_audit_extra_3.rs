@@ -342,7 +342,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     c.g[V0][0] = 0;
                     c.pc = c.g[RA][0] as u32;
@@ -352,7 +352,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -366,14 +366,8 @@ mod tests {
     }
 
     /// A scrambled machine at `entry`, the fakes armed, the stack window zeroed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -421,34 +415,28 @@ mod tests {
     /// reset writes (`gp - 0x428c`) random; the slots hold random words.
     #[test]
     fn world_painter_query_reset_all_boundary() {
-        run(
-            ssx3_ee::s08::f_002c03e8__generated,
-            a_query_reset_all,
-            0x002c_03e8,
-            &|c, r, seed| {
-                let n = seed % 4;
-                fill(c, r, LISTS, 0x10);
-                for i in 0..n {
-                    let node = TABLE + 0x20 * i;
-                    fill(c, r, node, 8);
-                    put32(c, node, LISTS + 4 * i);
-                    let next = if i + 1 < n { TABLE + 0x20 * (i + 1) } else { 0 };
-                    put32(c, node + 0x14, next);
-                }
-                put32(c, GAME_GP + 0x790, if n == 0 { 0 } else { TABLE });
-                let lit = pickf(r, &POOL);
-                put32(c, GAME_GP.wrapping_sub(0x428c), lit);
-            },
-        );
+        run(a_query_reset_all, 0x002c_03e8, &|c, r, seed| {
+            let n = seed % 4;
+            fill(c, r, LISTS, 0x10);
+            for i in 0..n {
+                let node = TABLE + 0x20 * i;
+                fill(c, r, node, 8);
+                put32(c, node, LISTS + 4 * i);
+                let next = if i + 1 < n { TABLE + 0x20 * (i + 1) } else { 0 };
+                put32(c, node + 0x14, next);
+            }
+            put32(c, GAME_GP + 0x790, if n == 0 { 0 } else { TABLE });
+            let lit = pickf(r, &POOL);
+            put32(c, GAME_GP.wrapping_sub(0x428c), lit);
+        });
     }
 
     /// The blob and the loaded flag land in the object, the parse is called with the object, the
     /// answer is 1 (stored).
     #[test]
     fn path_data_set_buffer_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026ad70__generated);
         store_v0!(t, a_path_set_buffer);
-        run(o, t, 0x0026_ad70, &|c, r, _| {
+        run(t, 0x0026_ad70, &|c, r, _| {
             fill(c, r, OBJ, 0x30);
             let blob = r.next_u32();
             args(c, &[OBJ, blob]);
@@ -459,9 +447,8 @@ mod tests {
     /// (saturating sums, negative lengths); `f0` is compared.
     #[test]
     fn path_get_length_boundary() {
-        store_f0!(o, ssx3_ee::s07::f_0026ac48__generated);
         store_f0!(t, a_path_get_length);
-        run(o, t, 0x0026_ac48, &|c, r, seed| {
+        run(t, 0x0026_ac48, &|c, r, seed| {
             fill(c, r, OBJ, 0x20);
             let n = pick(r, &[0, 1, 3, 7, 0xffff_fffe, 12]);
             put32(c, OBJ + 8, n);
@@ -483,9 +470,8 @@ mod tests {
     /// third of the seeds have none); `f0` is compared.
     #[test]
     fn path_first_event_type1_start_boundary() {
-        store_f0!(o, ssx3_ee::s07::f_0026a138__generated);
         store_f0!(t, a_path_first_event);
-        run(o, t, 0x0026_a138, &|c, r, seed| {
+        run(t, 0x0026_a138, &|c, r, seed| {
             fill(c, r, OBJ, 0x10);
             let n = pick(r, &[0, 0xffff_ffff, 1, 2, 5, 9]);
             put32(c, OBJ, n);
@@ -509,9 +495,8 @@ mod tests {
     /// Every subset of the four flags (all taken: the fallback block at `gp + 0xa2c`).
     #[test]
     fn transition_alloc_data_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002e4ce8__generated);
         store_v0!(t, a_transition_alloc);
-        run(o, t, 0x002e_4ce8, &|c, r, seed| {
+        run(t, 0x002e_4ce8, &|c, r, seed| {
             for i in 0..4 {
                 let busy = (seed >> i) & 1;
                 let flag = if busy == 1 {
@@ -530,9 +515,8 @@ mod tests {
     /// answered (stored).
     #[test]
     fn anim_get_layer_sequence_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00311b20__generated);
         store_v0!(t, a_anim_get_layer_sequence);
-        run(o, t, 0x0031_1b20, &|c, r, seed| {
+        run(t, 0x0031_1b20, &|c, r, seed| {
             fill(c, r, OBJ, 0x30);
             put32(c, OBJ + 0x50, LISTS);
             fill(c, r, LISTS, 0x20);
@@ -547,34 +531,24 @@ mod tests {
     /// after each clear, the defaults (`0`, `1.0`, `-1` as 64 bits, two random quadwords).
     #[test]
     fn anim_reset_boundary() {
-        run(
-            ssx3_ee::s10::f_00311a50__generated,
-            a_anim_reset,
-            0x0031_1a50,
-            &|c, r, _| {
-                fill(c, r, OBJ, 0x30);
-                put32(c, OBJ + 0x50, LISTS);
-                fill(c, r, 0x004f_f230, 8);
-                args(c, &[OBJ]);
-            },
-        );
+        run(a_anim_reset, 0x0031_1a50, &|c, r, _| {
+            fill(c, r, OBJ, 0x30);
+            put32(c, OBJ + 0x50, LISTS);
+            fill(c, r, 0x004f_f230, 8);
+            args(c, &[OBJ]);
+        });
     }
 
     /// Layers 0..7 and edge fade times: the trigger removal with event 0x3f and the fade with the
     /// same time in `f12`, the layer's id cleared.
     #[test]
     fn anim_fade_out_layer_boundary() {
-        run(
-            ssx3_ee::s10::f_00311e88__generated,
-            a_anim_fade_out_layer,
-            0x0031_1e88,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x30);
-                put32(c, OBJ + 0x50, LISTS);
-                fill(c, r, LISTS, 0x20);
-                args(c, &[OBJ, seed % 8]);
-                c.f[12] = r.edge_f32();
-            },
-        );
+        run(a_anim_fade_out_layer, 0x0031_1e88, &|c, r, seed| {
+            fill(c, r, OBJ, 0x30);
+            put32(c, OBJ + 0x50, LISTS);
+            fill(c, r, LISTS, 0x20);
+            args(c, &[OBJ, seed % 8]);
+            c.f[12] = r.edge_f32();
+        });
     }
 }

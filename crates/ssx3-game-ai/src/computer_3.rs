@@ -847,15 +847,15 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &Fixture) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &Fixture) {
         let setup = |c: &mut Cpu, seed: u32| boundary_machine(c, seed, entry, fix);
-        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(typed, seeds, &setup, fakes::kernel_map, &[]);
     }
 
     /// [`run`] over 60 seeds in which the first call of the function unwinds.
-    fn run_unwinding(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &Fixture) {
+    fn run_unwinding(typed: fn(&mut Cpu), entry: u32, fix: &Fixture) {
         let setup = |c: &mut Cpu, seed: u32| boundary_machine(c, seed, entry, fix);
-        fakes::boundary_mapped_unwinding(old, typed, 60, 1, &setup, fakes::kernel_map, &[]);
+        fakes::boundary_mapped_unwinding(typed, 60, 1, &setup, fakes::kernel_map, &[]);
     }
 
     type Fixture = dyn Fn(&mut Cpu, &mut Rng, u32);
@@ -895,7 +895,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -904,7 +904,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
                 for k in 0..8 {
                     c.bus.write32(CNT + 4 * k, 0);
@@ -1040,23 +1040,16 @@ mod tests {
 
     #[test]
     fn rider_add_boost_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e098__generated,
-            a_rider_add_boost,
-            0x0010_e098,
-            3000,
-            &|c, r, _| boost_fixture(c, r),
-        );
+        run(a_rider_add_boost, 0x0010_e098, 3000, &|c, r, _| {
+            boost_fixture(c, r)
+        });
     }
 
     #[test]
     fn an_unwound_call_unwinds_add_boost() {
-        run_unwinding(
-            ssx3_ee::s00::f_0010e098__generated,
-            a_rider_add_boost,
-            0x0010_e098,
-            &|c, r, _| boost_fixture(c, r),
-        );
+        run_unwinding(a_rider_add_boost, 0x0010_e098, &|c, r, _| {
+            boost_fixture(c, r)
+        });
     }
 
     // --- Rider_OnSplitMarker. ----------------------------------------------------------------------
@@ -1065,22 +1058,16 @@ mod tests {
     /// overwritten either way.
     #[test]
     fn rider_on_split_marker_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e558__generated,
-            a_rider_on_split_marker,
-            0x0010_e558,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, RIDER, 0x400);
-                fill(c, r, MARKER, 4);
-                let v = r.next_u32();
-                put32(c, GAME_OPTIONS, v);
-                let mode = pick(r, &[1, 1, 0, 2, 0xff]);
-                put32(c, METRICS_MODE & !3, mode << 16);
-                args(c, &[RIDER, MARKER]);
-            },
-        );
+        run(a_rider_on_split_marker, 0x0010_e558, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, RIDER, 0x400);
+            fill(c, r, MARKER, 4);
+            let v = r.next_u32();
+            put32(c, GAME_OPTIONS, v);
+            let mode = pick(r, &[1, 1, 0, 2, 0xff]);
+            put32(c, METRICS_MODE & !3, mode << 16);
+            args(c, &[RIDER, MARKER]);
+        });
     }
 
     // --- Rider_HandleRacePathEvent. ----------------------------------------------------------------
@@ -1145,7 +1132,6 @@ mod tests {
     #[test]
     fn rider_handle_race_path_event_boundary() {
         run(
-            ssx3_ee::s00::f_0010e5d8__generated,
             a_rider_handle_race_path_event,
             0x0010_e5d8,
             3000,
@@ -1173,42 +1159,30 @@ mod tests {
     /// the best-jump answer reaches the boost's `f12`, the height the sound's.
     #[test]
     fn rider_v15_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e830__generated,
-            a_rider_v15,
-            0x0010_e830,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, RIDER, 0x400);
-                for i in 0..4 {
-                    let v = pick(r, &[1, 4, 0, 2, 4, 1]);
-                    put32(c, T_STATE + 4 * i, v);
-                }
-                let v = rf(r);
-                put32(c, A_BEST, v);
-                c.f[12] = rf(r);
-                args(c, &[RIDER]);
-            },
-        );
+        run(a_rider_v15, 0x0010_e830, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, RIDER, 0x400);
+            for i in 0..4 {
+                let v = pick(r, &[1, 4, 0, 2, 4, 1]);
+                put32(c, T_STATE + 4 * i, v);
+            }
+            let v = rf(r);
+            put32(c, A_BEST, v);
+            c.f[12] = rf(r);
+            args(c, &[RIDER]);
+        });
     }
 
     /// The bonus points answer (`f0`) becomes the boost amount.
     #[test]
     fn rider_award_bonus_boost_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e8b8__generated,
-            a_rider_award_bonus_boost,
-            0x0010_e8b8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, RIDER, 0x400);
-                let v = rf(r);
-                put32(c, A_BONUS, v);
-                args(c, &[RIDER]);
-            },
-        );
+        run(a_rider_award_bonus_boost, 0x0010_e8b8, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, RIDER, 0x400);
+            let v = rf(r);
+            put32(c, A_BONUS, v);
+            args(c, &[RIDER]);
+        });
     }
 
     // --- Rider_OnMissionCompleted / Rider_OnItemCollected. -----------------------------------------
@@ -1216,7 +1190,6 @@ mod tests {
     #[test]
     fn rider_on_mission_completed_boundary() {
         run(
-            ssx3_ee::s00::f_0010f2d8__generated,
             a_rider_on_mission_completed,
             0x0010_f2d8,
             SEEDS,
@@ -1231,18 +1204,12 @@ mod tests {
 
     #[test]
     fn rider_on_item_collected_boundary() {
-        run(
-            ssx3_ee::s00::f_0010f338__generated,
-            a_rider_on_item_collected,
-            0x0010_f338,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, RIDER, 0x400);
-                let a1 = r.next_u32();
-                args(c, &[RIDER, a1]);
-            },
-        );
+        run(a_rider_on_item_collected, 0x0010_f338, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, RIDER, 0x400);
+            let a1 = r.next_u32();
+            args(c, &[RIDER, a1]);
+        });
     }
 
     // --- AI_ResetRiderRelations_2. -----------------------------------------------------------------
@@ -1252,7 +1219,6 @@ mod tests {
     #[test]
     fn ai_reset_rider_relations_2_boundary() {
         run(
-            ssx3_ee::s00::f_0010f398__generated,
             a_ai_reset_rider_relations_2,
             0x0010_f398,
             100,
@@ -1271,9 +1237,8 @@ mod tests {
     /// zero or negative.
     #[test]
     fn ai_count_riders_on_path_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010fc30__generated);
         store_v0!(t, a_ai_count_riders_on_path);
-        run(o, t, 0x0010_fc30, SEEDS, &|c, r, _| {
+        run(t, 0x0010_fc30, SEEDS, &|c, r, _| {
             arm(c);
             fill(c, r, AI, 0x40);
             let n = pick(r, &[0, 1, 2, 4, 6, 6, 0xffff_ffff]);
@@ -1400,7 +1365,6 @@ mod tests {
     #[test]
     fn rider_base_exit_main_state_boundary() {
         run(
-            ssx3_ee::s00::f_001112f8__generated,
             a_rider_base_exit_main_state,
             0x0011_12f8,
             SEEDS,
@@ -1411,7 +1375,6 @@ mod tests {
     #[test]
     fn rider_base_enter_main_state_boundary() {
         run(
-            ssx3_ee::s00::f_00111380__generated,
             a_rider_base_enter_main_state,
             0x0011_1380,
             SEEDS,
@@ -1422,7 +1385,6 @@ mod tests {
     #[test]
     fn rider_base_update_main_state_boundary() {
         run(
-            ssx3_ee::s00::f_00111408__generated,
             a_rider_base_update_main_state,
             0x0011_1408,
             SEEDS,
@@ -1433,7 +1395,6 @@ mod tests {
     #[test]
     fn rider_base_post_update_main_state_boundary() {
         run(
-            ssx3_ee::s00::f_001114a0__generated,
             a_rider_base_post_update_main_state,
             0x0011_14a0,
             SEEDS,
@@ -1462,7 +1423,6 @@ mod tests {
     #[test]
     fn rider_base_handle_sub_state_input_boundary() {
         run(
-            ssx3_ee::s00::f_00111728__generated,
             a_rider_base_handle_sub_state_input,
             0x0011_1728,
             SEEDS,
@@ -1474,19 +1434,16 @@ mod tests {
     #[test]
     fn an_unwound_handler_unwinds_its_dispatcher() {
         run_unwinding(
-            ssx3_ee::s00::f_00111408__generated,
             a_rider_base_update_main_state,
             0x0011_1408,
             &main_state_fixture,
         );
         run_unwinding(
-            ssx3_ee::s00::f_001114a0__generated,
             a_rider_base_post_update_main_state,
             0x0011_14a0,
             &main_state_fixture,
         );
         run_unwinding(
-            ssx3_ee::s00::f_00111728__generated,
             a_rider_base_handle_sub_state_input,
             0x0011_1728,
             &sub_state_fixture,
@@ -1499,36 +1456,27 @@ mod tests {
     /// not, its reset method through the vtable's slot 14.
     #[test]
     fn rider_base_reset_fx_boundary() {
-        run(
-            ssx3_ee::s00::f_00111890__generated,
-            a_rider_base_reset_fx,
-            0x0011_1890,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                fill(c, r, RIDER, 0x400);
-                fill(c, r, MODEL, 0x400);
-                put32(c, RIDER + RB_RIDER, MODEL);
-                let v = pick(r, &[0, 5, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff]);
-                put32(c, MODEL + RIDER_ATTACK_SLOT, v);
-                put32(c, AI_MANAGER_PTR, AIMGR);
-                put32(c, AIMGR + AIM_HOLDER, HOLDER);
-                let splash = pick(r, &[0, SPLASH, SPLASH]);
-                put32(c, A_SPLASH, splash);
-                put32(c, SPLASH + SPLASH_VTABLE, VT2);
-                c.bus.write16(VT2 + 0x70, delta(r));
-                put32(c, VT2 + 0x74, FN_A);
-                // Odd seeds: the `_vb$6cRider` word and the rider it names are live typed
-                // objects with wrong bytes behind them (after every raw write).
-                if seed % 2 == 1 {
-                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
-                        c,
-                        RIDER + RB_RIDER,
-                    );
-                    crate::difftest::adopt_stale::<ssx3_game_base::race::rider::Rider>(c, MODEL);
-                }
-                args(c, &[RIDER]);
-            },
-        );
+        run(a_rider_base_reset_fx, 0x0011_1890, SEEDS, &|c, r, seed| {
+            arm(c);
+            fill(c, r, RIDER, 0x400);
+            fill(c, r, MODEL, 0x400);
+            put32(c, RIDER + RB_RIDER, MODEL);
+            let v = pick(r, &[0, 5, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff]);
+            put32(c, MODEL + RIDER_ATTACK_SLOT, v);
+            put32(c, AI_MANAGER_PTR, AIMGR);
+            put32(c, AIMGR + AIM_HOLDER, HOLDER);
+            let splash = pick(r, &[0, SPLASH, SPLASH]);
+            put32(c, A_SPLASH, splash);
+            put32(c, SPLASH + SPLASH_VTABLE, VT2);
+            c.bus.write16(VT2 + 0x70, delta(r));
+            put32(c, VT2 + 0x74, FN_A);
+            // Odd seeds: the `_vb$6cRider` word and the rider it names are live typed
+            // objects with wrong bytes behind them (after every raw write).
+            if seed % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, RIDER + RB_RIDER);
+                crate::difftest::adopt_stale::<ssx3_game_base::race::rider::Rider>(c, MODEL);
+            }
+            args(c, &[RIDER]);
+        });
     }
 }

@@ -688,7 +688,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -742,11 +741,7 @@ mod tests {
 
     fn fake_add_handler(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_handler),
-                ssx3_ee::s12::f_00361f98__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_handler));
         }
         c.g[V0][0] = 0x1234;
         c.pc = c.g[RA][0] as u32;
@@ -754,11 +749,7 @@ mod tests {
 
     fn fake_remove_handler_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_remove_handler_table),
-                ssx3_ee::s12::f_00362008__generated,
-            );
+            return fall_back(c, prev_cell(fake_remove_handler_table));
         }
         c.g[V0][0] = 0x8000_0000_1234_5678;
         c.pc = c.g[RA][0] as u32;
@@ -766,11 +757,7 @@ mod tests {
 
     fn fake_clear_slots(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_clear_slots),
-                ssx3_ee::s12::f_00361f60__generated,
-            );
+            return fall_back(c, prev_cell(fake_clear_slots));
         }
         c.g[V0][0] = 0x22;
         c.pc = c.g[RA][0] as u32;
@@ -778,11 +765,7 @@ mod tests {
 
     fn fake_install_handlers(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_install_handlers),
-                ssx3_ee::s12::f_00361e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_install_handlers));
         }
         c.g[V0][0] = 0x33;
         c.pc = c.g[RA][0] as u32;
@@ -790,11 +773,7 @@ mod tests {
 
     fn fake_disable_intc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_disable_intc),
-                ssx3_ee::s15::f_00424880__generated,
-            );
+            return fall_back(c, prev_cell(fake_disable_intc));
         }
         c.g[V0][0] = 0x44;
         c.pc = c.g[RA][0] as u32;
@@ -802,11 +781,7 @@ mod tests {
 
     fn fake_remove_intc_handler(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_remove_intc_handler),
-                ssx3_ee::s15::f_00423aa0__generated,
-            );
+            return fall_back(c, prev_cell(fake_remove_intc_handler));
         }
         c.g[V0][0] = 0xfeed_face_cafe_babe;
         c.pc = c.g[RA][0] as u32;
@@ -816,7 +791,7 @@ mod tests {
         ($name:ident, $generated:ident, $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s12::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -830,9 +805,9 @@ mod tests {
         ($name:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s12::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
-                fakes::fold(c, ssx3_ee::s12::$generated);
+                fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
         };
     }
@@ -847,11 +822,7 @@ mod tests {
     gated_fake!(fake_add_test, f_003626d8__generated, GS_PKT_ADD_TEST);
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0041_6210, ra);
@@ -886,72 +857,35 @@ mod tests {
     ];
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0036_1f98, fake_add_handler, prev_cell(fake_add_handler));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00361F98),
-            fake_add_handler,
-            prev_cell(fake_add_handler),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362008),
+            0x0036_2008,
             fake_remove_handler_table,
             prev_cell(fake_remove_handler_table),
         );
+        hook(0x0036_1f60, fake_clear_slots, prev_cell(fake_clear_slots));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00361F60),
-            fake_clear_slots,
-            prev_cell(fake_clear_slots),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00361E30),
+            0x0036_1e30,
             fake_install_handlers,
             prev_cell(fake_install_handlers),
         );
+        hook(0x0042_4880, fake_disable_intc, prev_cell(fake_disable_intc));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424880),
-            fake_disable_intc,
-            prev_cell(fake_disable_intc),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00423AA0),
+            0x0042_3aa0,
             fake_remove_intc_handler,
             prev_cell(fake_remove_intc_handler),
         );
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00364CD0),
+            0x0036_4cd0,
             fake_material_setup,
             prev_cell(fake_material_setup),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003625C0),
-            fake_add_clamp,
-            prev_cell(fake_add_clamp),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362660),
-            fake_add_zbuf,
-            prev_cell(fake_add_zbuf),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003626D8),
-            fake_add_test,
-            prev_cell(fake_add_test),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362478),
-            fold_add_alpha,
-            prev_cell(fold_add_alpha),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003627A8),
-            fold_finish,
-            prev_cell(fold_finish),
-        );
+        hook(0x0036_25c0, fake_add_clamp, prev_cell(fake_add_clamp));
+        hook(0x0036_2660, fake_add_zbuf, prev_cell(fake_add_zbuf));
+        hook(0x0036_26d8, fake_add_test, prev_cell(fake_add_test));
+        hook(0x0036_2478, fold_add_alpha, prev_cell(fold_add_alpha));
+        hook(0x0036_27a8, fold_finish, prev_cell(fold_finish));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -965,51 +899,28 @@ mod tests {
 
     // --- Old/new wrappers. ---------------------------------------------------------------------
 
-    fn old_install(c: &mut Cpu) {
-        ssx3_ee::s12::f_00361e30__generated(c);
-    }
     fn new_install(c: &mut Cpu) {
         a_intc_table_install_vif_vu_handlers(c);
     }
 
-    fn old_remove_vif_vu(c: &mut Cpu) {
-        ssx3_ee::s12::f_00361e80__generated(c);
-        record_v0(c);
-    }
     fn new_remove_vif_vu(c: &mut Cpu) {
         a_intc_table_remove_vif_vu_handlers(c);
         record_v0(c);
     }
 
-    fn old_init(c: &mut Cpu) {
-        ssx3_ee::s12::f_00361eb8__generated(c);
-    }
     fn new_init(c: &mut Cpu) {
         a_intctable_init(c);
     }
 
-    fn old_end_frame(c: &mut Cpu) {
-        ssx3_ee::s12::f_00361f90__generated(c);
-    }
     fn new_end_frame(c: &mut Cpu) {
         a_intc_table_end_frame_stub(c);
     }
 
-    fn old_remove_handler(c: &mut Cpu) {
-        ssx3_ee::s12::f_00362008__generated(c);
-        record_v0(c);
-    }
     fn new_remove_handler(c: &mut Cpu) {
         a_intc_table_remove_handler(c);
         record_v0(c);
     }
 
-    fn old_vif1(c: &mut Cpu) {
-        ssx3_ee::s12::f_00362340__generated(c);
-        record_v0(c);
-        let stat = ssx3_ps2::platform::machine_of(&mut c.bus.plat).hw.vif1.stat;
-        c.bus.write64(RESULT + 8, stat as u64);
-    }
     fn new_vif1(c: &mut Cpu) {
         a_intc_table_vif1_handler(c);
         record_v0(c);
@@ -1017,26 +928,15 @@ mod tests {
         c.bus.write64(RESULT + 8, stat as u64);
     }
 
-    fn old_vu1(c: &mut Cpu) {
-        ssx3_ee::s12::f_003623a8__generated(c);
-        record_v0(c);
-    }
     fn new_vu1(c: &mut Cpu) {
         a_intc_table_vu1_handler(c);
         record_v0(c);
     }
 
-    fn old_gs_pkt_finish(c: &mut Cpu) {
-        ssx3_ee::s12::f_003627a8__generated(c);
-    }
     fn new_gs_pkt_finish(c: &mut Cpu) {
         a_gs_pkt_finish(c);
     }
 
-    fn old_sort_key(c: &mut Cpu) {
-        ssx3_ee::s12::f_00364240__generated(c);
-        record_v0(c);
-    }
     fn new_sort_key(c: &mut Cpu) {
         a_defer_man_compute_sort_key(c);
         record_v0(c);
@@ -1048,7 +948,7 @@ mod tests {
 
     #[test]
     fn intc_table_install_vif_vu_handlers_boundary() {
-        fakes::boundary(old_install, new_install, 64, &|c, seed| {
+        fakes::boundary(new_install, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1e30);
             fill(c, &mut r, F_TABLE, 0x40 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | F_TABLE as u64;
@@ -1064,7 +964,7 @@ mod tests {
 
     #[test]
     fn intc_table_remove_vif_vu_handlers_boundary() {
-        fakes::boundary(old_remove_vif_vu, new_remove_vif_vu, 64, &|c, seed| {
+        fakes::boundary(new_remove_vif_vu, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1e80);
             fill(c, &mut r, F_TABLE, 0x40 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | F_TABLE as u64;
@@ -1081,7 +981,7 @@ mod tests {
 
     #[test]
     fn intctable_init_boundary() {
-        fakes::boundary(old_init, new_init, 64, &|c, seed| {
+        fakes::boundary(new_init, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1eb8);
             fill(c, &mut r, F_TABLE, 0x100 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | F_TABLE as u64;
@@ -1098,7 +998,6 @@ mod tests {
     #[test]
     fn intc_table_end_frame_stub_boundary() {
         fakes::boundary_mapped(
-            old_end_frame,
             new_end_frame,
             24,
             &|c, seed| {
@@ -1121,7 +1020,7 @@ mod tests {
 
     #[test]
     fn intc_table_remove_handler_boundary() {
-        fakes::boundary(old_remove_handler, new_remove_handler, 80, &|c, seed| {
+        fakes::boundary(new_remove_handler, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_2008);
             fill(c, &mut r, F_TABLE, 0x100 / 4);
             let handler = (seed % 16) as u64;
@@ -1141,7 +1040,6 @@ mod tests {
     #[test]
     fn intc_table_vif1_handler_boundary() {
         fakes::boundary_mapped(
-            old_vif1,
             new_vif1,
             80,
             &|c, seed| {
@@ -1176,7 +1074,6 @@ mod tests {
     #[test]
     fn intc_table_vu1_handler_boundary() {
         fakes::boundary_mapped(
-            old_vu1,
             new_vu1,
             40,
             &|c, seed| {
@@ -1205,7 +1102,6 @@ mod tests {
     #[test]
     fn gs_pkt_finish_boundary() {
         fakes::boundary_mapped(
-            old_gs_pkt_finish,
             new_gs_pkt_finish,
             240,
             &|c, seed| {
@@ -1260,7 +1156,6 @@ mod tests {
     #[test]
     fn defer_man_compute_sort_key_boundary() {
         fakes::boundary_mapped(
-            old_sort_key,
             new_sort_key,
             300,
             &|c, seed| {
@@ -1329,9 +1224,6 @@ mod tests {
         fakes::kernel_map(c, r)
     }
 
-    fn old_default_state(c: &mut Cpu) {
-        ssx3_ee::s12::f_00364360__generated(c);
-    }
     fn new_default_state(c: &mut Cpu) {
         a_defer_man_emit_default_state(c);
     }
@@ -1339,7 +1231,6 @@ mod tests {
     #[test]
     fn defer_man_emit_default_state_boundary() {
         fakes::boundary_mapped(
-            old_default_state,
             new_default_state,
             160,
             &|c, seed| {

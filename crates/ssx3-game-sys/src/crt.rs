@@ -273,24 +273,14 @@ mod tests {
         };
     }
 
-    store_v0!(o_getreent, ssx3_ee::s15::f_00415fb8__generated);
     store_v0!(t_getreent, a_getreent);
-    store_v0!(o_empty, ssx3_ee::s15::f_00410408__generated);
     store_v0!(t_empty, a_empty);
-    store_v0!(o_cleanup_r, ssx3_ee::s15::f_00416fc0__generated);
     store_v0!(t_cleanup_r, a_cleanup_r);
-    store_v0!(o_cleanup, ssx3_ee::s15::f_00416fe0__generated);
     store_v0!(t_cleanup, a_cleanup);
 
     /// Boundary run: a scrambled machine at `entry` (the generated twin needs `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x0c47_0000 ^ entry as u64, 0);
             c.pc = entry;
             fix(c, &mut r, seed);
@@ -299,14 +289,12 @@ mod tests {
 
     /// As [`run`] for a leaf with no calls (no minimum of fake calls).
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -322,122 +310,86 @@ mod tests {
     /// The frame info is deregistered by the real callee on both sides.
     #[test]
     fn do_global_dtors_aux_matches() {
-        run(
-            ssx3_ee::s00::f_00100218__generated,
-            a_do_global_dtors_aux,
-            0x0010_0218,
-            SEEDS,
-            &|_, _, _| {},
-        );
+        run(a_do_global_dtors_aux, 0x0010_0218, SEEDS, &|_, _, _| {});
     }
 
     /// Branches: empty list (seed % 4 == 0), one destructor, several destructors; the cursor ends
     /// at the terminating zero word.
     #[test]
     fn do_global_dtors_matches() {
-        run(
-            ssx3_ee::s15::f_0040fb88__generated,
-            a_do_global_dtors,
-            0x0040_fb88,
-            SEEDS,
-            &|c, _, seed| {
-                let n = seed % 4;
-                for i in 0..n {
-                    c.bus.write32(LIST + 4 * i, FAKE + 0x10 * i);
-                }
-                c.bus.write32(LIST + 4 * n, 0);
-                c.bus.write32(DTOR_CURSOR, LIST);
-            },
-        );
+        run(a_do_global_dtors, 0x0040_fb88, SEEDS, &|c, _, seed| {
+            let n = seed % 4;
+            for i in 0..n {
+                c.bus.write32(LIST + 4 * i, FAKE + 0x10 * i);
+            }
+            c.bus.write32(LIST + 4 * n, 0);
+            c.bus.write32(DTOR_CURSOR, LIST);
+        });
     }
 
     /// Branches: count -1 with 0..=3 entries (counted by scanning to the zero word), a given
     /// count of 0..=3 (the word after the entries is not zero: it must not be scanned).
     #[test]
     fn do_global_ctors_matches() {
-        run(
-            ssx3_ee::s15::f_0040fbe0__generated,
-            a_do_global_ctors,
-            0x0040_fbe0,
-            SEEDS,
-            &|c, _, seed| {
-                let n = (seed / 2) % 4;
-                let counted = seed % 2 == 0;
-                c.bus
-                    .write32(CTOR_TABLE, if counted { COUNT_UNKNOWN } else { n });
-                for i in 1..=n {
-                    c.bus.write32(CTOR_TABLE + 4 * i, FAKE + 0x10 * i);
-                }
-                c.bus
-                    .write32(CTOR_TABLE + 4 * (n + 1), if counted { 0 } else { FAKE });
-            },
-        );
+        run(a_do_global_ctors, 0x0040_fbe0, SEEDS, &|c, _, seed| {
+            let n = (seed / 2) % 4;
+            let counted = seed % 2 == 0;
+            c.bus
+                .write32(CTOR_TABLE, if counted { COUNT_UNKNOWN } else { n });
+            for i in 1..=n {
+                c.bus.write32(CTOR_TABLE + 4 * i, FAKE + 0x10 * i);
+            }
+            c.bus
+                .write32(CTOR_TABLE + 4 * (n + 1), if counted { 0 } else { FAKE });
+        });
     }
 
     /// Branches: flag clear (the flag is set and the constructors run; the table is emptied so
     /// the real walker calls nothing), flag set (return at once).
     #[test]
     fn main_matches() {
-        run(
-            ssx3_ee::s15::f_0040fc90__generated,
-            a_main,
-            0x0040_fc90,
-            SEEDS,
-            &|c, r, seed| {
-                c.bus.write32(CTOR_TABLE, 0);
-                c.bus
-                    .write32(CTORS_DONE, if seed % 3 == 0 { 0 } else { r.next_u32() | 1 });
-            },
-        );
+        run(a_main, 0x0040_fc90, SEEDS, &|c, r, seed| {
+            c.bus.write32(CTOR_TABLE, 0);
+            c.bus
+                .write32(CTORS_DONE, if seed % 3 == 0 { 0 } else { r.next_u32() | 1 });
+        });
     }
 
     #[test]
     fn getreent_matches() {
-        run_leaf(o_getreent, t_getreent, 0x0041_5fb8, SEEDS, &|c, r, _| {
+        run_leaf(t_getreent, 0x0041_5fb8, SEEDS, &|c, r, _| {
             c.bus.write32(REENT_PTR, r.next_u32());
         });
     }
 
     #[test]
     fn empty_matches() {
-        run_leaf(o_empty, t_empty, 0x0041_0408, SEEDS, &|_, _, _| {});
+        run_leaf(t_empty, 0x0041_0408, SEEDS, &|_, _, _| {});
     }
 
     /// The terminate handler is a fake (it returns), then control comes back.
     #[test]
     fn pure_virtual_matches() {
-        run(
-            ssx3_ee::s15::f_00411530__generated,
-            a_pure_virtual,
-            0x0041_1530,
-            SEEDS,
-            &|c, _, _| {
-                c.bus.write32(0x0045_3440, FAKE);
-            },
-        );
+        run(a_pure_virtual, 0x0041_1530, SEEDS, &|c, _, _| {
+            c.bus.write32(0x0045_3440, FAKE);
+        });
     }
 
     /// Branches: a zeroed reentrancy struct in `a0` (an empty stream list), and the scrambled
     /// `a0` the other seeds leave (both sides walk the same memory).
     #[test]
     fn cleanup_r_matches() {
-        run(
-            o_cleanup_r,
-            t_cleanup_r,
-            0x0041_6fc0,
-            SEEDS,
-            &|c, _, seed| {
-                if seed % 2 == 0 {
-                    c.g[A0][0] = REENT as u64;
-                }
-            },
-        );
+        run(t_cleanup_r, 0x0041_6fc0, SEEDS, &|c, _, seed| {
+            if seed % 2 == 0 {
+                c.g[A0][0] = REENT as u64;
+            }
+        });
     }
 
     /// As `cleanup_r_matches`, through the pointer at `REENT_PTR`.
     #[test]
     fn cleanup_matches() {
-        run(o_cleanup, t_cleanup, 0x0041_6fe0, SEEDS, &|c, r, seed| {
+        run(t_cleanup, 0x0041_6fe0, SEEDS, &|c, r, seed| {
             let p = if seed % 2 == 0 { REENT } else { r.next_u32() };
             c.bus.write32(REENT_PTR, p);
         });

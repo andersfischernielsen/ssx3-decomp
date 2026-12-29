@@ -1274,10 +1274,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
     /// `worldpaintermanquery`).
@@ -1304,11 +1302,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1316,11 +1310,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(17) ^ 0x51);
         c.g[V0][0] = 0xdead_beef_0000_0000u64 | (0x0010_0000 + (h & 0x0000_3fff0));
@@ -1333,7 +1323,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor), ssx3_ee::s08::f_002c0408__generated);
+            return fall_back(c, prev_cell(fake_ctor));
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(23) ^ 0x7b);
         c.g[V0][0] = 0xface_b00c_0000_0000u64 | (0x0008_0000 + (h & 0x0000_3fff0));
@@ -1346,11 +1336,7 @@ mod tests {
 
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_static_init),
-                ssx3_ee::s08::f_002c0b70__generated,
-            );
+            return fall_back(c, prev_cell(fake_static_init));
         }
         let h = fakes::mix(c.g[A0][0] ^ c.g[A1][0].rotate_left(19) ^ 0x33);
         c.g[V0][0] = h;
@@ -1362,26 +1348,10 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C0408),
-            fake_ctor,
-            prev_cell(fake_ctor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C0B70),
-            fake_static_init,
-            prev_cell(fake_static_init),
-        );
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+        hook(0x002c_0408, fake_ctor, prev_cell(fake_ctor));
+        hook(0x002c_0b70, fake_static_init, prev_cell(fake_static_init));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1406,10 +1376,6 @@ mod tests {
 
     // --- WorldPainterQuery_BaseDtor. ----------------------------------------------------------
 
-    fn old_base_dtor(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c1460__generated(c);
-    }
-
     fn new_base_dtor(c: &mut Cpu) {
         a_world_painter_query_base_dtor(c);
     }
@@ -1419,7 +1385,7 @@ mod tests {
     /// random stale `a2`/`a3`. The delete callee is a gated fake.
     #[test]
     fn world_painter_query_base_dtor_boundary() {
-        fakes::boundary(old_base_dtor, new_base_dtor, 40, &|c, seed| {
+        fakes::boundary(new_base_dtor, 40, &|c, seed| {
             let mut r = base(c, seed, 0x002c_1460);
             let obj = OBJECT + 0x10 * (seed % 8);
             fill(c, &mut r, obj, 0x40 / 4);
@@ -1443,10 +1409,6 @@ mod tests {
 
     // --- QuadTreeNode_SetLeaf. -----------------------------------------------------------------
 
-    fn old_set_leaf(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c16a8__generated(c);
-    }
-
     fn new_set_leaf(c: &mut Cpu) {
         a_quad_tree_node_set_leaf(c);
     }
@@ -1456,7 +1418,6 @@ mod tests {
     #[test]
     fn quad_tree_node_set_leaf_boundary() {
         fakes::boundary_mapped(
-            old_set_leaf,
             new_set_leaf,
             24,
             &|c, seed| {
@@ -1480,10 +1441,6 @@ mod tests {
 
     // --- QuadTreeNode_SetChildren. -------------------------------------------------------------
 
-    fn old_set_children(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002c16b8__generated);
-    }
-
     fn new_set_children(c: &mut Cpu) {
         store_v0(c, a_quad_tree_node_set_children);
     }
@@ -1494,7 +1451,6 @@ mod tests {
     #[test]
     fn quad_tree_node_set_children_boundary() {
         fakes::boundary_mapped(
-            old_set_children,
             new_set_children,
             24,
             &|c, seed| {
@@ -1514,10 +1470,6 @@ mod tests {
 
     // --- QuadTree_InitFreeList. ----------------------------------------------------------------
 
-    fn old_init_free_list(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002c17c0__generated);
-    }
-
     fn new_init_free_list(c: &mut Cpu) {
         store_v0(c, a_quad_tree_init_free_list);
     }
@@ -1527,7 +1479,6 @@ mod tests {
     #[test]
     fn quad_tree_init_free_list_boundary() {
         fakes::boundary_mapped(
-            old_init_free_list,
             new_init_free_list,
             20,
             &|c, seed| {
@@ -1543,10 +1494,6 @@ mod tests {
 
     // --- QuadTree_FreeChildren. ----------------------------------------------------------------
 
-    fn old_free_children(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002c18e8__generated);
-    }
-
     fn new_free_children(c: &mut Cpu) {
         store_v0(c, a_quad_tree_free_children);
     }
@@ -1558,7 +1505,6 @@ mod tests {
     #[test]
     fn quad_tree_free_children_boundary() {
         fakes::boundary_mapped(
-            old_free_children,
             new_free_children,
             40,
             &|c, seed| {
@@ -1599,16 +1545,8 @@ mod tests {
 
     // --- tWPIGD_Sun_GetElevation / GetAzimuth. --------------------------------------------------
 
-    fn old_sun_elevation(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002c1560__generated);
-    }
-
     fn new_sun_elevation(c: &mut Cpu) {
         store_v0(c, a_twpigd_sun_get_elevation);
-    }
-
-    fn old_sun_azimuth(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002c1568__generated);
     }
 
     fn new_sun_azimuth(c: &mut Cpu) {
@@ -1620,7 +1558,6 @@ mod tests {
     #[test]
     fn twpigd_sun_get_elevation_boundary() {
         fakes::boundary_mapped(
-            old_sun_elevation,
             new_sun_elevation,
             20,
             &|c, seed| {
@@ -1642,7 +1579,6 @@ mod tests {
     #[test]
     fn twpigd_sun_get_azimuth_boundary() {
         fakes::boundary_mapped(
-            old_sun_azimuth,
             new_sun_azimuth,
             20,
             &|c, seed| {
@@ -1661,12 +1597,6 @@ mod tests {
 
     // --- WorldPainterQuery_Create. -------------------------------------------------------------
 
-    fn old_create(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c0a58__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_create(c: &mut Cpu) {
         a_world_painter_query_create(c);
         let v = c.g[V0][0];
@@ -1680,7 +1610,7 @@ mod tests {
     /// garbage on some seeds) and the kind word is read with `lw` (sign-extended).
     #[test]
     fn world_painter_query_create_boundary() {
-        fakes::boundary(old_create, new_create, 60, &|c, seed| {
+        fakes::boundary(new_create, 60, &|c, seed| {
             let mut r = base(c, seed, 0x002c_0a58);
             for off in (0..12u32).step_by(4) {
                 c.bus.write32(CTRL + off, 0);
@@ -1708,10 +1638,6 @@ mod tests {
 
     // --- WorldPainterQuery_StaticInitDestroy. -------------------------------------------------
 
-    fn old_static_init(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c0b70__generated(c);
-    }
-
     fn new_static_init(c: &mut Cpu) {
         a_world_painter_query_static_init_destroy(c);
     }
@@ -1726,7 +1652,6 @@ mod tests {
     #[test]
     fn world_painter_query_static_init_destroy_boundary() {
         fakes::boundary_mapped(
-            old_static_init,
             new_static_init,
             72,
             &|c, seed| {
@@ -1781,10 +1706,6 @@ mod tests {
 
     // --- WorldPainterQuery_GlobalCtors. --------------------------------------------------------
 
-    fn old_global_ctors(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c1688__generated(c);
-    }
-
     fn new_global_ctors(c: &mut Cpu) {
         a_world_painter_query_global_ctors(c);
     }
@@ -1794,7 +1715,7 @@ mod tests {
     /// return with no restore); the callee is a gated fake.
     #[test]
     fn world_painter_query_global_ctors_boundary() {
-        fakes::boundary(old_global_ctors, new_global_ctors, 40, &|c, seed| {
+        fakes::boundary(new_global_ctors, 40, &|c, seed| {
             let _ = base(c, seed, 0x002c_1688);
             c.bus
                 .write32(CTRL_UNWIND_STATIC_INIT, (seed % 5 == 4) as u32);
@@ -1808,14 +1729,10 @@ mod tests {
             $(
                 #[test]
                 fn $test() {
-                    fn old(c: &mut Cpu) {
-                        store_v0(c, ssx3_ee::s08::$gen);
-                    }
                     fn typed(c: &mut Cpu) {
                         store_v0(c, $adapter);
                     }
                     fakes::boundary_mapped(
-                        old,
                         typed,
                         8,
                         &|c, seed| {

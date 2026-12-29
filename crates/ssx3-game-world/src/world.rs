@@ -740,11 +740,9 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::maybe_stale;
     use crate::difftest::{self, DATA, GAME_GP, Rng, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
-    use std::ptr::addr_of_mut;
 
     const WORLD_CACHE: u32 = 0x00;
     const WORLD_WSCRIPT_CACHE: u32 = 0x04;
@@ -825,7 +823,7 @@ mod tests {
     macro_rules! gated {
         ($c:ident, $name:ident, $gen:path) => {
             if $c.bus.read32(GATE) != MAGIC {
-                return fall_back($c, prev_cell($name), $gen);
+                return fall_back($c, prev_cell($name));
             }
         };
     }
@@ -839,7 +837,11 @@ mod tests {
     // --- Gated fake callees. -------------------------------------------------------------------
 
     fn fake_malloc(c: &mut Cpu) {
-        gated!(c, fake_malloc, ssx3_ee::s10::f_00317d70__generated);
+        gated!(
+            c,
+            fake_malloc,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let size = c.g[A0][0] as u32;
         let p = match size {
             0x1c00 => F + 0x3000,
@@ -854,7 +856,7 @@ mod tests {
         gated!(
             c,
             fake_world_cache_ctor,
-            ssx3_ee::s13::f_003a7dd0__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, c.g[A0][0]);
     }
@@ -863,18 +865,26 @@ mod tests {
         gated!(
             c,
             fake_wscript_cache_ctor,
-            ssx3_ee::s13::f_003ac7c8__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, c.g[A0][0]);
     }
 
     fn fake_painter_ctor(c: &mut Cpu) {
-        gated!(c, fake_painter_ctor, ssx3_ee::s08::f_002bb130__generated);
+        gated!(
+            c,
+            fake_painter_ctor,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         answer(c, c.g[A0][0]);
     }
 
     fn fake_world_path_init(c: &mut Cpu) {
-        gated!(c, fake_world_path_init, ssx3_ee::s11::f_0032dc10__generated);
+        gated!(
+            c,
+            fake_world_path_init,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         answer(c, 0);
     }
 
@@ -882,7 +892,7 @@ mod tests {
         gated!(
             c,
             fake_world_cache_dtor,
-            ssx3_ee::s13::f_003a7e38__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, 0);
     }
@@ -891,13 +901,17 @@ mod tests {
         gated!(
             c,
             fake_wscript_cache_dtor,
-            ssx3_ee::s13::f_003ac8f0__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, 0);
     }
 
     fn fake_painter_dtor(c: &mut Cpu) {
-        gated!(c, fake_painter_dtor, ssx3_ee::s08::f_002bb140__generated);
+        gated!(
+            c,
+            fake_painter_dtor,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         answer(c, 0);
     }
 
@@ -905,13 +919,17 @@ mod tests {
         gated!(
             c,
             fake_free_sphere_tree_cache,
-            ssx3_ee::s11::f_0032de20__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, 0);
     }
 
     fn fake_builtin_delete(c: &mut Cpu) {
-        gated!(c, fake_builtin_delete, ssx3_ee::s10::f_00317e50__generated);
+        gated!(
+            c,
+            fake_builtin_delete,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         answer(c, 0);
     }
 
@@ -919,7 +937,7 @@ mod tests {
         gated!(
             c,
             fake_world_reset_sections,
-            ssx3_ee::s13::f_003a6800__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, 0);
     }
@@ -935,7 +953,7 @@ mod tests {
         gated!(
             c,
             fake_get_section_count,
-            ssx3_ee::s13::f_003a9800__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         let count = c.bus.read32(CFG_COUNT);
         let step = c.bus.read32(CFG_COUNT_STEP);
@@ -950,7 +968,7 @@ mod tests {
         gated!(
             c,
             fake_is_section_resident,
-            ssx3_ee::s13::f_003a9858__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         let index = c.g[A1][0] as u32;
         let mask = c.bus.read32(CFG_RESIDENT);
@@ -961,68 +979,56 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_malloc, prev_cell(fake_malloc));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_malloc,
-                prev_cell(fake_malloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7DD0),
+                0x003a_7dd0,
                 fake_world_cache_ctor,
                 prev_cell(fake_world_cache_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC7C8),
+                0x003a_c7c8,
                 fake_wscript_cache_ctor,
                 prev_cell(fake_wscript_cache_ctor),
             );
+            hook(0x002b_b130, fake_painter_ctor, prev_cell(fake_painter_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB130),
-                fake_painter_ctor,
-                prev_cell(fake_painter_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0032DC10),
+                0x0032_dc10,
                 fake_world_path_init,
                 prev_cell(fake_world_path_init),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7E38),
+                0x003a_7e38,
                 fake_world_cache_dtor,
                 prev_cell(fake_world_cache_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC8F0),
+                0x003a_c8f0,
                 fake_wscript_cache_dtor,
                 prev_cell(fake_wscript_cache_dtor),
             );
+            hook(0x002b_b140, fake_painter_dtor, prev_cell(fake_painter_dtor));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB140),
-                fake_painter_dtor,
-                prev_cell(fake_painter_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0032DE20),
+                0x0032_de20,
                 fake_free_sphere_tree_cache,
                 prev_cell(fake_free_sphere_tree_cache),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6800),
+                0x003a_6800,
                 fake_world_reset_sections,
                 prev_cell(fake_world_reset_sections),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9800),
+                0x003a_9800,
                 fake_get_section_count,
                 prev_cell(fake_get_section_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9858),
+                0x003a_9858,
                 fake_is_section_resident,
                 prev_cell(fake_is_section_resident),
             );
@@ -1042,12 +1048,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1057,10 +1058,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1072,12 +1070,6 @@ mod tests {
     // constructions, the script-cache constructor's whole incoming `self` in `a1`, field stores
     // (cache, script cache, painter, cleared `+0x10`/`+0x14`), path init arguments and the whole
     // 64-bit returned `self`.
-
-    fn old_world_ctor(c: &mut Cpu) {
-        ssx3_ee::s13::f_003a6688__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     /// The world is an object from here on.
     fn new_world_ctor(c: &mut Cpu) {
@@ -1094,7 +1086,7 @@ mod tests {
     #[test]
     fn world_ctor_boundary() {
         const ENTRY: u32 = 0x003a_6688;
-        fakes::boundary(old_world_ctor, new_world_ctor, 32, &|c, seed| {
+        fakes::boundary(new_world_ctor, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             for i in 0..8u32 {
                 put32(c, CT_THIS + 4 * i, r.next_u32());
@@ -1112,10 +1104,6 @@ mod tests {
     // delete flag bit 0 clear/set with high bits set; virtual slot signed deltas 0, +, -, 0x7ffc,
     // -0x8000, 0x100, -0x100, 8; whole 64-bit `self`/`flags`.
 
-    fn old_world_dtor(c: &mut Cpu) {
-        ssx3_ee::s13::f_003a6740__generated(c);
-    }
-
     /// The block is free afterwards: no object may be left to be written over its next owner.
     fn new_world_dtor(c: &mut Cpu) {
         a_world_dtor(c);
@@ -1125,7 +1113,7 @@ mod tests {
     #[test]
     fn world_dtor_boundary() {
         const ENTRY: u32 = 0x003a_6740;
-        fakes::boundary(old_world_dtor, new_world_dtor, 96, &|c, seed| {
+        fakes::boundary(new_world_dtor, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             for i in 0..4u32 {
                 put32(c, DT_THIS + 4 * i, 0);
@@ -1166,28 +1154,18 @@ mod tests {
     // Straight line: all four whole incoming lanes reach World_ResetSections (the callee is the
     // gated fake so the call log is the wrapper's).
 
-    pair_void!(
-        old_world_on_game_enter,
-        new_world_on_game_enter,
-        ssx3_ee::s13::f_003a67e0__generated,
-        a_world_on_game_enter
-    );
+    pair_void!(new_world_on_game_enter, a_world_on_game_enter);
 
     #[test]
     fn world_on_game_enter_boundary() {
         const ENTRY: u32 = 0x003a_67e0;
-        fakes::boundary(
-            old_world_on_game_enter,
-            new_world_on_game_enter,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = high_bits(&mut r, seed) | (F + 0x1000) as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_world_on_game_enter, 24, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = high_bits(&mut r, seed) | (F + 0x1000) as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- World_GetObjectSectionData. -----------------------------------------------------------
@@ -1195,9 +1173,7 @@ mod tests {
     // random test sign extension; whole `obj` lane.
 
     pair!(
-        old_world_get_object_section_data,
         new_world_get_object_section_data,
-        ssx3_ee::s13::f_003a6cc8__generated,
         a_world_get_object_section_data
     );
 
@@ -1205,7 +1181,6 @@ mod tests {
     fn world_get_object_section_data_boundary() {
         const ENTRY: u32 = 0x003a_6cc8;
         fakes::boundary_mapped(
-            old_world_get_object_section_data,
             new_world_get_object_section_data,
             32,
             &|c, seed| {
@@ -1235,9 +1210,7 @@ mod tests {
     // Leaf: identical chain on the second entry point; same data-word coverage.
 
     pair!(
-        old_world_get_object_section_data_2,
         new_world_get_object_section_data_2,
-        ssx3_ee::s13::f_003a6cd8__generated,
         a_world_get_object_section_data_2
     );
 
@@ -1245,7 +1218,6 @@ mod tests {
     fn world_get_object_section_data_2_boundary() {
         const ENTRY: u32 = 0x003a_6cd8;
         fakes::boundary_mapped(
-            old_world_get_object_section_data_2,
             new_world_get_object_section_data_2,
             32,
             &|c, seed| {
@@ -1275,18 +1247,12 @@ mod tests {
     // Leaf: tree base values and indices 0, 1, 2, high-junk low 3, low 0xffffffff and random,
     // exercising the 32-bit stride multiply/sum and sign extension.
 
-    pair!(
-        old_world_get_sphere_tree_at,
-        new_world_get_sphere_tree_at,
-        ssx3_ee::s13::f_003a6ce8__generated,
-        a_world_get_sphere_tree_at
-    );
+    pair!(new_world_get_sphere_tree_at, a_world_get_sphere_tree_at);
 
     #[test]
     fn world_get_sphere_tree_at_boundary() {
         const ENTRY: u32 = 0x003a_6ce8;
         fakes::boundary_mapped(
-            old_world_get_sphere_tree_at,
             new_world_get_sphere_tree_at,
             32,
             &|c, seed| {
@@ -1322,18 +1288,12 @@ mod tests {
     // Leaf: index 0, 1, 7, high-junk low 3, low 0x40000002 (shift wraps to byte 8), random low 3
     // bits with random high word; table words cover sign-extension.
 
-    pair!(
-        old_world_get_table_entry,
-        new_world_get_table_entry,
-        ssx3_ee::s13::f_003a6d00__generated,
-        a_world_get_table_entry
-    );
+    pair!(new_world_get_table_entry, a_world_get_table_entry);
 
     #[test]
     fn world_get_table_entry_boundary() {
         const ENTRY: u32 = 0x003a_6d00;
         fakes::boundary_mapped(
-            old_world_get_table_entry,
             new_world_get_table_entry,
             32,
             &|c, seed| {
@@ -1406,41 +1366,28 @@ mod tests {
     // returned lane.
 
     pair!(
-        old_world_get_section_mission_count,
         new_world_get_section_mission_count,
-        ssx3_ee::s13::f_003a6c68__generated,
         a_world_get_section_mission_count
     );
 
     #[test]
     fn world_get_section_mission_count_boundary() {
         const ENTRY: u32 = 0x003a_6c68;
-        fakes::boundary(
-            old_world_get_section_mission_count,
-            new_world_get_section_mission_count,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_mission_count, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_GetSectionMissions. -------------------------------------------------------------
 
-    pair!(
-        old_world_get_section_missions,
-        new_world_get_section_missions,
-        ssx3_ee::s13::f_003a6c98__generated,
-        a_world_get_section_missions
-    );
+    pair!(new_world_get_section_missions, a_world_get_section_missions);
 
     #[test]
     fn world_get_section_missions_boundary() {
         const ENTRY: u32 = 0x003a_6c98;
-        fakes::boundary(
-            old_world_get_section_missions,
-            new_world_get_section_missions,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_missions, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_ResetSections. ------------------------------------------------------------------
@@ -1451,12 +1398,7 @@ mod tests {
     // 0x80000001 and random high-bit patterns; inner loop back edge (another sub-entry). An event at
     // each of the two loop heads, delivered with and without an unwind.
 
-    pair_void!(
-        old_world_reset_sections,
-        new_world_reset_sections,
-        ssx3_ee::s13::f_003a6800__generated,
-        a_world_reset_sections
-    );
+    pair_void!(new_world_reset_sections, a_world_reset_sections);
 
     fn target_ptr(k: u32) -> u32 {
         R_TARGET + 0x40 * k
@@ -1612,14 +1554,9 @@ mod tests {
 
     #[test]
     fn world_reset_sections_boundary() {
-        fakes::boundary(
-            old_world_reset_sections,
-            new_world_reset_sections,
-            96,
-            &|c, seed| {
-                setup_reset_sections(c, seed);
-            },
-        );
+        fakes::boundary(new_world_reset_sections, 96, &|c, seed| {
+            setup_reset_sections(c, seed);
+        });
     }
 
     /// Run to the end, and keep how often it was resumed at each head.
@@ -1642,7 +1579,6 @@ mod tests {
     #[test]
     fn world_reset_sections_resumes() {
         fakes::boundary(
-            |c| drive_reset(c, ssx3_ee::s13::f_003a6800__generated),
             |c| drive_reset(c, a_world_reset_sections),
             192,
             &|c, seed| {
@@ -1665,81 +1601,61 @@ mod tests {
     // --- World_GetSectionShutdownFuncCount. ----------------------------------------------------
 
     pair!(
-        old_world_get_section_shutdown_func_count,
         new_world_get_section_shutdown_func_count,
-        ssx3_ee::s13::f_003a6ba8__generated,
         a_world_get_section_shutdown_func_count
     );
 
     #[test]
     fn world_get_section_shutdown_func_count_boundary() {
         const ENTRY: u32 = 0x003a_6ba8;
-        fakes::boundary(
-            old_world_get_section_shutdown_func_count,
-            new_world_get_section_shutdown_func_count,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_shutdown_func_count, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_GetSectionShutdownFuncs. -------------------------------------------------------
 
     pair!(
-        old_world_get_section_shutdown_funcs,
         new_world_get_section_shutdown_funcs,
-        ssx3_ee::s13::f_003a6bd8__generated,
         a_world_get_section_shutdown_funcs
     );
 
     #[test]
     fn world_get_section_shutdown_funcs_boundary() {
         const ENTRY: u32 = 0x003a_6bd8;
-        fakes::boundary(
-            old_world_get_section_shutdown_funcs,
-            new_world_get_section_shutdown_funcs,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_shutdown_funcs, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_GetSectionProcessCount. --------------------------------------------------------
 
     pair!(
-        old_world_get_section_process_count,
         new_world_get_section_process_count,
-        ssx3_ee::s13::f_003a6c08__generated,
         a_world_get_section_process_count
     );
 
     #[test]
     fn world_get_section_process_count_boundary() {
         const ENTRY: u32 = 0x003a_6c08;
-        fakes::boundary(
-            old_world_get_section_process_count,
-            new_world_get_section_process_count,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_process_count, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_GetSectionProcesses. -----------------------------------------------------------
 
     pair!(
-        old_world_get_section_processes,
         new_world_get_section_processes,
-        ssx3_ee::s13::f_003a6c38__generated,
         a_world_get_section_processes
     );
 
     #[test]
     fn world_get_section_processes_boundary() {
         const ENTRY: u32 = 0x003a_6c38;
-        fakes::boundary(
-            old_world_get_section_processes,
-            new_world_get_section_processes,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_processes, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_Load. ---------------------------------------------------------------------------
@@ -1769,19 +1685,27 @@ mod tests {
     const GP_EMPTY_STRING: u32 = 0xda0;
 
     fn fake_alloc_named(c: &mut Cpu) {
-        gated!(c, fake_alloc_named, ssx3_ee::s10::f_00317e30__generated);
+        gated!(
+            c,
+            fake_alloc_named,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let p = c.bus.read32(LD_NEXT);
         c.bus.write32(LD_NEXT, p.wrapping_add(0x80));
         answer(c, p as u64);
     }
 
     fn fake_free(c: &mut Cpu) {
-        gated!(c, fake_free, ssx3_ee::s10::f_00317e98__generated);
+        gated!(c, fake_free, ssx3_game_base::difftest::fakes::deleted_body);
         answer(c, 0);
     }
 
     fn fake_memcpy(c: &mut Cpu) {
-        gated!(c, fake_memcpy, ssx3_ee::s15::f_0041605c__generated);
+        gated!(
+            c,
+            fake_memcpy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         let n = u32::min(c.g[A2][0] as u32, 0x400);
@@ -1793,7 +1717,11 @@ mod tests {
     }
 
     fn fake_strlen(c: &mut Cpu) {
-        gated!(c, fake_strlen, ssx3_ee::s15::f_00416810__generated);
+        gated!(
+            c,
+            fake_strlen,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
         while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
@@ -1804,7 +1732,11 @@ mod tests {
 
     /// `FILE_loadz` (0x3e1908): answers the fixture block (`CFG + 0x20`), and records its path.
     fn fake_file_loadz(c: &mut Cpu) {
-        gated!(c, fake_file_loadz, ssx3_ee::s14::f_003e1908__generated);
+        gated!(
+            c,
+            fake_file_loadz,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let path = c.g[A0][0] as u32;
         let mut n = 0u32;
         while n < 0x40 {
@@ -1822,25 +1754,41 @@ mod tests {
     }
 
     fn fake_cache_reset(c: &mut Cpu) {
-        gated!(c, fake_cache_reset, ssx3_ee::s13::f_003a7f90__generated);
+        gated!(
+            c,
+            fake_cache_reset,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         answer(c, 0);
     }
 
     /// Records its chunk argument (the boundary comparison stops at the last nonzero argument).
     fn fake_cache_load(c: &mut Cpu) {
-        gated!(c, fake_cache_load, ssx3_ee::s13::f_003a7fc0__generated);
+        gated!(
+            c,
+            fake_cache_load,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.bus.write64(LD_CHUNK, c.g[A2][0]);
         answer(c, 0);
     }
 
     fn fake_wscript_alloc(c: &mut Cpu) {
-        gated!(c, fake_wscript_alloc, ssx3_ee::s13::f_003ac800__generated);
+        gated!(
+            c,
+            fake_wscript_alloc,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.bus.write64(LD_WSC_COUNT, c.g[A1][0]);
         answer(c, 0);
     }
 
     fn fake_painter_resize(c: &mut Cpu) {
-        gated!(c, fake_painter_resize, ssx3_ee::s08::f_002bb1d0__generated);
+        gated!(
+            c,
+            fake_painter_resize,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.bus.write64(LD_PAINTER_COUNT, c.g[A1][0]);
         answer(c, 0);
     }
@@ -1848,53 +1796,25 @@ mod tests {
     fn arm_load(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7e30, fake_alloc_named, prev_cell(fake_alloc_named));
+            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x003e_1908, fake_file_loadz, prev_cell(fake_file_loadz));
+            hook(0x003a_7f90, fake_cache_reset, prev_cell(fake_cache_reset));
+            hook(0x003a_7fc0, fake_cache_load, prev_cell(fake_cache_load));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_alloc_named,
-                prev_cell(fake_alloc_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E1908),
-                fake_file_loadz,
-                prev_cell(fake_file_loadz),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7F90),
-                fake_cache_reset,
-                prev_cell(fake_cache_reset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7FC0),
-                fake_cache_load,
-                prev_cell(fake_cache_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9800),
+                0x003a_9800,
                 fake_get_section_count,
                 prev_cell(fake_get_section_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC800),
+                0x003a_c800,
                 fake_wscript_alloc,
                 prev_cell(fake_wscript_alloc),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB1D0),
+                0x002b_b1d0,
                 fake_painter_resize,
                 prev_cell(fake_painter_resize),
             );
@@ -1934,7 +1854,7 @@ mod tests {
                     0x0041_605c,
                     0x0041_6810,
                 ];
-                ssx3_ee::FUNCTIONS
+                ssx3_game_base::ports::ranges()
                     .iter()
                     .filter(|e| REAL.contains(&e.start))
                     .copied()
@@ -2008,18 +1928,12 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    pair_void!(
-        old_world_load,
-        new_world_load,
-        ssx3_ee::s13::f_003a6ae0__generated,
-        a_world_load
-    );
+    pair_void!(new_world_load, a_world_load);
 
     #[test]
     fn world_load_boundary() {
         fakes::in_child(module_path!(), "world_load_boundary", || {
             fakes::boundary_mapped(
-                old_world_load,
                 new_world_load,
                 48,
                 &|c, seed| {
@@ -2068,7 +1982,7 @@ mod tests {
                     0x0031_86d0,
                     0x0031_8d28,
                 ];
-                ssx3_ee::FUNCTIONS
+                ssx3_game_base::ports::ranges()
                     .iter()
                     .filter(|e| {
                         REAL.contains(&e.start)
@@ -2135,18 +2049,12 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    pair!(
-        old_world_sdb_has_sections,
-        new_world_sdb_has_sections,
-        ssx3_ee::s13::f_003a6948__generated,
-        a_world_sdb_has_sections
-    );
+    pair!(new_world_sdb_has_sections, a_world_sdb_has_sections);
 
     #[test]
     fn world_sdb_has_sections_boundary() {
         fakes::in_child(module_path!(), "world_sdb_has_sections_boundary", || {
             fakes::boundary_mapped(
-                old_world_sdb_has_sections,
                 new_world_sdb_has_sections,
                 384,
                 &|c, seed| {
@@ -2165,7 +2073,6 @@ mod tests {
     fn world_load_unwinds() {
         fakes::in_child(module_path!(), "world_load_unwinds", || {
             fakes::boundary_mapped_unwinding(
-                old_world_load,
                 new_world_load,
                 160,
                 10,

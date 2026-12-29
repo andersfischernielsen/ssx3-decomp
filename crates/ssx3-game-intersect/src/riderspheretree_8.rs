@@ -807,7 +807,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u64 = $ans;
                     let v = f(c);
@@ -819,7 +819,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -873,14 +873,8 @@ mod tests {
     /// A scrambled machine at `entry`, the fakes armed, the image loaded (the `.lit4` pool and
     /// the direction table), the stack window zeroed, the call counter and the mutation mode
     /// reset, then `fix` (with the seed).
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1165,30 +1159,25 @@ mod tests {
     // axes, the scale (stored before the centre) and the centre are compared in RAM.
     #[test]
     fn sphere_tree_set_transform_boundary() {
-        run(
-            ssx3_ee::s10::f_0032c648__generated,
-            a_sphere_tree_set_transform,
-            0x0032_c648,
-            &|c, r, _| {
-                let vals = [1.0f32, -1.0, 0.5, 2.0, 0.0, 0.25, -3.0];
-                let this = pick(r, &[SELF, SELF, DIRECTIONS - 0x40, DIRECTIONS - 0x20]);
-                fill(c, r, this, 0x30);
-                for row in 0..4 {
-                    let v = vec_of(r, &vals);
-                    put_vec(c, MAT + 16 * row, v);
-                }
-                let mat = pick(r, &[MAT, MAT, this, this + 0x10, this + 0x40]);
-                fill(c, r, INFO, 0x10);
-                for k in 0..3 {
-                    let v = fpick(r, &vals);
-                    put32(c, INFO + TI_CENTRE + 4 * k, v);
-                }
-                let info = pick(r, &[INFO, INFO, this + 0x5c, this + 0x2c]);
-                put32(c, this + ST_TREE_INFO, info);
-                c.f[12] = fpick(r, &[1.0, 2.0, 0.5, -1.0, 0.0, 3.0, 0.1]);
-                args(c, &[this, mat]);
-            },
-        );
+        run(a_sphere_tree_set_transform, 0x0032_c648, &|c, r, _| {
+            let vals = [1.0f32, -1.0, 0.5, 2.0, 0.0, 0.25, -3.0];
+            let this = pick(r, &[SELF, SELF, DIRECTIONS - 0x40, DIRECTIONS - 0x20]);
+            fill(c, r, this, 0x30);
+            for row in 0..4 {
+                let v = vec_of(r, &vals);
+                put_vec(c, MAT + 16 * row, v);
+            }
+            let mat = pick(r, &[MAT, MAT, this, this + 0x10, this + 0x40]);
+            fill(c, r, INFO, 0x10);
+            for k in 0..3 {
+                let v = fpick(r, &vals);
+                put32(c, INFO + TI_CENTRE + 4 * k, v);
+            }
+            let info = pick(r, &[INFO, INFO, this + 0x5c, this + 0x2c]);
+            put32(c, this + ST_TREE_INFO, info);
+            c.f[12] = fpick(r, &[1.0, 2.0, 0.5, -1.0, 0.0, 3.0, 0.1]);
+            args(c, &[this, mat]);
+        });
     }
 
     // Leaf. The tree's axes (all four lanes count), centre and scale random and edge; the
@@ -1198,31 +1187,25 @@ mod tests {
     // compared in RAM.
     #[test]
     fn sphere_tree_apply_transform_boundary() {
-        run(
-            ssx3_ee::s10::f_0032c770__generated,
-            a_sphere_tree_apply_transform,
-            0x0032_c770,
-            &|c, r, _| {
-                let vals = [1.0f32, -1.0, 0.5, 2.0, 0.0, 0.25, -3.0];
-                fill(c, r, SELF, 0x30);
-                for i in 0..9 {
-                    let q = vec_of(r, &vals);
-                    put_vec(c, SELF + 16 * i, q);
-                }
-                let scale = fpick(r, &[1.0, 0.5, 2.0, -1.0, 0.0]);
-                put32(c, SELF + ST_SCALE, scale);
-                for row in 0..4 {
-                    let v = vec_of(r, &vals);
-                    put_vec(c, MAT + 16 * row, v);
-                }
-                let mat = pick(r, &[MAT, MAT, SELF, SELF + 0x10, SELF + 0x40]);
-                c.f[12] = fpick(r, &[1.0, 2.0, 0.5, -1.0, 0.0, 3.0, 0.1]);
-                args(c, &[SELF, mat]);
-            },
-        );
+        run(a_sphere_tree_apply_transform, 0x0032_c770, &|c, r, _| {
+            let vals = [1.0f32, -1.0, 0.5, 2.0, 0.0, 0.25, -3.0];
+            fill(c, r, SELF, 0x30);
+            for i in 0..9 {
+                let q = vec_of(r, &vals);
+                put_vec(c, SELF + 16 * i, q);
+            }
+            let scale = fpick(r, &[1.0, 0.5, 2.0, -1.0, 0.0]);
+            put32(c, SELF + ST_SCALE, scale);
+            for row in 0..4 {
+                let v = vec_of(r, &vals);
+                put_vec(c, MAT + 16 * row, v);
+            }
+            let mat = pick(r, &[MAT, MAT, SELF, SELF + 0x10, SELF + 0x40]);
+            c.f[12] = fpick(r, &[1.0, 2.0, 0.5, -1.0, 0.0, 3.0, 0.1]);
+            args(c, &[SELF, mat]);
+        });
     }
 
-    wrapped64!(old_sphere_node, ssx3_ee::s10::f_0032cdb0__generated);
     wrapped64!(typed_sphere_node, a_sphere_tree_collide_sphere_node);
 
     // Branches (canonical registers): the other centre far (miss), near or random (hit or
@@ -1238,19 +1221,14 @@ mod tests {
     // last) or both the same.
     #[test]
     fn sphere_tree_collide_sphere_node_boundary() {
-        run(
-            old_sphere_node,
-            typed_sphere_node,
-            0x0032_cdb0,
-            &|c, r, seed| {
-                let limits = [0, 1, 2, 3, 4, 6, 0x7fff_ffff, u32::MAX];
-                let offsets = [0, 1, 3, 0x10, 0x40, 0x7f];
-                let (node_off, out_a, out_b) = sphere_fixture(c, r, seed, &limits, &offsets);
-                let depth = pick(r, &[0, 0, 1, 2, 3, 5, u32::MAX]);
-                c.f[12] = fpick(r, &[0.5, 1.0, 2.0, 0.1, 0.0, -1.0]);
-                args(c, &[SELF, A1Q, POS, depth, node_off, out_a, out_b]);
-            },
-        );
+        run(typed_sphere_node, 0x0032_cdb0, &|c, r, seed| {
+            let limits = [0, 1, 2, 3, 4, 6, 0x7fff_ffff, u32::MAX];
+            let offsets = [0, 1, 3, 0x10, 0x40, 0x7f];
+            let (node_off, out_a, out_b) = sphere_fixture(c, r, seed, &limits, &offsets);
+            let depth = pick(r, &[0, 0, 1, 2, 3, 5, u32::MAX]);
+            c.f[12] = fpick(r, &[0.5, 1.0, 2.0, 0.1, 0.0, -1.0]);
+            args(c, &[SELF, A1Q, POS, depth, node_off, out_a, out_b]);
+        });
     }
 
     // Branches (whole registers): every depth of `WIDE_DEPTHS` against the limits 0, 3, 5,
@@ -1260,30 +1238,23 @@ mod tests {
     // whole) and the node offset and position (low words only) with random upper halves.
     #[test]
     fn sphere_tree_collide_sphere_node_wide_registers_boundary() {
-        run(
-            old_sphere_node,
-            typed_sphere_node,
-            0x0032_cdb0,
-            &|c, r, seed| {
-                let (node_off, out_a, out_b) =
-                    sphere_fixture(c, r, seed, &WIDE_LIMITS, &[0, 1, 0x10]);
-                let depth = WIDE_DEPTHS[r.next_u32() as usize % WIDE_DEPTHS.len()];
-                c.f[12] = fpick(r, &[0.5, 1.0, 2.0, 0.1, 0.0, -1.0]);
-                let regs = [
-                    noncanonical(r, SELF),
-                    noncanonical(r, A1Q),
-                    noncanonical(r, POS),
-                    depth,
-                    noncanonical(r, node_off),
-                    noncanonical(r, out_a),
-                    noncanonical(r, out_b),
-                ];
-                args64(c, &regs);
-            },
-        );
+        run(typed_sphere_node, 0x0032_cdb0, &|c, r, seed| {
+            let (node_off, out_a, out_b) = sphere_fixture(c, r, seed, &WIDE_LIMITS, &[0, 1, 0x10]);
+            let depth = WIDE_DEPTHS[r.next_u32() as usize % WIDE_DEPTHS.len()];
+            c.f[12] = fpick(r, &[0.5, 1.0, 2.0, 0.1, 0.0, -1.0]);
+            let regs = [
+                noncanonical(r, SELF),
+                noncanonical(r, A1Q),
+                noncanonical(r, POS),
+                depth,
+                noncanonical(r, node_off),
+                noncanonical(r, out_a),
+                noncanonical(r, out_b),
+            ];
+            args64(c, &regs);
+        });
     }
 
-    wrapped64!(old_aabb_node, ssx3_ee::s11::f_0032d028__generated);
     wrapped64!(typed_aabb_node, a_sphere_tree_collide_aabb_node);
 
     // Branches (canonical registers): the box test answering zero (answer 0, nothing else
@@ -1297,23 +1268,18 @@ mod tests {
     // (read again for every child); the outputs distinct or the same word. The box test's margin in `f12` and its quads are logged.
     #[test]
     fn sphere_tree_collide_aabb_node_boundary() {
-        run(
-            old_aabb_node,
-            typed_aabb_node,
-            0x0032_d028,
-            &|c, r, seed| {
-                let limits = [0, 1, 2, 3, 4, 6, 0x7fff_ffff, u32::MAX];
-                let offsets = [0, 1, 3, 0x10, 0x40, 0x7f];
-                let (node_off, out_pos, out_normal) = aabb_fixture(c, r, seed, &limits, &offsets);
-                let depth = pick(r, &[0, 0, 1, 2, 3, 5, u32::MAX]);
-                args(
-                    c,
-                    &[
-                        SELF, BOX_MIN, BOX_MAX, POS, depth, node_off, out_pos, out_normal,
-                    ],
-                );
-            },
-        );
+        run(typed_aabb_node, 0x0032_d028, &|c, r, seed| {
+            let limits = [0, 1, 2, 3, 4, 6, 0x7fff_ffff, u32::MAX];
+            let offsets = [0, 1, 3, 0x10, 0x40, 0x7f];
+            let (node_off, out_pos, out_normal) = aabb_fixture(c, r, seed, &limits, &offsets);
+            let depth = pick(r, &[0, 0, 1, 2, 3, 5, u32::MAX]);
+            args(
+                c,
+                &[
+                    SELF, BOX_MIN, BOX_MAX, POS, depth, node_off, out_pos, out_normal,
+                ],
+            );
+        });
     }
 
     // Branches (whole registers): `WIDE_DEPTHS` against the wide limits as for the sphere
@@ -1322,27 +1288,22 @@ mod tests {
     // upper halves.
     #[test]
     fn sphere_tree_collide_aabb_node_wide_registers_boundary() {
-        run(
-            old_aabb_node,
-            typed_aabb_node,
-            0x0032_d028,
-            &|c, r, seed| {
-                let (node_off, out_pos, out_normal) =
-                    aabb_fixture(c, r, seed, &WIDE_LIMITS, &[0, 1, 0x10]);
-                let depth = WIDE_DEPTHS[r.next_u32() as usize % WIDE_DEPTHS.len()];
-                let regs = [
-                    noncanonical(r, SELF),
-                    noncanonical(r, BOX_MIN),
-                    noncanonical(r, BOX_MAX),
-                    noncanonical(r, POS),
-                    depth,
-                    noncanonical(r, node_off),
-                    noncanonical(r, out_pos),
-                    noncanonical(r, out_normal),
-                ];
-                args64(c, &regs);
-            },
-        );
+        run(typed_aabb_node, 0x0032_d028, &|c, r, seed| {
+            let (node_off, out_pos, out_normal) =
+                aabb_fixture(c, r, seed, &WIDE_LIMITS, &[0, 1, 0x10]);
+            let depth = WIDE_DEPTHS[r.next_u32() as usize % WIDE_DEPTHS.len()];
+            let regs = [
+                noncanonical(r, SELF),
+                noncanonical(r, BOX_MIN),
+                noncanonical(r, BOX_MAX),
+                noncanonical(r, POS),
+                depth,
+                noncanonical(r, node_off),
+                noncanonical(r, out_pos),
+                noncanonical(r, out_normal),
+            ];
+            args64(c, &regs);
+        });
     }
 
     // Branches (canonical registers): the node far from the plane (nothing happens), near it
@@ -1359,7 +1320,6 @@ mod tests {
     #[test]
     fn sphere_tree_collide_plane_node_boundary() {
         run(
-            ssx3_ee::s11::f_0032d208__generated,
             a_sphere_tree_collide_plane_node,
             0x0032_d208,
             &|c, r, seed| {
@@ -1379,7 +1339,6 @@ mod tests {
     #[test]
     fn sphere_tree_collide_plane_node_wide_registers_boundary() {
         run(
-            ssx3_ee::s11::f_0032d208__generated,
             a_sphere_tree_collide_plane_node,
             0x0032_d208,
             &|c, r, seed| {
@@ -1400,7 +1359,6 @@ mod tests {
         );
     }
 
-    wrapped64!(old_point_in_triangle, ssx3_ee::s11::f_0032d440__generated);
     wrapped64!(typed_point_in_triangle, a_sphere_tree_point_in_triangle);
 
     // The only branches are the callee's: its answers (zero, nonzero in the low word, only in
@@ -1409,28 +1367,23 @@ mod tests {
     // literal tolerance is in `f12`. The fake logs the registers, `f12` and the four quads.
     #[test]
     fn sphere_tree_point_in_triangle_boundary() {
-        run(
-            old_point_in_triangle,
-            typed_point_in_triangle,
-            0x0032_d440,
-            &|c, r, seed| {
-                let vals = [1.0f32, -1.0, 0.5, 0.0, 2.0, 0.25];
-                for i in 0..4 {
-                    let q = vec_of(r, &vals);
-                    put_vec(c, PTS + 0x10 * i, q);
+        run(typed_point_in_triangle, 0x0032_d440, &|c, r, seed| {
+            let vals = [1.0f32, -1.0, 0.5, 0.0, 2.0, 0.25];
+            for i in 0..4 {
+                let q = vec_of(r, &vals);
+                put_vec(c, PTS + 0x10 * i, q);
+            }
+            script_fill(c, r);
+            let a0 = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            let pts: [u64; 4] = std::array::from_fn(|i| {
+                let at = PTS + 0x10 * i as u32;
+                if seed % 2 == 0 {
+                    sx(at)
+                } else {
+                    noncanonical(r, at)
                 }
-                script_fill(c, r);
-                let a0 = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                let pts: [u64; 4] = std::array::from_fn(|i| {
-                    let at = PTS + 0x10 * i as u32;
-                    if seed % 2 == 0 {
-                        sx(at)
-                    } else {
-                        noncanonical(r, at)
-                    }
-                });
-                args64(c, &[a0, pts[0], pts[1], pts[2], pts[3]]);
-            },
-        );
+            });
+            args64(c, &[a0, pts[0], pts[1], pts[2], pts[3]]);
+        });
     }
 }

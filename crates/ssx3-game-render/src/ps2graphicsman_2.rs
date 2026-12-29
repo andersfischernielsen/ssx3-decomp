@@ -726,9 +726,7 @@ mod tests {
     use crate::difftest::SP as STACK_TOP;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row
     /// `ps2graphicsman_2`).
@@ -737,10 +735,6 @@ mod tests {
     /// This module's private fixture block, inside `DATA + 0x168_0000 .. DATA + 0x16c_0000`.
     const FIX: u32 = DATA + 0x168_0000;
     const RESULT: u32 = FIX;
-
-    /// The old loader's jump tables (`.rodata`), read by the generated twin in tests.
-    const TEX_LOAD_FMT_TABLE: u32 = 0x0049_2090;
-    const TEX_LOAD_PAGE_TABLE2: u32 = 0x0049_2240;
 
     /// A fake callee call: bump the call counter, unwind at the chosen ordinal, otherwise
     /// answer `out` in `v0` and return to `ra`.
@@ -759,10 +753,10 @@ mod tests {
     }
 
     macro_rules! gated_fake {
-        ($name:ident, $gen:path, |$c:ident| $body:block) => {
+        ($name:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -772,27 +766,6 @@ mod tests {
     fn publish(c: &mut Cpu) {
         c.bus.write64(RESULT, c.g[V0][0]);
         c.bus.write64(RESULT + 8, c.pc as u64);
-    }
-
-    /// Copy the loader's four jump tables (`0x492090..0x4922b4`) from the game image: the
-    /// generated twin jumps through them. The typed side alone (a replay or a record) needs none,
-    /// and a build without the oracle has no executable to read them from.
-    fn tex_load_texture_tables(c: &mut Cpu) {
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        static TABLES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-        let bytes = TABLES.get_or_init(|| {
-            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");
-            let d = std::fs::read(path).expect("orig/SLUS_207.72");
-            let u32_at = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
-            let ph = u32_at(0x1c) as usize;
-            let (off, vaddr) = (u32_at(ph + 4) as usize, u32_at(ph + 8));
-            let at = off + (TEX_LOAD_FMT_TABLE - vaddr) as usize;
-            d[at..at + (TEX_LOAD_PAGE_TABLE2 + 29 * 4 - TEX_LOAD_FMT_TABLE) as usize].to_vec()
-        });
-        let at = TEX_LOAD_FMT_TABLE as usize;
-        c.bus.ram[at..at + bytes.len()].copy_from_slice(bytes);
     }
 
     fn put_cstr(c: &mut Cpu, at: u32, s: &[u8]) {
@@ -822,41 +795,37 @@ mod tests {
     const LOAD_CLUT_SRC: u32 = FIX + 0x2f000;
     const LOAD_ALLOC_BASE: u32 = FIX + 0x30000;
 
-    gated_fake!(fake_load_nb, ssx3_ee::s12::f_00367150__generated, |c| {
+    gated_fake!(fake_load_nb, |c| {
         let id = c.bus.read32(LOAD_NB_SLOT) as u64;
         let _ = fake_step(c, LOAD_COUNT, id);
     });
 
-    gated_fake!(fake_load_b, ssx3_ee::s12::f_00367260__generated, |c| {
+    gated_fake!(fake_load_b, |c| {
         let _ = fake_step(c, LOAD_COUNT, 0);
     });
 
-    gated_fake!(
-        fake_load_strncpy,
-        ssx3_ee::s15::f_00416ce0__generated,
-        |c| {
-            let dst = c.g[A0][0] as u32;
-            let src = c.g[A1][0] as u32;
-            let n = c.g[A2][0] as u32;
-            if fake_step(c, LOAD_COUNT, sx(dst)) {
-                let mut hit = false;
-                for i in 0..n {
-                    let b = if hit {
-                        0
-                    } else {
-                        let x = c.bus.read8(src.wrapping_add(i));
-                        if x == 0 {
-                            hit = true;
-                        }
-                        x
-                    };
-                    c.bus.write8(dst.wrapping_add(i), b);
-                }
+    gated_fake!(fake_load_strncpy, |c| {
+        let dst = c.g[A0][0] as u32;
+        let src = c.g[A1][0] as u32;
+        let n = c.g[A2][0] as u32;
+        if fake_step(c, LOAD_COUNT, sx(dst)) {
+            let mut hit = false;
+            for i in 0..n {
+                let b = if hit {
+                    0
+                } else {
+                    let x = c.bus.read8(src.wrapping_add(i));
+                    if x == 0 {
+                        hit = true;
+                    }
+                    x
+                };
+                c.bus.write8(dst.wrapping_add(i), b);
             }
         }
-    );
+    });
 
-    gated_fake!(fake_load_new, ssx3_ee::s10::f_00317e30__generated, |c| {
+    gated_fake!(fake_load_new, |c| {
         let size = c.g[A0][0] as u32;
         let cur = c.bus.read32(LOAD_CURSOR);
         let bump = ((size.wrapping_add(0xff)) & !0xff).max(0x100);
@@ -864,83 +833,46 @@ mod tests {
         let _ = fake_step(c, LOAD_COUNT, cur as u64);
     });
 
-    gated_fake!(
-        fake_load_memcopy,
-        ssx3_ee::s14::f_003e6574__generated,
-        |c| {
-            let dst = c.g[A0][0] as u32;
-            let src = c.g[A1][0] as u32;
-            let size = c.g[A2][0] as u32;
-            if fake_step(c, LOAD_COUNT, sx(dst)) {
-                for i in 0..size {
-                    let b = c.bus.read8(src.wrapping_add(i));
-                    c.bus.write8(dst.wrapping_add(i), b);
-                }
+    gated_fake!(fake_load_memcopy, |c| {
+        let dst = c.g[A0][0] as u32;
+        let src = c.g[A1][0] as u32;
+        let size = c.g[A2][0] as u32;
+        if fake_step(c, LOAD_COUNT, sx(dst)) {
+            for i in 0..size {
+                let b = c.bus.read8(src.wrapping_add(i));
+                c.bus.write8(dst.wrapping_add(i), b);
             }
         }
-    );
+    });
 
-    gated_fake!(
-        fake_load_vram_alloc,
-        ssx3_ee::s12::f_00366ce0__generated,
-        |c| {
-            for (i, r) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
-                c.bus.write64(LOAD_JOURNAL + 8 * i as u32, c.g[r][0]);
-            }
-            let node = c.bus.read32(LOAD_VH_NODE) as u64;
-            let _ = fake_step(c, LOAD_COUNT, node);
+    gated_fake!(fake_load_vram_alloc, |c| {
+        for (i, r) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
+            c.bus.write64(LOAD_JOURNAL + 8 * i as u32, c.g[r][0]);
         }
-    );
+        let node = c.bus.read32(LOAD_VH_NODE) as u64;
+        let _ = fake_step(c, LOAD_COUNT, node);
+    });
 
-    gated_fake!(
-        fake_load_copy_to_temp,
-        ssx3_ee::s12::f_00366e90__generated,
-        |c| {
-            let _ = fake_step(c, LOAD_COUNT, 0);
-        }
-    );
+    gated_fake!(fake_load_copy_to_temp, |c| {
+        let _ = fake_step(c, LOAD_COUNT, 0);
+    });
 
     fn hook_load_fakes() {
+        hook(0x0036_7150, fake_load_nb, prev_cell(fake_load_nb));
+        hook(0x0036_7260, fake_load_b, prev_cell(fake_load_b));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367150),
-            fake_load_nb,
-            prev_cell(fake_load_nb),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367260),
-            fake_load_b,
-            prev_cell(fake_load_b),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366CE0),
+            0x0036_6ce0,
             fake_load_vram_alloc,
             prev_cell(fake_load_vram_alloc),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366E90),
+            0x0036_6e90,
             fake_load_copy_to_temp,
             prev_cell(fake_load_copy_to_temp),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416CE0),
-            fake_load_strncpy,
-            prev_cell(fake_load_strncpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_load_new,
-            prev_cell(fake_load_new),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_load_memcopy,
-            prev_cell(fake_load_memcopy),
-        );
-    }
-
-    fn old_load(c: &mut Cpu) {
-        ssx3_ee::s12::f_00367440__generated(c);
-        publish(c);
+        hook(0x0041_6ce0, fake_load_strncpy, prev_cell(fake_load_strncpy));
+        hook(0x0031_7e30, fake_load_new, prev_cell(fake_load_new));
+        hook(0x003e_6574, fake_load_memcopy, prev_cell(fake_load_memcopy));
     }
 
     fn new_load(c: &mut Cpu) {
@@ -953,7 +885,6 @@ mod tests {
         let mut r = fakes::machine(c, seed, 0x0036_7440, 0);
         c.pc = 0x0036_7440;
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-        tex_load_texture_tables(c);
         c.bus.write32(GATE, MAGIC);
         c.bus.write64(RESULT, 0);
         c.bus.write64(RESULT + 8, 0);
@@ -1147,7 +1078,7 @@ mod tests {
     /// the switch yields and is kept for exactness.
     #[test]
     fn tex_man_load_texture_boundary() {
-        fakes::boundary(old_load, new_load, 256, &|c, seed| {
+        fakes::boundary(new_load, 256, &|c, seed| {
             setup_load(c, seed);
         });
     }
@@ -1168,7 +1099,7 @@ mod tests {
     const GTN_VT: u32 = FIX + 0x30000;
     const GTN_VTABLE_METHOD: u32 = 0x0036_73d0;
 
-    gated_fake!(fake_gtn_strcmp, ssx3_ee::s15::f_004165a8__generated, |c| {
+    gated_fake!(fake_gtn_strcmp, |c| {
         let a = c.g[A0][0] as u32;
         let b = c.g[A1][0] as u32;
         let mut diff: i32 = 1;
@@ -1189,7 +1120,7 @@ mod tests {
         let _ = fake_step(c, GTN_COUNT, sx(diff as u32));
     });
 
-    gated_fake!(fake_gtn_strcpy, ssx3_ee::s15::f_004166f4__generated, |c| {
+    gated_fake!(fake_gtn_strcpy, |c| {
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         if fake_step(c, GTN_COUNT, sx(dst)) {
@@ -1205,7 +1136,7 @@ mod tests {
         }
     });
 
-    gated_fake!(fake_gtn_shps, ssx3_ee::s13::f_003b3900__generated, |c| {
+    gated_fake!(fake_gtn_shps, |c| {
         let idx = c.bus.read32(GTN_SHPS_IDX);
         c.bus.write32(GTN_SHPS_IDX, idx.wrapping_add(1));
         let resp = if idx < 8 {
@@ -1216,7 +1147,7 @@ mod tests {
         let _ = fake_step(c, GTN_COUNT, resp);
     });
 
-    gated_fake!(fake_gtn_vtable, ssx3_ee::s12::f_003673d0__generated, |c| {
+    gated_fake!(fake_gtn_vtable, |c| {
         for (i, reg) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
             c.bus.write64(GTN_JOURNAL + 8 * i as u32, c.g[reg][0]);
         }
@@ -1225,31 +1156,10 @@ mod tests {
     });
 
     fn hook_gtn_fakes() {
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
-            fake_gtn_strcmp,
-            prev_cell(fake_gtn_strcmp),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-            fake_gtn_strcpy,
-            prev_cell(fake_gtn_strcpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B3900),
-            fake_gtn_shps,
-            prev_cell(fake_gtn_shps),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003673D0),
-            fake_gtn_vtable,
-            prev_cell(fake_gtn_vtable),
-        );
-    }
-
-    fn old_gtn(c: &mut Cpu) {
-        ssx3_ee::s12::f_003696c8__generated(c);
-        publish(c);
+        hook(0x0041_65a8, fake_gtn_strcmp, prev_cell(fake_gtn_strcmp));
+        hook(0x0041_66f4, fake_gtn_strcpy, prev_cell(fake_gtn_strcpy));
+        hook(0x003b_3900, fake_gtn_shps, prev_cell(fake_gtn_shps));
+        hook(0x0036_73d0, fake_gtn_vtable, prev_cell(fake_gtn_vtable));
     }
 
     fn new_gtn(c: &mut Cpu) {
@@ -1365,7 +1275,7 @@ mod tests {
     /// No branch is unreachable.
     #[test]
     fn ps2_graphics_man_get_texture_by_name_boundary() {
-        fakes::boundary(old_gtn, new_gtn, 192, &|c, seed| {
+        fakes::boundary(new_gtn, 192, &|c, seed| {
             setup_gtn(c, seed);
         });
     }
@@ -1376,22 +1286,13 @@ mod tests {
     const INIT_UNWIND: u32 = FIX + 0x104;
     const INIT_RET: u32 = FIX + 0x110;
 
-    gated_fake!(fake_init_vh, ssx3_ee::s12::f_00365e40__generated, |c| {
+    gated_fake!(fake_init_vh, |c| {
         let ret = c.bus.read64(INIT_RET);
         let _ = fake_step(c, INIT_COUNT, ret);
     });
 
     fn hook_init_fakes() {
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00365E40),
-            fake_init_vh,
-            prev_cell(fake_init_vh),
-        );
-    }
-
-    fn old_init(c: &mut Cpu) {
-        ssx3_ee::s12::f_00367340__generated(c);
-        publish(c);
+        hook(0x0036_5e40, fake_init_vh, prev_cell(fake_init_vh));
     }
 
     fn new_init(c: &mut Cpu) {
@@ -1430,7 +1331,7 @@ mod tests {
     /// - unwind propagation from the call.
     #[test]
     fn tex_man_init_temp_heap_boundary() {
-        fakes::boundary(old_init, new_init, 48, &|c, seed| {
+        fakes::boundary(new_init, 48, &|c, seed| {
             setup_init(c, seed);
         });
     }

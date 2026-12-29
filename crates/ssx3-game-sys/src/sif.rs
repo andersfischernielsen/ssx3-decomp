@@ -2577,7 +2577,7 @@ mod tests {
         ($name:ident, $addr:literal, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 fake_leaf(c, $addr);
             }
@@ -2595,46 +2595,19 @@ mod tests {
     fake!(fake_00427230, 0x00427230, f_00427230__generated);
 
     fn install_fakes() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 9] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004265D0),
-                fake_004265d0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426678),
-                fake_00426678,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004261B0),
-                fake_004261b0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040B208),
-                fake_0040b208,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040B2B0),
-                fake_0040b2b0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426358),
-                fake_00426358,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425C60),
-                fake_00425c60,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004271D8),
-                fake_004271d8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00427230),
-                fake_00427230,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 9] = [
+            (0x0042_65d0, fake_004265d0, prev_cell(fake_004265d0)),
+            (0x0042_6678, fake_00426678, prev_cell(fake_00426678)),
+            (0x0042_61b0, fake_004261b0, prev_cell(fake_004261b0)),
+            (0x0040_b208, fake_0040b208, prev_cell(fake_0040b208)),
+            (0x0040_b2b0, fake_0040b2b0, prev_cell(fake_0040b2b0)),
+            (0x0042_6358, fake_00426358, prev_cell(fake_00426358)),
+            (0x0042_5c60, fake_00425c60, prev_cell(fake_00425c60)),
+            (0x0042_71d8, fake_004271d8, prev_cell(fake_004271d8)),
+            (0x0042_7230, fake_00427230, prev_cell(fake_00427230)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -2654,7 +2627,6 @@ mod tests {
             #[test]
             fn $name() {
                 boundary_mapped(
-                    ssx3_ee::s15::$gen,
                     $adapter,
                     8,
                     &|c, seed| {
@@ -2703,7 +2675,6 @@ mod tests {
     fn sce_sif_get_other_data_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_004268f0__generated,
             sce_sif_get_other_data_a,
             30,
             &|c, seed| {
@@ -2750,7 +2721,6 @@ mod tests {
     fn sce_sif_mbind_rpc_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_0040b400__generated,
             sce_sif_mbind_rpc_a,
             20,
             &|c, seed| {
@@ -2780,7 +2750,6 @@ mod tests {
     fn sce_sif_mcall_rpc_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_0040b6d0__generated,
             sce_sif_mcall_rpc_a,
             70,
             &|c, seed| {
@@ -2834,7 +2803,6 @@ mod tests {
     fn sce_sif_mterm_rpc_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_0040b5b0__generated,
             sce_sif_mterm_rpc_a,
             20,
             &|c, seed| {
@@ -2862,7 +2830,6 @@ mod tests {
         install_fakes();
         const REPLY_AT: u32 = 0x0099_0000;
         boundary_mapped(
-            ssx3_ee::s15::f_0040b2d0__generated,
             libmrpc_request_end_a,
             24,
             &|c, seed| {
@@ -2954,13 +2921,16 @@ mod tests {
     /// function ran with its argument, the client holds no packet; nothing was sent.
     #[test]
     fn mcall_through_the_hook_runs_the_end_function() {
+        // An end function where the function table has no code (a fake: the call is logged).
+        // An address inside the game's code would run the function that contains it.
+        const END_FUNC: u32 = crate::difftest::fakes::FAKE + 0x40;
         install_fakes();
         let mut c = crate::difftest::fresh();
         st(&mut c, 4, 2, 0x40b6d0);
         client_setup(&mut c, 4);
         c.bus.write32(CLIENT + C_PACKET, 0x99);
         c.hooks.sif_rpc = hook_call;
-        set_args(&mut c, &[CLIENT, 7, 0, BUF0, 0x40, BUF1, 0x80, 0x0041_2345]);
+        set_args(&mut c, &[CLIENT, 7, 0, BUF0, 0x40, BUF1, 0x80, END_FUNC]);
         c.bus.write32(SP, 0xabcd);
         c.g[RA][0] = 0x1234;
         sce_sif_mcall_rpc_a(&mut c);
@@ -2974,10 +2944,10 @@ mod tests {
             .wrapping_add(0x80);
         assert_eq!(c.bus.read32(0x00a6_0000), sum);
         assert_eq!(c.bus.read32(CLIENT + C_PACKET), 0);
-        assert_eq!(c.bus.read32(CLIENT + C_END_FUNC), 0x0041_2345);
+        assert_eq!(c.bus.read32(CLIENT + C_END_FUNC), END_FUNC);
         assert_eq!(c.bus.read32(CLIENT + C_END_PARAM), 0xabcd);
         // The end function is the only guest call (the table has no code there: a fake).
-        assert_eq!(logged_targets(&mut c), vec![0x0041_2345]);
+        assert_eq!(logged_targets(&mut c), vec![END_FUNC]);
     }
 
     /// The halts: a reply that never came (all three commands) says so, once each.
@@ -3020,7 +2990,6 @@ mod tests {
         const ASLEEP: u32 = 0xdead_0000;
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_004273f8__generated,
             |c| {
                 FATAL.with(|f| f.set(0));
                 sce_sif_rpc_loop_a(c);
@@ -3164,11 +3133,7 @@ mod tests {
 
     fn fake_00415fc8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00415fc8),
-                ssx3_ee::s15::f_00415fc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_00415fc8));
         }
         let n = c.bus.read32(CMP_N);
         c.bus.write32(CMP_N, n + 1);
@@ -3180,54 +3145,21 @@ mod tests {
     /// The n3 callees' fakes, hooked into their override slots (gated like the others).
     fn install_fakes_n3() {
         install_fakes();
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 11] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042B068),
-                fake_0042b068,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042B168),
-                fake_0042b168,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426D18),
-                fake_00426d18,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426B48),
-                fake_00426b48,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_0041605c,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_00416210,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416CE0),
-                fake_00416ce0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0C0),
-                fake_0042c0c0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424190),
-                fake_00424190,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042AC90),
-                fake_0042ac90,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FC8),
-                fake_00415fc8,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 11] = [
+            (0x0042_b068, fake_0042b068, prev_cell(fake_0042b068)),
+            (0x0042_b168, fake_0042b168, prev_cell(fake_0042b168)),
+            (0x0042_6d18, fake_00426d18, prev_cell(fake_00426d18)),
+            (0x0042_6b48, fake_00426b48, prev_cell(fake_00426b48)),
+            (0x0041_605c, fake_0041605c, prev_cell(fake_0041605c)),
+            (0x0041_6210, fake_00416210, prev_cell(fake_00416210)),
+            (0x0041_6ce0, fake_00416ce0, prev_cell(fake_00416ce0)),
+            (0x0042_c0c0, fake_0042c0c0, prev_cell(fake_0042c0c0)),
+            (0x0042_4190, fake_00424190, prev_cell(fake_00424190)),
+            (0x0042_ac90, fake_0042ac90, prev_cell(fake_0042ac90)),
+            (0x0041_5fc8, fake_00415fc8, prev_cell(fake_00415fc8)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -3260,7 +3192,6 @@ mod tests {
             #[test]
             fn $name() {
                 boundary_mapped(
-                    ssx3_ee::s15::$gen,
                     $adapter,
                     8,
                     &|c, seed| {
@@ -3308,7 +3239,6 @@ mod tests {
     fn sce_sif_cmd_intr_handler_matches() {
         install_fakes_n3();
         boundary_mapped(
-            ssx3_ee::s15::f_00426230__generated,
             sce_sif_cmd_intr_handler_a,
             42,
             &|c, seed| {
@@ -3356,7 +3286,6 @@ mod tests {
     fn sce_sif_load_file_reset_matches() {
         install_fakes_n3();
         boundary_mapped(
-            ssx3_ee::s15::f_0042b1f8__generated,
             sce_sif_load_file_reset_a,
             6,
             &|c, seed| {
@@ -3376,7 +3305,6 @@ mod tests {
     fn libkernl_loadfile_needs_rebind_matches() {
         install_fakes_n3();
         boundary_mapped(
-            ssx3_ee::s15::f_0042b168__generated,
             libkernl_loadfile_needs_rebind_a,
             16,
             &|c, seed| {
@@ -3406,7 +3334,6 @@ mod tests {
     fn sce_sif_load_file_init_matches() {
         install_fakes_n3();
         boundary_mapped(
-            ssx3_ee::s15::f_0042b068__generated,
             sce_sif_load_file_init_a,
             15,
             &|c, seed| {
@@ -3517,7 +3444,6 @@ mod tests {
             fn $name() {
                 install_fakes_n3();
                 boundary_mapped(
-                    ssx3_ee::s15::$gen,
                     $adapter,
                     28,
                     &|c, seed| {
@@ -3559,7 +3485,6 @@ mod tests {
             fn $name() {
                 install_fakes_n3();
                 boundary_mapped(
-                    ssx3_ee::s15::$gen,
                     $adapter,
                     12,
                     &|c, seed| {
@@ -3620,7 +3545,6 @@ mod tests {
             fn $name() {
                 install_fakes_n3();
                 boundary_mapped(
-                    ssx3_ee::s15::$gen,
                     $adapter,
                     15,
                     &|c, seed| {
@@ -3677,7 +3601,6 @@ mod tests {
     fn sce_sif_alloc_sys_memory_matches() {
         install_fakes_n3();
         boundary_mapped(
-            ssx3_ee::s15::f_0042ac10__generated,
             sce_sif_alloc_sys_memory_a,
             15,
             &|c, seed| {
@@ -3695,7 +3618,6 @@ mod tests {
     fn sce_sif_free_sys_memory_matches() {
         install_fakes_n3();
         boundary_mapped(
-            ssx3_ee::s15::f_0042ad08__generated,
             sce_sif_free_sys_memory_a,
             6,
             &|c, seed| {
@@ -3714,7 +3636,6 @@ mod tests {
     fn sce_sif_load_iop_heap_matches() {
         install_fakes_n3();
         boundary_mapped(
-            ssx3_ee::s15::f_0042ad28__generated,
             sce_sif_load_iop_heap_a,
             24,
             &|c, seed| {
@@ -3755,70 +3676,25 @@ mod tests {
     /// bind), on top of the w1 set.
     fn install_fakes_w2() {
         install_fakes_n3();
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 15] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042B230),
-                fake_0042b230,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042B840),
-                fake_0042b840,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042BAA8),
-                fake_0042baa8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042BDC8),
-                fake_0042bdc8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424070),
-                fake_00424070,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424160),
-                fake_00424160,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004241A0),
-                fake_004241a0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004241B0),
-                fake_004241b0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424220),
-                fake_00424220,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426408),
-                fake_00426408,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004265A8),
-                fake_004265a8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426020),
-                fake_00426020,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425CF0),
-                fake_00425cf0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C078),
-                fake_0042c078,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040B400),
-                fake_0040b400,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 15] = [
+            (0x0042_b230, fake_0042b230, prev_cell(fake_0042b230)),
+            (0x0042_b840, fake_0042b840, prev_cell(fake_0042b840)),
+            (0x0042_baa8, fake_0042baa8, prev_cell(fake_0042baa8)),
+            (0x0042_bdc8, fake_0042bdc8, prev_cell(fake_0042bdc8)),
+            (0x0042_4070, fake_00424070, prev_cell(fake_00424070)),
+            (0x0042_4160, fake_00424160, prev_cell(fake_00424160)),
+            (0x0042_41a0, fake_004241a0, prev_cell(fake_004241a0)),
+            (0x0042_41b0, fake_004241b0, prev_cell(fake_004241b0)),
+            (0x0042_4220, fake_00424220, prev_cell(fake_00424220)),
+            (0x0042_6408, fake_00426408, prev_cell(fake_00426408)),
+            (0x0042_65a8, fake_004265a8, prev_cell(fake_004265a8)),
+            (0x0042_6020, fake_00426020, prev_cell(fake_00426020)),
+            (0x0042_5cf0, fake_00425cf0, prev_cell(fake_00425cf0)),
+            (0x0042_c078, fake_0042c078, prev_cell(fake_0042c078)),
+            (0x0040_b400, fake_0040b400, prev_cell(fake_0040b400)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -3850,7 +3726,6 @@ mod tests {
     fn sce_sif_mexit_rpc_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0040b1f8__generated,
             sce_sif_mexit_rpc_a,
             6,
             &|c, seed| {
@@ -3869,7 +3744,6 @@ mod tests {
     fn sce_sif_minit_rpc_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0040b130__generated,
             sce_sif_minit_rpc_a,
             9,
             &|c, seed| {
@@ -3910,7 +3784,6 @@ mod tests {
     fn sce_sif_mbind_rpc_default_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0040b3d8__generated,
             sce_sif_mbind_rpc_default_a,
             6,
             &|c, seed| {
@@ -3931,7 +3804,6 @@ mod tests {
     fn libmrpc_get_packet_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0040b208__generated,
             libmrpc_get_packet_a,
             60,
             &|c, seed| {
@@ -3964,7 +3836,6 @@ mod tests {
     fn libmrpc_free_packet_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0040b2b0__generated,
             libmrpc_free_packet_a,
             8,
             &|c, seed| {
@@ -3984,7 +3855,6 @@ mod tests {
     fn sce_sif_load_module_buffer_2_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042b800__generated,
             sce_sif_load_module_buffer_2_a,
             6,
             &|c, seed| {
@@ -4001,7 +3871,6 @@ mod tests {
     fn sce_sif_load_start_module_buffer_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042b820__generated,
             sce_sif_load_start_module_buffer_a,
             6,
             &|c, seed| {
@@ -4018,7 +3887,6 @@ mod tests {
     fn sce_sif_load_module_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042ba68__generated,
             sce_sif_load_module_a,
             6,
             &|c, seed| {
@@ -4035,7 +3903,6 @@ mod tests {
     fn sce_sif_load_start_module_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042ba88__generated,
             sce_sif_load_start_module_a,
             6,
             &|c, seed| {
@@ -4052,7 +3919,6 @@ mod tests {
     fn sce_sif_load_elf_part_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042bbb0__generated,
             sce_sif_load_elf_part_a,
             6,
             &|c, seed| {
@@ -4076,7 +3942,6 @@ mod tests {
     fn sce_sif_load_module_worker_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042b840__generated,
             sce_sif_load_module_worker_a,
             28,
             &|c, seed| {
@@ -4106,7 +3971,6 @@ mod tests {
     fn sce_sif_load_elf_part_worker_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042baa8__generated,
             sce_sif_load_elf_part_worker_a,
             12,
             &|c, seed| {
@@ -4131,7 +3995,6 @@ mod tests {
     fn sce_sif_iop_set_val_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042bce8__generated,
             sce_sif_iop_set_val_a,
             18,
             &|c, seed| {
@@ -4163,7 +4026,6 @@ mod tests {
     fn sce_sif_iop_get_val_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042bbf8__generated,
             sce_sif_iop_get_val_a,
             18,
             &|c, seed| {
@@ -4196,7 +4058,6 @@ mod tests {
     fn sce_sif_is_alive_iop_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042bf08__generated,
             sce_sif_is_alive_iop_a,
             5,
             &|c, seed| {
@@ -4217,7 +4078,6 @@ mod tests {
     fn sce_sif_sync_iop_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042bf30__generated,
             sce_sif_sync_iop_a,
             5,
             &|c, seed| {
@@ -4240,7 +4100,6 @@ mod tests {
     fn sce_sif_reset_iop_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042bdc8__generated,
             sce_sif_reset_iop_a,
             16,
             &|c, seed| {
@@ -4267,7 +4126,6 @@ mod tests {
     fn sce_sif_reboot_iop_matches() {
         install_fakes_w2();
         boundary_mapped(
-            ssx3_ee::s15::f_0042bf68__generated,
             sce_sif_reboot_iop_a,
             14,
             &|c, seed| {
@@ -4319,54 +4177,25 @@ mod tests {
     /// init/exit, the packet and server-data lookups), on top of the w2 set.
     fn install_fakes_w3() {
         install_fakes_w2();
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 8] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426078),
-                fake_00426078,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004261F0),
-                fake_004261f0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424170),
-                fake_00424170,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425D38),
-                fake_00425d38,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425FB8),
-                fake_00425fb8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426698),
-                fake_00426698,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004266C8),
-                fake_004266c8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426A48),
-                fake_00426a48,
-            ),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 8] = [
+            (0x0042_6078, fake_00426078, prev_cell(fake_00426078)),
+            (0x0042_61f0, fake_004261f0, prev_cell(fake_004261f0)),
+            (0x0042_4170, fake_00424170, prev_cell(fake_00424170)),
+            (0x0042_5d38, fake_00425d38, prev_cell(fake_00425d38)),
+            (0x0042_5fb8, fake_00425fb8, prev_cell(fake_00425fb8)),
+            (0x0042_6698, fake_00426698, prev_cell(fake_00426698)),
+            (0x0042_66c8, fake_004266c8, prev_cell(fake_004266c8)),
+            (0x0042_6a48, fake_00426a48, prev_cell(fake_00426a48)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
     /// An old body and a typed adapter that also store `v0` (in `V0_SLOT`), so the result is
     /// compared as RAM.
     macro_rules! v0w {
-        ($old:ident, $gen:ident, $new:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s15::$gen(c);
-                let v = c.g[V0][0] as u32;
-                c.bus.write32(V0_SLOT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0] as u32;
@@ -4415,18 +4244,12 @@ mod tests {
 
     // --- The command handler table. -------------------------------------------------------
 
-    v0w!(
-        old_change,
-        f_00425ce0__generated,
-        new_change,
-        sce_sif_cmd_change_addr_handler_a
-    );
+    v0w!(new_change, sce_sif_cmd_change_addr_handler_a);
 
     /// The address word is copied (random each seed), and is the result.
     #[test]
     fn sce_sif_cmd_change_addr_handler_matches() {
         boundary_mapped(
-            old_change,
             new_change,
             8,
             &|c, seed| {
@@ -4445,7 +4268,6 @@ mod tests {
     #[test]
     fn sce_sif_remove_cmd_handler_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00426050__generated,
             sce_sif_remove_cmd_handler_a,
             14,
             &|c, seed| {
@@ -4466,12 +4288,7 @@ mod tests {
 
     // --- Sending commands. ----------------------------------------------------------------
 
-    v0w!(
-        old_send_inner,
-        f_00426078__generated,
-        new_send_inner,
-        sce_sif_send_cmd_inner_a
-    );
+    v0w!(new_send_inner, sce_sif_send_cmd_inner_a);
 
     /// Sizes 0x10, 0x40, 0x70 (sent), 0x71 and 0x0f (refused: 0); lengths 0 and -4 (the empty
     /// arm), 8 and 12 (the data arm); flags 0, 1, 4, 5 (the DMA start from thread/interrupt
@@ -4480,7 +4297,6 @@ mod tests {
     fn _sce_sif_send_cmd_matches() {
         install_fakes_w3();
         boundary_mapped(
-            old_send_inner,
             new_send_inner,
             80,
             &|c, seed| {
@@ -4509,12 +4325,7 @@ mod tests {
         );
     }
 
-    v0w!(
-        old_isend,
-        f_004261f0__generated,
-        new_isend,
-        isce_sif_send_cmd_a
-    );
+    v0w!(new_isend, isce_sif_send_cmd_a);
 
     /// The six arguments move into `_sceSifSendCmd`'s places (flags 1): the callee's `a0-a3`
     /// are compared, its `t` registers set by the typed side the same way.
@@ -4522,7 +4333,6 @@ mod tests {
     fn isce_sif_send_cmd_matches() {
         install_fakes_w3();
         boundary_mapped(
-            old_isend,
             new_isend,
             8,
             &|c, seed| {
@@ -4546,12 +4356,7 @@ mod tests {
 
     // --- Bringing SIF RPC up and down. ----------------------------------------------------
 
-    v0w!(
-        old_init_rpc,
-        f_00426408__generated,
-        new_init_rpc,
-        sce_sif_init_rpc_a
-    );
+    v0w!(new_init_rpc, sce_sif_init_rpc_a);
 
     /// Seed % 3: already up (interrupts only); first start with SIF register 2 already set;
     /// first start announcing (SREG 0 answers 0 twice, then up) and setting register 2. The
@@ -4560,7 +4365,6 @@ mod tests {
     fn sce_sif_init_rpc_matches() {
         install_fakes_w3();
         boundary_mapped(
-            old_init_rpc,
             new_init_rpc,
             9,
             &|c, seed| {
@@ -4610,7 +4414,6 @@ mod tests {
     fn sce_sif_exit_rpc_matches() {
         install_fakes_w3();
         boundary_mapped(
-            ssx3_ee::s15::f_004265a8__generated,
             sce_sif_exit_rpc_a,
             4,
             &|c, seed| {
@@ -4624,19 +4427,13 @@ mod tests {
 
     // --- Packets of the RPC pool. ---------------------------------------------------------
 
-    v0w!(
-        old_get_fpacket,
-        f_00426698__generated,
-        new_get_fpacket,
-        sce_sif_rpc_get_fpacket_a
-    );
+    v0w!(new_get_fpacket, sce_sif_rpc_get_fpacket_a);
 
     /// Counts 0 (the counter is left), 1, 7, -1; counters 0, 0x40, -5 and `i32::MIN` (the
     /// -1 count with `i32::MIN` is the MIPS `div` overflow: remainder 0).
     #[test]
     fn sce_sif_rpc_get_fpacket_matches() {
         boundary_mapped(
-            old_get_fpacket,
             new_get_fpacket,
             16,
             &|c, seed| {
@@ -4656,12 +4453,7 @@ mod tests {
         );
     }
 
-    v0w!(
-        old_get_fpacket2,
-        f_004266c8__generated,
-        new_get_fpacket2,
-        sce_sif_rpc_get_fpacket2_a
-    );
+    v0w!(new_get_fpacket2, sce_sif_rpc_get_fpacket2_a);
 
     /// Index -1 and 3/9 (at/past the count 3) take the next packet through `GetFPacket` (the
     /// call is compared); 0 and 2 index the send array.
@@ -4669,7 +4461,6 @@ mod tests {
     fn sce_sif_rpc_get_fpacket2_matches() {
         install_fakes_w3();
         boundary_mapped(
-            old_get_fpacket2,
             new_get_fpacket2,
             10,
             &|c, seed| {
@@ -4685,12 +4476,7 @@ mod tests {
         );
     }
 
-    v0w!(
-        old_search,
-        f_00426a48__generated,
-        new_search,
-        sce_sif_rpc_search_svdata_a
-    );
+    v0w!(new_search, sce_sif_rpc_search_svdata_a);
 
     /// Three buckets (entries E0-E2, none, E3-E4); the id is in the first entry, in the middle
     /// of the first bucket, in the last entry (past an empty bucket), absent; and an empty
@@ -4698,7 +4484,6 @@ mod tests {
     #[test]
     fn search_svdata_matches() {
         boundary_mapped(
-            old_search,
             new_search,
             20,
             &|c, seed| {
@@ -4740,12 +4525,7 @@ mod tests {
 
     // --- The command handlers of the RPC server side. -------------------------------------
 
-    v0w!(
-        old_bind,
-        f_00426a98__generated,
-        new_bind,
-        sce_sif_rpc_request_bind_a
-    );
+    v0w!(new_bind, sce_sif_rpc_request_bind_a);
 
     /// The server data is found (the packet takes its words) or not (zeros); either way the
     /// reply goes out through `isceSifSendCmd` (its arguments compared, result returned).
@@ -4753,7 +4533,6 @@ mod tests {
     fn request_bind_matches() {
         install_fakes_w3();
         boundary_mapped(
-            old_bind,
             new_bind,
             8,
             &|c, seed| {
@@ -4776,7 +4555,6 @@ mod tests {
     #[test]
     fn request_call_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00426c88__generated,
             sce_sif_rpc_request_call_a,
             12,
             &|c, seed| {
@@ -4810,12 +4588,7 @@ mod tests {
 
     // --- Queues and requests. -------------------------------------------------------------
 
-    v0w!(
-        old_next_request,
-        f_004271d8__generated,
-        new_next_request,
-        sce_sif_get_next_request_a
-    );
+    v0w!(new_next_request, sce_sif_get_next_request_a);
 
     /// An empty queue (busy word cleared) and one with requests (taken: busy set, head moves
     /// on); `DIntr`/`EIntr` compared.
@@ -4823,7 +4596,6 @@ mod tests {
     fn sce_sif_get_next_request_matches() {
         install_fakes_w3();
         boundary_mapped(
-            old_next_request,
             new_next_request,
             6,
             &|c, seed| {
@@ -4839,12 +4611,7 @@ mod tests {
         );
     }
 
-    v0w!(
-        old_set_queue,
-        f_00426f48__generated,
-        new_set_queue,
-        sce_sif_set_rpc_queue_a
-    );
+    v0w!(new_set_queue, sce_sif_set_rpc_queue_a);
 
     /// The pool's queue list: empty (the queue becomes its head), one queue, three queues (the
     /// walk goes to the last).
@@ -4852,7 +4619,6 @@ mod tests {
     fn sce_sif_set_rpc_queue_matches() {
         install_fakes_w3();
         boundary_mapped(
-            old_set_queue,
             new_set_queue,
             9,
             &|c, seed| {
@@ -4870,12 +4636,7 @@ mod tests {
         );
     }
 
-    v0w!(
-        old_remove_rpc,
-        f_004270b0__generated,
-        new_remove_rpc,
-        sce_sif_remove_rpc_a
-    );
+    v0w!(new_remove_rpc, sce_sif_remove_rpc_a);
 
     /// Seed % 7: the entry is the head, the second, the third (the walk), the last, not in the
     /// list, and the list is empty; the seventh is the head again.
@@ -4883,7 +4644,6 @@ mod tests {
     fn sce_sif_remove_rpc_matches() {
         install_fakes_w3();
         boundary_mapped(
-            old_remove_rpc,
             new_remove_rpc,
             14,
             &|c, seed| {
@@ -4908,12 +4668,7 @@ mod tests {
         );
     }
 
-    v0w!(
-        old_remove_queue,
-        f_00427148__generated,
-        new_remove_queue,
-        sce_sif_remove_rpc_queue_a
-    );
+    v0w!(new_remove_queue, sce_sif_remove_rpc_queue_a);
 
     /// As `sceSifRemoveRpc`, over the pool's queue list (head word `SIF_RPC_STATE + 0x28`,
     /// next pointer `+0x14`).
@@ -4921,7 +4676,6 @@ mod tests {
     fn sce_sif_remove_rpc_queue_matches() {
         install_fakes_w3();
         boundary_mapped(
-            old_remove_queue,
             new_remove_queue,
             14,
             &|c, seed| {
@@ -4987,14 +4741,7 @@ mod tests {
     #[test]
     fn sce_sif_exec_request_matches() {
         install_fakes_w3();
-        boundary_mapped(
-            ssx3_ee::s15::f_00427230__generated,
-            sce_sif_exec_request_a,
-            144,
-            &exec_fixture,
-            exec_map,
-            &[],
-        );
+        boundary_mapped(sce_sif_exec_request_a, 144, &exec_fixture, exec_map, &[]);
     }
 
     /// The typed reply by `sceSifSendCmd` that is never accepted halts once.

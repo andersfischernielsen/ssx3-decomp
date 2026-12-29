@@ -708,7 +708,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -806,7 +805,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $cfg:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read64(CFG + $cfg);
                 c.g[V0][0] = v;
@@ -852,28 +851,24 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
+        hook(0x0031_7d70, fake_cmem_alloc, prev_cell(fake_cmem_alloc));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_cmem_alloc,
-            prev_cell(fake_cmem_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003506D8),
+            0x0035_06d8,
             fake_dead_node_ctor,
             prev_cell(fake_dead_node_ctor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D19B8),
+            0x002d_19b8,
             fake_obj_trigger_hook,
             prev_cell(fake_obj_trigger_hook),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1A78),
+            0x002d_1a78,
             fake_run_obj_script0_hook,
             prev_cell(fake_run_obj_script0_hook),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1A30),
+            0x002d_1a30,
             fake_run_obj_script3_hook,
             prev_cell(fake_run_obj_script3_hook),
         );
@@ -931,12 +926,6 @@ mod tests {
     // record index, allocation answer with zero/sign-extended/high-only bits, and the
     // constructor's whole answer.
 
-    fn old_replace(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_0034fe28__generated(c);
-        finish(c, ra, true);
-    }
-
     fn new_replace(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_world_obj_replace_with_dead_node(c);
@@ -945,7 +934,7 @@ mod tests {
 
     #[test]
     fn world_obj_replace_with_dead_node_boundary() {
-        fakes::boundary(old_replace, new_replace, 64, &|c, seed| {
+        fakes::boundary(new_replace, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_REPLACE);
             fill(c, &mut r, NODE_OBJ, 0x40 / 4);
             let vt = fakes::vtable(c, &mut r, &[VT_DELETE]);
@@ -978,12 +967,6 @@ mod tests {
     // Branches: model count zero or negative (early false), positive count with no animation,
     // animation on the first, a middle and the last entry, and high bits on the `this` pointer.
 
-    fn old_has_anim(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_00350698__generated(c);
-        finish(c, ra, true);
-    }
-
     fn new_has_anim(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_instance_has_anim_nodes(c);
@@ -993,7 +976,6 @@ mod tests {
     #[test]
     fn instance_has_anim_nodes_boundary() {
         fakes::boundary_mapped(
-            old_has_anim,
             new_has_anim,
             64,
             &|c, seed| {
@@ -1049,12 +1031,6 @@ mod tests {
         }
     }
 
-    fn old_node_matrix(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_0034fed8__generated(c);
-        finish_vu(c, ra, false);
-    }
-
     fn new_node_matrix(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_instance_get_node_matrix(c);
@@ -1064,7 +1040,6 @@ mod tests {
     #[test]
     fn instance_get_node_matrix_boundary() {
         fakes::boundary_mapped(
-            old_node_matrix,
             new_node_matrix,
             160,
             &|c, seed| {
@@ -1154,12 +1129,6 @@ mod tests {
     // this null (flags written through the low RAM pointer at 0x18, no v-table call) and
     // non-null (slot 1 called with the adjusted this and flags 3).
 
-    fn old_kill(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_0034fd90__generated(c);
-        finish(c, ra, true);
-    }
-
     fn new_kill(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_world_obj_kill(c);
@@ -1168,7 +1137,7 @@ mod tests {
 
     #[test]
     fn world_obj_kill_boundary() {
-        fakes::boundary(old_kill, new_kill, 64, &|c, seed| {
+        fakes::boundary(new_kill, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_KILL);
             fill(c, &mut r, INST, 0x40 / 4);
             fill(c, &mut r, NODE_OBJ, 0x40 / 4);
@@ -1209,12 +1178,6 @@ mod tests {
     // best unchanged (all distances <= 0) and best updated, edge/zero/wide floats, and the
     // VU0 leftover state (VF3/VF4/VF5, VF6.x, ACC.x) compared through VUOUT.
 
-    fn old_bound_box(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_00350570__generated(c);
-        finish_vu(c, ra, true);
-    }
-
     fn new_bound_box(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_world_obj_get_bound_box(c);
@@ -1224,7 +1187,6 @@ mod tests {
     #[test]
     fn world_obj_get_bound_box_boundary() {
         fakes::boundary_mapped(
-            old_bound_box,
             new_bound_box,
             64,
             &|c, seed| {
@@ -1284,12 +1246,6 @@ mod tests {
     // matrix, random scales and matrices, and the VU0 state after each bone compared through
     // VUOUT.
 
-    fn old_build_matrices(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_00350288__generated(c);
-        finish_vu(c, ra, true);
-    }
-
     fn new_build_matrices(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_world_obj_build_matrices_2(c);
@@ -1299,7 +1255,6 @@ mod tests {
     #[test]
     fn world_obj_build_matrices_boundary() {
         fakes::boundary_mapped(
-            old_build_matrices,
             new_build_matrices,
             64,
             &|c, seed| {
@@ -1354,12 +1309,6 @@ mod tests {
     // script hook; the hook's whole 64-bit answer is returned; noncanonical high words and zero
     // values in each lane are supplied.
 
-    fn old_run_script(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_0034fe00__generated(c);
-        finish(c, ra, true);
-    }
-
     fn new_run_script(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_mod_obj_run_script_event_19b8(c);
@@ -1368,7 +1317,7 @@ mod tests {
 
     #[test]
     fn mod_obj_run_script_event_19b8_boundary() {
-        fakes::boundary(old_run_script, new_run_script, 48, &|c, seed| {
+        fakes::boundary(new_run_script, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_RUN_SCRIPT);
             put64(c, CFG + CFG_HOOK_RET, pick64(&mut r, seed));
             c.g[A0][0] = pick64(&mut r, seed + 1);
@@ -1385,12 +1334,6 @@ mod tests {
     // whole values) forwarded to the script hook; the hook's whole answer returned. The caller's
     // `a1`..`a3` are stale and ignored by both hooks.
 
-    fn old_init_script(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_0034fca0__generated(c);
-        finish(c, ra, true);
-    }
-
     fn new_init_script(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_world_obj_run_instance_script_1a78(c);
@@ -1399,7 +1342,7 @@ mod tests {
 
     #[test]
     fn world_obj_run_instance_script_1a78_boundary() {
-        fakes::boundary(old_init_script, new_init_script, 48, &|c, seed| {
+        fakes::boundary(new_init_script, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_INIT_SCRIPT);
             fill(c, &mut r, NODE_OBJ, 0x40 / 4);
             let rec = match seed % 5 {
@@ -1424,12 +1367,6 @@ mod tests {
         });
     }
 
-    fn old_update_script(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_0034fce0__generated(c);
-        finish(c, ra, true);
-    }
-
     fn new_update_script(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_world_obj_run_update_script(c);
@@ -1438,7 +1375,7 @@ mod tests {
 
     #[test]
     fn world_obj_run_update_script_boundary() {
-        fakes::boundary(old_update_script, new_update_script, 48, &|c, seed| {
+        fakes::boundary(new_update_script, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_UPDATE_SCRIPT);
             fill(c, &mut r, NODE_OBJ, 0x40 / 4);
             let rec = match seed % 5 {

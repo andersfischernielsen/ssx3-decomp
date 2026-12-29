@@ -296,7 +296,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world_painter::{
@@ -412,10 +411,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -424,155 +420,99 @@ mod tests {
 
     // --- tWPIGD_Surface_LoadState (0x002bec60). ----------------------------------------------
 
-    pair_void!(
-        old_twpigd_surface_load_state,
-        new_twpigd_surface_load_state,
-        ssx3_ee::s08::f_002bec60__generated,
-        a_twpigd_surface_load_state
-    );
+    pair_void!(new_twpigd_surface_load_state, a_twpigd_surface_load_state);
 
     #[test]
     fn twpigd_surface_load_state_boundary() {
         const ENTRY: u32 = 0x002b_ec60;
         // Branches: first virtual read returns (second read follows) or unwinds (early return);
         // second read returns or unwinds (early return). Every branch is reached.
-        fakes::boundary(
-            old_twpigd_surface_load_state,
-            new_twpigd_surface_load_state,
-            96,
-            &|c, seed| setup_transfer::<WpSurface>(c, seed, ENTRY, REPLAY_FRAME_READ_SLOT),
-        );
+        fakes::boundary(new_twpigd_surface_load_state, 96, &|c, seed| {
+            setup_transfer::<WpSurface>(c, seed, ENTRY, REPLAY_FRAME_READ_SLOT)
+        });
     }
 
     // --- tWPIGD_Mix_SaveState (0x002bf3e0). ---------------------------------------------------
 
-    pair_void!(
-        old_twpigd_mix_save_state,
-        new_twpigd_mix_save_state,
-        ssx3_ee::s08::f_002bf3e0__generated,
-        a_twpigd_mix_save_state
-    );
+    pair_void!(new_twpigd_mix_save_state, a_twpigd_mix_save_state);
 
     #[test]
     fn twpigd_mix_save_state_boundary() {
         const ENTRY: u32 = 0x002b_f3e0;
         // Branches: first virtual write returns (second write follows) or unwinds (early
         // return); second write returns or unwinds (early return). Every branch is reached.
-        fakes::boundary(
-            old_twpigd_mix_save_state,
-            new_twpigd_mix_save_state,
-            96,
-            &|c, seed| setup_transfer::<WpMix>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
-        );
+        fakes::boundary(new_twpigd_mix_save_state, 96, &|c, seed| {
+            setup_transfer::<WpMix>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT)
+        });
     }
 
     // --- tWPIGD_Ambience_SaveState (0x002bf448). ----------------------------------------------
 
-    pair_void!(
-        old_twpigd_ambience_save_state,
-        new_twpigd_ambience_save_state,
-        ssx3_ee::s08::f_002bf448__generated,
-        a_twpigd_ambience_save_state
-    );
+    pair_void!(new_twpigd_ambience_save_state, a_twpigd_ambience_save_state);
 
     #[test]
     fn twpigd_ambience_save_state_boundary() {
         const ENTRY: u32 = 0x002b_f448;
         // Branches: first virtual write returns (second write follows) or unwinds (early
         // return); second write returns or unwinds (early return). Every branch is reached.
-        fakes::boundary(
-            old_twpigd_ambience_save_state,
-            new_twpigd_ambience_save_state,
-            96,
-            &|c, seed| setup_transfer::<WpAmbience>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
-        );
+        fakes::boundary(new_twpigd_ambience_save_state, 96, &|c, seed| {
+            setup_transfer::<WpAmbience>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT)
+        });
     }
 
     // --- tWPIGD_Speech_SaveState (0x002bf4b0). ------------------------------------------------
 
-    pair_void!(
-        old_twpigd_speech_save_state,
-        new_twpigd_speech_save_state,
-        ssx3_ee::s08::f_002bf4b0__generated,
-        a_twpigd_speech_save_state
-    );
+    pair_void!(new_twpigd_speech_save_state, a_twpigd_speech_save_state);
 
     #[test]
     fn twpigd_speech_save_state_boundary() {
         const ENTRY: u32 = 0x002b_f4b0;
         // Branches: first virtual write returns (second write follows) or unwinds (early
         // return); second write returns or unwinds (early return). Every branch is reached.
-        fakes::boundary(
-            old_twpigd_speech_save_state,
-            new_twpigd_speech_save_state,
-            96,
-            &|c, seed| setup_transfer::<WpSpeech>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
-        );
+        fakes::boundary(new_twpigd_speech_save_state, 96, &|c, seed| {
+            setup_transfer::<WpSpeech>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT)
+        });
     }
 
     // --- tWPIGD_Camera_SaveState (0x002bf518). ------------------------------------------------
 
-    pair_void!(
-        old_twpigd_camera_save_state,
-        new_twpigd_camera_save_state,
-        ssx3_ee::s08::f_002bf518__generated,
-        a_twpigd_camera_save_state
-    );
+    pair_void!(new_twpigd_camera_save_state, a_twpigd_camera_save_state);
 
     #[test]
     fn twpigd_camera_save_state_boundary() {
         const ENTRY: u32 = 0x002b_f518;
         // Branches: first virtual write returns (second write follows) or unwinds (early
         // return); second write returns or unwinds (early return). Every branch is reached.
-        fakes::boundary(
-            old_twpigd_camera_save_state,
-            new_twpigd_camera_save_state,
-            96,
-            &|c, seed| setup_transfer::<WpCamera>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
-        );
+        fakes::boundary(new_twpigd_camera_save_state, 96, &|c, seed| {
+            setup_transfer::<WpCamera>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT)
+        });
     }
 
     // --- tWPIGD_SkyBox_SaveState (0x002bfa38). ------------------------------------------------
 
-    pair_void!(
-        old_twpigd_sky_box_save_state,
-        new_twpigd_sky_box_save_state,
-        ssx3_ee::s08::f_002bfa38__generated,
-        a_twpigd_sky_box_save_state
-    );
+    pair_void!(new_twpigd_sky_box_save_state, a_twpigd_sky_box_save_state);
 
     #[test]
     fn twpigd_sky_box_save_state_boundary() {
         const ENTRY: u32 = 0x002b_fa38;
         // Branches: first virtual write returns (second write follows) or unwinds (early
         // return); second write returns or unwinds (early return). Every branch is reached.
-        fakes::boundary(
-            old_twpigd_sky_box_save_state,
-            new_twpigd_sky_box_save_state,
-            96,
-            &|c, seed| setup_transfer::<WpSkyBox>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
-        );
+        fakes::boundary(new_twpigd_sky_box_save_state, 96, &|c, seed| {
+            setup_transfer::<WpSkyBox>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT)
+        });
     }
 
     // --- tWPIGD_Surface_SaveState (0x002bfcc8). -----------------------------------------------
 
-    pair_void!(
-        old_twpigd_surface_save_state,
-        new_twpigd_surface_save_state,
-        ssx3_ee::s08::f_002bfcc8__generated,
-        a_twpigd_surface_save_state
-    );
+    pair_void!(new_twpigd_surface_save_state, a_twpigd_surface_save_state);
 
     #[test]
     fn twpigd_surface_save_state_boundary() {
         const ENTRY: u32 = 0x002b_fcc8;
         // Branches: first virtual write returns (second write follows) or unwinds (early
         // return); second write returns or unwinds (early return). Every branch is reached.
-        fakes::boundary(
-            old_twpigd_surface_save_state,
-            new_twpigd_surface_save_state,
-            96,
-            &|c, seed| setup_transfer::<WpSurface>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT),
-        );
+        fakes::boundary(new_twpigd_surface_save_state, 96, &|c, seed| {
+            setup_transfer::<WpSurface>(c, seed, ENTRY, REPLAY_FRAME_WRITE_SLOT)
+        });
     }
 }

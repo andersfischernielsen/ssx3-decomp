@@ -966,7 +966,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1066,12 +1065,18 @@ mod tests {
 
     // --- Gated fake callees. -------------------------------------------------------------------
 
+    /// Each fake `black_box`es its own name: in the skeleton build every `__generated` body is
+    /// the same panic stub, so fakes with the same body (all the `v0 = 0` ones, among them
+    /// `fake_stats_update` and `fake_stats_render`) would be folded into one function, and
+    /// `hook`/`prev_cell`, which know a fake by its address, would leave all but the first slot
+    /// running their ports. `arm` asserts that the addresses differ.
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block;)*) => {
             $(
                 fn $name($c: &mut Cpu) {
+                    std::hint::black_box(concat!(module_path!(), "::", stringify!($name)));
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                     $c.pc = $c.g[RA][0] as u32;
@@ -1084,9 +1089,19 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
+                    let all: &[fn(&mut Cpu)] = &[$($name),*];
+                    for (i, f) in all.iter().enumerate() {
+                        for g in &all[..i] {
+                            assert_ne!(
+                                *f as usize,
+                                *g as usize,
+                                "two ssxappdtor fakes were folded into one"
+                            );
+                        }
+                    }
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1125,7 +1140,7 @@ mod tests {
         fake_sprintf s08 OVERRIDE_002C27C0 f_002c27c0__generated |c| {
             // The typed side formats the hint line natively: run the real producer here and
             // leave its call out of the comparison (its text lands in the stack window).
-            fakes::fold(c, ssx3_ee::s08::f_002c27c0__generated);
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         };
         fake_stats_update s09 OVERRIDE_002D21B0 f_002d21b0__generated |c| {
             c.g[V0][0] = 0;
@@ -1155,12 +1170,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1182,13 +1192,10 @@ mod tests {
                 /// low word used for the vtable store.
                 #[test]
                 fn $test() {
-                    fn old(c: &mut Cpu) {
-                        ssx3_ee::s06::$gen(c);
-                    }
                     fn new(c: &mut Cpu) {
                         $adapter(c);
                     }
-                    fakes::boundary(old, new, 32, &|c, seed| {
+                    fakes::boundary( new, 32, &|c, seed| {
                         let mut r = prepare(c, seed, $addr);
                         fill(c, &mut r, OBJ, 0x40 / 4);
                         c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -1204,16 +1211,11 @@ mod tests {
     // manager base destructor with the whole incoming self and flags; high bits on self are
     // dropped for the string addresses and kept for the base call.
 
-    pair_u64!(
-        old_ssx_app_dtor,
-        new_ssx_app_dtor,
-        ssx3_ee::s06::f_002438f0__generated,
-        a_ssx_app_dtor
-    );
+    pair_u64!(new_ssx_app_dtor, a_ssx_app_dtor);
 
     #[test]
     fn ssx_app_dtor_boundary() {
-        fakes::boundary(old_ssx_app_dtor, new_ssx_app_dtor, 32, &|c, seed| {
+        fakes::boundary(new_ssx_app_dtor, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0024_38f0);
             fill(c, &mut r, OBJ, 0x100 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -1376,17 +1378,11 @@ mod tests {
     // left by 2, flag base stored at gp-0x6a0 and the index in the record; both whole
     // incoming a0 high bits and sign-extended table word result are checked.
 
-    pair_u64!(
-        old_pause_stack_set_base,
-        new_pause_stack_set_base,
-        ssx3_ee::s06::f_00244240__generated,
-        a_pause_stack_set_base
-    );
+    pair_u64!(new_pause_stack_set_base, a_pause_stack_set_base);
 
     #[test]
     fn pause_stack_set_base_boundary() {
         fakes::boundary_mapped(
-            old_pause_stack_set_base,
             new_pause_stack_set_base,
             32,
             &|c, seed| {
@@ -1435,17 +1431,11 @@ mod tests {
     // Leaf: no branches; returns the whole 64-bit second argument (noncanonical high words
     // included).
 
-    pair_u64!(
-        old_generic_stream_pause_v02,
-        new_generic_stream_pause_v02,
-        ssx3_ee::s06::f_002443f0__generated,
-        a_generic_stream_pause_v02
-    );
+    pair_u64!(new_generic_stream_pause_v02, a_generic_stream_pause_v02);
 
     #[test]
     fn generic_stream_pause_v02_boundary() {
         fakes::boundary_mapped(
-            old_generic_stream_pause_v02,
             new_generic_stream_pause_v02,
             32,
             &|c, seed| {
@@ -1464,103 +1454,73 @@ mod tests {
     // (the virtual target is the fixture stand-in `fakes::FAKE`); whole incoming self/flags
     // reach the base process dtor.
 
-    pair_u64!(
-        old_vfx_process_dtor,
-        new_vfx_process_dtor,
-        ssx3_ee::s06::f_00244410__generated,
-        a_vfx_process_dtor
-    );
+    pair_u64!(new_vfx_process_dtor, a_vfx_process_dtor);
 
     #[test]
     fn vfx_process_dtor_boundary() {
-        fakes::boundary(
-            old_vfx_process_dtor,
-            new_vfx_process_dtor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_4410);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, OBJ2, 0x60 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                let obj = if seed % 2 == 0 { 0 } else { OBJ2 };
-                put32(c, OBJ + PROCESS_OWNED, obj);
-                put32(c, OBJ2 + VFX_OBJECT_VTABLE, VT);
-                adopt_manager(c, seed, true);
-                set_slot(c, VT, SLOT_DTOR_DELTA, delta_for(seed, &mut r), fakes::FAKE);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_vfx_process_dtor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_4410);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, OBJ2, 0x60 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            let obj = if seed % 2 == 0 { 0 } else { OBJ2 };
+            put32(c, OBJ + PROCESS_OWNED, obj);
+            put32(c, OBJ2 + VFX_OBJECT_VTABLE, VT);
+            adopt_manager(c, seed, true);
+            set_slot(c, VT, SLOT_DTOR_DELTA, delta_for(seed, &mut r), fakes::FAKE);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- VfxProcess_Update / Render (0x244478 / 0x2444a8). -----------------------------------
     // Straight line: owned object at +0x10, vtable pointer at object+0x44, slot +0x10 or
     // +0x18 with signed delta edges; virtual target is the fixture stand-in `fakes::FAKE`.
 
-    pair_u64!(
-        old_vfx_process_update,
-        new_vfx_process_update,
-        ssx3_ee::s06::f_00244478__generated,
-        a_vfx_process_update
-    );
+    pair_u64!(new_vfx_process_update, a_vfx_process_update);
 
     #[test]
     fn vfx_process_update_boundary() {
-        fakes::boundary(
-            old_vfx_process_update,
-            new_vfx_process_update,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_4478);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, OBJ2, 0x60 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                put32(c, OBJ + PROCESS_OWNED, OBJ2);
-                put32(c, OBJ2 + VFX_OBJECT_VTABLE, VT);
-                adopt_manager(c, seed, true);
-                set_slot(
-                    c,
-                    VT,
-                    SLOT_UPDATE_DELTA,
-                    delta_for(seed, &mut r),
-                    fakes::FAKE,
-                );
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
+        fakes::boundary(new_vfx_process_update, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_4478);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, OBJ2, 0x60 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            put32(c, OBJ + PROCESS_OWNED, OBJ2);
+            put32(c, OBJ2 + VFX_OBJECT_VTABLE, VT);
+            adopt_manager(c, seed, true);
+            set_slot(
+                c,
+                VT,
+                SLOT_UPDATE_DELTA,
+                delta_for(seed, &mut r),
+                fakes::FAKE,
+            );
+            c.g[A0][0] = OBJ as u64;
+        });
     }
 
-    pair_u64!(
-        old_vfx_process_render,
-        new_vfx_process_render,
-        ssx3_ee::s06::f_002444a8__generated,
-        a_vfx_process_render
-    );
+    pair_u64!(new_vfx_process_render, a_vfx_process_render);
 
     #[test]
     fn vfx_process_render_boundary() {
-        fakes::boundary(
-            old_vfx_process_render,
-            new_vfx_process_render,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_44a8);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, OBJ2, 0x60 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                put32(c, OBJ + PROCESS_OWNED, OBJ2);
-                put32(c, OBJ2 + VFX_OBJECT_VTABLE, VT);
-                adopt_manager(c, seed, true);
-                set_slot(
-                    c,
-                    VT,
-                    SLOT_RENDER_DELTA,
-                    delta_for(seed, &mut r),
-                    fakes::FAKE,
-                );
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
+        fakes::boundary(new_vfx_process_render, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_44a8);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, OBJ2, 0x60 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            put32(c, OBJ + PROCESS_OWNED, OBJ2);
+            put32(c, OBJ2 + VFX_OBJECT_VTABLE, VT);
+            adopt_manager(c, seed, true);
+            set_slot(
+                c,
+                VT,
+                SLOT_RENDER_DELTA,
+                delta_for(seed, &mut r),
+                fakes::FAKE,
+            );
+            c.g[A0][0] = OBJ as u64;
+        });
     }
 
     // --- GMHandler destructors. --------------------------------------------------------------
@@ -1639,195 +1599,135 @@ mod tests {
     // Branches: owned object at +0x10 null vs non-null; vtable pointer at object+0x4, slot-1
     // virtual with signed delta edges; whole self/flags reach the base process dtor.
 
-    pair_u64!(
-        old_aivfx_process_dtor,
-        new_aivfx_process_dtor,
-        ssx3_ee::s06::f_002448e0__generated,
-        a_aivfx_process_dtor
-    );
+    pair_u64!(new_aivfx_process_dtor, a_aivfx_process_dtor);
 
     #[test]
     fn aivfx_process_dtor_boundary() {
-        fakes::boundary(
-            old_aivfx_process_dtor,
-            new_aivfx_process_dtor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_48e0);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, OBJ2, 0x60 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                let obj = if seed % 2 == 0 { 0 } else { OBJ2 };
-                put32(c, OBJ + PROCESS_OWNED, obj);
-                put32(c, OBJ2 + AIVFX_OBJECT_VTABLE, VT);
-                adopt_manager(c, seed, false);
-                set_slot(c, VT, SLOT_DTOR_DELTA, delta_for(seed, &mut r), fakes::FAKE);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_aivfx_process_dtor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_48e0);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, OBJ2, 0x60 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            let obj = if seed % 2 == 0 { 0 } else { OBJ2 };
+            put32(c, OBJ + PROCESS_OWNED, obj);
+            put32(c, OBJ2 + AIVFX_OBJECT_VTABLE, VT);
+            adopt_manager(c, seed, false);
+            set_slot(c, VT, SLOT_DTOR_DELTA, delta_for(seed, &mut r), fakes::FAKE);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- AIVfxProcess_Update / Render (0x244948 / 0x244978). --------------------------------
     // Straight line: owned object at +0x10, vtable pointer at object+0x4, slot +0x10 or +0x18
     // with signed delta edges.
 
-    pair_u64!(
-        old_aivfx_process_update,
-        new_aivfx_process_update,
-        ssx3_ee::s06::f_00244948__generated,
-        a_aivfx_process_update
-    );
+    pair_u64!(new_aivfx_process_update, a_aivfx_process_update);
 
     #[test]
     fn aivfx_process_update_boundary() {
-        fakes::boundary(
-            old_aivfx_process_update,
-            new_aivfx_process_update,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_4948);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, OBJ2, 0x60 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                put32(c, OBJ + PROCESS_OWNED, OBJ2);
-                put32(c, OBJ2 + AIVFX_OBJECT_VTABLE, VT);
-                adopt_manager(c, seed, false);
-                set_slot(
-                    c,
-                    VT,
-                    SLOT_UPDATE_DELTA,
-                    delta_for(seed, &mut r),
-                    fakes::FAKE,
-                );
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
+        fakes::boundary(new_aivfx_process_update, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_4948);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, OBJ2, 0x60 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            put32(c, OBJ + PROCESS_OWNED, OBJ2);
+            put32(c, OBJ2 + AIVFX_OBJECT_VTABLE, VT);
+            adopt_manager(c, seed, false);
+            set_slot(
+                c,
+                VT,
+                SLOT_UPDATE_DELTA,
+                delta_for(seed, &mut r),
+                fakes::FAKE,
+            );
+            c.g[A0][0] = OBJ as u64;
+        });
     }
 
-    pair_u64!(
-        old_aivfx_process_render,
-        new_aivfx_process_render,
-        ssx3_ee::s06::f_00244978__generated,
-        a_aivfx_process_render
-    );
+    pair_u64!(new_aivfx_process_render, a_aivfx_process_render);
 
     #[test]
     fn aivfx_process_render_boundary() {
-        fakes::boundary(
-            old_aivfx_process_render,
-            new_aivfx_process_render,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_4978);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, OBJ2, 0x60 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                put32(c, OBJ + PROCESS_OWNED, OBJ2);
-                put32(c, OBJ2 + AIVFX_OBJECT_VTABLE, VT);
-                adopt_manager(c, seed, false);
-                set_slot(
-                    c,
-                    VT,
-                    SLOT_RENDER_DELTA,
-                    delta_for(seed, &mut r),
-                    fakes::FAKE,
-                );
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
+        fakes::boundary(new_aivfx_process_render, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_4978);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, OBJ2, 0x60 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            put32(c, OBJ + PROCESS_OWNED, OBJ2);
+            put32(c, OBJ2 + AIVFX_OBJECT_VTABLE, VT);
+            adopt_manager(c, seed, false);
+            set_slot(
+                c,
+                VT,
+                SLOT_RENDER_DELTA,
+                delta_for(seed, &mut r),
+                fakes::FAKE,
+            );
+            c.g[A0][0] = OBJ as u64;
+        });
     }
 
     // --- StatsProcess_dtor (0x2449a8). ------------------------------------------------------
     // Straight line: vtable at +0xc, operator_delete on the word at +0x10 (null, sign-extended
     // and random), then base process dtor with whole self/flags.
 
-    pair_u64!(
-        old_stats_process_dtor,
-        new_stats_process_dtor,
-        ssx3_ee::s06::f_002449a8__generated,
-        a_stats_process_dtor
-    );
+    pair_u64!(new_stats_process_dtor, a_stats_process_dtor);
 
     #[test]
     fn stats_process_dtor_boundary() {
-        fakes::boundary(
-            old_stats_process_dtor,
-            new_stats_process_dtor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_49a8);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                let owned = match seed % 4 {
-                    0 => 0,
-                    1 => OBJ2,
-                    2 => 0x8000_0000 | (seed & 0xff),
-                    _ => r.next_u32(),
-                };
-                put32(c, OBJ + PROCESS_OWNED, owned);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_stats_process_dtor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_49a8);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            let owned = match seed % 4 {
+                0 => 0,
+                1 => OBJ2,
+                2 => 0x8000_0000 | (seed & 0xff),
+                _ => r.next_u32(),
+            };
+            put32(c, OBJ + PROCESS_OWNED, owned);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- StatsProcess_Update / Render (0x2449f8 / 0x244a18). --------------------------------
     // Straight line: load the word at this+0x10 (sign-extended) and forward it to the stub.
 
-    pair_u64!(
-        old_stats_process_update,
-        new_stats_process_update,
-        ssx3_ee::s06::f_002449f8__generated,
-        a_stats_process_update
-    );
+    pair_u64!(new_stats_process_update, a_stats_process_update);
 
     #[test]
     fn stats_process_update_boundary() {
-        fakes::boundary(
-            old_stats_process_update,
-            new_stats_process_update,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_49f8);
-                fill(c, &mut r, OBJ, 0x20 / 4);
-                let owned = match seed % 4 {
-                    0 => 0,
-                    1 => OBJ2,
-                    2 => 0x8000_0000 | (seed & 0xff),
-                    _ => r.next_u32(),
-                };
-                put32(c, OBJ + PROCESS_OWNED, owned);
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
+        fakes::boundary(new_stats_process_update, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_49f8);
+            fill(c, &mut r, OBJ, 0x20 / 4);
+            let owned = match seed % 4 {
+                0 => 0,
+                1 => OBJ2,
+                2 => 0x8000_0000 | (seed & 0xff),
+                _ => r.next_u32(),
+            };
+            put32(c, OBJ + PROCESS_OWNED, owned);
+            c.g[A0][0] = OBJ as u64;
+        });
     }
 
-    pair_u64!(
-        old_stats_process_render,
-        new_stats_process_render,
-        ssx3_ee::s06::f_00244a18__generated,
-        a_stats_process_render
-    );
+    pair_u64!(new_stats_process_render, a_stats_process_render);
 
     #[test]
     fn stats_process_render_boundary() {
-        fakes::boundary(
-            old_stats_process_render,
-            new_stats_process_render,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_4a18);
-                fill(c, &mut r, OBJ, 0x20 / 4);
-                let owned = match seed % 4 {
-                    0 => 0,
-                    1 => OBJ2,
-                    2 => 0x8000_0000 | (seed & 0xff),
-                    _ => r.next_u32(),
-                };
-                put32(c, OBJ + PROCESS_OWNED, owned);
-                c.g[A0][0] = OBJ as u64;
-            },
-        );
+        fakes::boundary(new_stats_process_render, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_4a18);
+            fill(c, &mut r, OBJ, 0x20 / 4);
+            let owned = match seed % 4 {
+                0 => 0,
+                1 => OBJ2,
+                2 => 0x8000_0000 | (seed & 0xff),
+                _ => r.next_u32(),
+            };
+            put32(c, OBJ + PROCESS_OWNED, owned);
+            c.g[A0][0] = OBJ as u64;
+        });
     }
 
     // --- cFEStateProgressive_Init (0x245248). ------------------------------------------------
@@ -1836,47 +1736,40 @@ mod tests {
     // whole-register zero checks; engine loaded from +0x10 is sign-extended and forwarded.
 
     pair_u64!(
-        old_c_fe_state_progressive_init,
         new_c_fe_state_progressive_init,
-        ssx3_ee::s06::f_00245248__generated,
         a_c_fe_state_progressive_init
     );
 
     #[test]
     fn c_fe_state_progressive_init_boundary() {
-        fakes::boundary(
-            old_c_fe_state_progressive_init,
-            new_c_fe_state_progressive_init,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_5248);
-                fill(c, &mut r, OBJ, 0x80 / 4);
-                fill(c, &mut r, ENGINE, 0x20 / 4);
-                let engine_word = if seed % 4 == 0 {
-                    0x8000_0000 | ENGINE
-                } else {
-                    ENGINE
-                };
-                put32(c, OBJ + SELF_ENGINE, engine_word);
-                let (screen, text) = match seed % 8 {
-                    0 => (0u64, 0u64),
-                    1 => (0, high_bits(&mut r, seed) | OBJ2 as u64),
-                    2 => (high_bits(&mut r, seed) | OBJ2 as u64, 0),
-                    3 => (0x8000_0000_0000_0000, 0x4000_0000_0000_0000),
-                    4 => (
-                        0xffff_ffff_0000_0000 | OBJ2 as u64,
-                        0xffff_ffff_0000_0000 | OBJ2 as u64,
-                    ),
-                    5 => (OBJ2 as u64, 0x8000_0000_0000_0000),
-                    6 => (0x8000_0000_0000_0000, OBJ2 as u64),
-                    _ => (OBJ2 as u64, OBJ2 as u64),
-                };
-                put64(c, CFG + CFG_HASH, full64(&mut r));
-                put64(c, CFG + CFG_SCREEN, screen);
-                put64(c, CFG + CFG_OBJ, text);
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | OBJ as u64;
-            },
-        );
+        fakes::boundary(new_c_fe_state_progressive_init, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_5248);
+            fill(c, &mut r, OBJ, 0x80 / 4);
+            fill(c, &mut r, ENGINE, 0x20 / 4);
+            let engine_word = if seed % 4 == 0 {
+                0x8000_0000 | ENGINE
+            } else {
+                ENGINE
+            };
+            put32(c, OBJ + SELF_ENGINE, engine_word);
+            let (screen, text) = match seed % 8 {
+                0 => (0u64, 0u64),
+                1 => (0, high_bits(&mut r, seed) | OBJ2 as u64),
+                2 => (high_bits(&mut r, seed) | OBJ2 as u64, 0),
+                3 => (0x8000_0000_0000_0000, 0x4000_0000_0000_0000),
+                4 => (
+                    0xffff_ffff_0000_0000 | OBJ2 as u64,
+                    0xffff_ffff_0000_0000 | OBJ2 as u64,
+                ),
+                5 => (OBJ2 as u64, 0x8000_0000_0000_0000),
+                6 => (0x8000_0000_0000_0000, OBJ2 as u64),
+                _ => (OBJ2 as u64, OBJ2 as u64),
+            };
+            put64(c, CFG + CFG_HASH, full64(&mut r));
+            put64(c, CFG + CFG_SCREEN, screen);
+            put64(c, CFG + CFG_OBJ, text);
+            c.g[A0][0] = high_bits(&mut r, seed / 2) | OBJ as u64;
+        });
     }
 
     // --- cFEStateProgressive_OnWidgetNotify (0x2453e0). -------------------------------------
@@ -1884,16 +1777,13 @@ mod tests {
     // wrong ids and ids with a zero low word but nonzero high word.
 
     pair_u64!(
-        old_c_fe_state_progressive_on_widget_notify,
         new_c_fe_state_progressive_on_widget_notify,
-        ssx3_ee::s06::f_002453e0__generated,
         a_c_fe_state_progressive_on_widget_notify
     );
 
     #[test]
     fn c_fe_state_progressive_on_widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_c_fe_state_progressive_on_widget_notify,
             new_c_fe_state_progressive_on_widget_notify,
             32,
             &|c, seed| {
@@ -1922,26 +1812,16 @@ mod tests {
     // Straight line: vtable at +8, then UIState_dtor(this, flags) with whole 64-bit this and
     // flags (including high bits).
 
-    pair_u64!(
-        old_c_game_load_state_dtor,
-        new_c_game_load_state_dtor,
-        ssx3_ee::s06::f_002453f0__generated,
-        a_c_game_load_state_dtor
-    );
+    pair_u64!(new_c_game_load_state_dtor, a_c_game_load_state_dtor);
 
     #[test]
     fn c_game_load_state_dtor_boundary() {
-        fakes::boundary(
-            old_c_game_load_state_dtor,
-            new_c_game_load_state_dtor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_53f0);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_c_game_load_state_dtor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_53f0);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- cGameLoadState_Init (0x245418). -----------------------------------------------------
@@ -1949,47 +1829,37 @@ mod tests {
     // created screen null vs non-null (and high-only noncanonical non-null), whole BE/hash/self
     // lanes forwarded, sign-extended engine word, both ranking refreshes.
 
-    pair_u64!(
-        old_c_game_load_state_init,
-        new_c_game_load_state_init,
-        ssx3_ee::s06::f_00245418__generated,
-        a_c_game_load_state_init
-    );
+    pair_u64!(new_c_game_load_state_init, a_c_game_load_state_init);
 
     #[test]
     fn c_game_load_state_init_boundary() {
-        fakes::boundary(
-            old_c_game_load_state_init,
-            new_c_game_load_state_init,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_5418);
-                fill(c, &mut r, OBJ, 0x80 / 4);
-                let engine_word = if seed % 4 == 0 {
-                    0x8000_0000 | ENGINE
-                } else {
-                    ENGINE
-                };
-                put32(c, OBJ + SELF_ENGINE, engine_word);
-                let mode = if seed % 2 == 0 {
-                    2u8
-                } else {
-                    [0u8, 1, 7, 0x82][(seed / 2) as usize % 4]
-                };
-                put8(c, WORLD_MODE_BYTE, mode);
-                let screen = match (seed / 2) % 4 {
-                    0 => 0u64,
-                    1 => high_bits(&mut r, seed) | OBJ2 as u64,
-                    2 => 0x8000_0000_0000_0000,
-                    _ => 0xffff_ffff_0000_0000 | OBJ2 as u64,
-                };
-                put64(c, CFG + CFG_BE, high_bits(&mut r, seed / 3) | ENGINE as u64);
-                put64(c, CFG + CFG_IFACE, full64(&mut r));
-                put64(c, CFG + CFG_HASH, full64(&mut r));
-                put64(c, CFG + CFG_SCREEN, screen);
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | OBJ as u64;
-            },
-        );
+        fakes::boundary(new_c_game_load_state_init, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_5418);
+            fill(c, &mut r, OBJ, 0x80 / 4);
+            let engine_word = if seed % 4 == 0 {
+                0x8000_0000 | ENGINE
+            } else {
+                ENGINE
+            };
+            put32(c, OBJ + SELF_ENGINE, engine_word);
+            let mode = if seed % 2 == 0 {
+                2u8
+            } else {
+                [0u8, 1, 7, 0x82][(seed / 2) as usize % 4]
+            };
+            put8(c, WORLD_MODE_BYTE, mode);
+            let screen = match (seed / 2) % 4 {
+                0 => 0u64,
+                1 => high_bits(&mut r, seed) | OBJ2 as u64,
+                2 => 0x8000_0000_0000_0000,
+                _ => 0xffff_ffff_0000_0000 | OBJ2 as u64,
+            };
+            put64(c, CFG + CFG_BE, high_bits(&mut r, seed / 3) | ENGINE as u64);
+            put64(c, CFG + CFG_IFACE, full64(&mut r));
+            put64(c, CFG + CFG_HASH, full64(&mut r));
+            put64(c, CFG + CFG_SCREEN, screen);
+            c.g[A0][0] = high_bits(&mut r, seed / 2) | OBJ as u64;
+        });
     }
 
     // --- cGameLoadState_TransitionIn (0x2454f8). ---------------------------------------------
@@ -2002,56 +1872,49 @@ mod tests {
     // signed zero, large values).
 
     pair_u64!(
-        old_c_game_load_state_transition_in,
         new_c_game_load_state_transition_in,
-        ssx3_ee::s06::f_002454f8__generated,
         a_c_game_load_state_transition_in
     );
 
     #[test]
     fn c_game_load_state_transition_in_boundary() {
-        fakes::boundary(
-            old_c_game_load_state_transition_in,
-            new_c_game_load_state_transition_in,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_54f8);
-                let raw = hint_fixture::timer(c, seed);
-                fill(c, &mut r, OBJ, 0x80 / 4);
-                fill(c, &mut r, APP, 0x40 / 4);
-                put32(c, GAME_GP.wrapping_add(GP_APP_MAN), APP);
-                put32(c, APP + APP_MAN_TIMER, raw);
-                let screen_word = if (seed / 4) % 3 == 0 {
-                    0x8000_0000 | OBJ2
-                } else {
-                    OBJ2
-                };
-                put32(c, OBJ + SELF_SCREEN, screen_word);
-                let obj = if seed % 2 == 0 {
-                    0u64
-                } else {
-                    match (seed / 4) % 4 {
-                        0 => high_bits(&mut r, seed) | OBJ2 as u64,
-                        1 => 0x8000_0000_0000_0000,
-                        2 => 0xffff_ffff_0000_0000 | OBJ2 as u64,
-                        _ => OBJ2 as u64,
-                    }
-                };
-                let refresh = if (seed / 2) % 2 == 0 {
-                    0u64
-                } else {
-                    match (seed / 4) % 4 {
-                        0 => 1,
-                        1 => 0x8000_0000_0000_0000,
-                        2 => 0xffff_ffff_0000_0001,
-                        _ => full64(&mut r),
-                    }
-                };
-                put64(c, CFG + CFG_HASH, high_bits(&mut r, seed / 3) | 0x1357_2468);
-                put64(c, CFG + CFG_OBJ, obj);
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | OBJ as u64;
-                c.g[A1][0] = refresh;
-            },
-        );
+        fakes::boundary(new_c_game_load_state_transition_in, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_54f8);
+            let raw = hint_fixture::timer(c, seed);
+            fill(c, &mut r, OBJ, 0x80 / 4);
+            fill(c, &mut r, APP, 0x40 / 4);
+            put32(c, GAME_GP.wrapping_add(GP_APP_MAN), APP);
+            put32(c, APP + APP_MAN_TIMER, raw);
+            let screen_word = if (seed / 4) % 3 == 0 {
+                0x8000_0000 | OBJ2
+            } else {
+                OBJ2
+            };
+            put32(c, OBJ + SELF_SCREEN, screen_word);
+            let obj = if seed % 2 == 0 {
+                0u64
+            } else {
+                match (seed / 4) % 4 {
+                    0 => high_bits(&mut r, seed) | OBJ2 as u64,
+                    1 => 0x8000_0000_0000_0000,
+                    2 => 0xffff_ffff_0000_0000 | OBJ2 as u64,
+                    _ => OBJ2 as u64,
+                }
+            };
+            let refresh = if (seed / 2) % 2 == 0 {
+                0u64
+            } else {
+                match (seed / 4) % 4 {
+                    0 => 1,
+                    1 => 0x8000_0000_0000_0000,
+                    2 => 0xffff_ffff_0000_0001,
+                    _ => full64(&mut r),
+                }
+            };
+            put64(c, CFG + CFG_HASH, high_bits(&mut r, seed / 3) | 0x1357_2468);
+            put64(c, CFG + CFG_OBJ, obj);
+            c.g[A0][0] = high_bits(&mut r, seed / 2) | OBJ as u64;
+            c.g[A1][0] = refresh;
+        });
     }
 }

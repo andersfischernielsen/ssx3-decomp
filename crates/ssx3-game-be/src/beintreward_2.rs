@@ -1257,10 +1257,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintreward_2`).
@@ -1347,7 +1345,7 @@ mod tests {
         ($name:ident, $c:ident, $shard:ident, $ov:ident, $gen:ident, $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 if check_unwind($c) {
                     return;
@@ -1704,136 +1702,120 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0015_7430, fake_test_bit, prev_cell(fake_test_bit));
+            hook(0x0015_2398, fake_event_record, prev_cell(fake_event_record));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157430),
-                fake_test_bit,
-                prev_cell(fake_test_bit),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00152398),
-                fake_event_record,
-                prev_cell(fake_event_record),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+                0x0014_dc80,
                 fake_library_instance,
                 prev_cell(fake_library_instance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_library_interface,
                 prev_cell(fake_library_interface),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00153708),
+                0x0015_3708,
                 fake_count_collected_bits,
                 prev_cell(fake_count_collected_bits),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001544D0),
+                0x0015_44d0,
                 fake_count_completed_for,
                 prev_cell(fake_count_completed_for),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001509C0),
+                0x0015_09c0,
                 fake_econ_total_earned,
                 prev_cell(fake_econ_total_earned),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158AF0),
+                0x0015_8af0,
                 fake_has_points_tier,
                 prev_cell(fake_has_points_tier),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00156A60),
+                0x0015_6a60,
                 fake_is_better_place,
                 prev_cell(fake_is_better_place),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A6F0),
+                0x0015_a6f0,
                 fake_count_new_rewards,
                 prev_cell(fake_count_new_rewards),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A628),
+                0x0015_a628,
                 fake_add_new_reward,
                 prev_cell(fake_add_new_reward),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00159080),
+                0x0015_9080,
                 fake_get_medal_reward_id,
                 prev_cell(fake_get_medal_reward_id),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A2E0),
+                0x0015_a2e0,
                 fake_is_reward_granted,
                 prev_cell(fake_is_reward_granted),
             );
+            hook(0x0015_9cd0, fake_grant_reward, prev_cell(fake_grant_reward));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00159CD0),
-                fake_grant_reward,
-                prev_cell(fake_grant_reward),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001535C0),
+                0x0015_35c0,
                 fake_count_collected_on_peak,
                 prev_cell(fake_count_collected_on_peak),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
+                0x0014_a0e0,
                 fake_get_rider_profile,
                 prev_cell(fake_get_rider_profile),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_rider_character,
                 prev_cell(fake_get_rider_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157BF0),
+                0x0015_7bf0,
                 fake_is_peak_goal_complete,
                 prev_cell(fake_is_peak_goal_complete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158C80),
+                0x0015_8c80,
                 fake_get_next_collectible_threshold,
                 prev_cell(fake_get_next_collectible_threshold),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00159170),
+                0x0015_9170,
                 fake_grant_medal_reward,
                 prev_cell(fake_grant_medal_reward),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001577E0),
+                0x0015_77e0,
                 fake_is_peak_fully_completed,
                 prev_cell(fake_is_peak_fully_completed),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001543E0),
+                0x0015_43e0,
                 fake_count_completed_on_peak,
                 prev_cell(fake_count_completed_on_peak),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158D58),
+                0x0015_8d58,
                 fake_get_next_mission_threshold,
                 prev_cell(fake_get_next_mission_threshold),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A320),
+                0x0015_a320,
                 fake_test_granted_bit,
                 prev_cell(fake_test_granted_bit),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A510),
+                0x0015_a510,
                 fake_clear_new_rewards,
                 prev_cell(fake_clear_new_rewards),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_mem_set,
-                prev_cell(fake_mem_set),
-            );
+            hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
         });
     }
 
@@ -1852,13 +1834,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                if c.pc == c.g[RA][0] as u32 {
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 if c.pc == c.g[RA][0] as u32 {
@@ -1899,67 +1875,47 @@ mod tests {
     }
 
     pair!(
-        old_be_reward_int_is_concept_art_unlocked,
         new_be_reward_int_is_concept_art_unlocked,
-        ssx3_ee::s01::f_00157de0__generated,
         a_be_reward_int_is_concept_art_unlocked
     );
     #[test]
     fn be_reward_int_is_concept_art_unlocked_boundary() {
-        fakes::boundary(
-            old_be_reward_int_is_concept_art_unlocked,
-            new_be_reward_int_is_concept_art_unlocked,
-            32,
-            &|c, seed| setup_unlocked(c, seed, 0x0015_7de0),
-        );
+        fakes::boundary(new_be_reward_int_is_concept_art_unlocked, 32, &|c, seed| {
+            setup_unlocked(c, seed, 0x0015_7de0)
+        });
     }
 
     pair!(
-        old_be_reward_int_is_toy_unlocked,
         new_be_reward_int_is_toy_unlocked,
-        ssx3_ee::s01::f_00157e20__generated,
         a_be_reward_int_is_toy_unlocked
     );
     #[test]
     fn be_reward_int_is_toy_unlocked_boundary() {
-        fakes::boundary(
-            old_be_reward_int_is_toy_unlocked,
-            new_be_reward_int_is_toy_unlocked,
-            32,
-            &|c, seed| setup_unlocked(c, seed, 0x0015_7e20),
-        );
+        fakes::boundary(new_be_reward_int_is_toy_unlocked, 32, &|c, seed| {
+            setup_unlocked(c, seed, 0x0015_7e20)
+        });
     }
 
     pair!(
-        old_be_reward_int_is_video_unlocked,
         new_be_reward_int_is_video_unlocked,
-        ssx3_ee::s01::f_00157e60__generated,
         a_be_reward_int_is_video_unlocked
     );
     #[test]
     fn be_reward_int_is_video_unlocked_boundary() {
-        fakes::boundary(
-            old_be_reward_int_is_video_unlocked,
-            new_be_reward_int_is_video_unlocked,
-            32,
-            &|c, seed| setup_unlocked(c, seed, 0x0015_7e60),
-        );
+        fakes::boundary(new_be_reward_int_is_video_unlocked, 32, &|c, seed| {
+            setup_unlocked(c, seed, 0x0015_7e60)
+        });
     }
 
     pair!(
-        old_be_reward_int_is_rider_item_unlocked,
         new_be_reward_int_is_rider_item_unlocked,
-        ssx3_ee::s01::f_00157ee0__generated,
         a_be_reward_int_is_rider_item_unlocked
     );
     #[test]
     fn be_reward_int_is_rider_item_unlocked_boundary() {
-        fakes::boundary(
-            old_be_reward_int_is_rider_item_unlocked,
-            new_be_reward_int_is_rider_item_unlocked,
-            32,
-            &|c, seed| setup_unlocked(c, seed, 0x0015_7ee0),
-        );
+        fakes::boundary(new_be_reward_int_is_rider_item_unlocked, 32, &|c, seed| {
+            setup_unlocked(c, seed, 0x0015_7ee0)
+        });
     }
 
     // --- BERewardInt_GetAudioSetting. ---------------------------------------------------------
@@ -1968,15 +1924,12 @@ mod tests {
     // profile/slot high words are ignored by the low-word stride arithmetic.
 
     pair!(
-        old_be_reward_int_get_audio_setting,
         new_be_reward_int_get_audio_setting,
-        ssx3_ee::s01::f_00158700__generated,
         a_be_reward_int_get_audio_setting
     );
     #[test]
     fn be_reward_int_get_audio_setting_boundary() {
         fakes::boundary_mapped(
-            old_be_reward_int_get_audio_setting,
             new_be_reward_int_get_audio_setting,
             64,
             &|c, seed| {
@@ -2011,15 +1964,12 @@ mod tests {
     // shifts/add.
 
     pair!(
-        old_be_reward_int_get_collectible_threshold,
         new_be_reward_int_get_collectible_threshold,
-        ssx3_ee::s01::f_00158870__generated,
         a_be_reward_int_get_collectible_threshold
     );
     #[test]
     fn be_reward_int_get_collectible_threshold_boundary() {
         fakes::boundary_mapped(
-            old_be_reward_int_get_collectible_threshold,
             new_be_reward_int_get_collectible_threshold,
             64,
             &|c, seed| {
@@ -2042,15 +1992,12 @@ mod tests {
     // collectible table.
 
     pair!(
-        old_be_reward_int_get_mission_threshold,
         new_be_reward_int_get_mission_threshold,
-        ssx3_ee::s01::f_00158890__generated,
         a_be_reward_int_get_mission_threshold
     );
     #[test]
     fn be_reward_int_get_mission_threshold_boundary() {
         fakes::boundary_mapped(
-            old_be_reward_int_get_mission_threshold,
             new_be_reward_int_get_mission_threshold,
             64,
             &|c, seed| {
@@ -2075,46 +2022,39 @@ mod tests {
     // low-word record arithmetic.
 
     pair!(
-        old_be_reward_int_get_event_best_place,
         new_be_reward_int_get_event_best_place,
-        ssx3_ee::s01::f_00158910__generated,
         a_be_reward_int_get_event_best_place
     );
     #[test]
     fn be_reward_int_get_event_best_place_boundary() {
-        fakes::boundary(
-            old_be_reward_int_get_event_best_place,
-            new_be_reward_int_get_event_best_place,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_8910);
-                let null = seed % 4 == 3;
-                let ptr = if null {
-                    0
-                } else {
-                    high_bits(&mut r, seed / 3) | EVENT_REC as u64
-                };
-                let byte = match seed % 6 {
-                    0 => 0u8,
-                    1 => 1,
-                    2 => 0x7f,
-                    3 => 0x80,
-                    4 => 0xff,
-                    _ => r.next_u32() as u8,
-                };
-                c.bus.write8(EVENT_REC + 1, byte);
-                put_cfg64(c, CFG_EVENT_RECORD, ptr);
-                if seed % 11 == 10 {
-                    put32(c, CFG_UNWIND, 0);
-                }
-                let event = high_bits(&mut r, seed / 5) | (1 + r.next_u32() % 7) as u64;
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | (r.next_u32() % 5) as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 4) | (r.next_u32() % 5) as u64;
-                c.g[A3][0] = event;
-                c.g[T0][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_reward_int_get_event_best_place, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_8910);
+            let null = seed % 4 == 3;
+            let ptr = if null {
+                0
+            } else {
+                high_bits(&mut r, seed / 3) | EVENT_REC as u64
+            };
+            let byte = match seed % 6 {
+                0 => 0u8,
+                1 => 1,
+                2 => 0x7f,
+                3 => 0x80,
+                4 => 0xff,
+                _ => r.next_u32() as u8,
+            };
+            c.bus.write8(EVENT_REC + 1, byte);
+            put_cfg64(c, CFG_EVENT_RECORD, ptr);
+            if seed % 11 == 10 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            let event = high_bits(&mut r, seed / 5) | (1 + r.next_u32() % 7) as u64;
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | (r.next_u32() % 5) as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 4) | (r.next_u32() % 5) as u64;
+            c.g[A3][0] = event;
+            c.g[T0][0] = full64(&mut r);
+        });
     }
 
     // --- BERewardInt_GetEventRecordValue. ----------------------------------------------------
@@ -2123,46 +2063,39 @@ mod tests {
     // forwarded to a2 and a3.
 
     pair!(
-        old_be_reward_int_get_event_record_value,
         new_be_reward_int_get_event_record_value,
-        ssx3_ee::s01::f_00158960__generated,
         a_be_reward_int_get_event_record_value
     );
     #[test]
     fn be_reward_int_get_event_record_value_boundary() {
-        fakes::boundary(
-            old_be_reward_int_get_event_record_value,
-            new_be_reward_int_get_event_record_value,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_8960);
-                let null = seed % 4 == 3;
-                let ptr = if null {
-                    0
-                } else {
-                    high_bits(&mut r, seed / 3) | EVENT_REC as u64
-                };
-                let word = match seed % 6 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    3 => 0x7fff_ffff,
-                    4 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                put32(c, EVENT_REC + 4, word);
-                put_cfg64(c, CFG_EVENT_RECORD, ptr);
-                if seed % 11 == 10 {
-                    put32(c, CFG_UNWIND, 0);
-                }
-                let event = high_bits(&mut r, seed / 5) | (1 + r.next_u32() % 7) as u64;
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | (r.next_u32() % 5) as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 4) | (r.next_u32() % 5) as u64;
-                c.g[A3][0] = event;
-                c.g[T0][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_reward_int_get_event_record_value, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_8960);
+            let null = seed % 4 == 3;
+            let ptr = if null {
+                0
+            } else {
+                high_bits(&mut r, seed / 3) | EVENT_REC as u64
+            };
+            let word = match seed % 6 {
+                0 => 0u32,
+                1 => 1,
+                2 => 0x8000_0000,
+                3 => 0x7fff_ffff,
+                4 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            put32(c, EVENT_REC + 4, word);
+            put_cfg64(c, CFG_EVENT_RECORD, ptr);
+            if seed % 11 == 10 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            let event = high_bits(&mut r, seed / 5) | (1 + r.next_u32() % 7) as u64;
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | (r.next_u32() % 5) as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 4) | (r.next_u32() % 5) as u64;
+            c.g[A3][0] = event;
+            c.g[T0][0] = full64(&mut r);
+        });
     }
 
     // --- BERewardInt_GetCollectibleTier / GetMissionTier. ------------------------------------
@@ -2212,35 +2145,25 @@ mod tests {
     }
 
     pair!(
-        old_be_reward_int_get_collectible_tier,
         new_be_reward_int_get_collectible_tier,
-        ssx3_ee::s01::f_001589b0__generated,
         a_be_reward_int_get_collectible_tier
     );
     #[test]
     fn be_reward_int_get_collectible_tier_boundary() {
-        fakes::boundary(
-            old_be_reward_int_get_collectible_tier,
-            new_be_reward_int_get_collectible_tier,
-            96,
-            &|c, seed| setup_tier(c, seed, 0x0015_89b0, COLLECTIBLE_THRESHOLDS),
-        );
+        fakes::boundary(new_be_reward_int_get_collectible_tier, 96, &|c, seed| {
+            setup_tier(c, seed, 0x0015_89b0, COLLECTIBLE_THRESHOLDS)
+        });
     }
 
     pair!(
-        old_be_reward_int_get_mission_tier,
         new_be_reward_int_get_mission_tier,
-        ssx3_ee::s01::f_00158a50__generated,
         a_be_reward_int_get_mission_tier
     );
     #[test]
     fn be_reward_int_get_mission_tier_boundary() {
-        fakes::boundary(
-            old_be_reward_int_get_mission_tier,
-            new_be_reward_int_get_mission_tier,
-            96,
-            &|c, seed| setup_tier(c, seed, 0x0015_8a50, MISSION_THRESHOLDS),
-        );
+        fakes::boundary(new_be_reward_int_get_mission_tier, 96, &|c, seed| {
+            setup_tier(c, seed, 0x0015_8a50, MISSION_THRESHOLDS)
+        });
     }
 
     // --- BERewardInt_HasPointsTier. ----------------------------------------------------------
@@ -2249,45 +2172,38 @@ mod tests {
     // values; callee unwind at each of the three call positions 0..2.
 
     pair!(
-        old_berewardint_has_points_tier,
         new_berewardint_has_points_tier,
-        ssx3_ee::s01::f_00158af0__generated,
         a_berewardint_has_points_tier
     );
     #[test]
     fn berewardint_has_points_tier_boundary() {
-        fakes::boundary(
-            old_berewardint_has_points_tier,
-            new_berewardint_has_points_tier,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_8af0);
-                let medal_low = (r.next_u32() % 4) as u32;
-                let (threshold, earned) = match seed % 6 {
-                    0 => (100u32, 50u64),
-                    1 => (100, 100),
-                    2 => (0xffff_ffff, u64::MAX),
-                    3 => (100, 0x0000_0001_0000_0010),
-                    4 => (0x8000_0000, u64::MAX),
-                    _ => (0x8000_0000, 1),
-                };
-                put32(
-                    c,
-                    POINTS_THRESHOLDS.wrapping_add(medal_low.wrapping_mul(4)),
-                    threshold,
-                );
-                put_cfg64(c, CFG_EARNED, earned);
-                put_cfg64(c, CFG_LIBRARY_INSTANCE, full64(&mut r));
-                put_cfg64(c, CFG_LIBRARY_INTERFACE, full64(&mut r));
-                if seed % 13 == 12 {
-                    put32(c, CFG_UNWIND, (seed / 13) % 3);
-                }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | (r.next_u32() % 4) as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | (r.next_u32() % 4) as u64;
-                c.g[A3][0] = high_bits(&mut r, seed / 4) | medal_low as u64;
-            },
-        );
+        fakes::boundary(new_berewardint_has_points_tier, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_8af0);
+            let medal_low = (r.next_u32() % 4) as u32;
+            let (threshold, earned) = match seed % 6 {
+                0 => (100u32, 50u64),
+                1 => (100, 100),
+                2 => (0xffff_ffff, u64::MAX),
+                3 => (100, 0x0000_0001_0000_0010),
+                4 => (0x8000_0000, u64::MAX),
+                _ => (0x8000_0000, 1),
+            };
+            put32(
+                c,
+                POINTS_THRESHOLDS.wrapping_add(medal_low.wrapping_mul(4)),
+                threshold,
+            );
+            put_cfg64(c, CFG_EARNED, earned);
+            put_cfg64(c, CFG_LIBRARY_INSTANCE, full64(&mut r));
+            put_cfg64(c, CFG_LIBRARY_INTERFACE, full64(&mut r));
+            if seed % 13 == 12 {
+                put32(c, CFG_UNWIND, (seed / 13) % 3);
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | (r.next_u32() % 4) as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | (r.next_u32() % 4) as u64;
+            c.g[A3][0] = high_bits(&mut r, seed / 4) | medal_low as u64;
+        });
     }
 
     // --- BERewardInt_GetNextPointsThreshold. -------------------------------------------------
@@ -2297,15 +2213,12 @@ mod tests {
     // at call positions 0..5; event back-edge (0x158c18) not reached at 60 Hz.
 
     pair!(
-        old_be_reward_int_get_next_points_threshold,
         new_be_reward_int_get_next_points_threshold,
-        ssx3_ee::s01::f_00158be0__generated,
         a_be_reward_int_get_next_points_threshold
     );
     #[test]
     fn be_reward_int_get_next_points_threshold_boundary() {
         fakes::boundary(
-            old_be_reward_int_get_next_points_threshold,
             new_be_reward_int_get_next_points_threshold,
             96,
             &|c, seed| {
@@ -2348,15 +2261,12 @@ mod tests {
     // Leaf (boundary_mapped, kernel map, no skip). Branches: none; constant pointer return.
 
     pair!(
-        old_be_reward_int_get_new_rewards,
         new_be_reward_int_get_new_rewards,
-        ssx3_ee::s01::f_00158f20__generated,
         a_be_reward_int_get_new_rewards
     );
     #[test]
     fn be_reward_int_get_new_rewards_boundary() {
         fakes::boundary_mapped(
-            old_be_reward_int_get_new_rewards,
             new_be_reward_int_get_new_rewards,
             16,
             &|c, seed| {
@@ -2373,36 +2283,29 @@ mod tests {
     // constant.
 
     pair!(
-        old_be_reward_int_get_new_reward_total,
         new_be_reward_int_get_new_reward_total,
-        ssx3_ee::s01::f_00158f30__generated,
         a_be_reward_int_get_new_reward_total
     );
     #[test]
     fn be_reward_int_get_new_reward_total_boundary() {
-        fakes::boundary(
-            old_be_reward_int_get_new_reward_total,
-            new_be_reward_int_get_new_reward_total,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_8f30);
-                let answer = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => 0x0000_0001_0000_0000,
-                    _ => full64(&mut r),
-                };
-                put_cfg64(c, CFG_COUNT_NEW_REWARDS, answer);
-                if seed % 11 == 10 {
-                    put32(c, CFG_UNWIND, 0);
-                }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_reward_int_get_new_reward_total, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_8f30);
+            let answer = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => u64::MAX,
+                3 => 0x0000_0001_0000_0000,
+                _ => full64(&mut r),
+            };
+            put_cfg64(c, CFG_COUNT_NEW_REWARDS, answer);
+            if seed % 11 == 10 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BERewardInt_GrantRivalRewards. ------------------------------------------------------
@@ -2413,59 +2316,51 @@ mod tests {
     // by the read-modify-write; unwind at call 0 and 1. Event back-edge not present.
 
     pair!(
-        old_be_reward_int_grant_rival_rewards,
         new_be_reward_int_grant_rival_rewards,
-        ssx3_ee::s01::f_00158f60__generated,
         a_be_reward_int_grant_rival_rewards
     );
     #[test]
     fn be_reward_int_grant_rival_rewards_boundary() {
-        fakes::boundary(
-            old_be_reward_int_grant_rival_rewards,
-            new_be_reward_int_grant_rival_rewards,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_8f60);
-                let scenario = seed % 12;
-                let variant = seed / 12;
-                let profile_low = (r.next_u32() % 4) as u32;
-                let slot_low = (r.next_u32() % 4) as u32;
-                let record = REWARD_BASE
-                    .wrapping_add(profile_low.wrapping_mul(REWARD_PROFILE_STRIDE))
-                    .wrapping_add(slot_low.wrapping_mul(REWARD_SLOT_STRIDE));
-                let mode = match scenario {
-                    0 => 0u64,
-                    1 => u64::MAX,
-                    2 => 3,
-                    3 => 0x0000_0001_0000_0003,
-                    4 | 5 | 10 => 1,
-                    _ => 2,
-                };
-                let bits = match scenario {
-                    5 | 8 => 0x1000u64,
-                    7 => 0x2000,
-                    9 | 10 | 11 => 0x3000,
-                    _ => 0,
-                };
-                let flags =
-                    ((r.next_u32() as u64) << 32 | (r.next_u32() as u64 & !0x3000u64)) | bits;
-                put64(c, record.wrapping_add(RECORD_FLAGS), flags);
-                if (scenario == 9 || scenario == 11) && variant == 6 {
-                    put32(c, CFG_UNWIND, 0);
-                }
-                if (scenario == 9 || scenario == 11) && variant == 7 {
-                    put32(c, CFG_UNWIND, 1);
-                }
-                if matches!(scenario, 5 | 7 | 8 | 10) && variant == 7 {
-                    put32(c, CFG_UNWIND, 0);
-                }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | profile_low as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | slot_low as u64;
-                c.g[A3][0] = full64(&mut r);
-                c.g[T0][0] = mode;
-            },
-        );
+        fakes::boundary(new_be_reward_int_grant_rival_rewards, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_8f60);
+            let scenario = seed % 12;
+            let variant = seed / 12;
+            let profile_low = (r.next_u32() % 4) as u32;
+            let slot_low = (r.next_u32() % 4) as u32;
+            let record = REWARD_BASE
+                .wrapping_add(profile_low.wrapping_mul(REWARD_PROFILE_STRIDE))
+                .wrapping_add(slot_low.wrapping_mul(REWARD_SLOT_STRIDE));
+            let mode = match scenario {
+                0 => 0u64,
+                1 => u64::MAX,
+                2 => 3,
+                3 => 0x0000_0001_0000_0003,
+                4 | 5 | 10 => 1,
+                _ => 2,
+            };
+            let bits = match scenario {
+                5 | 8 => 0x1000u64,
+                7 => 0x2000,
+                9 | 10 | 11 => 0x3000,
+                _ => 0,
+            };
+            let flags = ((r.next_u32() as u64) << 32 | (r.next_u32() as u64 & !0x3000u64)) | bits;
+            put64(c, record.wrapping_add(RECORD_FLAGS), flags);
+            if (scenario == 9 || scenario == 11) && variant == 6 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            if (scenario == 9 || scenario == 11) && variant == 7 {
+                put32(c, CFG_UNWIND, 1);
+            }
+            if matches!(scenario, 5 | 7 | 8 | 10) && variant == 7 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | profile_low as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | slot_low as u64;
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = mode;
+        });
     }
 
     // --- BERewardInt_GetMedalRewardId. -------------------------------------------------------
@@ -2474,9 +2369,7 @@ mod tests {
     // and negative whole values in both tier (t0) and kind (a3).
 
     pair!(
-        old_bereward_int_get_medal_reward_id,
         new_bereward_int_get_medal_reward_id,
-        ssx3_ee::s01::f_00159080__generated,
         a_bereward_int_get_medal_reward_id
     );
     #[test]
@@ -2504,7 +2397,6 @@ mod tests {
             0x0000_0001_0000_0002,
         ];
         fakes::boundary_mapped(
-            old_bereward_int_get_medal_reward_id,
             new_bereward_int_get_medal_reward_id,
             80,
             &|c, seed| {
@@ -2529,69 +2421,62 @@ mod tests {
     // answer flows into IsRewardGranted's a3; unwind at call positions 0, 1 and 2.
 
     pair!(
-        old_be_reward_int_grant_medal_reward,
         new_be_reward_int_grant_medal_reward,
-        ssx3_ee::s01::f_00159170__generated,
         a_be_reward_int_grant_medal_reward
     );
     #[test]
     fn be_reward_int_grant_medal_reward_boundary() {
-        fakes::boundary(
-            old_be_reward_int_grant_medal_reward,
-            new_be_reward_int_grant_medal_reward,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_9170);
-                let scenario = seed % 8;
-                let variant = seed / 8;
-                let (tier, kind) = match scenario {
-                    0 => (0u64, 0u64),
-                    1 => (1, 1),
-                    2 => (2, 2),
-                    3 => (3, 0),
-                    4 => (4, 1),
-                    5 => (0, 4),
-                    6 => (0x0000_0001_0000_0000, 0),
-                    _ => (1, 2),
-                };
-                let nonzero = matches!(scenario, 0 | 2 | 4 | 6);
-                let is_granted = if nonzero {
-                    match variant % 4 {
-                        0 => 1u64,
-                        1 => u64::MAX,
-                        2 => 0x0000_0001_0000_0000,
-                        _ => full64(&mut r) | 1,
-                    }
-                } else {
-                    0
-                };
-                let grant_result = match variant % 5 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => 0x0000_0001_0000_0000,
-                    _ => full64(&mut r),
-                };
-                put_cfg64(c, CFG_IS_GRANTED, is_granted);
-                put_cfg64(c, CFG_GRANT_RESULT, grant_result);
-                if matches!(scenario, 1 | 3 | 5 | 7) {
-                    match variant {
-                        9 => put32(c, CFG_UNWIND, 0),
-                        10 => put32(c, CFG_UNWIND, 1),
-                        11 => put32(c, CFG_UNWIND, 2),
-                        _ => {}
-                    }
+        fakes::boundary(new_be_reward_int_grant_medal_reward, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_9170);
+            let scenario = seed % 8;
+            let variant = seed / 8;
+            let (tier, kind) = match scenario {
+                0 => (0u64, 0u64),
+                1 => (1, 1),
+                2 => (2, 2),
+                3 => (3, 0),
+                4 => (4, 1),
+                5 => (0, 4),
+                6 => (0x0000_0001_0000_0000, 0),
+                _ => (1, 2),
+            };
+            let nonzero = matches!(scenario, 0 | 2 | 4 | 6);
+            let is_granted = if nonzero {
+                match variant % 4 {
+                    0 => 1u64,
+                    1 => u64::MAX,
+                    2 => 0x0000_0001_0000_0000,
+                    _ => full64(&mut r) | 1,
                 }
-                if matches!(scenario, 0 | 2 | 4 | 6) && variant == 11 {
-                    put32(c, CFG_UNWIND, 0);
+            } else {
+                0
+            };
+            let grant_result = match variant % 5 {
+                0 => 0u64,
+                1 => 1,
+                2 => u64::MAX,
+                3 => 0x0000_0001_0000_0000,
+                _ => full64(&mut r),
+            };
+            put_cfg64(c, CFG_IS_GRANTED, is_granted);
+            put_cfg64(c, CFG_GRANT_RESULT, grant_result);
+            if matches!(scenario, 1 | 3 | 5 | 7) {
+                match variant {
+                    9 => put32(c, CFG_UNWIND, 0),
+                    10 => put32(c, CFG_UNWIND, 1),
+                    11 => put32(c, CFG_UNWIND, 2),
+                    _ => {}
                 }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = kind;
-                c.g[T0][0] = tier;
-            },
-        );
+            }
+            if matches!(scenario, 0 | 2 | 4 | 6) && variant == 11 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = kind;
+            c.g[T0][0] = tier;
+        });
     }
 
     // --- BERewardInt_OnCollectibleCollected / OnMissionCompleted. ---------------------------
@@ -2701,15 +2586,12 @@ mod tests {
     }
 
     pair!(
-        old_be_reward_int_on_collectible_collected,
         new_be_reward_int_on_collectible_collected,
-        ssx3_ee::s01::f_001599a0__generated,
         a_be_reward_int_on_collectible_collected
     );
     #[test]
     fn be_reward_int_on_collectible_collected_boundary() {
         fakes::boundary(
-            old_be_reward_int_on_collectible_collected,
             new_be_reward_int_on_collectible_collected,
             144,
             &|c, seed| {
@@ -2725,27 +2607,20 @@ mod tests {
     }
 
     pair!(
-        old_be_reward_int_on_mission_completed,
         new_be_reward_int_on_mission_completed,
-        ssx3_ee::s01::f_00159b08__generated,
         a_be_reward_int_on_mission_completed
     );
     #[test]
     fn be_reward_int_on_mission_completed_boundary() {
-        fakes::boundary(
-            old_be_reward_int_on_mission_completed,
-            new_be_reward_int_on_mission_completed,
-            144,
-            &|c, seed| {
-                setup_on_peak(
-                    c,
-                    seed,
-                    0x0015_9b08,
-                    MISSION_COUNT_TARGETS,
-                    MISSION_THRESHOLDS,
-                )
-            },
-        );
+        fakes::boundary(new_be_reward_int_on_mission_completed, 144, &|c, seed| {
+            setup_on_peak(
+                c,
+                seed,
+                0x0015_9b08,
+                MISSION_COUNT_TARGETS,
+                MISSION_THRESHOLDS,
+            )
+        });
     }
 
     // --- BERewardInt_IsRewardGranted. --------------------------------------------------------
@@ -2755,40 +2630,33 @@ mod tests {
     // the whole a1/a2 lanes and its whole v0 is returned unchanged.
 
     pair!(
-        old_be_reward_int_is_reward_granted,
         new_be_reward_int_is_reward_granted,
-        ssx3_ee::s01::f_0015a2e0__generated,
         a_be_reward_int_is_reward_granted
     );
     #[test]
     fn be_reward_int_is_reward_granted_boundary() {
-        fakes::boundary(
-            old_be_reward_int_is_reward_granted,
-            new_be_reward_int_is_reward_granted,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_a2e0);
-                let bits = [
-                    0u64,
-                    1,
-                    u64::MAX,
-                    0x0000_0001_0000_0000,
-                    0x0000_0001_ffff_ffff,
-                    0xffff_ffff_0000_0003,
-                    5,
-                    8,
-                    32,
-                ];
-                let bit = bits[((seed as usize) / 8) % bits.len()];
-                if seed % 13 == 12 {
-                    put32(c, CFG_UNWIND, 0);
-                }
-                c.g[A0][0] = full64(&mut r) | 0x1000;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | (r.next_u32() % 4) as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | (r.next_u32() % 4) as u64;
-                c.g[A3][0] = bit;
-            },
-        );
+        fakes::boundary(new_be_reward_int_is_reward_granted, 72, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_a2e0);
+            let bits = [
+                0u64,
+                1,
+                u64::MAX,
+                0x0000_0001_0000_0000,
+                0x0000_0001_ffff_ffff,
+                0xffff_ffff_0000_0003,
+                5,
+                8,
+                32,
+            ];
+            let bit = bits[((seed as usize) / 8) % bits.len()];
+            if seed % 13 == 12 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            c.g[A0][0] = full64(&mut r) | 0x1000;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | (r.next_u32() % 4) as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | (r.next_u32() % 4) as u64;
+            c.g[A3][0] = bit;
+        });
     }
 
     // --- BERewardInt_TestGrantedBit. ---------------------------------------------------------
@@ -2797,12 +2665,7 @@ mod tests {
     // indices and 0, 1, 25, 31 derived shifts for negative whole indices; base high word ignored;
     // filled fixture bytes cover zero/high-bit patterns.
 
-    pair!(
-        old_reward_test_granted_bit,
-        new_reward_test_granted_bit,
-        ssx3_ee::s01::f_0015a320__generated,
-        a_reward_test_granted_bit
-    );
+    pair!(new_reward_test_granted_bit, a_reward_test_granted_bit);
     #[test]
     fn reward_test_granted_bit_boundary() {
         const INDICES: [u64; 20] = [
@@ -2828,7 +2691,6 @@ mod tests {
             0xdead_beef_0000_0037,
         ];
         fakes::boundary_mapped(
-            old_reward_test_granted_bit,
             new_reward_test_granted_bit,
             80,
             &|c, seed| {
@@ -2887,15 +2749,12 @@ mod tests {
     }
 
     pair!(
-        old_be_reward_int_set_granted_bit,
         new_be_reward_int_set_granted_bit,
-        ssx3_ee::s01::f_0015a358__generated,
         a_be_reward_int_set_granted_bit
     );
     #[test]
     fn be_reward_int_set_granted_bit_boundary() {
         fakes::boundary_mapped(
-            old_be_reward_int_set_granted_bit,
             new_be_reward_int_set_granted_bit,
             80,
             &|c, seed| setup_reward_bit(c, seed, 0x0015_a358),
@@ -2910,9 +2769,7 @@ mod tests {
     // word is sign-extended in v0.
 
     pair!(
-        old_be_reward_int_get_track_peak,
         new_be_reward_int_get_track_peak,
-        ssx3_ee::s01::f_0015a398__generated,
         a_be_reward_int_get_track_peak
     );
     #[test]
@@ -2932,7 +2789,6 @@ mod tests {
             0x0000_0000_0000_0007,
         ];
         fakes::boundary_mapped(
-            old_be_reward_int_get_track_peak,
             new_be_reward_int_get_track_peak,
             48,
             &|c, seed| {
@@ -2953,15 +2809,12 @@ mod tests {
     // Leaf (boundary_mapped, kernel map, no skip). Branches: none; constant pointer return.
 
     pair!(
-        old_be_reward_int_get_rewards_file,
         new_be_reward_int_get_rewards_file,
-        ssx3_ee::s01::f_0015a478__generated,
         a_be_reward_int_get_rewards_file
     );
     #[test]
     fn be_reward_int_get_rewards_file_boundary() {
         fakes::boundary_mapped(
-            old_be_reward_int_get_rewards_file,
             new_be_reward_int_get_rewards_file,
             16,
             &|c, seed| {
@@ -2979,30 +2832,23 @@ mod tests {
     // returned lane. Event back-edge (0x15a4a0) not reached at 60 Hz.
 
     pair!(
-        old_be_reward_int_new_rewards_ctor,
         new_be_reward_int_new_rewards_ctor,
-        ssx3_ee::s01::f_0015a488__generated,
         a_be_reward_int_new_rewards_ctor
     );
     #[test]
     fn be_reward_int_new_rewards_ctor_boundary() {
-        fakes::boundary(
-            old_be_reward_int_new_rewards_ctor,
-            new_be_reward_int_new_rewards_ctor,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_a488);
-                let this_low = OBJECT_A + (seed % 4) * 0x100;
-                fill(c, &mut r, this_low, 0x1a0 / 4);
-                if seed % 9 == 8 {
-                    put32(c, CFG_UNWIND, 0);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed / 3) | this_low as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_reward_int_new_rewards_ctor, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_a488);
+            let this_low = OBJECT_A + (seed % 4) * 0x100;
+            fill(c, &mut r, this_low, 0x1a0 / 4);
+            if seed % 9 == 8 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed / 3) | this_low as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BERewardInt_ClearNewRewards. --------------------------------------------------------
@@ -3011,45 +2857,35 @@ mod tests {
     // 0xffff_ffff_ffff_ffff.
 
     pair!(
-        old_be_reward_int_clear_new_rewards,
         new_be_reward_int_clear_new_rewards,
-        ssx3_ee::s01::f_0015a510__generated,
         a_be_reward_int_clear_new_rewards
     );
     #[test]
     fn be_reward_int_clear_new_rewards_boundary() {
-        fakes::boundary(
-            old_be_reward_int_clear_new_rewards,
-            new_be_reward_int_clear_new_rewards,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_a510);
-                let this_low = OBJECT_B + (seed % 4) * 0x100;
-                fill(c, &mut r, this_low, 0x40 / 4);
-                if seed % 7 == 6 {
-                    put32(c, CFG_UNWIND, 0);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed / 3) | this_low as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_reward_int_clear_new_rewards, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_a510);
+            let this_low = OBJECT_B + (seed % 4) * 0x100;
+            fill(c, &mut r, this_low, 0x40 / 4);
+            if seed % 7 == 6 {
+                put32(c, CFG_UNWIND, 0);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed / 3) | this_low as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BERewardInt_NewRewardsSetBit. -------------------------------------------------------
     // Same fixture and branch shape as SetGrantedBit.
 
     pair!(
-        old_be_reward_int_new_rewards_set_bit,
         new_be_reward_int_new_rewards_set_bit,
-        ssx3_ee::s01::f_0015a5b0__generated,
         a_be_reward_int_new_rewards_set_bit
     );
     #[test]
     fn be_reward_int_new_rewards_set_bit_boundary() {
         fakes::boundary_mapped(
-            old_be_reward_int_new_rewards_set_bit,
             new_be_reward_int_new_rewards_set_bit,
             80,
             &|c, seed| setup_reward_bit(c, seed, 0x0015_a5b0),

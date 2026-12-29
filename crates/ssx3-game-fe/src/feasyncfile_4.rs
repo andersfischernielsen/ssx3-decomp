@@ -3275,7 +3275,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = 0x010c_f000;
     const MAGIC: u32 = 0x4e31_3504;
@@ -3496,7 +3495,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     if real_producer(c, $address) {
                         // The producers the typed side folds into Rust run for real with their
@@ -3509,14 +3508,14 @@ mod tests {
                         if private {
                             return fakes::fold(c, $old);
                         }
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }
@@ -3525,649 +3524,649 @@ mod tests {
         (
             fake_00144c60,
             ssx3_ee::s01::OVERRIDE_00144C60,
-            ssx3_ee::s01::f_00144c60__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_4c60
         ),
         (
             fake_001453b8,
             ssx3_ee::s01::OVERRIDE_001453B8,
-            ssx3_ee::s01::f_001453b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_53b8
         ),
         (
             fake_00147488,
             ssx3_ee::s01::OVERRIDE_00147488,
-            ssx3_ee::s01::f_00147488__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_7488
         ),
         (
             fake_001474a8,
             ssx3_ee::s01::OVERRIDE_001474A8,
-            ssx3_ee::s01::f_001474a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_74a8
         ),
         (
             fake_00148b78,
             ssx3_ee::s01::OVERRIDE_00148B78,
-            ssx3_ee::s01::f_00148b78__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_8b78
         ),
         (
             fake_00148bc8,
             ssx3_ee::s01::OVERRIDE_00148BC8,
-            ssx3_ee::s01::f_00148bc8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_8bc8
         ),
         (
             fake_00148c18,
             ssx3_ee::s01::OVERRIDE_00148C18,
-            ssx3_ee::s01::f_00148c18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_8c18
         ),
         (
             fake_00148c68,
             ssx3_ee::s01::OVERRIDE_00148C68,
-            ssx3_ee::s01::f_00148c68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_8c68
         ),
         (
             fake_00148cb8,
             ssx3_ee::s01::OVERRIDE_00148CB8,
-            ssx3_ee::s01::f_00148cb8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_8cb8
         ),
         (
             fake_00148d08,
             ssx3_ee::s01::OVERRIDE_00148D08,
-            ssx3_ee::s01::f_00148d08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_8d08
         ),
         (
             fake_00148d58,
             ssx3_ee::s01::OVERRIDE_00148D58,
-            ssx3_ee::s01::f_00148d58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_8d58
         ),
         (
             fake_0014dc80,
             ssx3_ee::s01::OVERRIDE_0014DC80,
-            ssx3_ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_dc80
         ),
         (
             fake_0014dd58,
             ssx3_ee::s01::OVERRIDE_0014DD58,
-            ssx3_ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_dd58
         ),
         (
             fake_0014eec8,
             ssx3_ee::s01::OVERRIDE_0014EEC8,
-            ssx3_ee::s01::f_0014eec8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_eec8
         ),
         (
             fake_00192d00,
             ssx3_ee::s02::OVERRIDE_00192D00,
-            ssx3_ee::s02::f_00192d00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0019_2d00
         ),
         (
             fake_001a8500,
             ssx3_ee::s03::OVERRIDE_001A8500,
-            ssx3_ee::s03::f_001a8500__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8500
         ),
         (
             fake_001a8768,
             ssx3_ee::s03::OVERRIDE_001A8768,
-            ssx3_ee::s03::f_001a8768__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8768
         ),
         (
             fake_001a8770,
             ssx3_ee::s03::OVERRIDE_001A8770,
-            ssx3_ee::s03::f_001a8770__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8770
         ),
         (
             fake_001a8918,
             ssx3_ee::s03::OVERRIDE_001A8918,
-            ssx3_ee::s03::f_001a8918__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8918
         ),
         (
             fake_001a8a40,
             ssx3_ee::s03::OVERRIDE_001A8A40,
-            ssx3_ee::s03::f_001a8a40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8a40
         ),
         (
             fake_001a8e40,
             ssx3_ee::s03::OVERRIDE_001A8E40,
-            ssx3_ee::s03::f_001a8e40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8e40
         ),
         (
             fake_001a9150,
             ssx3_ee::s03::OVERRIDE_001A9150,
-            ssx3_ee::s03::f_001a9150__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9150
         ),
         (
             fake_001a94d8,
             ssx3_ee::s03::OVERRIDE_001A94D8,
-            ssx3_ee::s03::f_001a94d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_94d8
         ),
         (
             fake_001a97b8,
             ssx3_ee::s03::OVERRIDE_001A97B8,
-            ssx3_ee::s03::f_001a97b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_97b8
         ),
         (
             fake_001a9b58,
             ssx3_ee::s03::OVERRIDE_001A9B58,
-            ssx3_ee::s03::f_001a9b58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9b58
         ),
         (
             fake_001a9bc0,
             ssx3_ee::s03::OVERRIDE_001A9BC0,
-            ssx3_ee::s03::f_001a9bc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9bc0
         ),
         (
             fake_001a9c50,
             ssx3_ee::s03::OVERRIDE_001A9C50,
-            ssx3_ee::s03::f_001a9c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9c50
         ),
         (
             fake_001ab288,
             ssx3_ee::s03::OVERRIDE_001AB288,
-            ssx3_ee::s03::f_001ab288__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_b288
         ),
         (
             fake_001ad208,
             ssx3_ee::s03::OVERRIDE_001AD208,
-            ssx3_ee::s03::f_001ad208__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_d208
         ),
         (
             fake_001ad3e8,
             ssx3_ee::s03::OVERRIDE_001AD3E8,
-            ssx3_ee::s03::f_001ad3e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_d3e8
         ),
         (
             fake_001ad930,
             ssx3_ee::s03::OVERRIDE_001AD930,
-            ssx3_ee::s03::f_001ad930__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_d930
         ),
         (
             fake_001adc30,
             ssx3_ee::s03::OVERRIDE_001ADC30,
-            ssx3_ee::s03::f_001adc30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_dc30
         ),
         (
             fake_001b0f28,
             ssx3_ee::s03::OVERRIDE_001B0F28,
-            ssx3_ee::s03::f_001b0f28__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_0f28
         ),
         (
             fake_001b1760,
             ssx3_ee::s03::OVERRIDE_001B1760,
-            ssx3_ee::s03::f_001b1760__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_1760
         ),
         (
             fake_001b1808,
             ssx3_ee::s03::OVERRIDE_001B1808,
-            ssx3_ee::s03::f_001b1808__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_1808
         ),
         (
             fake_001b1a08,
             ssx3_ee::s03::OVERRIDE_001B1A08,
-            ssx3_ee::s03::f_001b1a08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_1a08
         ),
         (
             fake_001b1b10,
             ssx3_ee::s03::OVERRIDE_001B1B10,
-            ssx3_ee::s03::f_001b1b10__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_1b10
         ),
         (
             fake_001b1b98,
             ssx3_ee::s03::OVERRIDE_001B1B98,
-            ssx3_ee::s03::f_001b1b98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_1b98
         ),
         (
             fake_001b1f18,
             ssx3_ee::s03::OVERRIDE_001B1F18,
-            ssx3_ee::s03::f_001b1f18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_1f18
         ),
         (
             fake_001b1f88,
             ssx3_ee::s03::OVERRIDE_001B1F88,
-            ssx3_ee::s03::f_001b1f88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_1f88
         ),
         (
             fake_001b6ed0,
             ssx3_ee::s03::OVERRIDE_001B6ED0,
-            ssx3_ee::s03::f_001b6ed0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_6ed0
         ),
         (
             fake_001b88f0,
             ssx3_ee::s03::OVERRIDE_001B88F0,
-            ssx3_ee::s03::f_001b88f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_88f0
         ),
         (
             fake_001bbd08,
             ssx3_ee::s03::OVERRIDE_001BBD08,
-            ssx3_ee::s03::f_001bbd08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_bd08
         ),
         (
             fake_001bec78,
             ssx3_ee::s03::OVERRIDE_001BEC78,
-            ssx3_ee::s03::f_001bec78__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_ec78
         ),
         (
             fake_001bfbb8,
             ssx3_ee::s03::OVERRIDE_001BFBB8,
-            ssx3_ee::s03::f_001bfbb8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_fbb8
         ),
         (
             fake_001c3310,
             ssx3_ee::s03::OVERRIDE_001C3310,
-            ssx3_ee::s03::f_001c3310__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_3310
         ),
         (
             fake_001c3d68,
             ssx3_ee::s03::OVERRIDE_001C3D68,
-            ssx3_ee::s03::f_001c3d68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_3d68
         ),
         (
             fake_001c3ee8,
             ssx3_ee::s03::OVERRIDE_001C3EE8,
-            ssx3_ee::s03::f_001c3ee8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_3ee8
         ),
         (
             fake_001c4538,
             ssx3_ee::s03::OVERRIDE_001C4538,
-            ssx3_ee::s03::f_001c4538__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_4538
         ),
         (
             fake_001c47a8,
             ssx3_ee::s03::OVERRIDE_001C47A8,
-            ssx3_ee::s03::f_001c47a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_47a8
         ),
         (
             fake_001c49c8,
             ssx3_ee::s03::OVERRIDE_001C49C8,
-            ssx3_ee::s03::f_001c49c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_49c8
         ),
         (
             fake_001c4b78,
             ssx3_ee::s03::OVERRIDE_001C4B78,
-            ssx3_ee::s03::f_001c4b78__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_4b78
         ),
         (
             fake_001c4d28,
             ssx3_ee::s03::OVERRIDE_001C4D28,
-            ssx3_ee::s03::f_001c4d28__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_4d28
         ),
         (
             fake_001c4e40,
             ssx3_ee::s03::OVERRIDE_001C4E40,
-            ssx3_ee::s03::f_001c4e40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_4e40
         ),
         (
             fake_001c4f58,
             ssx3_ee::s03::OVERRIDE_001C4F58,
-            ssx3_ee::s03::f_001c4f58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_4f58
         ),
         (
             fake_001c57c0,
             ssx3_ee::s03::OVERRIDE_001C57C0,
-            ssx3_ee::s03::f_001c57c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_57c0
         ),
         (
             fake_001c5878,
             ssx3_ee::s03::OVERRIDE_001C5878,
-            ssx3_ee::s03::f_001c5878__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_5878
         ),
         (
             fake_001ce3c8,
             ssx3_ee::s04::OVERRIDE_001CE3C8,
-            ssx3_ee::s04::f_001ce3c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_e3c8
         ),
         (
             fake_001da510,
             ssx3_ee::s04::OVERRIDE_001DA510,
-            ssx3_ee::s04::f_001da510__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001d_a510
         ),
         (
             fake_001da528,
             ssx3_ee::s04::OVERRIDE_001DA528,
-            ssx3_ee::s04::f_001da528__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001d_a528
         ),
         (
             fake_001da530,
             ssx3_ee::s04::OVERRIDE_001DA530,
-            ssx3_ee::s04::f_001da530__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001d_a530
         ),
         (
             fake_0025b800,
             ssx3_ee::s06::OVERRIDE_0025B800,
-            ssx3_ee::s06::f_0025b800__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0025_b800
         ),
         (
             fake_0025cd28,
             ssx3_ee::s06::OVERRIDE_0025CD28,
-            ssx3_ee::s06::f_0025cd28__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0025_cd28
         ),
         (
             fake_0025d1b8,
             ssx3_ee::s06::OVERRIDE_0025D1B8,
-            ssx3_ee::s06::f_0025d1b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0025_d1b8
         ),
         (
             fake_0025d428,
             ssx3_ee::s06::OVERRIDE_0025D428,
-            ssx3_ee::s06::f_0025d428__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0025_d428
         ),
         (
             fake_0025da90,
             ssx3_ee::s06::OVERRIDE_0025DA90,
-            ssx3_ee::s06::f_0025da90__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0025_da90
         ),
         (
             fake_0025e348,
             ssx3_ee::s06::OVERRIDE_0025E348,
-            ssx3_ee::s06::f_0025e348__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0025_e348
         ),
         (
             fake_0025f338,
             ssx3_ee::s06::OVERRIDE_0025F338,
-            ssx3_ee::s06::f_0025f338__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0025_f338
         ),
         (
             fake_0025f388,
             ssx3_ee::s06::OVERRIDE_0025F388,
-            ssx3_ee::s06::f_0025f388__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0025_f388
         ),
         (
             fake_00260f80,
             ssx3_ee::s06::OVERRIDE_00260F80,
-            ssx3_ee::s06::f_00260f80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_0f80
         ),
         (
             fake_002613c8,
             ssx3_ee::s06::OVERRIDE_002613C8,
-            ssx3_ee::s06::f_002613c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_13c8
         ),
         (
             fake_00261408,
             ssx3_ee::s06::OVERRIDE_00261408,
-            ssx3_ee::s06::f_00261408__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_1408
         ),
         (
             fake_00261460,
             ssx3_ee::s06::OVERRIDE_00261460,
-            ssx3_ee::s06::f_00261460__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_1460
         ),
         (
             fake_00262768,
             ssx3_ee::s07::OVERRIDE_00262768,
-            ssx3_ee::s07::f_00262768__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_2768
         ),
         (
             fake_00264f88,
             ssx3_ee::s07::OVERRIDE_00264F88,
-            ssx3_ee::s07::f_00264f88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_4f88
         ),
         (
             fake_00265018,
             ssx3_ee::s07::OVERRIDE_00265018,
-            ssx3_ee::s07::f_00265018__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5018
         ),
         (
             fake_00265140,
             ssx3_ee::s07::OVERRIDE_00265140,
-            ssx3_ee::s07::f_00265140__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5140
         ),
         (
             fake_00265768,
             ssx3_ee::s07::OVERRIDE_00265768,
-            ssx3_ee::s07::f_00265768__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5768
         ),
         (
             fake_002c2718,
             ssx3_ee::s08::OVERRIDE_002C2718,
-            ssx3_ee::s08::f_002c2718__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002c_2718
         ),
         (
             fake_00317670,
             ssx3_ee::s10::OVERRIDE_00317670,
-            ssx3_ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7670
         ),
         (
             fake_00317d70,
             ssx3_ee::s10::OVERRIDE_00317D70,
-            ssx3_ee::s10::f_00317d70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7d70
         ),
         (
             fake_003184e8,
             ssx3_ee::s10::OVERRIDE_003184E8,
-            ssx3_ee::s10::f_003184e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_84e8
         ),
         (
             fake_00397870,
             ssx3_ee::s13::OVERRIDE_00397870,
-            ssx3_ee::s13::f_00397870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_7870
         ),
         (
             fake_00397cc0,
             ssx3_ee::s13::OVERRIDE_00397CC0,
-            ssx3_ee::s13::f_00397cc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_7cc0
         ),
         (
             fake_0039a3f8,
             ssx3_ee::s13::OVERRIDE_0039A3F8,
-            ssx3_ee::s13::f_0039a3f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a3f8
         ),
         (
             fake_0039a568,
             ssx3_ee::s13::OVERRIDE_0039A568,
-            ssx3_ee::s13::f_0039a568__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a568
         ),
         (
             fake_0039a670,
             ssx3_ee::s13::OVERRIDE_0039A670,
-            ssx3_ee::s13::f_0039a670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a670
         ),
         (
             fake_0039a738,
             ssx3_ee::s13::OVERRIDE_0039A738,
-            ssx3_ee::s13::f_0039a738__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a738
         ),
         (
             fake_0039a7a8,
             ssx3_ee::s13::OVERRIDE_0039A7A8,
-            ssx3_ee::s13::f_0039a7a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a7a8
         ),
         (
             fake_0039ab00,
             ssx3_ee::s13::OVERRIDE_0039AB00,
-            ssx3_ee::s13::f_0039ab00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_ab00
         ),
         (
             fake_0039b760,
             ssx3_ee::s13::OVERRIDE_0039B760,
-            ssx3_ee::s13::f_0039b760__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_b760
         ),
         (
             fake_0039b960,
             ssx3_ee::s13::OVERRIDE_0039B960,
-            ssx3_ee::s13::f_0039b960__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_b960
         ),
         (
             fake_0039c428,
             ssx3_ee::s13::OVERRIDE_0039C428,
-            ssx3_ee::s13::f_0039c428__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_c428
         ),
         (
             fake_0039c870,
             ssx3_ee::s13::OVERRIDE_0039C870,
-            ssx3_ee::s13::f_0039c870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_c870
         ),
         (
             fake_0039d860,
             ssx3_ee::s13::OVERRIDE_0039D860,
-            ssx3_ee::s13::f_0039d860__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_d860
         ),
         (
             fake_0039e508,
             ssx3_ee::s13::OVERRIDE_0039E508,
-            ssx3_ee::s13::f_0039e508__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_e508
         ),
         (
             fake_0039f190,
             ssx3_ee::s13::OVERRIDE_0039F190,
-            ssx3_ee::s13::f_0039f190__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_f190
         ),
         (
             fake_0039f290,
             ssx3_ee::s13::OVERRIDE_0039F290,
-            ssx3_ee::s13::f_0039f290__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_f290
         ),
         (
             fake_003a0290,
             ssx3_ee::s13::OVERRIDE_003A0290,
-            ssx3_ee::s13::f_003a0290__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0290
         ),
         (
             fake_003a0c50,
             ssx3_ee::s13::OVERRIDE_003A0C50,
-            ssx3_ee::s13::f_003a0c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0c50
         ),
         (
             fake_003a0e90,
             ssx3_ee::s13::OVERRIDE_003A0E90,
-            ssx3_ee::s13::f_003a0e90__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0e90
         ),
         (
             fake_003ee560,
             ssx3_ee::s14::OVERRIDE_003EE560,
-            ssx3_ee::s14::f_003ee560__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003e_e560
         ),
         (
             fake_003a1000,
             ssx3_ee::s13::OVERRIDE_003A1000,
-            ssx3_ee::s13::f_003a1000__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_1000
         ),
         (
             fake_003a0b38,
             ssx3_ee::s13::OVERRIDE_003A0B38,
-            ssx3_ee::s13::f_003a0b38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0b38
         ),
         (
             fake_003a0b90,
             ssx3_ee::s13::OVERRIDE_003A0B90,
-            ssx3_ee::s13::f_003a0b90__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0b90
         ),
         (
             fake_00317e30,
             ssx3_ee::s10::OVERRIDE_00317E30,
-            ssx3_ee::s10::f_00317e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7e30
         ),
         (
             fake_00416810,
             ssx3_ee::s15::OVERRIDE_00416810,
-            ssx3_ee::s15::f_00416810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_6810
         ),
         (
             fake_00417828,
             ssx3_ee::s15::OVERRIDE_00417828,
-            ssx3_ee::s15::f_00417828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_7828
         ),
     );
@@ -4596,7 +4595,28 @@ mod tests {
             0x001c_32b8 => {
                 c.g[A1][0] = [0, 1, 0x1_0000_0000][s as usize % 3];
             }
+            // The "%s %d" format of the old `UStr_SprintfAsciiFmt` calls (rodata; on hash words
+            // the old text overruns its buffer).
+            0x001b_1808 => difftest::put_c_str(c, 0x004a_1a88, "%s %d"),
             0x001c_3310 => {
+                // The rodata the old body and its real callees read: the rank entry's repeated
+                // long-word template ("l*", `TagFieldGetBinary`), the three row-name patterns,
+                // the score and plain-time "%d", the clock formats with their tick, and the
+                // empty text of blank rows (this fixture's own names).
+                difftest::put_c_str(c, 0x004a_2f30, "l*");
+                for (at, text) in [
+                    (0x0046_5d90, "rowName%d"),
+                    (0x0046_5da0, "rowScore%d"),
+                    (0x0046_5db0, "rowTime%d"),
+                    (0x004a_12c0, "%d"),
+                    (0x004a_1c20, "%d"),
+                    (0x0046_5f00, "%d:%02d:%02d.%03d"),
+                    (0x0046_5f18, "%d:%02d.%03d"),
+                    (GAME_GP - 0x1d60, ""),
+                ] {
+                    difftest::put_c_str(c, at, text);
+                }
+                difftest::put_floats(c, &[(GAME_GP - 0x590c, 1.0 / 60.0)]);
                 // The real `LobbyMan_GetRankListEntry` runs on the old side: a lobby that is up
                 // (or not), mode 0..2 and, behind every fake list answer, a parsable "l,l" text.
                 for net in [NET_A, NET_B] {
@@ -4744,14 +4764,13 @@ mod tests {
         }
     }
 
-    fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
-        fakes::boundary(old, typed, seeds, &|c, seed| setup(c, seed, entry));
+    fn run(entry: u32, typed: GuestFn, seeds: u32) {
+        fakes::boundary(typed, seeds, &|c, seed| setup(c, seed, entry));
     }
 
     // Functions that call nothing (the oracle demands fake calls from the others).
-    fn run_leaf(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
+    fn run_leaf(entry: u32, typed: GuestFn, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -4783,13 +4802,12 @@ mod tests {
         }
     }
 
-    fn run_folded(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
-        run_folded_with(entry, old, typed, seeds, folded_text);
+    fn run_folded(entry: u32, typed: GuestFn, seeds: u32) {
+        run_folded_with(entry, typed, seeds, folded_text);
     }
 
-    fn run_folded_with(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32, map: fakes::MapFn) {
+    fn run_folded_with(entry: u32, typed: GuestFn, seeds: u32, map: fakes::MapFn) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -4805,21 +4823,17 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                run($entry, $old, $adapter, $seeds);
+                run($entry, $adapter, $seeds);
             }
         };
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run($entry, old, typed, $seeds);
+                run($entry, typed, $seeds);
             }
         };
     }
@@ -4828,21 +4842,17 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                run_leaf($entry, $old, $adapter, $seeds);
+                run_leaf($entry, $adapter, $seeds);
             }
         };
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run_leaf($entry, old, typed, $seeds);
+                run_leaf($entry, typed, $seeds);
             }
         };
     }
@@ -4850,14 +4860,14 @@ mod tests {
     leaf_test!(
         online_select_empty_child_handler_boundary,
         0x001a_94d8,
-        ssx3_ee::s03::f_001a94d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_empty_child_handler_a,
         48
     );
     boundary_test!(
         select_persona_ctor_boundary,
         0x001a_d130,
-        ssx3_ee::s03::f_001ad130__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_ctor_a,
         48,
         result
@@ -4865,7 +4875,7 @@ mod tests {
     boundary_test!(
         select_persona_init_boundary,
         0x001a_d178,
-        ssx3_ee::s03::f_001ad178__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_init_a,
         48,
         result
@@ -4873,7 +4883,7 @@ mod tests {
     boundary_test!(
         select_persona_update_boundary,
         0x001a_d1e8,
-        ssx3_ee::s03::f_001ad1e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_update_a,
         48,
         result
@@ -4881,63 +4891,63 @@ mod tests {
     boundary_test!(
         select_persona_submit_boundary,
         0x001a_d208,
-        ssx3_ee::s03::f_001ad208__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_submit_a,
         48
     );
     boundary_test!(
         select_persona_on_widget_created_boundary,
         0x001a_d308,
-        ssx3_ee::s03::f_001ad308__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_on_widget_created_a,
         48
     );
     boundary_test!(
         select_persona_fill_list_boundary,
         0x001a_d3e8,
-        ssx3_ee::s03::f_001ad3e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_fill_list_a,
         64
     );
     boundary_test!(
         select_persona_v25_boundary,
         0x001a_d4f0,
-        ssx3_ee::s03::f_001ad4f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_v25_a,
         48
     );
     boundary_test!(
         select_persona_on_widget_action_boundary,
         0x001a_d5e8,
-        ssx3_ee::s03::f_001ad5e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_on_widget_action_a,
         160
     );
     boundary_test!(
         select_persona_on_child_event_boundary,
         0x001a_d8c0,
-        ssx3_ee::s03::f_001ad8c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_on_child_event_a,
         48
     );
     boundary_test!(
         select_persona_on_save_account_popup_event_boundary,
         0x001a_d930,
-        ssx3_ee::s03::f_001ad930__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_on_save_account_popup_event_a,
         48
     );
     boundary_test!(
         select_persona_v33_boundary,
         0x001a_d9c8,
-        ssx3_ee::s03::f_001ad9c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_v33_a,
         48
     );
     boundary_test!(
         select_persona_v31_boundary,
         0x001a_da30,
-        ssx3_ee::s03::f_001ada30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_v31_a,
         96,
         result
@@ -4945,14 +4955,14 @@ mod tests {
     boundary_test!(
         select_persona_on_submit_result_boundary,
         0x001a_dc30,
-        ssx3_ee::s03::f_001adc30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_persona_on_submit_result_a,
         64
     );
     leaf_test!(
         online_select_char_to_list_index_boundary,
         0x001b_0f28,
-        ssx3_ee::s03::f_001b0f28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_char_to_list_index_a,
         48,
         result
@@ -4960,7 +4970,7 @@ mod tests {
     boundary_test!(
         online_select_ctor_boundary,
         0x001b_0f60,
-        ssx3_ee::s03::f_001b0f60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_ctor_a,
         32,
         result
@@ -4968,14 +4978,14 @@ mod tests {
     boundary_test!(
         online_select_init_boundary,
         0x001b_0fb0,
-        ssx3_ee::s03::f_001b0fb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_init_a,
         48
     );
     boundary_test!(
         online_select_update_boundary,
         0x001b_1048,
-        ssx3_ee::s03::f_001b1048__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_update_a,
         48,
         result
@@ -4983,7 +4993,7 @@ mod tests {
     boundary_test!(
         online_select_on_gain_transition_boundary,
         0x001b_1068,
-        ssx3_ee::s03::f_001b1068__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_on_gain_transition_a,
         48,
         result
@@ -4991,28 +5001,28 @@ mod tests {
     boundary_test!(
         online_select_on_widget_created_boundary,
         0x001b_10f8,
-        ssx3_ee::s03::f_001b10f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_on_widget_created_a,
         64
     );
     boundary_test!(
         online_select_on_widget_action_boundary,
         0x001b_1280,
-        ssx3_ee::s03::f_001b1280__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_on_widget_action_a,
         160
     );
     boundary_test!(
         online_select_v25_boundary,
         0x001b_14d8,
-        ssx3_ee::s03::f_001b14d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_v25_a,
         48
     );
     boundary_test!(
         online_select_handle_input_boundary,
         0x001b_1590,
-        ssx3_ee::s03::f_001b1590__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_handle_input_a,
         48,
         result
@@ -5020,7 +5030,7 @@ mod tests {
     boundary_test!(
         online_select_v31_boundary,
         0x001b_15d8,
-        ssx3_ee::s03::f_001b15d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_v31_a,
         9760,
         result
@@ -5028,7 +5038,7 @@ mod tests {
     boundary_test!(
         online_select_show_opponent_char_boundary,
         0x001b_1760,
-        ssx3_ee::s03::f_001b1760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_show_opponent_char_a,
         48
     );
@@ -5039,24 +5049,19 @@ mod tests {
     // and a non-null localised name, and a callee unwinding at each external call.
     #[test]
     fn online_select_fill_player_info_boundary() {
-        run_folded(
-            0x001b_1808,
-            ssx3_ee::s03::f_001b1808__generated,
-            online_select_fill_player_info_a,
-            64,
-        );
+        run_folded(0x001b_1808, online_select_fill_player_info_a, 64);
     }
     boundary_test!(
         online_select_shift_frame_layer_boundary,
         0x001b_1a08,
-        ssx3_ee::s03::f_001b1a08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_shift_frame_layer_a,
         48
     );
     boundary_test!(
         online_select_show_character_boundary,
         0x001b_1b10,
-        ssx3_ee::s03::f_001b1b10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_show_character_a,
         64
     );
@@ -5067,31 +5072,26 @@ mod tests {
     // row pointer that is null (the STAT_ROWS table is real `.data`).
     #[test]
     fn online_select_show_char_stats_boundary() {
-        run_folded(
-            0x001b_1b98,
-            ssx3_ee::s03::f_001b1b98__generated,
-            online_select_show_char_stats_a,
-            96,
-        );
+        run_folded(0x001b_1b98, online_select_show_char_stats_a, 96);
     }
     boundary_test!(
         online_select_on_child_event_boundary,
         0x001b_1ec0,
-        ssx3_ee::s03::f_001b1ec0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_on_child_event_a,
         48
     );
     boundary_test!(
         online_select_on_quit_popup_event_boundary,
         0x001b_1f18,
-        ssx3_ee::s03::f_001b1f18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_select_on_quit_popup_event_a,
         48
     );
     boundary_test!(
         room_popup_ctor_boundary,
         0x001b_e7d8,
-        ssx3_ee::s03::f_001be7d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         room_popup_ctor_a,
         48,
         result
@@ -5099,7 +5099,7 @@ mod tests {
     boundary_test!(
         room_popup_init_boundary,
         0x001b_e828,
-        ssx3_ee::s03::f_001be828__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         room_popup_init_a,
         48,
         result
@@ -5107,7 +5107,7 @@ mod tests {
     boundary_test!(
         room_popup_update_boundary,
         0x001b_e890,
-        ssx3_ee::s03::f_001be890__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         room_popup_update_a,
         48,
         result
@@ -5115,14 +5115,14 @@ mod tests {
     boundary_test!(
         room_popup_on_widget_created_boundary,
         0x001b_e8b0,
-        ssx3_ee::s03::f_001be8b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         room_popup_on_widget_created_a,
         64
     );
     leaf_test!(
         room_popup_v21_boundary,
         0x001b_ea30,
-        ssx3_ee::s03::f_001bea30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         room_popup_v21_a,
         48,
         result
@@ -5130,14 +5130,14 @@ mod tests {
     boundary_test!(
         room_popup_on_widget_action_boundary,
         0x001b_ea38,
-        ssx3_ee::s03::f_001bea38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         room_popup_on_widget_action_a,
         128
     );
     boundary_test!(
         room_popup_validate_room_name_boundary,
         0x001b_ec78,
-        ssx3_ee::s03::f_001bec78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         room_popup_validate_room_name_a,
         48,
         result
@@ -5145,7 +5145,7 @@ mod tests {
     boundary_test!(
         room_popup_v31_boundary,
         0x001b_ed28,
-        ssx3_ee::s03::f_001bed28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         room_popup_v31_a,
         48,
         result
@@ -5153,14 +5153,14 @@ mod tests {
     boundary_test!(
         room_popup_v25_boundary,
         0x001b_ed58,
-        ssx3_ee::s03::f_001bed58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         room_popup_v25_a,
         48
     );
     boundary_test!(
         stats_ctor_boundary,
         0x001c_2d18,
-        ssx3_ee::s03::f_001c2d18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_ctor_a,
         48,
         result
@@ -5168,7 +5168,7 @@ mod tests {
     boundary_test!(
         stats_ctor_2_boundary,
         0x001c_2d90,
-        ssx3_ee::s03::f_001c2d90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_ctor_2_a,
         48,
         result
@@ -5176,14 +5176,14 @@ mod tests {
     boundary_test!(
         stats_init_boundary,
         0x001c_2e00,
-        ssx3_ee::s03::f_001c2e00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_init_a,
         48
     );
     boundary_test!(
         stats_v32_boundary,
         0x001c_2e70,
-        ssx3_ee::s03::f_001c2e70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_v32_a,
         48,
         result
@@ -5191,7 +5191,7 @@ mod tests {
     boundary_test!(
         stats_update_boundary,
         0x001c_2ee0,
-        ssx3_ee::s03::f_001c2ee0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_update_a,
         48,
         result
@@ -5200,17 +5200,12 @@ mod tests {
     // of the seventeen fixed hashes, a row hash of each pattern (hit), and no match (0x77).
     #[test]
     fn stats_on_widget_created_boundary() {
-        run_folded(
-            0x001c_2f00,
-            ssx3_ee::s03::f_001c2f00__generated,
-            stats_on_widget_created_a,
-            128,
-        );
+        run_folded(0x001c_2f00, stats_on_widget_created_a, 128);
     }
     boundary_test!(
         stats_transition_in_boundary,
         0x001c_32b8,
-        ssx3_ee::s03::f_001c32b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_transition_in_a,
         48,
         result
@@ -5224,18 +5219,12 @@ mod tests {
     // does not fill both words (the entry's text is planted).
     #[test]
     fn stats_refresh_results_boundary() {
-        run_folded_with(
-            0x001c_3310,
-            ssx3_ee::s03::f_001c3310__generated,
-            stats_refresh_results_a,
-            96,
-            rank_entry_text,
-        );
+        run_folded_with(0x001c_3310, stats_refresh_results_a, 96, rank_entry_text);
     }
     boundary_test!(
         stats_v25_boundary,
         0x001c_3570,
-        ssx3_ee::s03::f_001c3570__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_v25_a,
         48
     );
@@ -5247,12 +5236,7 @@ mod tests {
     // and a callee unwinding at each external call.
     #[test]
     fn stats_on_widget_action_boundary() {
-        run_folded(
-            0x001c_3668,
-            ssx3_ee::s03::f_001c3668__generated,
-            stats_on_widget_action_a,
-            200,
-        );
+        run_folded(0x001c_3668, stats_on_widget_action_a, 200);
     }
     // The first match's id is the stale-stack read of the old body: the fixture always plants a
     // (mode, key) pair that has table rows (the key through `FORCED_KEY`), so that path is off.
@@ -5262,42 +5246,42 @@ mod tests {
     boundary_test!(
         stats_fill_course_list_boundary,
         0x001c_49c8,
-        ssx3_ee::s03::f_001c49c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_fill_course_list_a,
         96
     );
     boundary_test!(
         stats_update_scroll_bar_boundary,
         0x001c_3d68,
-        ssx3_ee::s03::f_001c3d68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_update_scroll_bar_a,
         72
     );
     boundary_test!(
         stats_select_category_boundary,
         0x001c_3ee8,
-        ssx3_ee::s03::f_001c3ee8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_select_category_a,
         96
     );
     boundary_test!(
         stats_set_event_course_visible_boundary,
         0x001c_4538,
-        ssx3_ee::s03::f_001c4538__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_set_event_course_visible_a,
         48
     );
     boundary_test!(
         stats_fill_event_list_boundary,
         0x001c_47a8,
-        ssx3_ee::s03::f_001c47a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_fill_event_list_a,
         64
     );
     boundary_test!(
         stats_reset_results_page_boundary,
         0x001c_4b78,
-        ssx3_ee::s03::f_001c4b78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_reset_results_page_a,
         48,
         result
@@ -5305,7 +5289,7 @@ mod tests {
     boundary_test!(
         stats_on_widget_notify_boundary,
         0x001c_4b98,
-        ssx3_ee::s03::f_001c4b98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_on_widget_notify_a,
         48,
         result
@@ -5313,14 +5297,14 @@ mod tests {
     boundary_test!(
         stats_post_input_boundary,
         0x001c_4bd8,
-        ssx3_ee::s03::f_001c4bd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_post_input_a,
         64
     );
     boundary_test!(
         stats_v31_boundary,
         0x001c_4cd8,
-        ssx3_ee::s03::f_001c4cd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_v31_a,
         48,
         result
@@ -5328,21 +5312,21 @@ mod tests {
     boundary_test!(
         stats_focus_next_column_boundary,
         0x001c_4d28,
-        ssx3_ee::s03::f_001c4d28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_focus_next_column_a,
         64
     );
     boundary_test!(
         stats_focus_prev_column_boundary,
         0x001c_4e40,
-        ssx3_ee::s03::f_001c4e40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_focus_prev_column_a,
         64
     );
     boundary_test!(
         stats_format_time_boundary,
         0x001c_4f58,
-        ssx3_ee::s03::f_001c4f58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         stats_format_time_a,
         64
     );

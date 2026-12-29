@@ -1158,7 +1158,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1262,11 +1261,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_alloc));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1274,7 +1269,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, prev_cell(fake_free), ssx3_ee::s10::f_00317e98__generated);
+            return fakes::fall_back(c, prev_cell(fake_free));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_FREE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1282,11 +1277,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_memcpy));
         }
         let at = c.bus.read32(CFG + CFG_MEMCPY_MUT_ADDR);
         if at != 0 {
@@ -1299,11 +1290,7 @@ mod tests {
 
     fn fake_ustr_len(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_ustr_len),
-                ssx3_ee::s14::f_003dbca0__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_ustr_len));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_LEN_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1311,11 +1298,7 @@ mod tests {
 
     fn fake_ustr_cpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_ustr_cpy),
-                ssx3_ee::s14::f_003dbe20__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_ustr_cpy));
         }
         let at = c.bus.read32(CFG + CFG_CPY_MUT_ADDR);
         if at != 0 {
@@ -1328,11 +1311,7 @@ mod tests {
 
     fn fake_grow_lines(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_grow_lines),
-                ssx3_ee::s13::f_003a1958__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_grow_lines));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_GROW_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1340,11 +1319,7 @@ mod tests {
 
     fn fake_clear_lines(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_clear_lines),
-                ssx3_ee::s13::f_003a18c0__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_clear_lines));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_CLEAR_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1352,11 +1327,7 @@ mod tests {
 
     fn fake_set_wide(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_set_wide),
-                ssx3_ee::s13::f_003a1d30__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_set_wide));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_SETWIDE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1364,11 +1335,7 @@ mod tests {
 
     fn fake_get_font_input(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_get_font_input),
-                ssx3_ee::s13::f_003a12d0__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_get_font_input));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_GETFONT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1376,65 +1343,28 @@ mod tests {
 
     fn fake_uiobject_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_uiobject_dtor),
-                ssx3_ee::s13::f_0039fc48__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_uiobject_dtor));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_DTOR_RET);
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        fakes::hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
+        fakes::hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+        fakes::hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+        fakes::hook(0x003d_bca0, fake_ustr_len, prev_cell(fake_ustr_len));
+        fakes::hook(0x003d_be20, fake_ustr_cpy, prev_cell(fake_ustr_cpy));
+        fakes::hook(0x003a_1958, fake_grow_lines, prev_cell(fake_grow_lines));
+        fakes::hook(0x003a_18c0, fake_clear_lines, prev_cell(fake_clear_lines));
+        fakes::hook(0x003a_1d30, fake_set_wide, prev_cell(fake_set_wide));
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_free,
-            prev_cell(fake_free),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            fake_memcpy,
-            prev_cell(fake_memcpy),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DBCA0),
-            fake_ustr_len,
-            prev_cell(fake_ustr_len),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DBE20),
-            fake_ustr_cpy,
-            prev_cell(fake_ustr_cpy),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A1958),
-            fake_grow_lines,
-            prev_cell(fake_grow_lines),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A18C0),
-            fake_clear_lines,
-            prev_cell(fake_clear_lines),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A1D30),
-            fake_set_wide,
-            prev_cell(fake_set_wide),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A12D0),
+            0x003a_12d0,
             fake_get_font_input,
             prev_cell(fake_get_font_input),
         );
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FC48),
+            0x0039_fc48,
             fake_uiobject_dtor,
             prev_cell(fake_uiobject_dtor),
         );
@@ -1457,12 +1387,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1475,17 +1400,12 @@ mod tests {
     // Branches: both buffers null (no calls), either buffer non-null (one free), both non-null
     // (two frees); the line count at +0xa8 clears and each freed field clears after its call.
 
-    pair!(
-        old_free_strings,
-        new_free_strings,
-        ssx3_ee::s13::f_003a0b38__generated,
-        a_ui_text_free_strings
-    );
+    pair!(new_free_strings, a_ui_text_free_strings);
 
     #[test]
     fn ui_text_free_strings_boundary() {
         const ENTRY: u32 = 0x003a_0b38;
-        fakes::boundary(old_free_strings, new_free_strings, 48, &|c, seed| {
+        fakes::boundary(new_free_strings, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = THIS;
             fill(c, &mut r, this, 0x100 / 4);
@@ -1510,18 +1430,12 @@ mod tests {
     // Branches: flags bit 3 set (null) and clear (the word at +0xb4, including a negative sign
     // bit, sign-extended by the adapter).
 
-    pair!(
-        old_get_owned,
-        new_get_owned,
-        ssx3_ee::s13::f_003a0c00__generated,
-        a_ui_text_get_owned_string
-    );
+    pair!(new_get_owned, a_ui_text_get_owned_string);
 
     #[test]
     fn ui_text_get_owned_string_boundary() {
         const ENTRY: u32 = 0x003a_0c00;
         fakes::boundary_mapped(
-            old_get_owned,
             new_get_owned,
             32,
             &|c, seed| {
@@ -1550,18 +1464,12 @@ mod tests {
     // --- UIText_GetIdString. -------------------------------------------------------------------
     // Branches: flags bit 3 clear (null) and set (the word at +0xb4).
 
-    pair!(
-        old_get_id,
-        new_get_id,
-        ssx3_ee::s13::f_003a0c28__generated,
-        a_ui_text_get_id_string
-    );
+    pair!(new_get_id, a_ui_text_get_id_string);
 
     #[test]
     fn ui_text_get_id_string_boundary() {
         const ENTRY: u32 = 0x003a_0c28;
         fakes::boundary_mapped(
-            old_get_id,
             new_get_id,
             32,
             &|c, seed| {
@@ -1586,18 +1494,12 @@ mod tests {
     // Branches: missing owner (`p == 0`) returns null, present owner returns the entry at
     // `base + ((flags >> 1) & 3) * 12 + 0xc` for all four indices.
 
-    pair!(
-        old_get_font,
-        new_get_font,
-        ssx3_ee::s13::f_003a12d0__generated,
-        a_c_ui_text_scroll_get_font
-    );
+    pair!(new_get_font, a_c_ui_text_scroll_get_font);
 
     #[test]
     fn c_ui_text_scroll_get_font_boundary() {
         const ENTRY: u32 = 0x003a_12d0;
         fakes::boundary_mapped(
-            old_get_font,
             new_get_font,
             32,
             &|c, seed| {
@@ -1633,18 +1535,12 @@ mod tests {
     // Branches: low byte of `a1` zero (even with nonzero high bits) writes `0..3`, nonzero writes
     // `4..7`; the live `v0` (1 or 7) is compared.
 
-    pair!(
-        old_set_nav,
-        new_set_nav,
-        ssx3_ee::s13::f_003a1310__generated,
-        a_c_ui_text_scroll_set_nav_buttons
-    );
+    pair!(new_set_nav, a_c_ui_text_scroll_set_nav_buttons);
 
     #[test]
     fn c_ui_text_scroll_set_nav_buttons_boundary() {
         const ENTRY: u32 = 0x003a_1310;
         fakes::boundary_mapped(
-            old_set_nav,
             new_set_nav,
             32,
             &|c, seed| {
@@ -1678,17 +1574,12 @@ mod tests {
     // scroll up top == 0 vs nonzero; scroll down unpressed (return 0); scroll down clamped vs
     // stored; whole-register v0 checks via high-word-only key results; sign-extended key bytes.
 
-    pair!(
-        old_handle_input,
-        new_handle_input,
-        ssx3_ee::s13::f_003a13e0__generated,
-        a_cuit_ext_scroll_handle_input
-    );
+    pair!(new_handle_input, a_cuit_ext_scroll_handle_input);
 
     #[test]
     fn cuit_ext_scroll_handle_input_boundary() {
         const ENTRY: u32 = 0x003a_13e0;
-        fakes::boundary(old_handle_input, new_handle_input, 160, &|c, seed| {
+        fakes::boundary(new_handle_input, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = THIS;
             let input = AUX_OBJ;
@@ -1794,17 +1685,12 @@ mod tests {
     // count 0, small and 0xffff (size wraps to 0, memcpy length 0x3fffc); the reload of +0xbc
     // after memcpy sees the fake's zeroing mutation on some seeds (free skipped).
 
-    pair!(
-        old_grow_lines,
-        new_grow_lines,
-        ssx3_ee::s13::f_003a1958__generated,
-        a_c_ui_text_scroll_grow_lines
-    );
+    pair!(new_grow_lines, a_c_ui_text_scroll_grow_lines);
 
     #[test]
     fn c_ui_text_scroll_grow_lines_boundary() {
         const ENTRY: u32 = 0x003a_1958;
-        fakes::boundary(old_grow_lines, new_grow_lines, 64, &|c, seed| {
+        fakes::boundary(new_grow_lines, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = THIS;
             fill(c, &mut r, this, 0x100 / 4);
@@ -1850,17 +1736,12 @@ mod tests {
     // the re-read array pointer after UStr_Copy (the fake repoints +0xbc on some seeds) and the
     // live `v0` (the loaded array pointer) are compared.
 
-    pair!(
-        old_add_line,
-        new_add_line,
-        ssx3_ee::s13::f_003a1bf8__generated,
-        a_c_ui_text_scroll_add_line
-    );
+    pair!(new_add_line, a_c_ui_text_scroll_add_line);
 
     #[test]
     fn c_ui_text_scroll_add_line_boundary() {
         const ENTRY: u32 = 0x003a_1bf8;
-        fakes::boundary(old_add_line, new_add_line, 48, &|c, seed| {
+        fakes::boundary(new_add_line, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = THIS;
             let strp = STRING;
@@ -1904,17 +1785,12 @@ mod tests {
     // Straight line: ClearLines with the whole self, SetWideString with whole self/string, and
     // the live `v0` from SetWideString.
 
-    pair!(
-        old_replace_wide,
-        new_replace_wide,
-        ssx3_ee::s13::f_003a1cf0__generated,
-        a_ui_text_scroll_replace_wide_string
-    );
+    pair!(new_replace_wide, a_ui_text_scroll_replace_wide_string);
 
     #[test]
     fn ui_text_scroll_replace_wide_string_boundary() {
         const ENTRY: u32 = 0x003a_1cf0;
-        fakes::boundary(old_replace_wide, new_replace_wide, 32, &|c, seed| {
+        fakes::boundary(new_replace_wide, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = THIS;
             let strp = STRING;
@@ -1931,18 +1807,12 @@ mod tests {
     // Branches: array null; negative 64-bit index (including high-word-only negative); index at
     // or above the 16-bit count (including non-canonical positive high words); valid indices.
 
-    pair!(
-        old_get_line,
-        new_get_line,
-        ssx3_ee::s13::f_003a2068__generated,
-        a_c_ui_text_scroll_get_line
-    );
+    pair!(new_get_line, a_c_ui_text_scroll_get_line);
 
     #[test]
     fn c_ui_text_scroll_get_line_boundary() {
         const ENTRY: u32 = 0x003a_2068;
         fakes::boundary_mapped(
-            old_get_line,
             new_get_line,
             64,
             &|c, seed| {
@@ -1979,17 +1849,12 @@ mod tests {
     // Branches: each of the five buffer fields (`+0x7c..+0x8c`) null vs non-null (all 32 masks
     // across seeds); vtable stored at +8; base destructor gets both whole incoming registers.
 
-    pair!(
-        old_vector_dtor,
-        new_vector_dtor,
-        ssx3_ee::s13::f_003a32f0__generated,
-        a_ui_vector_dtor
-    );
+    pair!(new_vector_dtor, a_ui_vector_dtor);
 
     #[test]
     fn ui_vector_dtor_boundary() {
         const ENTRY: u32 = 0x003a_32f0;
-        fakes::boundary(old_vector_dtor, new_vector_dtor, 64, &|c, seed| {
+        fakes::boundary(new_vector_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = THIS;
             fill(c, &mut r, this, 0x100 / 4);
@@ -2015,18 +1880,12 @@ mod tests {
     // carriage returns; mixed runs; 130 doubled pairs (count 131 wraps its low byte to -125 by
     // the sign-extended byte return).
 
-    pair!(
-        old_count_lines,
-        new_count_lines,
-        ssx3_ee::s13::f_003a0b90__generated,
-        a_ui_text_count_lines
-    );
+    pair!(new_count_lines, a_ui_text_count_lines);
 
     #[test]
     fn ui_text_count_lines_boundary() {
         const ENTRY: u32 = 0x003a_0b90;
         fakes::boundary_mapped(
-            old_count_lines,
             new_count_lines,
             192,
             &|c, seed| {
@@ -2084,17 +1943,12 @@ mod tests {
     // Branches: wide string null (refresh); wide string present with bit 2 of +0x14 clear
     // (refresh); present with bit 2 set (no refresh); signed slot delta and whole cached value.
 
-    pair!(
-        old_get_cached_size,
-        new_get_cached_size,
-        ssx3_ee::s13::f_003a10f0__generated,
-        a_ui_text_get_cached_size
-    );
+    pair!(new_get_cached_size, a_ui_text_get_cached_size);
 
     #[test]
     fn ui_text_get_cached_size_boundary() {
         const ENTRY: u32 = 0x003a_10f0;
-        fakes::boundary(old_get_cached_size, new_get_cached_size, 64, &|c, seed| {
+        fakes::boundary(new_get_cached_size, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = THIS;
             let vt = AUX_VT;
@@ -2158,11 +2012,7 @@ mod tests {
 
     fn fake_ui_get_font(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_ui_get_font),
-                ssx3_ee::s13::f_003a04f0__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_ui_get_font));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_FONT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -2170,11 +2020,7 @@ mod tests {
 
     fn fake_char_width(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_char_width),
-                ssx3_ee::s13::f_00392ba8__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_char_width));
         }
         c.f[0] = c.bus.read32(CFG + CFG_CHARW);
         c.g[V0][0] = 0;
@@ -2183,11 +2029,7 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_sprintf),
-                ssx3_ee::s08::f_002c2718__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_sprintf));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -2195,11 +2037,7 @@ mod tests {
 
     fn fake_draw_text(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(
-                c,
-                prev_cell(fake_draw_text),
-                ssx3_ee::s12::f_00391e30__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fake_draw_text));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -2207,58 +2045,25 @@ mod tests {
 
     fn fold_measure(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(
-                c,
-                prev_cell(fold_measure),
-                ssx3_ee::s12::f_003921f0__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fold_measure));
         }
-        fakes::fold(c, ssx3_ee::s12::f_003921f0__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fold_align(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
-            return fakes::fall_back(
-                c,
-                prev_cell(fold_align),
-                ssx3_ee::s13::f_0039feb8__generated,
-            );
+            return fakes::fall_back(c, prev_cell(fold_align));
         }
-        fakes::fold(c, ssx3_ee::s13::f_0039feb8__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm_render(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A04F0),
-            fake_ui_get_font,
-            prev_cell(fake_ui_get_font),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392BA8),
-            fake_char_width,
-            prev_cell(fake_char_width),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2718),
-            fake_sprintf,
-            prev_cell(fake_sprintf),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391E30),
-            fake_draw_text,
-            prev_cell(fake_draw_text),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003921F0),
-            fold_measure,
-            prev_cell(fold_measure),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FEB8),
-            fold_align,
-            prev_cell(fold_align),
-        );
+        fakes::hook(0x003a_04f0, fake_ui_get_font, prev_cell(fake_ui_get_font));
+        fakes::hook(0x0039_2ba8, fake_char_width, prev_cell(fake_char_width));
+        fakes::hook(0x002c_2718, fake_sprintf, prev_cell(fake_sprintf));
+        fakes::hook(0x0039_1e30, fake_draw_text, prev_cell(fake_draw_text));
+        fakes::hook(0x0039_21f0, fold_measure, prev_cell(fold_measure));
+        fakes::hook(0x0039_feb8, fold_align, prev_cell(fold_align));
         c.bus.write32(GATE_R, MAGIC_R);
     }
 
@@ -2334,7 +2139,6 @@ mod tests {
     fn ui_text_render_boundary() {
         const ENTRY: u32 = 0x003a_05e8;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003a05e8__generated,
             a_ui_text_render,
             256,
             &|c, seed| {

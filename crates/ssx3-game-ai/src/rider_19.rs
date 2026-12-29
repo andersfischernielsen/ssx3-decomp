@@ -469,7 +469,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -478,7 +478,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -519,10 +519,6 @@ mod tests {
         }
     }
 
-    fn old_probe(c: &mut Cpu) {
-        ssx3_ee::s00::f_001242b0__generated(c);
-    }
-
     fn new_probe(c: &mut Cpu) {
         a_rider_probe_ground(c);
     }
@@ -546,14 +542,7 @@ mod tests {
     /// covered by the machine's unwind index).
     #[test]
     fn rider_probe_ground_boundary() {
-        fakes::boundary_mapped(
-            old_probe,
-            new_probe,
-            600,
-            &probe_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_probe, 600, &probe_setup, fakes::kernel_map, &[]);
     }
 
     /// The typed side of the value core's boundary: the position read here (a quadword, as the
@@ -572,14 +561,7 @@ mod tests {
     /// The value core against the entry it was cut from, on the entry's scenes.
     #[test]
     fn rider_probe_ground_at_boundary() {
-        fakes::boundary_mapped(
-            old_probe,
-            core_probe,
-            600,
-            &probe_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(core_probe, 600, &probe_setup, fakes::kernel_map, &[]);
     }
 
     fn probe_setup(c: &mut Cpu, seed: u32) {

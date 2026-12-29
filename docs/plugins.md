@@ -252,10 +252,8 @@ pub fn plugin() -> Box<dyn Plugin> { Box::new(Mine) }
 - Hooks are installed last, after every installer of the game itself (the file
   layer, the draw capture, the debug hooks), so a hook wraps what those left in
   the slot and cannot be replaced by them.
-- Only functions with an override slot can be hooked: every ported function
-  (`crates/ssx3-game/overrides.txt`) and the addresses of
-  `crates/ssx3-game/hookable.txt`. Add the address you need to `hookable.txt`
-  in your pull request; regenerate with `python3 tools/integrate_wave.py regen`.
+- Only functions with a slot can be hooked: every ported function
+  (`ssx3_game_base::ports::get(addr)` says whether an address has one).
 - A hook is ordinary game code: `Cpu` registers, guest memory and cycle counts
   as in the ported functions (`docs/porting/native-brief.md`).
 - A plugin's own tests cover its behaviour; `examples/plugins/hello` is a

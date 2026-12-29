@@ -718,7 +718,6 @@ mod tests {
     use crate::abi::arg;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1fbe38_9`).
@@ -950,11 +949,7 @@ mod tests {
 
     fn fake_cast_int(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_cast_int),
-                ssx3_ee::s05::f_00226610__generated,
-            );
+            return fall_back(c, prev_cell(fake_cast_int));
         }
         let a0 = arg(c, 0);
         c.g[V0][0] = sx(a0.wrapping_add(0x40));
@@ -980,7 +975,7 @@ mod tests {
         ($name:ident, $generated:path, [$($lane:expr),* $(,)?]) => {
             fn $name(c: &mut Cpu) {
                 if !gated(c) {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = fake_hash(&[$(arg(c, $lane)),*]);
                 c.g[V0][0] = sx(if v == 0 { 1 } else { v });
@@ -992,66 +987,61 @@ mod tests {
     // `WScriptMan_GetCollectedCount(manager, id)`: reads a0, a1.
     gated_hash_fake!(
         fake_collected_count,
-        ssx3_ee::s10::f_0030ba80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [0, 1]
     );
     // `WScriptMan_JumpToTask(manager)` / `GotoTask(manager)`: read a0 and forward a1.
     gated_hash_fake!(
         fake_jump_to_task,
-        ssx3_ee::s10::f_0030a6d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [0, 1]
     );
-    gated_hash_fake!(fake_goto_task, ssx3_ee::s10::f_0030a700__generated, [0, 1]);
+    gated_hash_fake!(
+        fake_goto_task,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        [0, 1]
+    );
     // `WScriptMan_ProcessCommand(manager, id, cmd)`: reads a0, a1, a2.
     gated_hash_fake!(
         fake_process_command,
-        ssx3_ee::s10::f_0030a728__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [0, 1, 2]
     );
     // `WScriptFn_GameModeMatches(mode)` / `EventMatches(event)`: read a0 only.
     gated_hash_fake!(
         fake_game_mode_matches,
-        ssx3_ee::s10::f_00303d90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [0]
     );
-    gated_hash_fake!(fake_event_matches, ssx3_ee::s10::f_00303e60__generated, [0]);
+    gated_hash_fake!(
+        fake_event_matches,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        [0]
+    );
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0022_6610, fake_cast_int, prev_cell(fake_cast_int));
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00226610),
-                fake_cast_int,
-                prev_cell(fake_cast_int),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030BA80),
+                0x0030_ba80,
                 fake_collected_count,
                 prev_cell(fake_collected_count),
             );
+            hook(0x0030_a6d8, fake_jump_to_task, prev_cell(fake_jump_to_task));
+            hook(0x0030_a700, fake_goto_task, prev_cell(fake_goto_task));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A6D8),
-                fake_jump_to_task,
-                prev_cell(fake_jump_to_task),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A700),
-                fake_goto_task,
-                prev_cell(fake_goto_task),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A728),
+                0x0030_a728,
                 fake_process_command,
                 prev_cell(fake_process_command),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00303D90),
+                0x0030_3d90,
                 fake_game_mode_matches,
                 prev_cell(fake_game_mode_matches),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00303E60),
+                0x0030_3e60,
                 fake_event_matches,
                 prev_cell(fake_event_matches),
             );
@@ -1060,12 +1050,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1080,16 +1065,11 @@ mod tests {
     // 32-bit loop counter is 1; fill int match, int expected != 2, and float conversion paths;
     // static nil copy to an aligned out slot; whole 64-bit returned out pointer.
 
-    pair!(
-        old_nop_1440,
-        new_nop_1440,
-        ssx3_ee::s10::f_00301440__generated,
-        a_wscript_fn_nop_1440
-    );
+    pair!(new_nop_1440, a_wscript_fn_nop_1440);
 
     #[test]
     fn wscript_fn_nop_1440_boundary() {
-        fakes::boundary(old_nop_1440, new_nop_1440, 72, &|c, seed| {
+        fakes::boundary(new_nop_1440, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_1440, 0x0030_1440);
             seed_globals(c, &mut r);
             let self_full = seed_self(c, &mut r, seed);
@@ -1104,34 +1084,24 @@ mod tests {
     // paths, id -1 (zero result, no manager call) vs other id (manager call and stored collected
     // count low word); type store, castInt pointer store, whole 64-bit returned self.
 
-    pair!(
-        old_get_collected_count,
-        new_get_collected_count,
-        ssx3_ee::s10::f_00301560__generated,
-        a_wscript_fn_get_collected_count
-    );
+    pair!(new_get_collected_count, a_wscript_fn_get_collected_count);
 
     #[test]
     fn wscript_fn_get_collected_count_boundary() {
-        fakes::boundary(
-            old_get_collected_count,
-            new_get_collected_count,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_1560, 0x0030_1560);
-                seed_globals(c, &mut r);
-                let self_full = seed_self(c, &mut r, seed);
-                let desired0 = if seed % 4 == 0 {
-                    0xffff_ffff
-                } else {
-                    let v = r.next_u32();
-                    if v == 0xffff_ffff { 0 } else { v }
-                };
-                let desired1 = r.next_u32();
-                seed_bind(c, &mut r, seed, &GET_COLLECTED_COUNT, desired0, desired1);
-                c.g[A0][0] = self_full;
-            },
-        );
+        fakes::boundary(new_get_collected_count, 72, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_1560, 0x0030_1560);
+            seed_globals(c, &mut r);
+            let self_full = seed_self(c, &mut r, seed);
+            let desired0 = if seed % 4 == 0 {
+                0xffff_ffff
+            } else {
+                let v = r.next_u32();
+                if v == 0xffff_ffff { 0 } else { v }
+            };
+            let desired1 = r.next_u32();
+            seed_bind(c, &mut r, seed, &GET_COLLECTED_COUNT, desired0, desired1);
+            c.g[A0][0] = self_full;
+        });
     }
 
     // --- WScriptFn_GetObjectSlot31. -------------------------------------------------------------
@@ -1140,67 +1110,52 @@ mod tests {
     // vtable delta extremes and virtual target (FAKE miss nonzero, RETURN_ZERO_LEAF zero);
     // castInt pointer store and whole 64-bit returned self.
 
-    pair!(
-        old_get_object_slot31,
-        new_get_object_slot31,
-        ssx3_ee::s10::f_00301830__generated,
-        a_wscript_fn_get_object_slot31
-    );
+    pair!(new_get_object_slot31, a_wscript_fn_get_object_slot31);
 
     #[test]
     fn wscript_fn_get_object_slot31_boundary() {
-        fakes::boundary(
-            old_get_object_slot31,
-            new_get_object_slot31,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_1830, 0x0030_1830);
-                seed_globals(c, &mut r);
-                let self_full = seed_self(c, &mut r, seed);
-                let id = seed_lookup(c, &mut r, seed);
-                fill(c, &mut r, OBJECT, 0x40 / 4);
-                fill(c, &mut r, ACTIVE, 0x40 / 4);
-                fill(c, &mut r, OBJECT_VT, 0x120 / 4);
-                let active = match (seed / 6) % 3 {
-                    0 => 0,
-                    1 => ACTIVE,
-                    _ => ACTIVE,
-                };
-                put32(c, OBJECT.wrapping_add(INSTANCE_ACTIVE_NODE), active);
-                put32(c, ACTIVE.wrapping_add(NODE_VTABLE), OBJECT_VT);
-                put16(
-                    c,
-                    OBJECT_VT.wrapping_add(NODE_ANIM_DIR_DELTA),
-                    delta_for(seed, &mut r) as u16,
-                );
-                let target = if (seed / 6) % 2 == 0 {
-                    fakes::FAKE
-                } else {
-                    RETURN_ZERO_LEAF
-                };
-                put32(c, OBJECT_VT.wrapping_add(NODE_ANIM_DIR_FN), target);
-                let desired1 = r.next_u32();
-                seed_bind(c, &mut r, seed, &GET_OBJECT_SLOT31, id, desired1);
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-                c.g[A0][0] = self_full;
-            },
-        );
+        fakes::boundary(new_get_object_slot31, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_1830, 0x0030_1830);
+            seed_globals(c, &mut r);
+            let self_full = seed_self(c, &mut r, seed);
+            let id = seed_lookup(c, &mut r, seed);
+            fill(c, &mut r, OBJECT, 0x40 / 4);
+            fill(c, &mut r, ACTIVE, 0x40 / 4);
+            fill(c, &mut r, OBJECT_VT, 0x120 / 4);
+            let active = match (seed / 6) % 3 {
+                0 => 0,
+                1 => ACTIVE,
+                _ => ACTIVE,
+            };
+            put32(c, OBJECT.wrapping_add(INSTANCE_ACTIVE_NODE), active);
+            put32(c, ACTIVE.wrapping_add(NODE_VTABLE), OBJECT_VT);
+            put16(
+                c,
+                OBJECT_VT.wrapping_add(NODE_ANIM_DIR_DELTA),
+                delta_for(seed, &mut r) as u16,
+            );
+            let target = if (seed / 6) % 2 == 0 {
+                fakes::FAKE
+            } else {
+                RETURN_ZERO_LEAF
+            };
+            put32(c, OBJECT_VT.wrapping_add(NODE_ANIM_DIR_FN), target);
+            let desired1 = r.next_u32();
+            seed_bind(c, &mut r, seed, &GET_OBJECT_SLOT31, id, desired1);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+            c.g[A0][0] = self_full;
+        });
     }
 
     // --- WScriptFn_JumpToTask. ------------------------------------------------------------------
     // Branches: init vs initialised, count/fill paths, manager id argument, int 0 result,
     // castInt pointer store and whole 64-bit returned self.
 
-    pair!(
-        old_jump_to_task,
-        new_jump_to_task,
-        ssx3_ee::s10::f_00301b88__generated,
-        a_wscript_fn_jump_to_task
-    );
+    pair!(new_jump_to_task, a_wscript_fn_jump_to_task);
 
     #[test]
     fn wscript_fn_jump_to_task_boundary() {
-        fakes::boundary(old_jump_to_task, new_jump_to_task, 72, &|c, seed| {
+        fakes::boundary(new_jump_to_task, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_1b88, 0x0030_1b88);
             seed_globals(c, &mut r);
             let self_full = seed_self(c, &mut r, seed);
@@ -1214,16 +1169,11 @@ mod tests {
     // Branches: init vs initialised, count/fill paths, manager id argument, int 0 result,
     // castInt pointer store and whole 64-bit returned self.
 
-    pair!(
-        old_goto_task,
-        new_goto_task,
-        ssx3_ee::s10::f_00301c80__generated,
-        a_wscript_fn_goto_task
-    );
+    pair!(new_goto_task, a_wscript_fn_goto_task);
 
     #[test]
     fn wscript_fn_goto_task_boundary() {
-        fakes::boundary(old_goto_task, new_goto_task, 72, &|c, seed| {
+        fakes::boundary(new_goto_task, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_1c80, 0x0030_1c80);
             seed_globals(c, &mut r);
             let self_full = seed_self(c, &mut r, seed);
@@ -1239,72 +1189,57 @@ mod tests {
     // present; being vtable delta extremes; virtual target nonzero (FAKE) vs zero
     // (RETURN_ZERO_LEAF); hit true/false result; castInt pointer store and whole 64-bit self.
 
-    pair!(
-        old_has_rider_visited,
-        new_has_rider_visited,
-        ssx3_ee::s10::f_00301d78__generated,
-        a_wscript_fn_has_rider_visited
-    );
+    pair!(new_has_rider_visited, a_wscript_fn_has_rider_visited);
 
     #[test]
     fn wscript_fn_has_rider_visited_boundary() {
-        fakes::boundary(
-            old_has_rider_visited,
-            new_has_rider_visited,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_1d78, 0x0030_1d78);
-                seed_globals(c, &mut r);
-                let self_full = seed_self(c, &mut r, seed);
-                let id = seed_lookup(c, &mut r, seed);
-                let being = (seed / 6) % 4;
-                put32(c, MANAGER.wrapping_add(MANAGER_BEING), being);
-                fill(c, &mut r, APP, 0x100 / 4);
-                fill(c, &mut r, GAME, 0x20 / 4);
-                fill(c, &mut r, AI, 0x80 / 4);
-                fill(c, &mut r, RIDER, 0x800 / 4);
-                fill(c, &mut r, RIDER_VT, 0x40 / 4);
-                put32(c, APP.wrapping_add(APP_GAME), GAME);
-                put32(c, GAME.wrapping_add(GAME_AI), AI);
-                let rider = if (seed / 6) % 4 == 0 { 0 } else { RIDER };
-                put32(c, AI.wrapping_add(4 * being).wrapping_add(AI_RIDERS), rider);
-                put32(c, RIDER.wrapping_add(RIDER_BEING), RIDER_VT);
-                put16(
-                    c,
-                    RIDER_VT.wrapping_add(BEING_SLOT_DELTA),
-                    delta_for(seed, &mut r) as u16,
-                );
-                put32(
-                    c,
-                    RIDER_VT.wrapping_add(BEING_SLOT_FN),
-                    if (seed / 6) % 2 == 0 {
-                        fakes::FAKE
-                    } else {
-                        RETURN_ZERO_LEAF
-                    },
-                );
-                let desired1 = r.next_u32();
-                seed_bind(c, &mut r, seed, &HAS_RIDER_VISITED, id, desired1);
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-                c.g[A0][0] = self_full;
-            },
-        );
+        fakes::boundary(new_has_rider_visited, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_1d78, 0x0030_1d78);
+            seed_globals(c, &mut r);
+            let self_full = seed_self(c, &mut r, seed);
+            let id = seed_lookup(c, &mut r, seed);
+            let being = (seed / 6) % 4;
+            put32(c, MANAGER.wrapping_add(MANAGER_BEING), being);
+            fill(c, &mut r, APP, 0x100 / 4);
+            fill(c, &mut r, GAME, 0x20 / 4);
+            fill(c, &mut r, AI, 0x80 / 4);
+            fill(c, &mut r, RIDER, 0x800 / 4);
+            fill(c, &mut r, RIDER_VT, 0x40 / 4);
+            put32(c, APP.wrapping_add(APP_GAME), GAME);
+            put32(c, GAME.wrapping_add(GAME_AI), AI);
+            let rider = if (seed / 6) % 4 == 0 { 0 } else { RIDER };
+            put32(c, AI.wrapping_add(4 * being).wrapping_add(AI_RIDERS), rider);
+            put32(c, RIDER.wrapping_add(RIDER_BEING), RIDER_VT);
+            put16(
+                c,
+                RIDER_VT.wrapping_add(BEING_SLOT_DELTA),
+                delta_for(seed, &mut r) as u16,
+            );
+            put32(
+                c,
+                RIDER_VT.wrapping_add(BEING_SLOT_FN),
+                if (seed / 6) % 2 == 0 {
+                    fakes::FAKE
+                } else {
+                    RETURN_ZERO_LEAF
+                },
+            );
+            let desired1 = r.next_u32();
+            seed_bind(c, &mut r, seed, &HAS_RIDER_VISITED, id, desired1);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+            c.g[A0][0] = self_full;
+        });
     }
 
     // --- WScriptFn_Nop_1f48. --------------------------------------------------------------------
     // Branches: init vs initialised, count/fill paths, empty setGamePath call argument, static
     // nil copy and whole 64-bit returned out pointer.
 
-    pair!(
-        old_nop_1f48,
-        new_nop_1f48,
-        ssx3_ee::s10::f_00301f48__generated,
-        a_wscript_fn_nop_1f48
-    );
+    pair!(new_nop_1f48, a_wscript_fn_nop_1f48);
 
     #[test]
     fn wscript_fn_nop_1f48_boundary() {
-        fakes::boundary(old_nop_1f48, new_nop_1f48, 72, &|c, seed| {
+        fakes::boundary(new_nop_1f48, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_1f48, 0x0030_1f48);
             seed_globals(c, &mut r);
             let self_full = seed_self(c, &mut r, seed);
@@ -1318,16 +1253,11 @@ mod tests {
     // Branches: init vs initialised, count/fill paths, GameModeMatches call argument and result
     // low word, castInt pointer store and whole 64-bit returned self.
 
-    pair!(
-        old_is_game_mode,
-        new_is_game_mode,
-        ssx3_ee::s10::f_00302680__generated,
-        a_wscript_fn_is_game_mode
-    );
+    pair!(new_is_game_mode, a_wscript_fn_is_game_mode);
 
     #[test]
     fn wscript_fn_is_game_mode_boundary() {
-        fakes::boundary(old_is_game_mode, new_is_game_mode, 72, &|c, seed| {
+        fakes::boundary(new_is_game_mode, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_2680, 0x0030_2680);
             seed_globals(c, &mut r);
             let self_full = seed_self(c, &mut r, seed);
@@ -1341,16 +1271,11 @@ mod tests {
     // Branches: init vs initialised, count/fill paths, EventMatches call argument and result low
     // word, castInt pointer store and whole 64-bit returned self.
 
-    pair!(
-        old_is_event,
-        new_is_event,
-        ssx3_ee::s10::f_00302870__generated,
-        a_wscript_fn_is_event
-    );
+    pair!(new_is_event, a_wscript_fn_is_event);
 
     #[test]
     fn wscript_fn_is_event_boundary() {
-        fakes::boundary(old_is_event, new_is_event, 72, &|c, seed| {
+        fakes::boundary(new_is_event, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_2870, 0x0030_2870);
             seed_globals(c, &mut r);
             let self_full = seed_self(c, &mut r, seed);
@@ -1364,16 +1289,11 @@ mod tests {
     // Branches: init (word 1 set to 0, word 2 preserved) vs initialised, count/fill paths,
     // ProcessCommand(manager, id, cmd) arguments, static nil copy and whole 64-bit returned out.
 
-    pair!(
-        old_process_command,
-        new_process_command,
-        ssx3_ee::s10::f_00302ac0__generated,
-        a_wscript_fn_process_command
-    );
+    pair!(new_process_command, a_wscript_fn_process_command);
 
     #[test]
     fn wscript_fn_process_command_boundary() {
-        fakes::boundary(old_process_command, new_process_command, 72, &|c, seed| {
+        fakes::boundary(new_process_command, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_2ac0, 0x0030_2ac0);
             seed_globals(c, &mut r);
             let self_full = seed_self(c, &mut r, seed);

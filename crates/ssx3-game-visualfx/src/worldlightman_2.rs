@@ -899,11 +899,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `worldlightman_2`).
@@ -984,11 +982,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_DELETE, ra);
@@ -996,11 +990,7 @@ mod tests {
 
     fn fake_free_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_data),
-                ssx3_ee::s09::f_002e4d30__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_data));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TRANSITION_EFFECT_FREE_DATA, ra);
@@ -1009,25 +999,13 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4D30),
-                fake_free_data,
-                prev_cell(fake_free_data),
-            );
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x002e_4d30, fake_free_data, prev_cell(fake_free_data));
         });
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1036,11 +1014,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write32(RESULT, c.f[0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write32(RESULT, c.f[0]);
@@ -1068,12 +1042,7 @@ mod tests {
     // Not reachable/not present: the old twin's loop-head resume entries (native code charges
     // no cycles and never unwinds there), covered separately by the old unit's tests.
 
-    pair_f0!(
-        old_light_contribution,
-        new_light_contribution,
-        ssx3_ee::s09::f_002f5d30__generated,
-        a_world_light_man_light_contribution
-    );
+    pair_f0!(new_light_contribution, a_world_light_man_light_contribution);
 
     fn contribution_map(_c: &mut Cpu, rec: &[u64; 7]) -> fakes::Map {
         if rec[0] as u32 == ENTRY_DISTANCE {
@@ -1213,7 +1182,6 @@ mod tests {
     #[test]
     fn world_light_man_light_contribution_boundary() {
         fakes::boundary_mapped(
-            old_light_contribution,
             new_light_contribution,
             512,
             &contribution_fixture,
@@ -1233,12 +1201,7 @@ mod tests {
     // compared through the aliases; output stores use low 32-bit addresses with high bits
     // ignored on a1/a2/a3/t0.
 
-    pair_v0!(
-        old_light_distance,
-        new_light_distance,
-        ssx3_ee::s09::f_002f6168__generated,
-        a_world_light_man_light_distance
-    );
+    pair_v0!(new_light_distance, a_world_light_man_light_distance);
 
     fn light_distance_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_DISTANCE);
@@ -1328,7 +1291,6 @@ mod tests {
     #[test]
     fn world_light_man_light_distance_boundary() {
         fakes::boundary_mapped(
-            old_light_distance,
             new_light_distance,
             256,
             &light_distance_fixture,
@@ -1341,17 +1303,11 @@ mod tests {
     // Leaf: returns without touching state; the fixture varies the incoming v0 (stored in
     // RESULT after both bodies) and all argument registers.
 
-    pair_v0!(
-        old_render_cheat,
-        new_render_cheat,
-        ssx3_ee::s09::f_002f6908__generated,
-        a_rider_base_render_cheat_code
-    );
+    pair_v0!(new_render_cheat, a_rider_base_render_cheat_code);
 
     #[test]
     fn rider_base_render_cheat_code_boundary() {
         fakes::boundary_mapped(
-            old_render_cheat,
             new_render_cheat,
             48,
             &|c, seed| {
@@ -1372,16 +1328,11 @@ mod tests {
     // and FAKE+0x10; whole 64-bit stream pointer in a3/a1 with high words varied; self high
     // bits varied. Read is called with (stream + delta, self + 4, 4).
 
-    pair_v0!(
-        old_load_cheat,
-        new_load_cheat,
-        ssx3_ee::s09::f_002f6a90__generated,
-        a_rider_base_load_cheat_code
-    );
+    pair_v0!(new_load_cheat, a_rider_base_load_cheat_code);
 
     #[test]
     fn rider_base_load_cheat_code_boundary() {
-        fakes::boundary(old_load_cheat, new_load_cheat, 96, &|c, seed| {
+        fakes::boundary(new_load_cheat, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_LOAD_CHEAT);
             fill(c, &mut r, LOAD_SELF, 0x20 / 4);
             fill(c, &mut r, LOAD_STREAM, 0x20 / 4);
@@ -1413,17 +1364,11 @@ mod tests {
     // Leaf branches: bytes 0x00, 0xff, 0x70, 0x8f, 0x10 and random; the byte at +7 is masked
     // with 0x8f and the live v0 holds the masked value.
 
-    pair_v0!(
-        old_clear_events,
-        new_clear_events,
-        ssx3_ee::s09::f_002f6b28__generated,
-        a_rider_base_clear_cheat_code_events
-    );
+    pair_v0!(new_clear_events, a_rider_base_clear_cheat_code_events);
 
     #[test]
     fn rider_base_clear_cheat_code_events_boundary() {
         fakes::boundary_mapped(
-            old_clear_events,
             new_clear_events,
             64,
             &|c, seed| {
@@ -1451,17 +1396,11 @@ mod tests {
     // --- RiderBase_GetCheatCodeEvents (0x2f6b38). ----------------------------------------------
     // Leaf branches: bytes 0x00, 0xff, 0x70, 0x8f, 0x10 and random; returns byte & 0x70 in v0.
 
-    pair_v0!(
-        old_get_events,
-        new_get_events,
-        ssx3_ee::s09::f_002f6b38__generated,
-        a_rider_base_get_cheat_code_events
-    );
+    pair_v0!(new_get_events, a_rider_base_get_cheat_code_events);
 
     #[test]
     fn rider_base_get_cheat_code_events_boundary() {
         fakes::boundary_mapped(
-            old_get_events,
             new_get_events,
             64,
             &|c, seed| {
@@ -1489,17 +1428,11 @@ mod tests {
     // --- BoardSparkEmitter_ctor (0x2f7a68). ----------------------------------------------------
     // Leaf, one path: returns the whole 64-bit incoming this lane in v0 with high words varied.
 
-    pair_v0!(
-        old_emitter_ctor,
-        new_emitter_ctor,
-        ssx3_ee::s09::f_002f7a68__generated,
-        a_board_spark_emitter_ctor
-    );
+    pair_v0!(new_emitter_ctor, a_board_spark_emitter_ctor);
 
     #[test]
     fn board_spark_emitter_ctor_boundary() {
         fakes::boundary_mapped(
-            old_emitter_ctor,
             new_emitter_ctor,
             48,
             &|c, seed| {
@@ -1518,17 +1451,11 @@ mod tests {
     // --- PS2VisualEffectsMan_IsHandleNull (0x2f7be0). -----------------------------------------
     // Leaf branches: handle word 0 (true), 1, -1, 0x80000000, 0/1 and random (all nonzero false).
 
-    pair_v0!(
-        old_is_handle_null,
-        new_is_handle_null,
-        ssx3_ee::s09::f_002f7be0__generated,
-        a_ps2_visual_effects_man_is_handle_null
-    );
+    pair_v0!(new_is_handle_null, a_ps2_visual_effects_man_is_handle_null);
 
     #[test]
     fn ps2_visual_effects_man_is_handle_null_boundary() {
         fakes::boundary_mapped(
-            old_is_handle_null,
             new_is_handle_null,
             64,
             &|c, seed| {
@@ -1592,257 +1519,125 @@ mod tests {
         }
     }
 
-    fn check_dtor(entry: u32, old: fn(&mut Cpu), new: fn(&mut Cpu)) {
+    fn check_dtor(entry: u32, new: fn(&mut Cpu)) {
         install_fakes();
-        fakes::boundary(old, new, 72, &|c, seed| dtor_fixture(c, seed, entry));
+        fakes::boundary(new, 72, &|c, seed| dtor_fixture(c, seed, entry));
     }
 
-    pair_v0!(
-        old_vfx_component_dtor,
-        new_vfx_component_dtor,
-        ssx3_ee::s09::f_002f7bf0__generated,
-        a_vfx_component_dtor
-    );
+    pair_v0!(new_vfx_component_dtor, a_vfx_component_dtor);
     #[test]
     fn vfx_component_dtor_boundary() {
-        check_dtor(0x002f_7bf0, old_vfx_component_dtor, new_vfx_component_dtor);
+        check_dtor(0x002f_7bf0, new_vfx_component_dtor);
     }
 
-    pair_v0!(
-        old_power_up_toggles_dtor,
-        new_power_up_toggles_dtor,
-        ssx3_ee::s09::f_002f7f00__generated,
-        a_vfx_power_up_fx_toggles_dtor
-    );
+    pair_v0!(new_power_up_toggles_dtor, a_vfx_power_up_fx_toggles_dtor);
     #[test]
     fn vfx_power_up_fx_toggles_dtor_boundary() {
-        check_dtor(
-            0x002f_7f00,
-            old_power_up_toggles_dtor,
-            new_power_up_toggles_dtor,
-        );
+        check_dtor(0x002f_7f00, new_power_up_toggles_dtor);
     }
 
     pair_v0!(
-        old_fog_particle_base_dtor,
         new_fog_particle_base_dtor,
-        ssx3_ee::s09::f_002f7f30__generated,
         a_c_ps2_fog_particle_man_base_dtor
     );
     #[test]
     fn c_ps2_fog_particle_man_base_dtor_boundary() {
-        check_dtor(
-            0x002f_7f30,
-            old_fog_particle_base_dtor,
-            new_fog_particle_base_dtor,
-        );
+        check_dtor(0x002f_7f30, new_fog_particle_base_dtor);
     }
 
-    pair_v0!(
-        old_fog_particle_dtor,
-        new_fog_particle_dtor,
-        ssx3_ee::s09::f_002f7f60__generated,
-        a_c_ps2_fog_particle_man_dtor
-    );
+    pair_v0!(new_fog_particle_dtor, a_c_ps2_fog_particle_man_dtor);
     #[test]
     fn c_ps2_fog_particle_man_dtor_boundary() {
-        check_dtor(0x002f_7f60, old_fog_particle_dtor, new_fog_particle_dtor);
+        check_dtor(0x002f_7f60, new_fog_particle_dtor);
     }
 
-    pair_v0!(
-        old_splash_toggles_dtor,
-        new_splash_toggles_dtor,
-        ssx3_ee::s09::f_002f7f90__generated,
-        a_vfx_splash_toggles_dtor
-    );
+    pair_v0!(new_splash_toggles_dtor, a_vfx_splash_toggles_dtor);
     #[test]
     fn vfx_splash_toggles_dtor_boundary() {
-        check_dtor(
-            0x002f_7f90,
-            old_splash_toggles_dtor,
-            new_splash_toggles_dtor,
-        );
+        check_dtor(0x002f_7f90, new_splash_toggles_dtor);
     }
 
-    pair_v0!(
-        old_transition_effect_dtor,
-        new_transition_effect_dtor,
-        ssx3_ee::s09::f_002f8000__generated,
-        a_transition_effect_dtor
-    );
+    pair_v0!(new_transition_effect_dtor, a_transition_effect_dtor);
     #[test]
     fn transition_effect_dtor_boundary() {
-        check_dtor(
-            0x002f_8000,
-            old_transition_effect_dtor,
-            new_transition_effect_dtor,
-        );
+        check_dtor(0x002f_8000, new_transition_effect_dtor);
     }
 
-    pair_v0!(
-        old_transition_fade_dtor,
-        new_transition_fade_dtor,
-        ssx3_ee::s09::f_002f8030__generated,
-        a_transition_effect_fade_dtor
-    );
+    pair_v0!(new_transition_fade_dtor, a_transition_effect_fade_dtor);
     #[test]
     fn transition_effect_fade_dtor_boundary() {
-        check_dtor(
-            0x002f_8030,
-            old_transition_fade_dtor,
-            new_transition_fade_dtor,
-        );
+        check_dtor(0x002f_8030, new_transition_fade_dtor);
     }
 
-    pair_v0!(
-        old_transition_wipe_dtor,
-        new_transition_wipe_dtor,
-        ssx3_ee::s09::f_002f80d8__generated,
-        a_transition_wipe_dtor
-    );
+    pair_v0!(new_transition_wipe_dtor, a_transition_wipe_dtor);
     #[test]
     fn transition_wipe_dtor_boundary() {
-        check_dtor(
-            0x002f_80d8,
-            old_transition_wipe_dtor,
-            new_transition_wipe_dtor,
-        );
+        check_dtor(0x002f_80d8, new_transition_wipe_dtor);
     }
 
-    pair_v0!(
-        old_transition_random_dtor,
-        new_transition_random_dtor,
-        ssx3_ee::s09::f_002f8108__generated,
-        a_transition_effect_random_dtor
-    );
+    pair_v0!(new_transition_random_dtor, a_transition_effect_random_dtor);
     #[test]
     fn transition_effect_random_dtor_boundary() {
-        check_dtor(
-            0x002f_8108,
-            old_transition_random_dtor,
-            new_transition_random_dtor,
-        );
+        check_dtor(0x002f_8108, new_transition_random_dtor);
     }
 
-    pair_v0!(
-        old_snow_fall_toggles_dtor,
-        new_snow_fall_toggles_dtor,
-        ssx3_ee::s09::f_002f8138__generated,
-        a_vfx_snow_fall_toggles_dtor
-    );
+    pair_v0!(new_snow_fall_toggles_dtor, a_vfx_snow_fall_toggles_dtor);
     #[test]
     fn vfx_snow_fall_toggles_dtor_boundary() {
-        check_dtor(
-            0x002f_8138,
-            old_snow_fall_toggles_dtor,
-            new_snow_fall_toggles_dtor,
-        );
+        check_dtor(0x002f_8138, new_snow_fall_toggles_dtor);
     }
 
-    pair_v0!(
-        old_board_trail_dtor,
-        new_board_trail_dtor,
-        ssx3_ee::s09::f_002f8188__generated,
-        a_vfx_board_trail_dtor
-    );
+    pair_v0!(new_board_trail_dtor, a_vfx_board_trail_dtor);
     #[test]
     fn vfx_board_trail_dtor_boundary() {
-        check_dtor(0x002f_8188, old_board_trail_dtor, new_board_trail_dtor);
+        check_dtor(0x002f_8188, new_board_trail_dtor);
     }
 
-    pair_v0!(
-        old_light_glow_dtor,
-        new_light_glow_dtor,
-        ssx3_ee::s09::f_002f81f0__generated,
-        a_vfx_light_glow_dtor
-    );
+    pair_v0!(new_light_glow_dtor, a_vfx_light_glow_dtor);
     #[test]
     fn vfx_light_glow_dtor_boundary() {
-        check_dtor(0x002f_81f0, old_light_glow_dtor, new_light_glow_dtor);
+        check_dtor(0x002f_81f0, new_light_glow_dtor);
     }
 
-    pair_v0!(
-        old_depth_fog_dtor,
-        new_depth_fog_dtor,
-        ssx3_ee::s09::f_002f8220__generated,
-        a_vfx_depth_fog_dtor
-    );
+    pair_v0!(new_depth_fog_dtor, a_vfx_depth_fog_dtor);
     #[test]
     fn vfx_depth_fog_dtor_boundary() {
-        check_dtor(0x002f_8220, old_depth_fog_dtor, new_depth_fog_dtor);
+        check_dtor(0x002f_8220, new_depth_fog_dtor);
     }
 
-    pair_v0!(
-        old_height_fog_dtor,
-        new_height_fog_dtor,
-        ssx3_ee::s09::f_002f8250__generated,
-        a_vfx_height_fog_dtor
-    );
+    pair_v0!(new_height_fog_dtor, a_vfx_height_fog_dtor);
     #[test]
     fn vfx_height_fog_dtor_boundary() {
-        check_dtor(0x002f_8250, old_height_fog_dtor, new_height_fog_dtor);
+        check_dtor(0x002f_8250, new_height_fog_dtor);
     }
 
-    pair_v0!(
-        old_shadow_dtor,
-        new_shadow_dtor,
-        ssx3_ee::s09::f_002f8280__generated,
-        a_vfx_shadow_dtor
-    );
+    pair_v0!(new_shadow_dtor, a_vfx_shadow_dtor);
     #[test]
     fn vfx_shadow_dtor_boundary() {
-        check_dtor(0x002f_8280, old_shadow_dtor, new_shadow_dtor);
+        check_dtor(0x002f_8280, new_shadow_dtor);
     }
 
-    pair_v0!(
-        old_snow_surface_dtor,
-        new_snow_surface_dtor,
-        ssx3_ee::s09::f_002f82b0__generated,
-        a_vfx_snow_surface_dtor
-    );
+    pair_v0!(new_snow_surface_dtor, a_vfx_snow_surface_dtor);
     #[test]
     fn vfx_snow_surface_dtor_boundary() {
-        check_dtor(0x002f_82b0, old_snow_surface_dtor, new_snow_surface_dtor);
+        check_dtor(0x002f_82b0, new_snow_surface_dtor);
     }
 
-    pair_v0!(
-        old_flags_dtor,
-        new_flags_dtor,
-        ssx3_ee::s09::f_002f82e0__generated,
-        a_vfx_flags_dtor
-    );
+    pair_v0!(new_flags_dtor, a_vfx_flags_dtor);
     #[test]
     fn vfx_flags_dtor_boundary() {
-        check_dtor(0x002f_82e0, old_flags_dtor, new_flags_dtor);
+        check_dtor(0x002f_82e0, new_flags_dtor);
     }
 
-    pair_v0!(
-        old_visual_effects_man_dtor,
-        new_visual_effects_man_dtor,
-        ssx3_ee::s09::f_002f8310__generated,
-        a_visual_effects_man_dtor
-    );
+    pair_v0!(new_visual_effects_man_dtor, a_visual_effects_man_dtor);
     #[test]
     fn visual_effects_man_dtor_boundary() {
-        check_dtor(
-            0x002f_8310,
-            old_visual_effects_man_dtor,
-            new_visual_effects_man_dtor,
-        );
+        check_dtor(0x002f_8310, new_visual_effects_man_dtor);
     }
 
-    pair_v0!(
-        old_aivisual_effects_man_dtor,
-        new_aivisual_effects_man_dtor,
-        ssx3_ee::s09::f_002f8340__generated,
-        a_aivisual_effects_man_dtor
-    );
+    pair_v0!(new_aivisual_effects_man_dtor, a_aivisual_effects_man_dtor);
     #[test]
     fn aivisual_effects_man_dtor_boundary() {
-        check_dtor(
-            0x002f_8340,
-            old_aivisual_effects_man_dtor,
-            new_aivisual_effects_man_dtor,
-        );
+        check_dtor(0x002f_8340, new_aivisual_effects_man_dtor);
     }
 }

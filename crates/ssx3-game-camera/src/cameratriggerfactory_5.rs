@@ -976,7 +976,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -985,7 +985,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1084,15 +1084,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1107,9 +1100,6 @@ mod tests {
 
     // --- SuperpipeChaseCameraAlgorithm. --------------------------------------------------------
 
-    fn sp_ctor_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_00178520__generated);
-    }
     fn sp_ctor_typed(c: &mut Cpu) {
         store_old_v0(c, a_superpipe_chase_camera_algorithm_ctor);
     }
@@ -1118,36 +1108,27 @@ mod tests {
     /// direction quads with the second (or both) aliasing the first destination.
     #[test]
     fn superpipe_chase_camera_algorithm_ctor_boundary() {
-        run(
-            sp_ctor_old,
-            sp_ctor_typed,
-            0x0017_8520,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                for i in 0..(0x500 / 4) {
-                    put32(c, OBJ + 4 * i, r.next_u32());
-                }
-                for i in 0..4 {
-                    put32(c, A + 4 * i, r.next_u32());
-                    put32(c, B + 4 * i, r.next_u32());
-                }
-                let (pa, pb) = match seed % 4 {
-                    0 => (A, B),
-                    1 => (OBJ + 0x390, B),
-                    2 => (A, OBJ + 0x390),
-                    _ => (A, B),
-                };
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(pa);
-                c.g[A2][0] = sx(pb);
-            },
-        );
+        run(sp_ctor_typed, 0x0017_8520, SEEDS, &|c, r, seed| {
+            arm(c);
+            for i in 0..(0x500 / 4) {
+                put32(c, OBJ + 4 * i, r.next_u32());
+            }
+            for i in 0..4 {
+                put32(c, A + 4 * i, r.next_u32());
+                put32(c, B + 4 * i, r.next_u32());
+            }
+            let (pa, pb) = match seed % 4 {
+                0 => (A, B),
+                1 => (OBJ + 0x390, B),
+                2 => (A, OBJ + 0x390),
+                _ => (A, B),
+            };
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(pa);
+            c.g[A2][0] = sx(pb);
+        });
     }
 
-    fn sp_eye_old(c: &mut Cpu) {
-        store_old_f0(c, ssx3_ee::s02::f_001785b0__generated);
-    }
     fn sp_eye_typed(c: &mut Cpu) {
         store_old_f0(c, a_superpipe_chase_camera_get_eye_drop);
     }
@@ -1155,14 +1136,11 @@ mod tests {
     /// Leaf, no branches: the `gp - 0x5dc0` float into `f0`, including edge bits.
     #[test]
     fn superpipe_chase_camera_get_eye_drop_boundary() {
-        run(sp_eye_old, sp_eye_typed, 0x0017_85b0, SEEDS, &|c, r, _| {
+        run(sp_eye_typed, 0x0017_85b0, SEEDS, &|c, r, _| {
             put32(c, GAME_GP.wrapping_sub(0x5dc0), rf(r));
         });
     }
 
-    fn sp_tuning_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_001785c0__generated);
-    }
     fn sp_tuning_typed(c: &mut Cpu) {
         store_old_v0(c, a_superpipe_chase_camera_get_tuning);
     }
@@ -1171,27 +1149,18 @@ mod tests {
     /// `out + 0x10 = 1`, and return 1, on a garbage tuning record.
     #[test]
     fn superpipe_chase_camera_get_tuning_boundary() {
-        run(
-            sp_tuning_old,
-            sp_tuning_typed,
-            0x0017_85c0,
-            SEEDS,
-            &|c, r, _| {
-                for off in [0x5dbcu32, 0x5db8, 0x5db4, 0x5db0] {
-                    put32(c, GAME_GP.wrapping_sub(off), rf(r));
-                }
-                for i in 0..8 {
-                    put32(c, OUT + 4 * i, r.next_u32());
-                }
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(OUT);
-            },
-        );
+        run(sp_tuning_typed, 0x0017_85c0, SEEDS, &|c, r, _| {
+            for off in [0x5dbcu32, 0x5db8, 0x5db4, 0x5db0] {
+                put32(c, GAME_GP.wrapping_sub(off), rf(r));
+            }
+            for i in 0..8 {
+                put32(c, OUT + 4 * i, r.next_u32());
+            }
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(OUT);
+        });
     }
 
-    fn sp_reset_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_00178938__generated);
-    }
     fn sp_reset_typed(c: &mut Cpu) {
         store_old_v0(c, a_superpipe_chase_camera_algorithm_reset_for_rider);
     }
@@ -1202,64 +1171,55 @@ mod tests {
     /// runs `ResetForRider(this, id)`, `InitFromRider(this, gp - 0x5d84, 300)` and method 5.
     #[test]
     fn superpipe_chase_camera_algorithm_reset_for_rider_boundary() {
-        run(
-            sp_reset_old,
-            sp_reset_typed,
-            0x0017_8938,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                put32(c, DES_N, 0);
-                put32(c, LOOK_N, 0);
-                for i in 0..(0x500 / 4) {
-                    put32(c, OBJ + 4 * i, r.next_u32());
-                }
-                for i in 0..(0x100 / 4) {
-                    put32(c, TARGET + 4 * i, r.next_u32());
-                    put32(c, VT + 4 * i, r.next_u32());
-                    put32(c, VT2 + 4 * i, r.next_u32());
-                }
-                for i in 0..(0x800 / 4) {
-                    put32(c, OWNER + 4 * i, r.next_u32());
-                }
-                for i in 0..4 {
-                    put32(c, TAB + 4 * i, r.next_u32());
-                    put32(c, TAB + 0x10 + 4 * i, r.next_u32());
-                    put32(c, TAB + 0x40 + 4 * i, r.next_u32());
-                    put32(c, TAB + 0x50 + 4 * i, r.next_u32());
-                }
-                put32(c, OBJ + ALGO_RIG, TARGET);
-                put32(c, TARGET + TARGET_OWNER, OWNER);
-                put32(c, OWNER + OWNER_RIDER, VT);
-                let d1 = (r.next_u32() as i16 & !3) as u16;
-                c.bus.write16(VT + SLOT_RIDER_INDEX * 8, d1);
-                put32(c, VT + SLOT_RIDER_INDEX * 8 + 4, fakes::FAKE);
-                put32(c, OBJ + ALGO_VTABLE, VT2);
-                let d2 = (r.next_u32() as i16 & !3) as u16;
-                c.bus.write16(VT2 + SLOT_NOTIFY * 8, d2);
-                put32(c, VT2 + SLOT_NOTIFY * 8 + 4, fakes::FAKE + 0x10);
-                put32(c, GAME_GP.wrapping_sub(LIT_RESET_BACK), rf(r));
-                let ans = rider_answer();
-                let id = match seed % 6 {
-                    0 | 1 => ans,
-                    2 => ans.wrapping_add(1),
-                    3 => ans | (1u64 << 32),
-                    4 => 0,
-                    _ => (r.next_u32() as u64) | (r.next_u32() as u64) << 32,
-                };
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = id;
-                // Half the seeds: the target is a live typed object with a wrong rider word.
-                maybe_stale::<RiderCameraTarget>(c, r, TARGET);
-            },
-        );
+        run(sp_reset_typed, 0x0017_8938, SEEDS, &|c, r, seed| {
+            arm(c);
+            put32(c, DES_N, 0);
+            put32(c, LOOK_N, 0);
+            for i in 0..(0x500 / 4) {
+                put32(c, OBJ + 4 * i, r.next_u32());
+            }
+            for i in 0..(0x100 / 4) {
+                put32(c, TARGET + 4 * i, r.next_u32());
+                put32(c, VT + 4 * i, r.next_u32());
+                put32(c, VT2 + 4 * i, r.next_u32());
+            }
+            for i in 0..(0x800 / 4) {
+                put32(c, OWNER + 4 * i, r.next_u32());
+            }
+            for i in 0..4 {
+                put32(c, TAB + 4 * i, r.next_u32());
+                put32(c, TAB + 0x10 + 4 * i, r.next_u32());
+                put32(c, TAB + 0x40 + 4 * i, r.next_u32());
+                put32(c, TAB + 0x50 + 4 * i, r.next_u32());
+            }
+            put32(c, OBJ + ALGO_RIG, TARGET);
+            put32(c, TARGET + TARGET_OWNER, OWNER);
+            put32(c, OWNER + OWNER_RIDER, VT);
+            let d1 = (r.next_u32() as i16 & !3) as u16;
+            c.bus.write16(VT + SLOT_RIDER_INDEX * 8, d1);
+            put32(c, VT + SLOT_RIDER_INDEX * 8 + 4, fakes::FAKE);
+            put32(c, OBJ + ALGO_VTABLE, VT2);
+            let d2 = (r.next_u32() as i16 & !3) as u16;
+            c.bus.write16(VT2 + SLOT_NOTIFY * 8, d2);
+            put32(c, VT2 + SLOT_NOTIFY * 8 + 4, fakes::FAKE + 0x10);
+            put32(c, GAME_GP.wrapping_sub(LIT_RESET_BACK), rf(r));
+            let ans = rider_answer();
+            let id = match seed % 6 {
+                0 | 1 => ans,
+                2 => ans.wrapping_add(1),
+                3 => ans | (1u64 << 32),
+                4 => 0,
+                _ => (r.next_u32() as u64) | (r.next_u32() as u64) << 32,
+            };
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = id;
+            // Half the seeds: the target is a live typed object with a wrong rider word.
+            maybe_stale::<RiderCameraTarget>(c, r, TARGET);
+        });
     }
 
     // --- Post_Race_1ChaseCameraAlgorithm. ------------------------------------------------------
 
-    fn pr_update_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_00178bb0__generated);
-    }
     fn pr_update_typed(c: &mut Cpu) {
         store_old_v0(c, a_post_race_1_chase_camera_update);
     }
@@ -1327,24 +1287,18 @@ mod tests {
     /// stored quads are compared, including the old final `v0` (`d + 126` bits).
     #[test]
     fn post_race_1_chase_camera_update_boundary() {
-        run(
-            pr_update_old,
-            pr_update_typed,
-            0x0017_8bb0,
-            SEEDS,
-            &|c, r, seed| {
-                let s = seed % 8;
-                let counter = if s & 1 != 0 { 0xffff_fc00 } else { 0 };
-                let wide_swing = s & 2 != 0;
-                let multi = s & 4 != 0;
-                let players = if multi {
-                    2 + (seed % 5)
-                } else {
-                    [0u32, 1, 0xffff_ffff][((seed / 8) % 3) as usize]
-                };
-                post_race_fixture(c, r, counter, players, wide_swing);
-            },
-        );
+        run(pr_update_typed, 0x0017_8bb0, SEEDS, &|c, r, seed| {
+            let s = seed % 8;
+            let counter = if s & 1 != 0 { 0xffff_fc00 } else { 0 };
+            let wide_swing = s & 2 != 0;
+            let multi = s & 4 != 0;
+            let players = if multi {
+                2 + (seed % 5)
+            } else {
+                [0u32, 1, 0xffff_ffff][((seed / 8) % 3) as usize]
+            };
+            post_race_fixture(c, r, counter, players, wide_swing);
+        });
     }
 
     /// Rate behaviour (typed only): at 120 Hz the counter wraps at 2200 and each update turns
@@ -1395,9 +1349,6 @@ mod tests {
         assert_eq!(run_rate(240, 1, 4399).0, 0);
     }
 
-    fn pr_reset_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_00178e90__generated);
-    }
     fn pr_reset_typed(c: &mut Cpu) {
         store_old_v0(c, a_post_race_1_chase_camera_reset_for_rider);
     }
@@ -1406,55 +1357,46 @@ mod tests {
     /// `ResetForRider(this, id)`, `InitFromRider(this, 100, 100)` and method 5.
     #[test]
     fn post_race_1_chase_camera_reset_for_rider_boundary() {
-        run(
-            pr_reset_old,
-            pr_reset_typed,
-            0x0017_8e90,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                for i in 0..(0x500 / 4) {
-                    put32(c, OBJ + 4 * i, r.next_u32());
-                }
-                for i in 0..(0x100 / 4) {
-                    put32(c, TARGET + 4 * i, r.next_u32());
-                    put32(c, VT + 4 * i, r.next_u32());
-                    put32(c, VT2 + 4 * i, r.next_u32());
-                }
-                for i in 0..(0x800 / 4) {
-                    put32(c, OWNER + 4 * i, r.next_u32());
-                }
-                put32(c, OBJ + ALGO_RIG, TARGET);
-                put32(c, TARGET + TARGET_OWNER, OWNER);
-                put32(c, OWNER + OWNER_RIDER, VT);
-                let d1 = (r.next_u32() as i16 & !3) as u16;
-                c.bus.write16(VT + SLOT_RIDER_INDEX * 8, d1);
-                put32(c, VT + SLOT_RIDER_INDEX * 8 + 4, fakes::FAKE);
-                put32(c, OBJ + ALGO_VTABLE, VT2);
-                let d2 = (r.next_u32() as i16 & !3) as u16;
-                c.bus.write16(VT2 + SLOT_NOTIFY * 8, d2);
-                put32(c, VT2 + SLOT_NOTIFY * 8 + 4, fakes::FAKE + 0x10);
-                let ans = rider_answer();
-                let id = match seed % 6 {
-                    0 | 1 => ans,
-                    2 => ans.wrapping_add(1),
-                    3 => ans | (1u64 << 32),
-                    4 => 0,
-                    _ => (r.next_u32() as u64) | (r.next_u32() as u64) << 32,
-                };
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = id;
-                // Half the seeds: the target is a live typed object with a wrong rider word.
-                maybe_stale::<RiderCameraTarget>(c, r, TARGET);
-            },
-        );
+        run(pr_reset_typed, 0x0017_8e90, SEEDS, &|c, r, seed| {
+            arm(c);
+            for i in 0..(0x500 / 4) {
+                put32(c, OBJ + 4 * i, r.next_u32());
+            }
+            for i in 0..(0x100 / 4) {
+                put32(c, TARGET + 4 * i, r.next_u32());
+                put32(c, VT + 4 * i, r.next_u32());
+                put32(c, VT2 + 4 * i, r.next_u32());
+            }
+            for i in 0..(0x800 / 4) {
+                put32(c, OWNER + 4 * i, r.next_u32());
+            }
+            put32(c, OBJ + ALGO_RIG, TARGET);
+            put32(c, TARGET + TARGET_OWNER, OWNER);
+            put32(c, OWNER + OWNER_RIDER, VT);
+            let d1 = (r.next_u32() as i16 & !3) as u16;
+            c.bus.write16(VT + SLOT_RIDER_INDEX * 8, d1);
+            put32(c, VT + SLOT_RIDER_INDEX * 8 + 4, fakes::FAKE);
+            put32(c, OBJ + ALGO_VTABLE, VT2);
+            let d2 = (r.next_u32() as i16 & !3) as u16;
+            c.bus.write16(VT2 + SLOT_NOTIFY * 8, d2);
+            put32(c, VT2 + SLOT_NOTIFY * 8 + 4, fakes::FAKE + 0x10);
+            let ans = rider_answer();
+            let id = match seed % 6 {
+                0 | 1 => ans,
+                2 => ans.wrapping_add(1),
+                3 => ans | (1u64 << 32),
+                4 => 0,
+                _ => (r.next_u32() as u64) | (r.next_u32() as u64) << 32,
+            };
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = id;
+            // Half the seeds: the target is a live typed object with a wrong rider word.
+            maybe_stale::<RiderCameraTarget>(c, r, TARGET);
+        });
     }
 
     // --- Debug menu. ---------------------------------------------------------------------------
 
-    fn is_track_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_00179fc8__generated);
-    }
     fn is_track_typed(c: &mut Cpu) {
         store_old_v0(c, a_debug_menu_is_track_selectable);
     }
@@ -1463,41 +1405,32 @@ mod tests {
     /// value, with ids in 0xe..0x10, one outside, and random.
     #[test]
     fn debug_menu_is_track_selectable_boundary() {
-        run(
-            is_track_old,
-            is_track_typed,
-            0x0017_9fc8,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                let ans = match seed % 6 {
-                    0 => 1u64,
-                    1 => 0,
-                    2 => 0x1_0000_0001u64,
-                    _ => (r.next_u32() as u64) | (r.next_u32() as u64) << 32,
-                };
-                put64(c, STATION_ANS, ans);
-                let id = match (seed / 6) % 5 {
-                    0 => 0xe,
-                    1 => 0x10,
-                    2 => 0xd,
-                    3 => 0x11,
-                    _ => r.next_u32() & 0x1f,
-                };
-                let id64 = if seed % 7 == 0 {
-                    (id as u64) | (0x1234_0000u64 << 32)
-                } else {
-                    id as u64
-                };
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = id64;
-            },
-        );
+        run(is_track_typed, 0x0017_9fc8, SEEDS, &|c, r, seed| {
+            arm(c);
+            let ans = match seed % 6 {
+                0 => 1u64,
+                1 => 0,
+                2 => 0x1_0000_0001u64,
+                _ => (r.next_u32() as u64) | (r.next_u32() as u64) << 32,
+            };
+            put64(c, STATION_ANS, ans);
+            let id = match (seed / 6) % 5 {
+                0 => 0xe,
+                1 => 0x10,
+                2 => 0xd,
+                3 => 0x11,
+                _ => r.next_u32() & 0x1f,
+            };
+            let id64 = if seed % 7 == 0 {
+                (id as u64) | (0x1234_0000u64 << 32)
+            } else {
+                id as u64
+            };
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = id64;
+        });
     }
 
-    fn next_item_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_0017a028__generated);
-    }
     fn next_item_typed(c: &mut Cpu) {
         store_old_v0(c, a_debug_menu_next_enabled_item);
     }
@@ -1508,46 +1441,37 @@ mod tests {
     /// exercised.)
     #[test]
     fn debug_menu_next_enabled_item_boundary() {
-        run(
-            next_item_old,
-            next_item_typed,
-            0x0017_a028,
-            SEEDS,
-            &|c, r, seed| {
-                let present = seed % 5 != 0;
-                let n = 2 + (seed % 4) as i32;
-                let start = (seed as u32) % (n as u32 + 1);
-                put32(
-                    c,
-                    MENU + MENU_COUNT,
-                    if present { n as u32 } else { r.next_u32() },
-                );
-                put32(
-                    c,
-                    MENU + MENU_PRESENT,
-                    if present { r.next_u32() | 1 } else { 0 },
-                );
-                let entries = MENU + MENU_ITEMS;
-                for i in 0..n {
-                    put32(c, entries + i as u32 * MENU_ITEM_SIZE, 0);
+        run(next_item_typed, 0x0017_a028, SEEDS, &|c, r, seed| {
+            let present = seed % 5 != 0;
+            let n = 2 + (seed % 4) as i32;
+            let start = (seed as u32) % (n as u32 + 1);
+            put32(
+                c,
+                MENU + MENU_COUNT,
+                if present { n as u32 } else { r.next_u32() },
+            );
+            put32(
+                c,
+                MENU + MENU_PRESENT,
+                if present { r.next_u32() | 1 } else { 0 },
+            );
+            let entries = MENU + MENU_ITEMS;
+            for i in 0..n {
+                put32(c, entries + i as u32 * MENU_ITEM_SIZE, 0);
+            }
+            if present {
+                let mut idx = div_rem(start.wrapping_add(1) as i32, n);
+                let steps = ((seed / 5) % (n as u32)) as i32;
+                for _ in 0..steps {
+                    idx = div_rem(idx.wrapping_add(1), n);
                 }
-                if present {
-                    let mut idx = div_rem(start.wrapping_add(1) as i32, n);
-                    let steps = ((seed / 5) % (n as u32)) as i32;
-                    for _ in 0..steps {
-                        idx = div_rem(idx.wrapping_add(1), n);
-                    }
-                    put32(c, entries + idx as u32 * MENU_ITEM_SIZE, 1);
-                }
-                c.g[A0][0] = sx(MENU);
-                c.g[A1][0] = sx(start);
-            },
-        );
+                put32(c, entries + idx as u32 * MENU_ITEM_SIZE, 1);
+            }
+            c.g[A0][0] = sx(MENU);
+            c.g[A1][0] = sx(start);
+        });
     }
 
-    fn prev_item_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_0017a0b8__generated);
-    }
     fn prev_item_typed(c: &mut Cpu) {
         store_old_v0(c, a_debug_menu_prev_enabled_item);
     }
@@ -1557,47 +1481,38 @@ mod tests {
     /// an entry, are not exercised.)
     #[test]
     fn debug_menu_prev_enabled_item_boundary() {
-        run(
-            prev_item_old,
-            prev_item_typed,
-            0x0017_a0b8,
-            SEEDS,
-            &|c, r, seed| {
-                let present = seed % 5 != 0;
-                let n = 2 + (seed % 4) as i32;
-                let start = (seed as u32) % n as u32;
-                put32(
-                    c,
-                    MENU + MENU_COUNT,
-                    if present { n as u32 } else { r.next_u32() },
-                );
-                put32(
-                    c,
-                    MENU + MENU_PRESENT,
-                    if present { r.next_u32() | 1 } else { 0 },
-                );
-                let entries = MENU + MENU_ITEMS;
-                for i in 0..n {
-                    put32(c, entries + i as u32 * MENU_ITEM_SIZE, 0);
+        run(prev_item_typed, 0x0017_a0b8, SEEDS, &|c, r, seed| {
+            let present = seed % 5 != 0;
+            let n = 2 + (seed % 4) as i32;
+            let start = (seed as u32) % n as u32;
+            put32(
+                c,
+                MENU + MENU_COUNT,
+                if present { n as u32 } else { r.next_u32() },
+            );
+            put32(
+                c,
+                MENU + MENU_PRESENT,
+                if present { r.next_u32() | 1 } else { 0 },
+            );
+            let entries = MENU + MENU_ITEMS;
+            for i in 0..n {
+                put32(c, entries + i as u32 * MENU_ITEM_SIZE, 0);
+            }
+            if present {
+                let count_u = n as u32;
+                let mut idx = div_rem(start.wrapping_add(count_u).wrapping_sub(1) as i32, n);
+                let steps = ((seed / 5) % (n as u32)) as i32;
+                for _ in 0..steps {
+                    idx = div_rem((idx as u32).wrapping_add(count_u).wrapping_sub(1) as i32, n);
                 }
-                if present {
-                    let count_u = n as u32;
-                    let mut idx = div_rem(start.wrapping_add(count_u).wrapping_sub(1) as i32, n);
-                    let steps = ((seed / 5) % (n as u32)) as i32;
-                    for _ in 0..steps {
-                        idx = div_rem((idx as u32).wrapping_add(count_u).wrapping_sub(1) as i32, n);
-                    }
-                    put32(c, entries + idx as u32 * MENU_ITEM_SIZE, 1);
-                }
-                c.g[A0][0] = sx(MENU);
-                c.g[A1][0] = sx(start);
-            },
-        );
+                put32(c, entries + idx as u32 * MENU_ITEM_SIZE, 1);
+            }
+            c.g[A0][0] = sx(MENU);
+            c.g[A1][0] = sx(start);
+        });
     }
 
-    fn find_next_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_0017a220__generated);
-    }
     fn find_next_typed(c: &mut Cpu) {
         store_old_v0(c, a_debug_menu_find_next_item);
     }
@@ -1608,70 +1523,61 @@ mod tests {
     /// start indices.
     #[test]
     fn debug_menu_find_next_item_boundary() {
-        run(
-            find_next_old,
-            find_next_typed,
-            0x0017_a220,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                put32(c, DISPATCH_N, 0);
-                put32(c, DISPATCH_NEW_COUNT, 0);
-                let variant = seed % 5;
-                let n = 2 + (seed % 3) as i32;
-                let start = (seed as u32) % (n as u32 + 1);
-                let (count, target) = match variant {
-                    0 => (0, 0),
-                    1 => (-2, 0),
-                    2 => {
-                        let init = div_rem(start.wrapping_add(1) as i32, n);
-                        (n, init as u32)
+        run(find_next_typed, 0x0017_a220, SEEDS, &|c, r, seed| {
+            arm(c);
+            put32(c, DISPATCH_N, 0);
+            put32(c, DISPATCH_NEW_COUNT, 0);
+            let variant = seed % 5;
+            let n = 2 + (seed % 3) as i32;
+            let start = (seed as u32) % (n as u32 + 1);
+            let (count, target) = match variant {
+                0 => (0, 0),
+                1 => (-2, 0),
+                2 => {
+                    let init = div_rem(start.wrapping_add(1) as i32, n);
+                    (n, init as u32)
+                }
+                3 => {
+                    let mut hit = div_rem(start.wrapping_add(1) as i32, n);
+                    for _ in 0..1 + (seed % 2) {
+                        hit = div_rem(hit.wrapping_add(1), n);
                     }
-                    3 => {
-                        let mut hit = div_rem(start.wrapping_add(1) as i32, n);
-                        for _ in 0..1 + (seed % 2) {
-                            hit = div_rem(hit.wrapping_add(1), n);
-                        }
-                        (n, hit as u32)
-                    }
-                    _ => (n, 0xffff_ffff),
-                };
-                put32(c, MENU + MENU_COUNT, count as u32);
-                put32(c, DISPATCH_HIT, target);
-                let hit_value = if seed % 6 == 0 {
-                    0x1_0000_0000u64
+                    (n, hit as u32)
+                }
+                _ => (n, 0xffff_ffff),
+            };
+            put32(c, MENU + MENU_COUNT, count as u32);
+            put32(c, DISPATCH_HIT, target);
+            let hit_value = if seed % 6 == 0 {
+                0x1_0000_0000u64
+            } else {
+                1u64
+            };
+            put64(c, HIT_VALUE, hit_value);
+            let mutate = variant >= 3 && seed % 9 == 0;
+            put32(
+                c,
+                DISPATCH_NEW_COUNT,
+                if mutate {
+                    if seed % 2 == 0 { 0 } else { 1 }
                 } else {
-                    1u64
-                };
-                put64(c, HIT_VALUE, hit_value);
-                let mutate = variant >= 3 && seed % 9 == 0;
-                put32(
-                    c,
-                    DISPATCH_NEW_COUNT,
-                    if mutate {
-                        if seed % 2 == 0 { 0 } else { 1 }
-                    } else {
-                        0
-                    },
-                );
-                let key = match seed % 5 {
-                    0 => 1u64,
-                    1 => 6u64,
-                    2 => 0x41u64,
-                    3 => (1u64 << 32) | 3,
-                    _ => 7u64,
-                };
-                c.g[A0][0] = sx(MENU);
-                c.g[A1][0] = sx(start);
-                c.g[A2][0] = key;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+                    0
+                },
+            );
+            let key = match seed % 5 {
+                0 => 1u64,
+                1 => 6u64,
+                2 => 0x41u64,
+                3 => (1u64 << 32) | 3,
+                _ => 7u64,
+            };
+            c.g[A0][0] = sx(MENU);
+            c.g[A1][0] = sx(start);
+            c.g[A2][0] = key;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
-    fn find_prev_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_0017a2c8__generated);
-    }
     fn find_prev_typed(c: &mut Cpu) {
         store_old_v0(c, a_debug_menu_find_prev_item);
     }
@@ -1681,75 +1587,62 @@ mod tests {
     /// noncanonical 64-bit op; wrapped backward start indices.
     #[test]
     fn debug_menu_find_prev_item_boundary() {
-        run(
-            find_prev_old,
-            find_prev_typed,
-            0x0017_a2c8,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                put32(c, DISPATCH_N, 0);
-                put32(c, DISPATCH_NEW_COUNT, 0);
-                let variant = seed % 5;
-                let n = 2 + (seed % 3) as i32;
-                let start = (seed as u32) % n as u32;
-                let count_u = n as u32;
-                let (count, target) = match variant {
-                    0 => (0, 0),
-                    1 => (-2, 0),
-                    2 => {
-                        let init = div_rem(start.wrapping_add(count_u).wrapping_sub(1) as i32, n);
-                        (n, init as u32)
+        run(find_prev_typed, 0x0017_a2c8, SEEDS, &|c, r, seed| {
+            arm(c);
+            put32(c, DISPATCH_N, 0);
+            put32(c, DISPATCH_NEW_COUNT, 0);
+            let variant = seed % 5;
+            let n = 2 + (seed % 3) as i32;
+            let start = (seed as u32) % n as u32;
+            let count_u = n as u32;
+            let (count, target) = match variant {
+                0 => (0, 0),
+                1 => (-2, 0),
+                2 => {
+                    let init = div_rem(start.wrapping_add(count_u).wrapping_sub(1) as i32, n);
+                    (n, init as u32)
+                }
+                3 => {
+                    let mut hit = div_rem(start.wrapping_add(count_u).wrapping_sub(1) as i32, n);
+                    for _ in 0..1 + (seed % 2) {
+                        hit = div_rem((hit as u32).wrapping_add(count_u).wrapping_sub(1) as i32, n);
                     }
-                    3 => {
-                        let mut hit =
-                            div_rem(start.wrapping_add(count_u).wrapping_sub(1) as i32, n);
-                        for _ in 0..1 + (seed % 2) {
-                            hit = div_rem(
-                                (hit as u32).wrapping_add(count_u).wrapping_sub(1) as i32,
-                                n,
-                            );
-                        }
-                        (n, hit as u32)
-                    }
-                    _ => (n, 0xffff_ffff),
-                };
-                put32(c, MENU + MENU_COUNT, count as u32);
-                put32(c, DISPATCH_HIT, target);
-                let hit_value = if seed % 6 == 0 {
-                    0x1_0000_0000u64
+                    (n, hit as u32)
+                }
+                _ => (n, 0xffff_ffff),
+            };
+            put32(c, MENU + MENU_COUNT, count as u32);
+            put32(c, DISPATCH_HIT, target);
+            let hit_value = if seed % 6 == 0 {
+                0x1_0000_0000u64
+            } else {
+                1u64
+            };
+            put64(c, HIT_VALUE, hit_value);
+            let mutate = variant >= 3 && seed % 9 == 0;
+            put32(
+                c,
+                DISPATCH_NEW_COUNT,
+                if mutate {
+                    if seed % 2 == 0 { 0 } else { 1 }
                 } else {
-                    1u64
-                };
-                put64(c, HIT_VALUE, hit_value);
-                let mutate = variant >= 3 && seed % 9 == 0;
-                put32(
-                    c,
-                    DISPATCH_NEW_COUNT,
-                    if mutate {
-                        if seed % 2 == 0 { 0 } else { 1 }
-                    } else {
-                        0
-                    },
-                );
-                let key = match seed % 5 {
-                    0 => 1u64,
-                    1 => 6u64,
-                    2 => 0x41u64,
-                    3 => (1u64 << 32) | 3,
-                    _ => 7u64,
-                };
-                c.g[A0][0] = sx(MENU);
-                c.g[A1][0] = sx(start);
-                c.g[A2][0] = key;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+                    0
+                },
+            );
+            let key = match seed % 5 {
+                0 => 1u64,
+                1 => 6u64,
+                2 => 0x41u64,
+                3 => (1u64 << 32) | 3,
+                _ => 7u64,
+            };
+            c.g[A0][0] = sx(MENU);
+            c.g[A1][0] = sx(start);
+            c.g[A2][0] = key;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
-    fn init_bg_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_0017abc8__generated);
-    }
     fn init_bg_typed(c: &mut Cpu) {
         store_old_v0(c, a_debug_menu_init_background_list);
     }
@@ -1758,28 +1651,19 @@ mod tests {
     /// (including a noncanonical high 32 bits) returned in `v0`.
     #[test]
     fn debug_menu_init_background_list_boundary() {
-        run(
-            init_bg_old,
-            init_bg_typed,
-            0x0017_abc8,
-            SEEDS,
-            &|c, r, seed| {
-                for i in 0..4 {
-                    put32(c, OBJ + 4 * i, r.next_u32());
-                }
-                let high = if seed % 2 == 0 {
-                    (r.next_u32() as u64) << 32
-                } else {
-                    0
-                };
-                c.g[A0][0] = high | OBJ as u64;
-            },
-        );
+        run(init_bg_typed, 0x0017_abc8, SEEDS, &|c, r, seed| {
+            for i in 0..4 {
+                put32(c, OBJ + 4 * i, r.next_u32());
+            }
+            let high = if seed % 2 == 0 {
+                (r.next_u32() as u64) << 32
+            } else {
+                0
+            };
+            c.g[A0][0] = high | OBJ as u64;
+        });
     }
 
-    fn free_bg_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_0017abe0__generated);
-    }
     fn free_bg_typed(c: &mut Cpu) {
         store_old_v0(c, a_debug_menu_free_backgrounds);
     }
@@ -1790,76 +1674,67 @@ mod tests {
     /// `flags & 1` set and clear (delete or not).
     #[test]
     fn debug_menu_free_backgrounds_boundary() {
-        run(
-            free_bg_old,
-            free_bg_typed,
-            0x0017_abe0,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                put32(c, FREE_N, 0);
-                put32(c, FREE_MODE, 0);
-                for i in 0..(0x100 / 4) {
-                    put32(c, OBJ + 4 * i, r.next_u32());
-                    put32(c, OBJ2 + 4 * i, r.next_u32());
-                    put32(c, OBJ2B + 4 * i, r.next_u32());
+        run(free_bg_typed, 0x0017_abe0, SEEDS, &|c, r, seed| {
+            arm(c);
+            put32(c, FREE_N, 0);
+            put32(c, FREE_MODE, 0);
+            for i in 0..(0x100 / 4) {
+                put32(c, OBJ + 4 * i, r.next_u32());
+                put32(c, OBJ2 + 4 * i, r.next_u32());
+                put32(c, OBJ2B + 4 * i, r.next_u32());
+            }
+            for i in 0..(0x400 / 4) {
+                put32(c, OBJ4 + 4 * i, r.next_u32());
+            }
+            put32(c, GAME_GP.wrapping_sub(0x854), OBJ3);
+            put32(c, OBJ3 + MGR_REMOVER_TABLE, OBJ4);
+            let d = (r.next_u32() as i16 & !3) as u16;
+            c.bus.write16(OBJ4 + REMOVER_SLOT_BYTES, d);
+            put32(c, OBJ4 + REMOVER_SLOT_BYTES + 4, 0x0017_ac98);
+            let flags = (seed & 1) as u32;
+            let variant = (seed / 2) % 6;
+            match variant {
+                0 => {
+                    put32(c, OBJ + BG_IDS, 0);
+                    put32(c, OBJ + BG_COUNT, 1 + (seed % 3));
                 }
-                for i in 0..(0x400 / 4) {
-                    put32(c, OBJ4 + 4 * i, r.next_u32());
+                1 => {
+                    put32(c, OBJ + BG_IDS, OBJ2);
+                    put32(c, OBJ + BG_COUNT, 0);
                 }
-                put32(c, GAME_GP.wrapping_sub(0x854), OBJ3);
-                put32(c, OBJ3 + MGR_REMOVER_TABLE, OBJ4);
-                let d = (r.next_u32() as i16 & !3) as u16;
-                c.bus.write16(OBJ4 + REMOVER_SLOT_BYTES, d);
-                put32(c, OBJ4 + REMOVER_SLOT_BYTES + 4, 0x0017_ac98);
-                let flags = (seed & 1) as u32;
-                let variant = (seed / 2) % 6;
-                match variant {
-                    0 => {
-                        put32(c, OBJ + BG_IDS, 0);
-                        put32(c, OBJ + BG_COUNT, 1 + (seed % 3));
-                    }
-                    1 => {
-                        put32(c, OBJ + BG_IDS, OBJ2);
-                        put32(c, OBJ + BG_COUNT, 0);
-                    }
-                    2 => {
-                        put32(c, OBJ + BG_IDS, OBJ2);
-                        put32(c, OBJ + BG_COUNT, 0xffff_ffff);
-                    }
-                    _ => {
-                        let count = 1 + (seed % 4);
-                        put32(c, OBJ + BG_IDS, OBJ2);
-                        put32(c, OBJ + BG_COUNT, count);
-                        for i in 0..count {
-                            let id = if (seed + i) % 4 == 0 {
-                                0xffff_ffff
-                            } else {
-                                (seed * i + i + 1) & 0x7fff_ffff
-                            };
-                            put32(c, OBJ2 + 4 * i, id);
-                        }
+                2 => {
+                    put32(c, OBJ + BG_IDS, OBJ2);
+                    put32(c, OBJ + BG_COUNT, 0xffff_ffff);
+                }
+                _ => {
+                    let count = 1 + (seed % 4);
+                    put32(c, OBJ + BG_IDS, OBJ2);
+                    put32(c, OBJ + BG_COUNT, count);
+                    for i in 0..count {
+                        let id = if (seed + i) % 4 == 0 {
+                            0xffff_ffff
+                        } else {
+                            (seed * i + i + 1) & 0x7fff_ffff
+                        };
+                        put32(c, OBJ2 + 4 * i, id);
                     }
                 }
-                let mode = seed % 3;
-                if mode != 0 && variant >= 3 {
-                    put32(c, FREE_SELF, OBJ);
-                    put32(c, FREE_MODE, mode);
-                    put32(c, FREE_NEW_IDS, OBJ2B);
-                    put32(c, FREE_NEW_COUNT, 1);
-                    for i in 0..4 {
-                        put32(c, OBJ2B + 4 * i, 100 + i);
-                    }
+            }
+            let mode = seed % 3;
+            if mode != 0 && variant >= 3 {
+                put32(c, FREE_SELF, OBJ);
+                put32(c, FREE_MODE, mode);
+                put32(c, FREE_NEW_IDS, OBJ2B);
+                put32(c, FREE_NEW_COUNT, 1);
+                for i in 0..4 {
+                    put32(c, OBJ2B + 4 * i, 100 + i);
                 }
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(flags);
-            },
-        );
+            }
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(flags);
+        });
     }
 
-    fn select_bg_old(c: &mut Cpu) {
-        store_old_v0(c, ssx3_ee::s02::f_0017ac98__generated);
-    }
     fn select_bg_typed(c: &mut Cpu) {
         store_old_v0(c, a_debug_menu_select_background);
     }
@@ -1869,32 +1744,26 @@ mod tests {
     /// index and limit. The selected word is written or -1; return 1.
     #[test]
     fn debug_menu_select_background_boundary() {
-        run(
-            select_bg_old,
-            select_bg_typed,
-            0x0017_ac98,
-            SEEDS,
-            &|c, r, seed| {
-                for i in 0..4 {
-                    put32(c, OBJ + 4 * i, r.next_u32());
-                }
-                let (limit, index) = match seed % 8 {
-                    0 => (0xffff_ffffu32, 0u64),
-                    1 => (0u32, 0u64),
-                    2 => (5u32, 4u64),
-                    3 => (5u32, 5u64),
-                    4 => (5u32, u64::MAX),
-                    5 => (5u32, (1u64 << 32) | 0),
-                    6 => (10u32, (1u64 << 32) | 4),
-                    _ => (
-                        r.next_u32(),
-                        (r.next_u32() as u64) | (r.next_u32() as u64) << 32,
-                    ),
-                };
-                put32(c, OBJ + BG_COUNT, limit);
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = index;
-            },
-        );
+        run(select_bg_typed, 0x0017_ac98, SEEDS, &|c, r, seed| {
+            for i in 0..4 {
+                put32(c, OBJ + 4 * i, r.next_u32());
+            }
+            let (limit, index) = match seed % 8 {
+                0 => (0xffff_ffffu32, 0u64),
+                1 => (0u32, 0u64),
+                2 => (5u32, 4u64),
+                3 => (5u32, 5u64),
+                4 => (5u32, u64::MAX),
+                5 => (5u32, (1u64 << 32) | 0),
+                6 => (10u32, (1u64 << 32) | 4),
+                _ => (
+                    r.next_u32(),
+                    (r.next_u32() as u64) | (r.next_u32() as u64) << 32,
+                ),
+            };
+            put32(c, OBJ + BG_COUNT, limit);
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = index;
+        });
     }
 }

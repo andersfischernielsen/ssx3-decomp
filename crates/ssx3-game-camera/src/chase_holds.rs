@@ -555,9 +555,8 @@ fn a_apply_rail_align(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chase_view::tests::{ALGO, RAIL, STATE, apply_boundary, apply_machine};
+    use crate::chase_view::tests::{ALGO, RAIL, STATE, apply_boundary, apply_machine, target_slot};
     use crate::difftest::{GAME_GP, fresh, put_vec};
-    use crate::ssx3_ee::s01;
     use ssx3_game_base::tick;
 
     fn put(c: &mut Cpu, addr: u32, value: [f32; 4]) {
@@ -621,7 +620,7 @@ mod tests {
     fn apply_handplant_hold() {
         apply_boundary(
             0x0016_3450,
-            s01::f_00163450__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_handplant_hold,
             12,
             plant_setup,
@@ -660,6 +659,8 @@ mod tests {
 
     fn pull_setup(c: &mut Cpu, shape: u32) {
         pose(c);
+        // The target's rail getter (slot 0xc0), as the game has it.
+        target_slot(c, 0xc0, 0x15f908);
         c.f[12..16].copy_from_slice(&[-1.5f32, 3.25, 2.5, 0.0625].map(f32::to_bits));
         c.bus
             .write32(RAIL, if shape & 1 == 0 { 0 } else { 0x8000_0042 });
@@ -695,7 +696,7 @@ mod tests {
         // Both flags, including non-unit true, with zero and nonzero cross.
         apply_boundary(
             0x0016_41c0,
-            s01::f_001641c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_rail_pullback,
             14,
             pull_setup,
@@ -789,7 +790,7 @@ mod tests {
     fn apply_low_speed_hold() {
         apply_boundary(
             0x0016_43a8,
-            s01::f_001643a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_low_speed_hold,
             37,
             low_setup,
@@ -865,7 +866,7 @@ mod tests {
         // zero direction and an input alias of the retained offset.
         apply_boundary(
             0x0016_46a0,
-            s01::f_001646a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_rail_align,
             16,
             align_setup,

@@ -650,7 +650,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -702,7 +701,7 @@ mod tests {
         ($name:ident, $module:ident, $slot:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -776,32 +775,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_0041605c,
-                prev_cell(fake_0041605c),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003CFC30),
-                fake_003cfc30,
-                prev_cell(fake_003cfc30),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AE478),
-                fake_002ae478,
-                prev_cell(fake_002ae478),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AA910),
-                fake_002aa910,
-                prev_cell(fake_002aa910),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B0088),
-                fake_002b0088,
-                prev_cell(fake_002b0088),
-            );
+            hook(0x0041_605c, fake_0041605c, prev_cell(fake_0041605c));
+            hook(0x003c_fc30, fake_003cfc30, prev_cell(fake_003cfc30));
+            hook(0x002a_e478, fake_002ae478, prev_cell(fake_002ae478));
+            hook(0x002a_a910, fake_002aa910, prev_cell(fake_002aa910));
+            hook(0x002b_0088, fake_002b0088, prev_cell(fake_002b0088));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -809,13 +787,12 @@ mod tests {
     const SEEDS: u32 = 64;
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -825,9 +802,8 @@ mod tests {
         });
     }
 
-    fn run_leaf(old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+    fn run_leaf(typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -844,12 +820,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -866,60 +837,54 @@ mod tests {
 
     #[test]
     fn path_remove_event_boundary() {
-        run_calls(
-            ssx3_ee::s14::f_003d1ba8__generated,
-            a_path_remove_event,
-            0x003d_1ba8,
-            SEEDS,
-            &|c, r, seed| {
-                let player_a = PLAYER_A;
-                let player_b = PLAYER_B;
-                fill(c, r, FIX + 0x1000, 0x10);
-                fill(c, r, FIX + 0x5000, 0x10);
-                fill(c, r, player_a, 0x940 / 4);
-                fill(c, r, player_b, 0x940 / 4);
-                put32(c, PATH_SELECTED_PLAYER, player_a);
-                let case = seed % 5;
-                let event = match case {
-                    0 | 1 => {
-                        let offset = ((seed * 0x40) % 0x3d0) & !0xf;
-                        player_a + PATH_EVENT_HEAP + offset
-                    }
-                    2 => FIX + 0x1000,
-                    3 => player_a + 0x920,
-                    _ => FIX + 0x5000,
-                };
-                let callback = if matches!(case, 2 | 3) { FAKE } else { 0 };
-                put32(c, PATH_NODE_CALLBACK, callback);
-                let idx = if seed % 7 == 0 {
-                    15
-                } else {
-                    (seed % 15) as u32
-                };
-                let heap_end = player_a + PATH_EVENT_COUNT;
-                for i in 0..16u32 {
-                    let v = if i == idx {
-                        event
-                    } else {
-                        match (seed + i) % 6 {
-                            0 => event,
-                            1 => event.wrapping_sub(4),
-                            2 => event.wrapping_add(0x20),
-                            3 => heap_end,
-                            4 => heap_end.wrapping_add(4),
-                            _ => [player_a + PATH_EVENT_HEAP, FIX + 0x1000, 0, event]
-                                [((seed + i) % 4) as usize],
-                        }
-                    };
-                    put32(c, player_a + PATH_EVENT_SLOTS + 4 * i, v);
+        run_calls(a_path_remove_event, 0x003d_1ba8, SEEDS, &|c, r, seed| {
+            let player_a = PLAYER_A;
+            let player_b = PLAYER_B;
+            fill(c, r, FIX + 0x1000, 0x10);
+            fill(c, r, FIX + 0x5000, 0x10);
+            fill(c, r, player_a, 0x940 / 4);
+            fill(c, r, player_b, 0x940 / 4);
+            put32(c, PATH_SELECTED_PLAYER, player_a);
+            let case = seed % 5;
+            let event = match case {
+                0 | 1 => {
+                    let offset = ((seed * 0x40) % 0x3d0) & !0xf;
+                    player_a + PATH_EVENT_HEAP + offset
                 }
-                put16(c, event + PATH_EVENT_HDR_HI, ((seed * 7) & 0x3f) as u16);
-                put32(c, CFG_MEMCPY_MUTATE, if case == 1 { 1 } else { 0 });
-                put32(c, CFG_MEMCPY_PLAYER, player_b);
-                let mode = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
-                args(c, &[idx, mode]);
-            },
-        );
+                2 => FIX + 0x1000,
+                3 => player_a + 0x920,
+                _ => FIX + 0x5000,
+            };
+            let callback = if matches!(case, 2 | 3) { FAKE } else { 0 };
+            put32(c, PATH_NODE_CALLBACK, callback);
+            let idx = if seed % 7 == 0 {
+                15
+            } else {
+                (seed % 15) as u32
+            };
+            let heap_end = player_a + PATH_EVENT_COUNT;
+            for i in 0..16u32 {
+                let v = if i == idx {
+                    event
+                } else {
+                    match (seed + i) % 6 {
+                        0 => event,
+                        1 => event.wrapping_sub(4),
+                        2 => event.wrapping_add(0x20),
+                        3 => heap_end,
+                        4 => heap_end.wrapping_add(4),
+                        _ => [player_a + PATH_EVENT_HEAP, FIX + 0x1000, 0, event]
+                            [((seed + i) % 4) as usize],
+                    }
+                };
+                put32(c, player_a + PATH_EVENT_SLOTS + 4 * i, v);
+            }
+            put16(c, event + PATH_EVENT_HDR_HI, ((seed * 7) & 0x3f) as u16);
+            put32(c, CFG_MEMCPY_MUTATE, if case == 1 { 1 } else { 0 });
+            put32(c, CFG_MEMCPY_PLAYER, player_b);
+            let mode = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
+            args(c, &[idx, mode]);
+        });
     }
 
     // --- PATH_ServiceQueue. --------------------------------------------------------------------
@@ -930,126 +895,115 @@ mod tests {
 
     #[test]
     fn path_service_queue_boundary() {
-        v0_pair!(
-            old_path_service_queue,
-            new_path_service_queue,
-            ssx3_ee::s14::f_003d1d28__generated,
-            a_path_service_queue
-        );
-        run_calls(
-            old_path_service_queue,
-            new_path_service_queue,
-            0x003d_1d28,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, SELECTED_BASE, 0x120 / 4);
-                fill(c, r, STATE_BASE, 0x400 / 4);
-                put32(c, PATH_SELECTED_PLAYER, SELECTED_BASE);
-                for q in 0..4u32 {
-                    put32(
-                        c,
-                        SELECTED_BASE + PATH_EVENT_SLOTS + 4 * q,
-                        STATE_BASE + q * 0x100,
-                    );
+        v0_pair!(new_path_service_queue, a_path_service_queue);
+        run_calls(new_path_service_queue, 0x003d_1d28, SEEDS, &|c, r, seed| {
+            fill(c, r, SELECTED_BASE, 0x120 / 4);
+            fill(c, r, STATE_BASE, 0x400 / 4);
+            put32(c, PATH_SELECTED_PLAYER, SELECTED_BASE);
+            for q in 0..4u32 {
+                put32(
+                    c,
+                    SELECTED_BASE + PATH_EVENT_SLOTS + 4 * q,
+                    STATE_BASE + q * 0x100,
+                );
+            }
+            let queue = seed % 4;
+            let state = STATE_BASE + queue * 0x100;
+            let empty = seed % 4 == 0;
+            let start = (seed % 3) as u32;
+            let count = if empty {
+                start
+            } else {
+                let extra = 1 + ((seed / 3) % 4);
+                (start + extra).min(6)
+            };
+            let end = if count <= start { start } else { count };
+            let header = (start << 22)
+                | (end << 16)
+                | (r.next_u32() & 0x0000_ffff)
+                | (r.next_u32() & 0xf000_0000);
+            put32(c, state + PATH_QUEUE_HEADER, header);
+            let start_time = match seed % 4 {
+                0 => 0u32,
+                1 => 0x100,
+                2 => 0x8000_0100,
+                _ => r.next_u32() & 0x0fff_ffff,
+            };
+            put32(c, state + PATH_QUEUE_START_TIME, start_time);
+            put32(c, state + PATH_QUEUE_STAMP, r.next_u32());
+            let tick = match seed % 6 {
+                0 => 0u32,
+                1 => 1,
+                2 => 5,
+                3 => 0x100,
+                4 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            put32(c, PATH_TICK, tick);
+            for i in 0..6u32 {
+                let e = state + PATH_QUEUE_ENTRY_BASE + 16 * i;
+                let mut flags = r.next_u32() & !PATH_QUEUE_DUE_FLAG;
+                if i == start && !empty {
+                    // Make the first item not due and unskipped so the action is called.
+                    let t = if start_time == 0 {
+                        tick.wrapping_add(1)
+                    } else {
+                        start_time.max(tick)
+                    };
+                    put32(c, e + PATH_QUEUE_TIME, t);
+                    put32(c, e + PATH_QUEUE_FLAGS, flags);
+                    continue;
                 }
-                let queue = seed % 4;
-                let state = STATE_BASE + queue * 0x100;
-                let empty = seed % 4 == 0;
-                let start = (seed % 3) as u32;
-                let count = if empty {
-                    start
-                } else {
-                    let extra = 1 + ((seed / 3) % 4);
-                    (start + extra).min(6)
-                };
-                let end = if count <= start { start } else { count };
-                let header = (start << 22)
-                    | (end << 16)
-                    | (r.next_u32() & 0x0000_ffff)
-                    | (r.next_u32() & 0xf000_0000);
-                put32(c, state + PATH_QUEUE_HEADER, header);
-                let start_time = match seed % 4 {
-                    0 => 0u32,
-                    1 => 0x100,
-                    2 => 0x8000_0100,
+                let time = match (seed + i) % 6 {
+                    0 => 0,
+                    1 => start_time.wrapping_sub(1),
+                    2 => start_time,
+                    3 => tick.wrapping_sub(1),
+                    4 => tick.wrapping_add(1),
                     _ => r.next_u32() & 0x0fff_ffff,
                 };
-                put32(c, state + PATH_QUEUE_START_TIME, start_time);
-                put32(c, state + PATH_QUEUE_STAMP, r.next_u32());
-                let tick = match seed % 6 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 5,
-                    3 => 0x100,
-                    4 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                put32(c, PATH_TICK, tick);
-                for i in 0..6u32 {
-                    let e = state + PATH_QUEUE_ENTRY_BASE + 16 * i;
-                    let mut flags = r.next_u32() & !PATH_QUEUE_DUE_FLAG;
-                    if i == start && !empty {
-                        // Make the first item not due and unskipped so the action is called.
-                        let t = if start_time == 0 {
-                            tick.wrapping_add(1)
+                if (seed / 2 + i) % 4 == 1 {
+                    flags |= PATH_QUEUE_DUE_FLAG;
+                }
+                put32(c, e + PATH_QUEUE_TIME, time);
+                put32(c, e + PATH_QUEUE_FLAGS, flags);
+            }
+            for k in 0..8u32 {
+                let v = match seed % 4 {
+                    0 => 1u32,
+                    1 => {
+                        if k == 0 {
+                            0
                         } else {
-                            start_time.max(tick)
-                        };
-                        put32(c, e + PATH_QUEUE_TIME, t);
-                        put32(c, e + PATH_QUEUE_FLAGS, flags);
-                        continue;
-                    }
-                    let time = match (seed + i) % 6 {
-                        0 => 0,
-                        1 => start_time.wrapping_sub(1),
-                        2 => start_time,
-                        3 => tick.wrapping_sub(1),
-                        4 => tick.wrapping_add(1),
-                        _ => r.next_u32() & 0x0fff_ffff,
-                    };
-                    if (seed / 2 + i) % 4 == 1 {
-                        flags |= PATH_QUEUE_DUE_FLAG;
-                    }
-                    put32(c, e + PATH_QUEUE_TIME, time);
-                    put32(c, e + PATH_QUEUE_FLAGS, flags);
-                }
-                for k in 0..8u32 {
-                    let v = match seed % 4 {
-                        0 => 1u32,
-                        1 => {
-                            if k == 0 {
-                                0
-                            } else {
-                                1
-                            }
+                            1
                         }
-                        2 => {
-                            if k < 2 {
-                                1
-                            } else {
-                                0
-                            }
+                    }
+                    2 => {
+                        if k < 2 {
+                            1
+                        } else {
+                            0
                         }
-                        _ => (r.next_u32() & 1) as u32,
-                    };
-                    put32(c, CFG_ACTION_SCRIPT + 4 * k, v);
-                }
-                put32(c, CFG_ACTION_COUNTER, 0);
-                if seed % 5 == 0 {
-                    put32(c, CFG_ACTION_MUTATE, 1);
-                    let new_start = (seed / 5) % 2;
-                    let new_end = (new_start + 1 + (end % 3)).min(6);
-                    let new_header = (new_start << 22)
-                        | (new_end << 16)
-                        | (header & 0x0000_f0ff)
-                        | (r.next_u32() & 0xf000_0000);
-                    put32(c, CFG_ACTION_HEADER, new_header);
-                } else {
-                    put32(c, CFG_ACTION_MUTATE, 0);
-                }
-                args(c, &[queue]);
-            },
-        );
+                    }
+                    _ => (r.next_u32() & 1) as u32,
+                };
+                put32(c, CFG_ACTION_SCRIPT + 4 * k, v);
+            }
+            put32(c, CFG_ACTION_COUNTER, 0);
+            if seed % 5 == 0 {
+                put32(c, CFG_ACTION_MUTATE, 1);
+                let new_start = (seed / 5) % 2;
+                let new_end = (new_start + 1 + (end % 3)).min(6);
+                let new_header = (new_start << 22)
+                    | (new_end << 16)
+                    | (header & 0x0000_f0ff)
+                    | (r.next_u32() & 0xf000_0000);
+                put32(c, CFG_ACTION_HEADER, new_header);
+            } else {
+                put32(c, CFG_ACTION_MUTATE, 0);
+            }
+            args(c, &[queue]);
+        });
     }
 
     // --- PATH_Init. ----------------------------------------------------------------------------
@@ -1058,13 +1012,8 @@ mod tests {
 
     #[test]
     fn path_init_boundary() {
-        v0_pair!(
-            old_path_init,
-            new_path_init,
-            ssx3_ee::s14::f_003d2290__generated,
-            a_path_init
-        );
-        run_leaf(old_path_init, new_path_init, &|c, r, seed| {
+        v0_pair!(new_path_init, a_path_init);
+        run_leaf(new_path_init, &|c, r, seed| {
             c.pc = 0x003d_2290;
             put32(
                 c,
@@ -1088,51 +1037,40 @@ mod tests {
 
     #[test]
     fn path_calc_track_mem_size_boundary() {
-        v0_pair!(
-            old_path_calc,
-            new_path_calc,
-            ssx3_ee::s14::f_003d3058__generated,
-            a_path_calc_track_mem_size
-        );
-        run_calls(
-            old_path_calc,
-            new_path_calc,
-            0x003d_3058,
-            SEEDS,
-            &|c, r, seed| {
-                let n = [
-                    0u32,
-                    1,
-                    0x10,
-                    0x1000,
-                    0xffff_ffff,
-                    0x8000_0000,
-                    0x7fff_fff0,
-                    r.next_u32(),
-                ][(seed % 8) as usize];
-                let max_chunks = [
-                    0u32,
-                    1,
-                    2,
-                    0x10,
-                    0xffff_ffff,
-                    0x8000_0000,
-                    r.next_u32(),
-                    r.next_u32() | 1,
-                ][(seed % 8) as usize];
-                let ans = match seed % 8 {
-                    0 => 0,
-                    1 => 0xffff_ff00,
-                    2 => 0x7fff_ffff,
-                    3 => 0xffff_ffff,
-                    4 => 0u32.wrapping_sub(0x110).wrapping_sub(n.wrapping_shl(4)),
-                    5 => 0u32.wrapping_sub(0x111).wrapping_sub(n.wrapping_shl(4)),
-                    _ => r.next_u32(),
-                };
-                put32(c, CFG_ANS_SIZE, ans);
-                args(c, &[n, max_chunks]);
-            },
-        );
+        v0_pair!(new_path_calc, a_path_calc_track_mem_size);
+        run_calls(new_path_calc, 0x003d_3058, SEEDS, &|c, r, seed| {
+            let n = [
+                0u32,
+                1,
+                0x10,
+                0x1000,
+                0xffff_ffff,
+                0x8000_0000,
+                0x7fff_fff0,
+                r.next_u32(),
+            ][(seed % 8) as usize];
+            let max_chunks = [
+                0u32,
+                1,
+                2,
+                0x10,
+                0xffff_ffff,
+                0x8000_0000,
+                r.next_u32(),
+                r.next_u32() | 1,
+            ][(seed % 8) as usize];
+            let ans = match seed % 8 {
+                0 => 0,
+                1 => 0xffff_ff00,
+                2 => 0x7fff_ffff,
+                3 => 0xffff_ffff,
+                4 => 0u32.wrapping_sub(0x110).wrapping_sub(n.wrapping_shl(4)),
+                5 => 0u32.wrapping_sub(0x111).wrapping_sub(n.wrapping_shl(4)),
+                _ => r.next_u32(),
+            };
+            put32(c, CFG_ANS_SIZE, ans);
+            args(c, &[n, max_chunks]);
+        });
     }
 
     // --- PATH_FindMap. -------------------------------------------------------------------------
@@ -1142,13 +1080,8 @@ mod tests {
 
     #[test]
     fn path_find_map_boundary() {
-        v0_pair!(
-            old_path_find_map,
-            new_path_find_map,
-            ssx3_ee::s14::f_003d4bb0__generated,
-            a_path_find_map
-        );
-        run_leaf(old_path_find_map, new_path_find_map, &|c, r, seed| {
+        v0_pair!(new_path_find_map, a_path_find_map);
+        run_leaf(new_path_find_map, &|c, r, seed| {
             c.pc = 0x003d_4bb0;
             for i in 0..4u32 {
                 let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
@@ -1204,42 +1137,38 @@ mod tests {
 
     #[test]
     fn path_sort_maps_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003d4c40__generated,
-            a_path_sort_maps,
-            &|c, r, seed| {
-                c.pc = 0x003d_4c40;
-                for i in 0..4u32 {
-                    let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
-                    fill(c, r, base, PATH_MAP_SIZE / 4);
-                }
-                let variant = seed % 6;
-                let keys = match variant {
-                    0 => [0x8000_0000u32, 0x7fff_ffff, 0xffff_ffff, 0],
-                    1 => [1, 2, 3, 4],
-                    2 => [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
-                    3 => [0xffff_ffff, 0x8000_0000, 0x7fff_ffff, 0],
-                    4 => [5, 5, 5, 5],
-                    _ => [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
-                };
-                for i in 0..4u32 {
-                    let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
-                    put32(c, base + PATH_MAP_ID, keys[i as usize]);
-                    let hdr = match variant {
-                        2 => 0,
-                        4 => r.next_u32() | 1,
-                        _ => {
-                            if (seed / 6 + i) % 4 == 0 {
-                                0
-                            } else {
-                                r.next_u32() | 1
-                            }
+        run_leaf(a_path_sort_maps, &|c, r, seed| {
+            c.pc = 0x003d_4c40;
+            for i in 0..4u32 {
+                let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
+                fill(c, r, base, PATH_MAP_SIZE / 4);
+            }
+            let variant = seed % 6;
+            let keys = match variant {
+                0 => [0x8000_0000u32, 0x7fff_ffff, 0xffff_ffff, 0],
+                1 => [1, 2, 3, 4],
+                2 => [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
+                3 => [0xffff_ffff, 0x8000_0000, 0x7fff_ffff, 0],
+                4 => [5, 5, 5, 5],
+                _ => [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
+            };
+            for i in 0..4u32 {
+                let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
+                put32(c, base + PATH_MAP_ID, keys[i as usize]);
+                let hdr = match variant {
+                    2 => 0,
+                    4 => r.next_u32() | 1,
+                    _ => {
+                        if (seed / 6 + i) % 4 == 0 {
+                            0
+                        } else {
+                            r.next_u32() | 1
                         }
-                    };
-                    put32(c, base + PATH_MAP_HDR, hdr);
-                }
-            },
-        );
+                    }
+                };
+                put32(c, base + PATH_MAP_HDR, hdr);
+            }
+        });
     }
 
     // --- PATH_CountTracks. ---------------------------------------------------------------------
@@ -1248,70 +1177,61 @@ mod tests {
 
     #[test]
     fn path_count_tracks_boundary() {
-        v0_pair!(
-            old_path_count_tracks,
-            new_path_count_tracks,
-            ssx3_ee::s14::f_003d5330__generated,
-            a_path_count_tracks
-        );
-        run_leaf(
-            old_path_count_tracks,
-            new_path_count_tracks,
-            &|c, r, seed| {
-                c.pc = 0x003d_5330;
-                for i in 0..4u32 {
-                    let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
-                    fill(c, r, base, PATH_MAP_SIZE / 4);
-                }
-                let variant = seed % 6;
-                for i in 0..4u32 {
-                    let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
-                    let hdr = match variant {
-                        0 => 0,
-                        5 => {
-                            if (seed + i) % 3 == 0 {
-                                0
+        v0_pair!(new_path_count_tracks, a_path_count_tracks);
+        run_leaf(new_path_count_tracks, &|c, r, seed| {
+            c.pc = 0x003d_5330;
+            for i in 0..4u32 {
+                let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
+                fill(c, r, base, PATH_MAP_SIZE / 4);
+            }
+            let variant = seed % 6;
+            for i in 0..4u32 {
+                let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
+                let hdr = match variant {
+                    0 => 0,
+                    5 => {
+                        if (seed + i) % 3 == 0 {
+                            0
+                        } else {
+                            r.next_u32() | 1
+                        }
+                    }
+                    _ => r.next_u32() | 1,
+                };
+                put32(c, base + PATH_MAP_HDR, hdr);
+                for j in 0..24u32 {
+                    let v = match variant {
+                        0 | 1 => 0,
+                        2 => 1 + r.next_u32(),
+                        3 => {
+                            if j % 2 == 0 {
+                                1 + r.next_u32()
                             } else {
-                                r.next_u32() | 1
+                                0
                             }
                         }
-                        _ => r.next_u32() | 1,
+                        _ => {
+                            if r.next_u32() % 3 == 0 {
+                                0
+                            } else {
+                                1 + r.next_u32()
+                            }
+                        }
                     };
-                    put32(c, base + PATH_MAP_HDR, hdr);
-                    for j in 0..24u32 {
-                        let v = match variant {
-                            0 | 1 => 0,
-                            2 => 1 + r.next_u32(),
-                            3 => {
-                                if j % 2 == 0 {
-                                    1 + r.next_u32()
-                                } else {
-                                    0
-                                }
-                            }
-                            _ => {
-                                if r.next_u32() % 3 == 0 {
-                                    0
-                                } else {
-                                    1 + r.next_u32()
-                                }
-                            }
-                        };
-                        put32(c, base + PATH_MAP_VOICES + 4 * j, v);
-                    }
+                    put32(c, base + PATH_MAP_VOICES + 4 * j, v);
                 }
-                let mask = match seed % 8 {
-                    0 => 0,
-                    1 => 0x0100_0000 << (seed % 4),
-                    2 => 0x0300_0000,
-                    3 => 0x0f00_0000,
-                    4 => 0xffff_ffff,
-                    5 => 0x0f00_0000 | (r.next_u32() & 0xf000_0000),
-                    _ => r.next_u32(),
-                };
-                args(c, &[mask]);
-            },
-        );
+            }
+            let mask = match seed % 8 {
+                0 => 0,
+                1 => 0x0100_0000 << (seed % 4),
+                2 => 0x0300_0000,
+                3 => 0x0f00_0000,
+                4 => 0xffff_ffff,
+                5 => 0x0f00_0000 | (r.next_u32() & 0xf000_0000),
+                _ => r.next_u32(),
+            };
+            args(c, &[mask]);
+        });
     }
 
     // --- SpeechInstance_ctor. ------------------------------------------------------------------
@@ -1321,42 +1241,31 @@ mod tests {
 
     #[test]
     fn speech_instance_ctor_boundary() {
-        v0_pair!(
-            old_speech_ctor,
-            new_speech_ctor,
-            ssx3_ee::s08::f_002afa68__generated,
-            a_speech_instance_ctor
-        );
-        run_calls(
-            old_speech_ctor,
-            new_speech_ctor,
-            0x002a_fa68,
-            SEEDS,
-            &|c, r, seed| {
-                let this = FIX + 0x7000;
-                let sys = STREAM_SYS;
-                let stream_array = STREAM_ARRAY;
-                fill(c, r, this, 0x920 / 4);
-                fill(c, r, sys, 0x20 / 4);
-                fill(c, r, stream_array, 0x20 / 4);
-                c.g[GP][0] = crate::difftest::GAME_GP as u64;
-                put32(c, c.g[GP][0] as u32 + SPEECH_STREAM_GP, sys);
-                put32(c, sys, stream_array);
-                let a1 = r.next_u32();
-                let a2 = r.next_u32();
-                let a3 = r.next_u32();
-                let t0 = r.next_u32();
-                let t1 = match seed % 4 {
-                    0 => 0,
-                    _ => 1 + (r.next_u32() & 0x7fff),
-                };
-                let t2 = r.next_u32();
-                // Half the seeds: the speech system's vbase word is a typed object.
-                if seed / 4 % 2 == 1 {
-                    ssx3_game_base::vbase::adopt_vbase(c, sys);
-                }
-                args(c, &[this, a1, a2, a3, t0, t1, t2]);
-            },
-        );
+        v0_pair!(new_speech_ctor, a_speech_instance_ctor);
+        run_calls(new_speech_ctor, 0x002a_fa68, SEEDS, &|c, r, seed| {
+            let this = FIX + 0x7000;
+            let sys = STREAM_SYS;
+            let stream_array = STREAM_ARRAY;
+            fill(c, r, this, 0x920 / 4);
+            fill(c, r, sys, 0x20 / 4);
+            fill(c, r, stream_array, 0x20 / 4);
+            c.g[GP][0] = crate::difftest::GAME_GP as u64;
+            put32(c, c.g[GP][0] as u32 + SPEECH_STREAM_GP, sys);
+            put32(c, sys, stream_array);
+            let a1 = r.next_u32();
+            let a2 = r.next_u32();
+            let a3 = r.next_u32();
+            let t0 = r.next_u32();
+            let t1 = match seed % 4 {
+                0 => 0,
+                _ => 1 + (r.next_u32() & 0x7fff),
+            };
+            let t2 = r.next_u32();
+            // Half the seeds: the speech system's vbase word is a typed object.
+            if seed / 4 % 2 == 1 {
+                ssx3_game_base::vbase::adopt_vbase(c, sys);
+            }
+            args(c, &[this, a1, a2, a3, t0, t1, t2]);
+        });
     }
 }

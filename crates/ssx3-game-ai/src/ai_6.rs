@@ -741,7 +741,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     if unwinds(c) {
                         return;
@@ -755,7 +755,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -804,15 +804,8 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed with a script of random words, the stack
     /// window zeroed (the old body reads stack words it never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -913,7 +906,6 @@ mod tests {
     #[test]
     fn rider_spin_sub_apply_pose_rotation_boundary() {
         run(
-            ssx3_ee::s01::f_00134dd0__generated,
             a_rider_spin_sub_apply_pose_rotation,
             0x0013_4dd0,
             SEEDS,
@@ -1010,18 +1002,12 @@ mod tests {
     // FX; the trail pointers with null owners; the six FX over all riders; no riders.
     #[test]
     fn ai_render_boundary() {
-        run(
-            ssx3_ee::s00::f_001291e0__generated,
-            a_ai_render,
-            0x0012_91e0,
-            400 + 2000,
-            &|c, r, seed| {
-                render_fixture(c, r);
-                // The seeds past 400 unwind at one of the first 64 calls.
-                if seed >= 400 {
-                    put32(c, fakes::LOG_UNWIND_AT, seed % 64);
-                }
-            },
-        );
+        run(a_ai_render, 0x0012_91e0, 400 + 2000, &|c, r, seed| {
+            render_fixture(c, r);
+            // The seeds past 400 unwind at one of the first 64 calls.
+            if seed >= 400 {
+                put32(c, fakes::LOG_UNWIND_AT, seed % 64);
+            }
+        });
     }
 }

@@ -306,7 +306,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, boundary_mapped};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_3249a0`).
@@ -358,12 +357,7 @@ mod tests {
     /// Compare the old generated twin and the typed adapter with the return value folded into
     /// RAM, so the boundary's RAM diff checks it too.
     macro_rules! pair {
-        ($old:ident, $new:ident, $generated:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s15::$generated(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -381,18 +375,12 @@ mod tests {
 
     // ---- RotateThreadReadyQueue ----------------------------------------------------------
 
-    pair!(
-        old_rotate_thread_ready_queue,
-        new_rotate_thread_ready_queue,
-        f_00423c50__generated,
-        rotate_thread_ready_queue_a
-    );
+    pair!(new_rotate_thread_ready_queue, rotate_thread_ready_queue_a);
 
     #[test]
     fn rotate_thread_ready_queue_matches() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_rotate_thread_ready_queue,
             new_rotate_thread_ready_queue,
             8,
             &|c, seed| {
@@ -408,18 +396,12 @@ mod tests {
 
     // ---- ReferThreadStatus ---------------------------------------------------------------
 
-    pair!(
-        old_refer_thread_status,
-        new_refer_thread_status,
-        f_00423ca0__generated,
-        refer_thread_status_a
-    );
+    pair!(new_refer_thread_status, refer_thread_status_a);
 
     #[test]
     fn refer_thread_status_matches() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_refer_thread_status,
             new_refer_thread_status,
             8,
             &|c, seed| {
@@ -439,17 +421,11 @@ mod tests {
 
     // ---- SetGsCrt ------------------------------------------------------------------------
 
-    pair!(
-        old_set_gs_crt,
-        new_set_gs_crt,
-        f_004239a0__generated,
-        set_gs_crt_a
-    );
+    pair!(new_set_gs_crt, set_gs_crt_a);
 
     #[test]
     fn set_gs_crt_matches() {
         boundary_mapped(
-            old_set_gs_crt,
             new_set_gs_crt,
             8,
             &|c, seed| {
@@ -466,17 +442,11 @@ mod tests {
 
     // ---- SetVTLBRefillHandler ------------------------------------------------------------
 
-    pair!(
-        old_set_vtlb_refill_handler,
-        new_set_vtlb_refill_handler,
-        f_00423a50__generated,
-        set_vtlb_refill_handler_a
-    );
+    pair!(new_set_vtlb_refill_handler, set_vtlb_refill_handler_a);
 
     #[test]
     fn set_vtlb_refill_handler_matches() {
         boundary_mapped(
-            old_set_vtlb_refill_handler,
             new_set_vtlb_refill_handler,
             8,
             &|c, seed| {
@@ -492,18 +462,12 @@ mod tests {
 
     // ---- SetAlarm ------------------------------------------------------------------------
 
-    pair!(
-        old_set_alarm,
-        new_set_alarm,
-        f_00423b20__generated,
-        set_alarm_a
-    );
+    pair!(new_set_alarm, set_alarm_a);
 
     #[test]
     fn set_alarm_matches() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_set_alarm,
             new_set_alarm,
             8,
             &|c, seed| {
@@ -520,18 +484,12 @@ mod tests {
 
     // ---- iSetAlarm -----------------------------------------------------------------------
 
-    pair!(
-        old_i_set_alarm,
-        new_i_set_alarm,
-        f_00423b80__generated,
-        i_set_alarm_a
-    );
+    pair!(new_i_set_alarm, i_set_alarm_a);
 
     #[test]
     fn i_set_alarm_matches() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_i_set_alarm,
             new_i_set_alarm,
             8,
             &|c, seed| {
@@ -548,18 +506,12 @@ mod tests {
 
     // ---- TerminateThread -----------------------------------------------------------------
 
-    pair!(
-        old_terminate_thread,
-        new_terminate_thread,
-        f_00423bf0__generated,
-        terminate_thread_a
-    );
+    pair!(new_terminate_thread, terminate_thread_a);
 
     #[test]
     fn terminate_thread_matches() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_terminate_thread,
             new_terminate_thread,
             8,
             &|c, seed| {
@@ -579,18 +531,12 @@ mod tests {
 
     // ---- iTerminateThread ----------------------------------------------------------------
 
-    pair!(
-        old_i_terminate_thread,
-        new_i_terminate_thread,
-        f_00423c00__generated,
-        i_terminate_thread_a
-    );
+    pair!(new_i_terminate_thread, i_terminate_thread_a);
 
     #[test]
     fn i_terminate_thread_matches() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_i_terminate_thread,
             new_i_terminate_thread,
             8,
             &|c, seed| {
@@ -606,18 +552,12 @@ mod tests {
 
     // ---- iChangeThreadPriority -----------------------------------------------------------
 
-    pair!(
-        old_i_change_thread_priority,
-        new_i_change_thread_priority,
-        f_00423c40__generated,
-        i_change_thread_priority_a
-    );
+    pair!(new_i_change_thread_priority, i_change_thread_priority_a);
 
     #[test]
     fn i_change_thread_priority_matches() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_i_change_thread_priority,
             new_i_change_thread_priority,
             8,
             &|c, seed| {
@@ -638,18 +578,12 @@ mod tests {
 
     // ---- iReferThreadStatus --------------------------------------------------------------
 
-    pair!(
-        old_i_refer_thread_status,
-        new_i_refer_thread_status,
-        f_00423cb0__generated,
-        i_refer_thread_status_a
-    );
+    pair!(new_i_refer_thread_status, i_refer_thread_status_a);
 
     #[test]
     fn i_refer_thread_status_matches() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_i_refer_thread_status,
             new_i_refer_thread_status,
             8,
             &|c, seed| {
@@ -669,17 +603,11 @@ mod tests {
 
     // ---- EndOfHeap -----------------------------------------------------------------------
 
-    pair!(
-        old_end_of_heap,
-        new_end_of_heap,
-        f_00423d80__generated,
-        end_of_heap_a
-    );
+    pair!(new_end_of_heap, end_of_heap_a);
 
     #[test]
     fn end_of_heap_matches() {
         boundary_mapped(
-            old_end_of_heap,
             new_end_of_heap,
             8,
             &|c, seed| {
@@ -695,17 +623,11 @@ mod tests {
 
     // ---- SetOsdConfigParam ---------------------------------------------------------------
 
-    pair!(
-        old_set_osd_config_param,
-        new_set_osd_config_param,
-        f_00423e40__generated,
-        set_osd_config_param_a
-    );
+    pair!(new_set_osd_config_param, set_osd_config_param_a);
 
     #[test]
     fn set_osd_config_param_matches() {
         boundary_mapped(
-            old_set_osd_config_param,
             new_set_osd_config_param,
             8,
             &|c, seed| {
@@ -720,17 +642,11 @@ mod tests {
 
     // ---- iFlushCache ---------------------------------------------------------------------
 
-    pair!(
-        old_i_flush_cache,
-        new_i_flush_cache,
-        f_00424050__generated,
-        i_flush_cache_a
-    );
+    pair!(new_i_flush_cache, i_flush_cache_a);
 
     #[test]
     fn i_flush_cache_matches() {
         boundary_mapped(
-            old_i_flush_cache,
             new_i_flush_cache,
             8,
             &|c, seed| {
@@ -745,17 +661,11 @@ mod tests {
 
     // ---- SetVSyncFlag --------------------------------------------------------------------
 
-    pair!(
-        old_set_vsync_flag,
-        new_set_vsync_flag,
-        f_00424110__generated,
-        set_vsync_flag_a
-    );
+    pair!(new_set_vsync_flag, set_vsync_flag_a);
 
     #[test]
     fn set_vsync_flag_matches() {
         boundary_mapped(
-            old_set_vsync_flag,
             new_set_vsync_flag,
             8,
             &|c, seed| {

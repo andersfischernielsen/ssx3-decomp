@@ -716,7 +716,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -768,7 +767,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -778,29 +777,25 @@ mod tests {
     }
 
     log_fakes! {
-        fake_00317e98, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated;
-        fake_002d7dd8, AVALANCHE_RELEASE_INSTANCE, ssx3_ee::s09::OVERRIDE_002D7DD8, ssx3_ee::s09::f_002d7dd8__generated;
-        fake_0029def0, SSX_AUDIO_AVALANCHE, ssx3_ee::s08::OVERRIDE_0029DEF0, ssx3_ee::s08::f_0029def0__generated;
-        fake_002d83b8, AVALANCHE_WRITE_HISTORY_FILE, ssx3_ee::s09::OVERRIDE_002D83B8, ssx3_ee::s09::f_002d83b8__generated;
-        fake_0014dc80, CBE_GET_BE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_ee::s01::f_0014dc80__generated;
-        fake_0014dd58, CBE_GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_ee::s01::f_0014dd58__generated;
-        fake_00144be0, LOCATION_GET_ID, ssx3_ee::s01::OVERRIDE_00144BE0, ssx3_ee::s01::f_00144be0__generated;
-        fake_002d9a80, AVALANCHE_FREE_HISTORIES, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_ee::s09::f_002d9a80__generated;
-        fake_002da028, AVALANCHE_APPLY_HISTORY_DATA, ssx3_ee::s09::OVERRIDE_002DA028, ssx3_ee::s09::f_002da028__generated;
-        fake_003dd4e8, QUEUE_OPEN, ssx3_ee::s14::OVERRIDE_003DD4E8, ssx3_ee::s14::f_003dd4e8__generated;
-        fake_003dd5a0, QUEUE_CLOSE, ssx3_ee::s14::OVERRIDE_003DD5A0, ssx3_ee::s14::f_003dd5a0__generated;
-        fake_003dd1d8, WAIT_REQUEST, ssx3_ee::s14::OVERRIDE_003DD1D8, ssx3_ee::s14::f_003dd1d8__generated;
-        fake_003dd310, RELEASE_REQUEST, ssx3_ee::s14::OVERRIDE_003DD310, ssx3_ee::s14::f_003dd310__generated;
+        fake_00317e98, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d7dd8, AVALANCHE_RELEASE_INSTANCE, ssx3_ee::s09::OVERRIDE_002D7DD8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_0029def0, SSX_AUDIO_AVALANCHE, ssx3_ee::s08::OVERRIDE_0029DEF0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d83b8, AVALANCHE_WRITE_HISTORY_FILE, ssx3_ee::s09::OVERRIDE_002D83B8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_0014dc80, CBE_GET_BE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_0014dd58, CBE_GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00144be0, LOCATION_GET_ID, ssx3_ee::s01::OVERRIDE_00144BE0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d9a80, AVALANCHE_FREE_HISTORIES, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002da028, AVALANCHE_APPLY_HISTORY_DATA, ssx3_ee::s09::OVERRIDE_002DA028, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_003dd4e8, QUEUE_OPEN, ssx3_ee::s14::OVERRIDE_003DD4E8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_003dd5a0, QUEUE_CLOSE, ssx3_ee::s14::OVERRIDE_003DD5A0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_003dd1d8, WAIT_REQUEST, ssx3_ee::s14::OVERRIDE_003DD1D8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_003dd310, RELEASE_REQUEST, ssx3_ee::s14::OVERRIDE_003DD310, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     /// `cBENewRaceInterface_getLocationFile`: the fixture's location file name.
     fn fake_00144c48(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00144c48),
-                ssx3_ee::s01::f_00144c48__generated,
-            );
+            return fall_back(c, prev_cell(fake_00144c48));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LOCATION_GET_FILE, ra);
@@ -810,11 +805,7 @@ mod tests {
     /// `Avalanche_WriteData`: answers `stride * rows`, the byte count it covers.
     fn fake_002d82a0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002d82a0),
-                ssx3_ee::s09::f_002d82a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_002d82a0));
         }
         let ra = c.g[RA][0] as u32;
         let size = (c.g[T0][0] as u32).wrapping_mul(c.g[T1][0] as u32);
@@ -825,11 +816,7 @@ mod tests {
     /// `FILESYS_getstatus`: 1 (the open succeeded) when the fixture says so.
     fn fake_003dce90(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003dce90),
-                ssx3_ee::s14::f_003dce90__generated,
-            );
+            return fall_back(c, prev_cell(fake_003dce90));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GET_REQUEST_STATUS, ra);
@@ -840,11 +827,7 @@ mod tests {
     /// buffer (`a2`), at most `a3` bytes (and 0x100).
     fn fake_003deb50(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003deb50),
-                ssx3_ee::s14::f_003deb50__generated,
-            );
+            return fall_back(c, prev_cell(fake_003deb50));
         }
         let ra = c.g[RA][0] as u32;
         let (buffer, bytes) = (c.g[A2][0] as u32, (c.g[A3][0] as u32).min(0x100));
@@ -858,11 +841,7 @@ mod tests {
     /// `operator_new_tag`: the next 0x400-byte block of the fixture heap.
     fn fake_00317e30(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00317e30),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_00317e30));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW_TAG, ra);
@@ -874,13 +853,9 @@ mod tests {
     /// `sprintf`: the real producer, folded (the typed side formats the path in Rust).
     fn fake_00417828(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00417828),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_00417828));
         }
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     /// The file layer's own entries run real code on the old side (their queue calls are the
@@ -894,11 +869,7 @@ mod tests {
 
     fn fake_0028b180(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_0028b180),
-                ssx3_ee::s07::f_0028b180__generated,
-            );
+            return fall_back(c, prev_cell(fake_0028b180));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AUDIO_GET_INSTANCE, ra);
@@ -908,114 +879,28 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_00317e98,
-                prev_cell(fake_00317e98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D7DD8),
-                fake_002d7dd8,
-                prev_cell(fake_002d7dd8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_0029DEF0),
-                fake_0029def0,
-                prev_cell(fake_0029def0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D83B8),
-                fake_002d83b8,
-                prev_cell(fake_002d83b8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
-                fake_0028b180,
-                prev_cell(fake_0028b180),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_0014dc80,
-                prev_cell(fake_0014dc80),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_0014dd58,
-                prev_cell(fake_0014dd58),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BE0),
-                fake_00144be0,
-                prev_cell(fake_00144be0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144C48),
-                fake_00144c48,
-                prev_cell(fake_00144c48),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D82A0),
-                fake_002d82a0,
-                prev_cell(fake_002d82a0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D9A80),
-                fake_002d9a80,
-                prev_cell(fake_002d9a80),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DA028),
-                fake_002da028,
-                prev_cell(fake_002da028),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_00317e30,
-                prev_cell(fake_00317e30),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_00417828,
-                prev_cell(fake_00417828),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DD4E8),
-                fake_003dd4e8,
-                prev_cell(fake_003dd4e8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DD5A0),
-                fake_003dd5a0,
-                prev_cell(fake_003dd5a0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DD1D8),
-                fake_003dd1d8,
-                prev_cell(fake_003dd1d8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DD310),
-                fake_003dd310,
-                prev_cell(fake_003dd310),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DCE90),
-                fake_003dce90,
-                prev_cell(fake_003dce90),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DEB50),
-                fake_003deb50,
-                prev_cell(fake_003deb50),
-            );
+            hook(0x0031_7e98, fake_00317e98, prev_cell(fake_00317e98));
+            hook(0x002d_7dd8, fake_002d7dd8, prev_cell(fake_002d7dd8));
+            hook(0x0029_def0, fake_0029def0, prev_cell(fake_0029def0));
+            hook(0x002d_83b8, fake_002d83b8, prev_cell(fake_002d83b8));
+            hook(0x0028_b180, fake_0028b180, prev_cell(fake_0028b180));
+            hook(0x0014_dc80, fake_0014dc80, prev_cell(fake_0014dc80));
+            hook(0x0014_dd58, fake_0014dd58, prev_cell(fake_0014dd58));
+            hook(0x0014_4be0, fake_00144be0, prev_cell(fake_00144be0));
+            hook(0x0014_4c48, fake_00144c48, prev_cell(fake_00144c48));
+            hook(0x002d_82a0, fake_002d82a0, prev_cell(fake_002d82a0));
+            hook(0x002d_9a80, fake_002d9a80, prev_cell(fake_002d9a80));
+            hook(0x002d_a028, fake_002da028, prev_cell(fake_002da028));
+            hook(0x0031_7e30, fake_00317e30, prev_cell(fake_00317e30));
+            hook(0x0041_7828, fake_00417828, prev_cell(fake_00417828));
+            hook(0x003d_d4e8, fake_003dd4e8, prev_cell(fake_003dd4e8));
+            hook(0x003d_d5a0, fake_003dd5a0, prev_cell(fake_003dd5a0));
+            hook(0x003d_d1d8, fake_003dd1d8, prev_cell(fake_003dd1d8));
+            hook(0x003d_d310, fake_003dd310, prev_cell(fake_003dd310));
+            hook(0x003d_ce90, fake_003dce90, prev_cell(fake_003dce90));
+            hook(0x003d_eb50, fake_003deb50, prev_cell(fake_003deb50));
         });
         c.bus.write32(GATE, MAGIC);
-    }
-
-    fn old_stop(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d81b0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_stop(c: &mut Cpu) {
@@ -1032,7 +917,6 @@ mod tests {
     #[test]
     fn avalanche_stop_boundary() {
         fakes::boundary_mapped(
-            old_stop,
             new_stop,
             128,
             &|c, seed| {
@@ -1102,10 +986,6 @@ mod tests {
         );
     }
 
-    fn old_export(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d8258__generated(c);
-    }
-
     fn new_export(c: &mut Cpu) {
         a_avalanche_export_history_files(c);
     }
@@ -1117,7 +997,6 @@ mod tests {
     #[test]
     fn avalanche_export_history_files_boundary() {
         fakes::boundary_mapped(
-            old_export,
             new_export,
             16,
             &|c, seed| {
@@ -1136,11 +1015,6 @@ mod tests {
         }
     }
 
-    fn old_debug_draw(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d8a00__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_debug_draw(c: &mut Cpu) {
         a_avalanche_debug_draw_instance(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1157,7 +1031,6 @@ mod tests {
     #[test]
     fn avalanche_debug_draw_instance_boundary() {
         fakes::boundary_mapped(
-            old_debug_draw,
             new_debug_draw,
             192,
             &|c, seed| {
@@ -1326,10 +1199,6 @@ mod tests {
         head
     }
 
-    fn old_write_history(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d83b8__generated(c);
-    }
-
     fn new_write_history(c: &mut Cpu) {
         a_avalanche_write_history_file(c);
     }
@@ -1347,7 +1216,6 @@ mod tests {
     #[test]
     fn avalanche_write_history_file_boundary() {
         fakes::boundary_mapped(
-            old_write_history,
             new_write_history,
             160,
             &|c, seed| {
@@ -1373,10 +1241,6 @@ mod tests {
         );
     }
 
-    fn old_load_history(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d87d0__generated(c);
-    }
-
     fn new_load_history(c: &mut Cpu) {
         a_avalanche_load_history_file(c);
     }
@@ -1391,7 +1255,6 @@ mod tests {
     #[test]
     fn avalanche_load_history_file_boundary() {
         fakes::boundary_mapped(
-            old_load_history,
             new_load_history,
             160,
             &|c, seed| {

@@ -613,7 +613,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
     use ssx3_ee_rt::cpu::sx;
@@ -763,9 +762,6 @@ mod tests {
     /// and the progressive zero-width no-op arm.
     #[test]
     fn renderer_set_display_regs_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00382af0__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_renderer_set_display_regs(c);
         }
@@ -777,7 +773,6 @@ mod tests {
             }
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             192,
             &|c, seed| {

@@ -7,13 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default = ["ee-threads"]
 # Dynamic call graph of the EE code (SSX3_CALLPROF=<out>:<from>:<to>).
 callprof = ["ssx3-ee-rt/callprof"]
 census = ["ssx3-ee-rt/census"]
-# The generated EE code (guest threads run nested on the frame driver's stack).
-ee-threads = ["dep:ssx3-ee-threads", "ssx3-game/ee-threads"]
-ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game/ee-reference", "ssx3-ps2/ee-reference"]
 # The emulated GS (verification renderers SSX3_RENDER=emu/shadow, GS
 # captures and VRAM dumps); the game itself renders natively.
 emu-gs = ["ssx3-ps2/emu-gs"]
@@ -28,8 +24,9 @@ ssx3-gfx = { path = "../ssx3-gfx" }
 # The VU job format (`ssx3_engine::vu`).
 ssx3-render = { path = "../ssx3-render" }
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
-ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
 ssx3-game = { path = "../ssx3-game", default-features = false, features = ["packages"] }
+# The port slots by address (`ports`).
+ssx3-game-base = { path = "../ssx3-game-base" }
 # The lens query record (`lensfx_3::lens_query_record`), read by the occlusion hook.
 ssx3-game-visualfx = { path = "../ssx3-game-visualfx", default-features = false }
 ssx3-iop = { path = "../ssx3-iop" }

@@ -681,7 +681,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x22a0;
     const MAGIC: u32 = 0x5e20_001b;
@@ -724,14 +723,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -900,43 +899,38 @@ mod tests {
     // (stop call and node short set to -1); both loop back edges on the seeded path.
     #[test]
     fn path_stop_all_tracks_boundary() {
-        fakes::boundary(
-            ssx3_ee::s14::f_003d1470__generated,
-            a_path_stop_all_tracks,
-            300,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x51a0_0001, 0x003d_1470);
-                put8(
-                    c,
-                    PATH_INITIALIZED,
-                    if seed % 11 == 0 {
-                        0
-                    } else {
-                        1 + (r.next_u32() % 255) as u8
-                    },
-                );
-                put32(
-                    c,
-                    PATH_SELECTED_ID,
-                    if seed % 13 == 0 { r.next_u32() | 1 } else { 0 },
-                );
-                put32(
-                    c,
-                    CFG + CFG_FIRST,
-                    if seed % 7 == 0 {
-                        0
-                    } else {
-                        1 + r.next_u32() % 3
-                    },
-                );
-                put32(c, PATH_SELECTED_PLAYER, LIST);
-                setup_list_with_voices(c, &mut r, seed);
-                fill(c, &mut r, EVENTS, 0x100 / 4);
-                setup_players(c, &mut r, seed);
-                let mask = setup_mask(c, &mut r, seed);
-                c.g[A0][0] = mask;
-            },
-        );
+        fakes::boundary(a_path_stop_all_tracks, 300, &|c, seed| {
+            let mut r = start(c, seed, 0x51a0_0001, 0x003d_1470);
+            put8(
+                c,
+                PATH_INITIALIZED,
+                if seed % 11 == 0 {
+                    0
+                } else {
+                    1 + (r.next_u32() % 255) as u8
+                },
+            );
+            put32(
+                c,
+                PATH_SELECTED_ID,
+                if seed % 13 == 0 { r.next_u32() | 1 } else { 0 },
+            );
+            put32(
+                c,
+                CFG + CFG_FIRST,
+                if seed % 7 == 0 {
+                    0
+                } else {
+                    1 + r.next_u32() % 3
+                },
+            );
+            put32(c, PATH_SELECTED_PLAYER, LIST);
+            setup_list_with_voices(c, &mut r, seed);
+            fill(c, &mut r, EVENTS, 0x100 / 4);
+            setup_players(c, &mut r, seed);
+            let mask = setup_mask(c, &mut r, seed);
+            c.g[A0][0] = mask;
+        });
     }
 
     // --- PATH_FatalExit. -----------------------------------------------------------------------
@@ -945,24 +939,19 @@ mod tests {
     // variadic register lanes, then the live path through PATH_DebugPrintf.
     #[test]
     fn path_fatal_exit_boundary() {
-        fakes::boundary(
-            |c| fakes::run_past_last_call(c, ssx3_ee::s14::f_003d1608__generated),
-            a_path_fatal_exit,
-            100,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x51a0_0002, 0x003d_1608);
-                put32(c, PATH_SELECTED_ID, r.next_u32() | 1);
-                c.g[A0][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                for reg in [A1, A2, A3, T0, T1, T2, T3] {
-                    c.g[reg][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                }
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-                c.f[14] = r.next_u32();
-                c.f[16] = r.next_u32();
-                c.f[18] = r.next_u32();
-            },
-        );
+        fakes::boundary(a_path_fatal_exit, 100, &|c, seed| {
+            let mut r = start(c, seed, 0x51a0_0002, 0x003d_1608);
+            put32(c, PATH_SELECTED_ID, r.next_u32() | 1);
+            c.g[A0][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            for reg in [A1, A2, A3, T0, T1, T2, T3] {
+                c.g[reg][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            }
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+            c.f[14] = r.next_u32();
+            c.f[16] = r.next_u32();
+            c.f[18] = r.next_u32();
+        });
     }
 
     // --- PATH_FlushEvents. ---------------------------------------------------------------------
@@ -971,56 +960,50 @@ mod tests {
     // event slots null/non-null (PATH_RemoveEvent slot, mode 2); final selected id/player clear.
     #[test]
     fn path_flush_events_boundary() {
-        fakes::boundary(
-            ssx3_ee::s14::f_003d1940__generated,
-            a_path_flush_events,
-            300,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x51a0_0003, 0x003d_1940);
-                put8(
-                    c,
-                    PATH_INITIALIZED,
-                    if seed % 11 == 0 {
-                        0
-                    } else {
-                        1 + (r.next_u32() % 255) as u8
-                    },
-                );
-                put32(
-                    c,
-                    PATH_SELECTED_ID,
-                    if seed % 13 == 0 { r.next_u32() | 1 } else { 0 },
-                );
-                put32(
-                    c,
-                    CFG + CFG_FIRST,
-                    if seed % 7 == 0 {
-                        0
-                    } else {
-                        1 + r.next_u32() % 3
-                    },
-                );
-                put32(c, PATH_SELECTED_PLAYER, LIST);
-                fill(c, &mut r, LIST, 0x120 / 4);
-                fill(c, &mut r, EVENTS, 0x100 / 4);
-                for j in 0..16u32 {
-                    let ev = if r.next_u32() % 2 == 0 {
-                        0
-                    } else {
-                        EVENTS + 0x10 * j
-                    };
-                    put32(c, LIST.wrapping_add(PLAYER_EVENTS).wrapping_add(4 * j), ev);
-                }
-                setup_players(c, &mut r, seed);
-                let mask = setup_mask(c, &mut r, seed);
-                c.g[A0][0] = mask;
-            },
-        );
+        fakes::boundary(a_path_flush_events, 300, &|c, seed| {
+            let mut r = start(c, seed, 0x51a0_0003, 0x003d_1940);
+            put8(
+                c,
+                PATH_INITIALIZED,
+                if seed % 11 == 0 {
+                    0
+                } else {
+                    1 + (r.next_u32() % 255) as u8
+                },
+            );
+            put32(
+                c,
+                PATH_SELECTED_ID,
+                if seed % 13 == 0 { r.next_u32() | 1 } else { 0 },
+            );
+            put32(
+                c,
+                CFG + CFG_FIRST,
+                if seed % 7 == 0 {
+                    0
+                } else {
+                    1 + r.next_u32() % 3
+                },
+            );
+            put32(c, PATH_SELECTED_PLAYER, LIST);
+            fill(c, &mut r, LIST, 0x120 / 4);
+            fill(c, &mut r, EVENTS, 0x100 / 4);
+            for j in 0..16u32 {
+                let ev = if r.next_u32() % 2 == 0 {
+                    0
+                } else {
+                    EVENTS + 0x10 * j
+                };
+                put32(c, LIST.wrapping_add(PLAYER_EVENTS).wrapping_add(4 * j), ev);
+            }
+            setup_players(c, &mut r, seed);
+            let mask = setup_mask(c, &mut r, seed);
+            c.g[A0][0] = mask;
+        });
     }
 
     // --- PATH_GetMaxBranchRatio. ----------------------------------------------------------------
 
-    wrapped!(old_max_branch_ratio, ssx3_ee::s14::f_003d2c20__generated);
     wrapped!(new_max_branch_ratio, a_path_get_max_branch_ratio);
 
     fn setup_max_branch(c: &mut Cpu, seed: u32) {
@@ -1114,12 +1097,9 @@ mod tests {
     // division, max update, soft-float fptodp/dpadd/dptoul and final selection clear.
     #[test]
     fn path_get_max_branch_ratio_boundary() {
-        fakes::boundary(
-            old_max_branch_ratio,
-            new_max_branch_ratio,
-            400,
-            &|c, seed| setup_max_branch(c, seed),
-        );
+        fakes::boundary(new_max_branch_ratio, 400, &|c, seed| {
+            setup_max_branch(c, seed)
+        });
     }
 
     // --- PATH_FadeVolume. ----------------------------------------------------------------------
@@ -1128,50 +1108,45 @@ mod tests {
     // set (call with full 64-bit targetVol/fadeMs and the player's +0x18 context); clear at end.
     #[test]
     fn path_fade_volume_boundary() {
-        fakes::boundary(
-            ssx3_ee::s14::f_003d5698__generated,
-            a_path_fade_volume,
-            300,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x51a0_0005, 0x003d_5698);
-                put8(
-                    c,
-                    PATH_INITIALIZED,
-                    if seed % 11 == 0 {
-                        0
-                    } else {
-                        1 + (r.next_u32() % 255) as u8
-                    },
-                );
-                put32(
-                    c,
-                    PATH_SELECTED_ID,
-                    if seed % 13 == 0 { r.next_u32() | 1 } else { 0 },
-                );
-                put32(
-                    c,
-                    CFG + CFG_FIRST,
-                    if seed % 7 == 0 {
-                        0
-                    } else {
-                        1 + r.next_u32() % 3
-                    },
-                );
-                put32(c, PATH_SELECTED_PLAYER, LIST);
-                setup_list_with_voices(c, &mut r, seed);
-                put32(
-                    c,
-                    LIST.wrapping_add(PLAYER_CONTEXT),
-                    r.next_u32() | (if seed % 2 == 0 { 0x8000_0000 } else { 0 }),
-                );
-                setup_players(c, &mut r, seed);
-                let mut mask = setup_mask(c, &mut r, seed);
-                mask = (mask & 0xffff_ffff_0000_0000) | ((r.next_u32() | 0x5555_5555) as u64);
-                c.g[A0][0] = mask;
-                c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                c.g[A2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(a_path_fade_volume, 300, &|c, seed| {
+            let mut r = start(c, seed, 0x51a0_0005, 0x003d_5698);
+            put8(
+                c,
+                PATH_INITIALIZED,
+                if seed % 11 == 0 {
+                    0
+                } else {
+                    1 + (r.next_u32() % 255) as u8
+                },
+            );
+            put32(
+                c,
+                PATH_SELECTED_ID,
+                if seed % 13 == 0 { r.next_u32() | 1 } else { 0 },
+            );
+            put32(
+                c,
+                CFG + CFG_FIRST,
+                if seed % 7 == 0 {
+                    0
+                } else {
+                    1 + r.next_u32() % 3
+                },
+            );
+            put32(c, PATH_SELECTED_PLAYER, LIST);
+            setup_list_with_voices(c, &mut r, seed);
+            put32(
+                c,
+                LIST.wrapping_add(PLAYER_CONTEXT),
+                r.next_u32() | (if seed % 2 == 0 { 0x8000_0000 } else { 0 }),
+            );
+            setup_players(c, &mut r, seed);
+            let mut mask = setup_mask(c, &mut r, seed);
+            mask = (mask & 0xffff_ffff_0000_0000) | ((r.next_u32() | 0x5555_5555) as u64);
+            c.g[A0][0] = mask;
+            c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            c.g[A2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+        });
     }
 
     // --- PATH_FadeAuxSend. ---------------------------------------------------------------------
@@ -1179,50 +1154,45 @@ mod tests {
     // Same branch set as PATH_FadeVolume, calling PATH_TrackSetAuxSendFade instead.
     #[test]
     fn path_fade_aux_send_boundary() {
-        fakes::boundary(
-            ssx3_ee::s14::f_003d5800__generated,
-            a_path_fade_aux_send,
-            300,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x51a0_0006, 0x003d_5800);
-                put8(
-                    c,
-                    PATH_INITIALIZED,
-                    if seed % 11 == 0 {
-                        0
-                    } else {
-                        1 + (r.next_u32() % 255) as u8
-                    },
-                );
-                put32(
-                    c,
-                    PATH_SELECTED_ID,
-                    if seed % 13 == 0 { r.next_u32() | 1 } else { 0 },
-                );
-                put32(
-                    c,
-                    CFG + CFG_FIRST,
-                    if seed % 7 == 0 {
-                        0
-                    } else {
-                        1 + r.next_u32() % 3
-                    },
-                );
-                put32(c, PATH_SELECTED_PLAYER, LIST);
-                setup_list_with_voices(c, &mut r, seed);
-                put32(
-                    c,
-                    LIST.wrapping_add(PLAYER_CONTEXT),
-                    r.next_u32() | (if seed % 2 == 0 { 0x8000_0000 } else { 0 }),
-                );
-                setup_players(c, &mut r, seed);
-                let mut mask = setup_mask(c, &mut r, seed);
-                mask = (mask & 0xffff_ffff_0000_0000) | ((r.next_u32() | 0xaaaa_aaaa) as u64);
-                c.g[A0][0] = mask;
-                c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                c.g[A2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(a_path_fade_aux_send, 300, &|c, seed| {
+            let mut r = start(c, seed, 0x51a0_0006, 0x003d_5800);
+            put8(
+                c,
+                PATH_INITIALIZED,
+                if seed % 11 == 0 {
+                    0
+                } else {
+                    1 + (r.next_u32() % 255) as u8
+                },
+            );
+            put32(
+                c,
+                PATH_SELECTED_ID,
+                if seed % 13 == 0 { r.next_u32() | 1 } else { 0 },
+            );
+            put32(
+                c,
+                CFG + CFG_FIRST,
+                if seed % 7 == 0 {
+                    0
+                } else {
+                    1 + r.next_u32() % 3
+                },
+            );
+            put32(c, PATH_SELECTED_PLAYER, LIST);
+            setup_list_with_voices(c, &mut r, seed);
+            put32(
+                c,
+                LIST.wrapping_add(PLAYER_CONTEXT),
+                r.next_u32() | (if seed % 2 == 0 { 0x8000_0000 } else { 0 }),
+            );
+            setup_players(c, &mut r, seed);
+            let mut mask = setup_mask(c, &mut r, seed);
+            mask = (mask & 0xffff_ffff_0000_0000) | ((r.next_u32() | 0xaaaa_aaaa) as u64);
+            c.g[A0][0] = mask;
+            c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            c.g[A2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+        });
     }
 
     // --- PATH_UpdateFadeStops. -----------------------------------------------------------------
@@ -1232,50 +1202,45 @@ mod tests {
     // non-negative: skip, stop (node -1), set node volume, or just clear the fade target.
     #[test]
     fn path_update_fade_stops_boundary() {
-        fakes::boundary(
-            ssx3_ee::s14::f_003d5968__generated,
-            a_path_update_fade_stops,
-            300,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x51a0_0007, 0x003d_5968);
-                put32(c, PATH_SELECTED_PLAYER, LIST);
-                setup_list_with_voices(c, &mut r, seed);
-                fill(c, &mut r, VOICES, 24 * VOICE_STRIDE / 4);
-                for j in 0..24u32 {
-                    let voice = VOICES + VOICE_STRIDE * j;
-                    put32(c, voice.wrapping_add(VOICE_HANDLE), 0x100 + j);
-                    let gain = (r.next_u32() % 256) as u8;
-                    let node_byte = (r.next_u32() % 256) as u8;
-                    put8(c, voice.wrapping_add(VOICE_GAIN), gain);
-                    put8(c, voice.wrapping_add(VOICE_NODE_VOL), node_byte);
-                    let target: i8 = match r.next_u32() % 4 {
-                        0 => -1,
-                        1 => 0,
-                        _ => (r.next_u32() % 127) as i8,
-                    };
-                    put8(c, voice.wrapping_add(VOICE_TARGET), target as u8);
-                    let node: u16 = if r.next_u32() % 5 == 0 {
-                        0x8000 | (r.next_u32() as u16 & 0x7fff)
-                    } else {
-                        r.next_u32() as u16 & 0x7fff
-                    };
-                    put16(c, voice.wrapping_add(VOICE_NODE), node);
-                    let scaled = if target >= 0 {
-                        (target as i32).wrapping_mul(gain as i8 as i32) / 100
-                    } else {
-                        0
-                    };
-                    let vol = if (seed + j) % 3 != 0 {
-                        scaled as u32
-                    } else {
-                        (scaled as u32).wrapping_add(1 + r.next_u32() % 5)
-                    };
-                    put32(c, CFG + CFG_GETVOL + 4 * j, vol);
-                }
-                let mask = r.next_u32() | 0x0f0f_0f0f;
-                c.g[A0][0] = (r.next_u32() as u64) << 32 | mask as u64;
-            },
-        );
+        fakes::boundary(a_path_update_fade_stops, 300, &|c, seed| {
+            let mut r = start(c, seed, 0x51a0_0007, 0x003d_5968);
+            put32(c, PATH_SELECTED_PLAYER, LIST);
+            setup_list_with_voices(c, &mut r, seed);
+            fill(c, &mut r, VOICES, 24 * VOICE_STRIDE / 4);
+            for j in 0..24u32 {
+                let voice = VOICES + VOICE_STRIDE * j;
+                put32(c, voice.wrapping_add(VOICE_HANDLE), 0x100 + j);
+                let gain = (r.next_u32() % 256) as u8;
+                let node_byte = (r.next_u32() % 256) as u8;
+                put8(c, voice.wrapping_add(VOICE_GAIN), gain);
+                put8(c, voice.wrapping_add(VOICE_NODE_VOL), node_byte);
+                let target: i8 = match r.next_u32() % 4 {
+                    0 => -1,
+                    1 => 0,
+                    _ => (r.next_u32() % 127) as i8,
+                };
+                put8(c, voice.wrapping_add(VOICE_TARGET), target as u8);
+                let node: u16 = if r.next_u32() % 5 == 0 {
+                    0x8000 | (r.next_u32() as u16 & 0x7fff)
+                } else {
+                    r.next_u32() as u16 & 0x7fff
+                };
+                put16(c, voice.wrapping_add(VOICE_NODE), node);
+                let scaled = if target >= 0 {
+                    (target as i32).wrapping_mul(gain as i8 as i32) / 100
+                } else {
+                    0
+                };
+                let vol = if (seed + j) % 3 != 0 {
+                    scaled as u32
+                } else {
+                    (scaled as u32).wrapping_add(1 + r.next_u32() % 5)
+                };
+                put32(c, CFG + CFG_GETVOL + 4 * j, vol);
+            }
+            let mask = r.next_u32() | 0x0f0f_0f0f;
+            c.g[A0][0] = (r.next_u32() as u64) << 32 | mask as u64;
+        });
     }
 
     // --- PATH_TrackUpdateVolumeFade. -----------------------------------------------------------
@@ -1286,51 +1251,46 @@ mod tests {
     // and out of 0..1, and the PS2 float -> integer volume.
     #[test]
     fn path_track_update_volume_fade_boundary() {
-        fakes::boundary(
-            ssx3_ee::s14::f_003d5a98__generated,
-            a_path_track_update_volume_fade,
-            300,
-            &|c, seed| {
-                let mut r = start(c, seed, 0x51a0_0008, 0x003d_5a98);
-                fill(c, &mut r, LIST, 0x40 / 4);
-                let dur_choices = [0u16, 1, 2, 10, 100, 1000, 0x8000, 0xffff];
-                let dur = dur_choices[(seed as usize) % dur_choices.len()];
-                put16(c, LIST.wrapping_add(PLAYER_RAMP_DUR), dur);
-                let modes = [0u32, 1, 2, 3, 4, 0x7f, 0x80, 0xff];
-                let mode = modes[(seed as usize / 3) % modes.len()];
-                let mode_word = (r.next_u32() & !0x7fu32) | (mode & 0x7f);
-                put32(c, LIST.wrapping_add(PLAYER_RAMP_MODE), mode_word);
-                put32(c, PATH_SELECTED_PLAYER, LIST);
+        fakes::boundary(a_path_track_update_volume_fade, 300, &|c, seed| {
+            let mut r = start(c, seed, 0x51a0_0008, 0x003d_5a98);
+            fill(c, &mut r, LIST, 0x40 / 4);
+            let dur_choices = [0u16, 1, 2, 10, 100, 1000, 0x8000, 0xffff];
+            let dur = dur_choices[(seed as usize) % dur_choices.len()];
+            put16(c, LIST.wrapping_add(PLAYER_RAMP_DUR), dur);
+            let modes = [0u32, 1, 2, 3, 4, 0x7f, 0x80, 0xff];
+            let mode = modes[(seed as usize / 3) % modes.len()];
+            let mode_word = (r.next_u32() & !0x7fu32) | (mode & 0x7f);
+            put32(c, LIST.wrapping_add(PLAYER_RAMP_MODE), mode_word);
+            put32(c, PATH_SELECTED_PLAYER, LIST);
 
-                let voice = VOICES;
-                fill(c, &mut r, voice, VOICE_STRIDE / 4);
-                put32(c, voice.wrapping_add(VOICE_HANDLE), 0x100);
-                put8(
-                    c,
-                    voice.wrapping_add(VOICE_NODE_VOL),
-                    (r.next_u32() % 256) as u8,
-                );
-                let start_byte = (r.next_u32() % 256) as u8;
-                let target_byte = (r.next_u32() % 256) as u8;
-                put8(c, voice.wrapping_add(VOICE_START), start_byte);
-                put8(c, voice.wrapping_add(VOICE_TARGET), target_byte);
+            let voice = VOICES;
+            fill(c, &mut r, voice, VOICE_STRIDE / 4);
+            put32(c, voice.wrapping_add(VOICE_HANDLE), 0x100);
+            put8(
+                c,
+                voice.wrapping_add(VOICE_NODE_VOL),
+                (r.next_u32() % 256) as u8,
+            );
+            let start_byte = (r.next_u32() % 256) as u8;
+            let target_byte = (r.next_u32() % 256) as u8;
+            put8(c, voice.wrapping_add(VOICE_START), start_byte);
+            put8(c, voice.wrapping_add(VOICE_TARGET), target_byte);
 
-                let tick = 1000u32.wrapping_add(r.next_u32() % 100);
-                let ticks: u32 = match seed % 5 {
-                    0 => r.next_u32() % 3,
-                    1 => dur as u32 / 2,
-                    2 => dur as u32 + 1,
-                    3 => 0xffff_fff0,
-                    _ => r.next_u32(),
-                };
-                let start_tick = tick.wrapping_sub(ticks);
-                put32(c, PATH_TICK, tick);
-                put32(c, voice.wrapping_add(VOICE_START_TICK), start_tick);
-                c.g[A0][0] = sx(voice);
-                c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                c.g[A2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                c.g[A3][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-            },
-        );
+            let tick = 1000u32.wrapping_add(r.next_u32() % 100);
+            let ticks: u32 = match seed % 5 {
+                0 => r.next_u32() % 3,
+                1 => dur as u32 / 2,
+                2 => dur as u32 + 1,
+                3 => 0xffff_fff0,
+                _ => r.next_u32(),
+            };
+            let start_tick = tick.wrapping_sub(ticks);
+            put32(c, PATH_TICK, tick);
+            put32(c, voice.wrapping_add(VOICE_START_TICK), start_tick);
+            c.g[A0][0] = sx(voice);
+            c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            c.g[A2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            c.g[A3][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+        });
     }
 }

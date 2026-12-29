@@ -551,25 +551,15 @@ mod tests {
         };
     }
 
-    store_v0!(clear_old, ssx3_ee::s02::f_0016c628__generated);
     store_v0!(clear_typed, a_active_camera_trigger_list_clear);
-    store_v0!(clear_flags_old, ssx3_ee::s02::f_0016c678__generated);
     store_v0!(clear_flags_typed, a_active_camera_trigger_list_clear_flags);
-    store_v0!(find_old, ssx3_ee::s02::f_0016c6b0__generated);
     store_v0!(find_typed, a_active_camera_trigger_list_find);
-    store_v0!(find_by_id_old, ssx3_ee::s02::f_0016c6e0__generated);
     store_v0!(find_by_id_typed, a_active_camera_trigger_list_find_by_id);
-    store_v0!(add_old, ssx3_ee::s02::f_0016c718__generated);
     store_v0!(add_typed, a_active_camera_trigger_list_add);
-    store_v0!(remove_old, ssx3_ee::s02::f_0016c778__generated);
     store_v0!(remove_typed, a_active_camera_trigger_list_remove);
-    store_v0!(ctor_old, ssx3_ee::s02::f_0016c800__generated);
     store_v0!(ctor_typed, a_camera_trigger_man_ctor);
-    store_v0!(dtor_old, ssx3_ee::s02::f_0016c888__generated);
     store_v0!(dtor_typed, a_camera_trigger_man_dtor);
-    store_v0!(reset_old, ssx3_ee::s02::f_0016c918__generated);
     store_v0!(reset_typed, a_camera_trigger_man_reset);
-    store_v0!(reset_active_old, ssx3_ee::s02::f_0016c968__generated);
     store_v0!(reset_active_typed, a_camera_trigger_man_reset_active);
 
     fn answer(c: &mut Cpu, v: u32) {
@@ -594,7 +584,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -602,7 +592,7 @@ mod tests {
 
             fn arm(c: &mut Cpu) {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );)*
@@ -688,15 +678,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes gated on, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -740,7 +723,7 @@ mod tests {
     /// otherwise untouched). Not reached: none (the unwind stops at the first delete call).
     #[test]
     fn active_camera_trigger_list_clear_boundary() {
-        run(clear_old, clear_typed, 0x0016_c628, SEEDS, &|c, r, seed| {
+        run(clear_typed, 0x0016_c628, SEEDS, &|c, r, seed| {
             let list = FIX + 0x1000 + 0x40 * (seed % 4);
             let base = FIX + 0x2000 + 0x100 * (seed % 4);
             fill(c, r, list, 4);
@@ -771,25 +754,19 @@ mod tests {
     /// every node); list pointer with a noncanonical high word. Not reached: none.
     #[test]
     fn active_camera_trigger_list_clear_flags_boundary() {
-        run(
-            clear_flags_old,
-            clear_flags_typed,
-            0x0016_c678,
-            SEEDS,
-            &|c, r, seed| {
-                let list = FIX + 0x1000 + 0x40 * (seed % 4);
-                let base = FIX + 0x2000 + 0x100 * (seed % 4);
-                fill(c, r, list, 4);
-                let nodes = [0u32, 1, 2, 4][(seed % 4) as usize];
-                chain(c, r, list, base, nodes);
-                let high = if seed % 3 == 0 {
-                    0x0000_0005_0000_0000
-                } else {
-                    0
-                };
-                put_raw(c, A0, high | list as u64);
-            },
-        );
+        run(clear_flags_typed, 0x0016_c678, SEEDS, &|c, r, seed| {
+            let list = FIX + 0x1000 + 0x40 * (seed % 4);
+            let base = FIX + 0x2000 + 0x100 * (seed % 4);
+            fill(c, r, list, 4);
+            let nodes = [0u32, 1, 2, 4][(seed % 4) as usize];
+            chain(c, r, list, base, nodes);
+            let high = if seed % 3 == 0 {
+                0x0000_0005_0000_0000
+            } else {
+                0
+            };
+            put_raw(c, A0, high | list as u64);
+        });
     }
 
     // --- ActiveCameraTriggerList_Find. ---------------------------------------------------------
@@ -800,7 +777,7 @@ mod tests {
     /// Not reached: none.
     #[test]
     fn active_camera_trigger_list_find_boundary() {
-        run(find_old, find_typed, 0x0016_c6b0, SEEDS, &|c, r, seed| {
+        run(find_typed, 0x0016_c6b0, SEEDS, &|c, r, seed| {
             let list = FIX + 0x1000 + 0x40 * (seed % 4);
             let base = FIX + 0x2000 + 0x100 * (seed % 4);
             fill(c, r, list, 4);
@@ -849,57 +826,51 @@ mod tests {
     /// word, a zero-extended negative id and a sign-extended negative id. Not reached: none.
     #[test]
     fn active_camera_trigger_list_find_by_id_boundary() {
-        run(
-            find_by_id_old,
-            find_by_id_typed,
-            0x0016_c6e0,
-            SEEDS,
-            &|c, r, seed| {
-                let list = FIX + 0x1000 + 0x40 * (seed % 4);
-                let base = FIX + 0x2000 + 0x100 * (seed % 4);
-                let items = FIX + 0x4000 + 0x100 * (seed % 4);
-                fill(c, r, list, 4);
-                fill(c, r, items, 0x10);
-                let nodes = [0u32, 1, 2, 3, 4][((seed / 4) % 5) as usize];
-                chain(c, r, list, base, nodes);
-                let ids = [0x0000_0011u32, 0x8000_0022, 0xffff_fff3, r.next_u32()];
-                for i in 0..nodes {
-                    let node = base + i * NODE_SIZE;
-                    let item = items + i * NODE_SIZE;
-                    put32(c, node + NODE_KEY, item);
-                    put32(c, item + ITEM_ID, ids[i as usize]);
-                }
-                let key: u64 = if nodes == 0 {
-                    sx(0x0000_0011)
-                } else {
-                    let last_id = ids[(nodes - 1) as usize];
-                    match (seed / 20) % 6 {
-                        0 => sx(ids[0]),
-                        1 => sx(last_id),
-                        2 => sx(ids[(seed as usize) % nodes as usize]),
-                        3 => {
-                            let canon = sx(ids[0]);
-                            let bad = if canon >> 32 == 0 {
-                                0x0000_0005_0000_0000
-                            } else {
-                                0
-                            };
-                            bad | ids[0] as u64
-                        }
-                        4 => {
-                            if nodes > 1 {
-                                ids[1] as u64
-                            } else {
-                                sx(ids[0]).wrapping_neg()
-                            }
-                        }
-                        _ => sx(r.next_u32()),
+        run(find_by_id_typed, 0x0016_c6e0, SEEDS, &|c, r, seed| {
+            let list = FIX + 0x1000 + 0x40 * (seed % 4);
+            let base = FIX + 0x2000 + 0x100 * (seed % 4);
+            let items = FIX + 0x4000 + 0x100 * (seed % 4);
+            fill(c, r, list, 4);
+            fill(c, r, items, 0x10);
+            let nodes = [0u32, 1, 2, 3, 4][((seed / 4) % 5) as usize];
+            chain(c, r, list, base, nodes);
+            let ids = [0x0000_0011u32, 0x8000_0022, 0xffff_fff3, r.next_u32()];
+            for i in 0..nodes {
+                let node = base + i * NODE_SIZE;
+                let item = items + i * NODE_SIZE;
+                put32(c, node + NODE_KEY, item);
+                put32(c, item + ITEM_ID, ids[i as usize]);
+            }
+            let key: u64 = if nodes == 0 {
+                sx(0x0000_0011)
+            } else {
+                let last_id = ids[(nodes - 1) as usize];
+                match (seed / 20) % 6 {
+                    0 => sx(ids[0]),
+                    1 => sx(last_id),
+                    2 => sx(ids[(seed as usize) % nodes as usize]),
+                    3 => {
+                        let canon = sx(ids[0]);
+                        let bad = if canon >> 32 == 0 {
+                            0x0000_0005_0000_0000
+                        } else {
+                            0
+                        };
+                        bad | ids[0] as u64
                     }
-                };
-                put_raw(c, A0, sx(list));
-                put_raw(c, A1, key);
-            },
-        );
+                    4 => {
+                        if nodes > 1 {
+                            ids[1] as u64
+                        } else {
+                            sx(ids[0]).wrapping_neg()
+                        }
+                    }
+                    _ => sx(r.next_u32()),
+                }
+            };
+            put_raw(c, A0, sx(list));
+            put_raw(c, A1, key);
+        });
     }
 
     // --- ActiveCameraTriggerList_Add. ----------------------------------------------------------
@@ -909,7 +880,7 @@ mod tests {
     /// ignored (low word stored); unwind at the allocator (no stores). Not reached: none.
     #[test]
     fn active_camera_trigger_list_add_boundary() {
-        run(add_old, add_typed, 0x0016_c718, SEEDS, &|c, r, seed| {
+        run(add_typed, 0x0016_c718, SEEDS, &|c, r, seed| {
             let list = FIX + 0x1000 + 0x40 * (seed % 4);
             let node = FIX + 0x2000 + 0x40 * (seed % 4);
             fill(c, r, list, 4);
@@ -946,57 +917,51 @@ mod tests {
     /// the inner-match delete (predecessor link already relinked). Not reached: none.
     #[test]
     fn active_camera_trigger_list_remove_boundary() {
-        run(
-            remove_old,
-            remove_typed,
-            0x0016_c778,
-            SEEDS,
-            &|c, r, seed| {
-                let list = FIX + 0x1000 + 0x40 * (seed % 4);
-                let base = FIX + 0x2000 + 0x100 * (seed % 4);
-                fill(c, r, list, 4);
-                let nodes = [0u32, 1, 2, 3, 4][((seed / 4) % 5) as usize];
-                chain(c, r, list, base, nodes);
-                let missing = FIX + 0x3500;
-                let last = if nodes > 0 {
-                    base + (nodes - 1) * NODE_SIZE
-                } else {
-                    missing
-                };
-                let second = if nodes > 1 { base + NODE_SIZE } else { missing };
-                let target: u64 = if nodes == 0 {
-                    sx(missing)
-                } else {
-                    match seed % 8 {
-                        0 | 6 => sx(base),
-                        1 | 7 => sx(second),
-                        2 => sx(last),
-                        3 => sx(missing),
-                        4 => {
-                            let canon = sx(base);
-                            let bad = if canon >> 32 == 0 {
-                                0x0000_0006_0000_0000
-                            } else {
-                                0
-                            };
-                            bad | base as u64
-                        }
-                        _ => sx(base + NODE_SIZE * ((seed / 8) % nodes)),
+        run(remove_typed, 0x0016_c778, SEEDS, &|c, r, seed| {
+            let list = FIX + 0x1000 + 0x40 * (seed % 4);
+            let base = FIX + 0x2000 + 0x100 * (seed % 4);
+            fill(c, r, list, 4);
+            let nodes = [0u32, 1, 2, 3, 4][((seed / 4) % 5) as usize];
+            chain(c, r, list, base, nodes);
+            let missing = FIX + 0x3500;
+            let last = if nodes > 0 {
+                base + (nodes - 1) * NODE_SIZE
+            } else {
+                missing
+            };
+            let second = if nodes > 1 { base + NODE_SIZE } else { missing };
+            let target: u64 = if nodes == 0 {
+                sx(missing)
+            } else {
+                match seed % 8 {
+                    0 | 6 => sx(base),
+                    1 | 7 => sx(second),
+                    2 => sx(last),
+                    3 => sx(missing),
+                    4 => {
+                        let canon = sx(base);
+                        let bad = if canon >> 32 == 0 {
+                            0x0000_0006_0000_0000
+                        } else {
+                            0
+                        };
+                        bad | base as u64
                     }
-                };
-                put_raw(c, A0, sx(list));
-                put_raw(c, A1, target);
-                put32(
-                    c,
-                    CTRL_UNWIND,
-                    if (seed / 8) % 4 == 3 {
-                        BUILTIN_DELETE
-                    } else {
-                        0
-                    },
-                );
-            },
-        );
+                    _ => sx(base + NODE_SIZE * ((seed / 8) % nodes)),
+                }
+            };
+            put_raw(c, A0, sx(list));
+            put_raw(c, A1, target);
+            put32(
+                c,
+                CTRL_UNWIND,
+                if (seed / 8) % 4 == 3 {
+                    BUILTIN_DELETE
+                } else {
+                    0
+                },
+            );
+        });
     }
 
     // --- CameraTriggerMan_ctor. ----------------------------------------------------------------
@@ -1007,7 +972,7 @@ mod tests {
     /// constructors. Not reached: none.
     #[test]
     fn camera_trigger_man_ctor_boundary() {
-        run(ctor_old, ctor_typed, 0x0016_c800, SEEDS, &|c, r, seed| {
+        run(ctor_typed, 0x0016_c800, SEEDS, &|c, r, seed| {
             let man = FIX + 0x1000 + 0x40 * (seed % 4);
             fill(c, r, man, 0x20);
             let high = if seed % 3 == 0 {
@@ -1039,7 +1004,7 @@ mod tests {
     /// `first == last` check (`0x14 != 0x1c` modulo 2^32).
     #[test]
     fn camera_trigger_man_dtor_boundary() {
-        run(dtor_old, dtor_typed, 0x0016_c888, SEEDS, &|c, r, seed| {
+        run(dtor_typed, 0x0016_c888, SEEDS, &|c, r, seed| {
             let man = FIX + 0x1000 + 0x40 * (seed % 4);
             fill(c, r, man, 0x20);
             let special = seed % 32 == 31;
@@ -1077,7 +1042,7 @@ mod tests {
     /// reached: none.
     #[test]
     fn camera_trigger_man_reset_boundary() {
-        run(reset_old, reset_typed, 0x0016_c918, SEEDS, &|c, r, seed| {
+        run(reset_typed, 0x0016_c918, SEEDS, &|c, r, seed| {
             let man = FIX + 0x1000 + 0x40 * (seed % 4);
             fill(c, r, man, 0x20);
             let high = if seed % 3 == 0 {
@@ -1108,31 +1073,25 @@ mod tests {
     /// (active-list clear, stack clear, chase reset). Not reached: none.
     #[test]
     fn camera_trigger_man_reset_active_boundary() {
-        run(
-            reset_active_old,
-            reset_active_typed,
-            0x0016_c968,
-            SEEDS,
-            &|c, r, seed| {
-                let man = FIX + 0x1000 + 0x40 * (seed % 4);
-                fill(c, r, man, 0x20);
-                let high = if seed % 3 == 0 {
-                    0x0000_0002_0000_0000
-                } else {
-                    0
-                };
-                put_raw(c, A0, high | man as u64);
-                put32(
-                    c,
-                    CTRL_UNWIND,
-                    match seed % 8 {
-                        0 => ACTIVE_LIST_CLEAR,
-                        1 => TRIGGER_STACK_CLEAR,
-                        2 => RESET_CHASE_CONTROLLER_SWITCHES,
-                        _ => 0,
-                    },
-                );
-            },
-        );
+        run(reset_active_typed, 0x0016_c968, SEEDS, &|c, r, seed| {
+            let man = FIX + 0x1000 + 0x40 * (seed % 4);
+            fill(c, r, man, 0x20);
+            let high = if seed % 3 == 0 {
+                0x0000_0002_0000_0000
+            } else {
+                0
+            };
+            put_raw(c, A0, high | man as u64);
+            put32(
+                c,
+                CTRL_UNWIND,
+                match seed % 8 {
+                    0 => ACTIVE_LIST_CLEAR,
+                    1 => TRIGGER_STACK_CLEAR,
+                    2 => RESET_CHASE_CONTROLLER_SWITCHES,
+                    _ => 0,
+                },
+            );
+        });
     }
 }

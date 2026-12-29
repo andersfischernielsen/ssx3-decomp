@@ -270,7 +270,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -333,7 +332,7 @@ mod tests {
         ($fake:ident, $target:expr, $generated:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -344,98 +343,65 @@ mod tests {
     gated!(
         fake_base_ctor,
         0x0034_fb90,
-        ssx3_ee::s11::f_0034fb90__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_springs_load,
         0x0035_3e80,
-        ssx3_ee::s11::f_00353e80__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_build_mesh,
         0x0034_66a0,
-        ssx3_ee::s11::f_003466a0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_update_verts,
         0x0034_75d8,
-        ssx3_ee::s11::f_003475d8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_world_obj_ctor,
         0x0034_fb00,
-        ssx3_ee::s11::f_0034fb00__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_springs_ctor,
         0x0035_3da8,
-        ssx3_ee::s11::f_00353da8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_springs_init,
         0x0035_3e08,
-        ssx3_ee::s11::f_00353e08__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_midpoints,
         0x0034_6d38,
-        ssx3_ee::s11::f_00346d38__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0034_fb90, fake_base_ctor, prev_cell(fake_base_ctor));
+            hook(0x0035_3e80, fake_springs_load, prev_cell(fake_springs_load));
+            hook(0x0034_66a0, fake_build_mesh, prev_cell(fake_build_mesh));
+            hook(0x0034_75d8, fake_update_verts, prev_cell(fake_update_verts));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FB90),
-                fake_base_ctor,
-                prev_cell(fake_base_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353E80),
-                fake_springs_load,
-                prev_cell(fake_springs_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003466A0),
-                fake_build_mesh,
-                prev_cell(fake_build_mesh),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003475D8),
-                fake_update_verts,
-                prev_cell(fake_update_verts),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FB00),
+                0x0034_fb00,
                 fake_world_obj_ctor,
                 prev_cell(fake_world_obj_ctor),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353DA8),
-                fake_springs_ctor,
-                prev_cell(fake_springs_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353E08),
-                fake_springs_init,
-                prev_cell(fake_springs_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00346D38),
-                fake_midpoints,
-                prev_cell(fake_midpoints),
-            );
+            hook(0x0035_3da8, fake_springs_ctor, prev_cell(fake_springs_ctor));
+            hook(0x0035_3e08, fake_springs_init, prev_cell(fake_springs_init));
+            hook(0x0034_6d38, fake_midpoints, prev_cell(fake_midpoints));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -449,17 +415,12 @@ mod tests {
     // slot-2 read at self+0x20 with signed delta extremes and whole stream pointer, vertex
     // update, whole incoming self returned.
 
-    pair!(
-        old_ctor_2,
-        new_ctor_2,
-        ssx3_ee::s11::f_003464e0__generated,
-        a_flex_bridge_ctor_2
-    );
+    pair!(new_ctor_2, a_flex_bridge_ctor_2);
 
     #[test]
     fn flex_bridge_ctor_2_boundary() {
         const ENTRY: u32 = 0x0034_64e0;
-        fakes::boundary(old_ctor_2, new_ctor_2, 64, &|c, seed| {
+        fakes::boundary(new_ctor_2, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, SELF, 0x100 / 4);
             fill(c, &mut r, STREAM, 0x40 / 4);
@@ -477,18 +438,12 @@ mod tests {
     // Leaf, straight line (no branches, no calls): stores 1 at self+0x14 (a plain 32-bit store;
     // the fixture pointer is aligned) and leaves 1 in v0.
 
-    pair!(
-        old_on_transfer,
-        new_on_transfer,
-        ssx3_ee::s11::f_00346060__generated,
-        a_dynamic_particle_modifier_on_transfer
-    );
+    pair!(new_on_transfer, a_dynamic_particle_modifier_on_transfer);
 
     #[test]
     fn dynamic_particle_modifier_on_transfer_boundary() {
         const ENTRY: u32 = 0x0034_6060;
         fakes::boundary_mapped(
-            old_on_transfer,
             new_on_transfer,
             48,
             &|c, seed| {
@@ -517,17 +472,12 @@ mod tests {
     const INST: u32 = DATA + 0x7_7600;
     const T_QUAD: u32 = fakes::FAKE + 0x160;
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s11::f_00346350__generated,
-        a_flex_bridge_ctor
-    );
+    pair!(new_ctor, a_flex_bridge_ctor);
 
     #[test]
     fn flex_bridge_ctor_boundary() {
         const ENTRY: u32 = 0x0034_6350;
-        fakes::boundary(old_ctor, new_ctor, 96, &|c, seed| {
+        fakes::boundary(new_ctor, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, SELF, 0x100 / 4);
             fill(c, &mut r, GFX, 0x1100 / 4);

@@ -717,7 +717,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
@@ -760,7 +759,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -935,64 +934,27 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F9208),
+                0x003f_9208,
                 fake_is_initialized,
                 prev_cell(fake_is_initialized),
             );
+            hook(0x0026_6728, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0026_6760, fake_free, prev_cell(fake_free));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x003f_86f0, fake_set_error, prev_cell(fake_set_error));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266728),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266760),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F86F0),
-                fake_set_error,
-                prev_cell(fake_set_error),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F86B8),
+                0x003f_86b8,
                 fake_count_devices,
                 prev_cell(fake_count_devices),
             );
+            hook(0x003f_8550, fake_first_device, prev_cell(fake_first_device));
+            hook(0x003f_8588, fake_last_device, prev_cell(fake_last_device));
+            hook(0x003f_b2f8, fake_set_busy, prev_cell(fake_set_busy));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F8550),
-                fake_first_device,
-                prev_cell(fake_first_device),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F8588),
-                fake_last_device,
-                prev_cell(fake_last_device),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FB2F8),
-                fake_set_busy,
-                prev_cell(fake_set_busy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003FA6E8),
+                0x003f_a6e8,
                 fake_get_data_offset,
                 prev_cell(fake_get_data_offset),
             );
@@ -1450,12 +1412,7 @@ mod tests {
     // --- Boundary tests. -----------------------------------------------------------------------
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path $(,)?) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1464,8 +1421,8 @@ mod tests {
         };
     }
 
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, fix: &dyn Fn(&mut Cpu, u32)) {
-        fakes::boundary(old, typed, seeds, &|c, seed| fix(c, seed));
+    fn run(typed: fn(&mut Cpu), seeds: u32, fix: &dyn Fn(&mut Cpu, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| fix(c, seed));
     }
 
     // --- SLoginMc_Init. ------------------------------------------------------------------------
@@ -1476,16 +1433,11 @@ mod tests {
     // bad entry (>7, !=9) in first or later position and a ninth valid entry (9/12); successful
     // copy and request clear (0).
 
-    result_pair!(
-        old_init,
-        new_init,
-        ssx3_ee::s14::f_003f9218__generated,
-        a_slogin_mc_init,
-    );
+    result_pair!(new_init, a_slogin_mc_init);
 
     #[test]
     fn slogin_mc_init_boundary() {
-        run(old_init, new_init, 240, &setup_init);
+        run(new_init, 240, &setup_init);
     }
 
     // --- SLoginMc_Shutdown. --------------------------------------------------------------------
@@ -1493,33 +1445,22 @@ mod tests {
     // (driver+request cleared, both TIB_ExtMemFree calls with the old argument lanes, both gp
     // words cleared, 0).
 
-    result_pair!(
-        old_shutdown,
-        new_shutdown,
-        ssx3_ee::s14::f_003f9530__generated,
-        a_slogin_mc_shutdown,
-    );
+    result_pair!(new_shutdown, a_slogin_mc_shutdown);
 
     #[test]
     fn slogin_mc_shutdown_boundary() {
-        run(old_shutdown, new_shutdown, 160, &setup_shutdown);
+        run(new_shutdown, 160, &setup_shutdown);
     }
 
     // --- SLoginMc_GetFileState. ----------------------------------------------------------------
     // Leaf: null output (12); aligned and unaligned copies from both aligned and unaligned
     // request bodies, returning 0.
 
-    result_pair!(
-        old_get_file_state,
-        new_get_file_state,
-        ssx3_ee::s14::f_003f95e8__generated,
-        a_slogin_mc_get_file_state,
-    );
+    result_pair!(new_get_file_state, a_slogin_mc_get_file_state);
 
     #[test]
     fn slogin_mc_get_file_state_boundary() {
         fakes::boundary_mapped(
-            old_get_file_state,
             new_get_file_state,
             120,
             &|c, seed| setup_get_file_state(c, seed),
@@ -1537,42 +1478,27 @@ mod tests {
     // direction word, SetBusy, driver start callback with the device word, operation 1) and
     // return 0.
 
-    result_pair!(
-        old_start_delete,
-        new_start_delete,
-        ssx3_ee::s14::f_003f9698__generated,
-        a_slogin_mc_start_delete,
-    );
+    result_pair!(new_start_delete, a_slogin_mc_start_delete);
 
-    result_pair!(
-        old_start_create,
-        new_start_create,
-        ssx3_ee::s14::f_003f9818__generated,
-        a_slogin_mc_start_create,
-    );
+    result_pair!(new_start_create, a_slogin_mc_start_create);
 
-    result_pair!(
-        old_start_open,
-        new_start_open,
-        ssx3_ee::s14::f_003f99b8__generated,
-        a_slogin_mc_start_open,
-    );
+    result_pair!(new_start_open, a_slogin_mc_start_open);
 
     #[test]
     fn slogin_mc_start_delete_boundary() {
-        run(old_start_delete, new_start_delete, 240, &|c, seed| {
+        run(new_start_delete, 240, &|c, seed| {
             setup_named(c, seed, 0x003f_9698)
         });
     }
 
     #[test]
     fn slogin_mc_start_create_boundary() {
-        run(old_start_create, new_start_create, 240, &setup_start_create);
+        run(new_start_create, 240, &setup_start_create);
     }
 
     #[test]
     fn slogin_mc_start_open_boundary() {
-        run(old_start_open, new_start_open, 240, &|c, seed| {
+        run(new_start_open, 240, &|c, seed| {
             setup_named(c, seed, 0x003f_99b8)
         });
     }
@@ -1582,16 +1508,11 @@ mod tests {
     // file copy; operation 7/state 0x18 writes; driver close callback with the file handle and
     // its old argument lanes; return 0.
 
-    result_pair!(
-        old_start_close,
-        new_start_close,
-        ssx3_ee::s14::f_003f9b38__generated,
-        a_slogin_mc_start_close,
-    );
+    result_pair!(new_start_close, a_slogin_mc_start_close);
 
     #[test]
     fn slogin_mc_start_close_boundary() {
-        run(old_start_close, new_start_close, 200, &setup_start_close);
+        run(new_start_close, 200, &setup_start_close);
     }
 
     // --- SLoginMc_StartSeek. -------------------------------------------------------------------
@@ -1601,15 +1522,10 @@ mod tests {
     // only lane (expected offset raw offset, seek callback with the whole offset/mode lanes);
     // return 0.
 
-    result_pair!(
-        old_start_seek,
-        new_start_seek,
-        ssx3_ee::s14::f_003f9c48__generated,
-        a_slogin_mc_start_seek,
-    );
+    result_pair!(new_start_seek, a_slogin_mc_start_seek);
 
     #[test]
     fn slogin_mc_start_seek_boundary() {
-        run(old_start_seek, new_start_seek, 240, &setup_start_seek);
+        run(new_start_seek, 240, &setup_start_seek);
     }
 }

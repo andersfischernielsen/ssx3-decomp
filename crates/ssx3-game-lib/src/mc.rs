@@ -132,7 +132,6 @@ mod tests {
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     /// The gate word of the fakes (the real callees run while it is off) and its magic.
@@ -163,10 +162,6 @@ mod tests {
         f(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
-    }
-
-    fn old_get_rpc_buffers(c: &mut Cpu) {
-        wrapped_v0(c, ssx3_ee::s15::f_00409b60__generated)
     }
 
     fn new_get_rpc_buffers(c: &mut Cpu) {
@@ -207,7 +202,6 @@ mod tests {
     #[test]
     fn libmc_get_rpc_buffers_boundary() {
         fakes::boundary_mapped(
-            old_get_rpc_buffers,
             new_get_rpc_buffers,
             90,
             &get_rpc_buffers_setup,
@@ -223,7 +217,7 @@ mod tests {
     static PREV_STRLEN: AtomicUsize = AtomicUsize::new(0);
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_STRLEN, ssx3_ee::s15::f_00416810__generated);
+            return fall_back(c, &PREV_STRLEN);
         }
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
@@ -236,7 +230,7 @@ mod tests {
     static PREV_MEMCPY: AtomicUsize = AtomicUsize::new(0);
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_MEMCPY, ssx3_ee::s15::f_0041605c__generated);
+            return fall_back(c, &PREV_MEMCPY);
         }
         for (i, r) in [A0, A1, A2].into_iter().enumerate() {
             c.bus.write64(MEMCPY_ARGS + 8 * i as u32, c.g[r][0]);
@@ -245,16 +239,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-            fake_strlen,
-            &PREV_STRLEN,
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            fake_memcpy,
-            &PREV_MEMCPY,
-        );
+        hook(0x0041_6810, fake_strlen, &PREV_STRLEN);
+        hook(0x0041_605c, fake_memcpy, &PREV_MEMCPY);
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -295,7 +281,6 @@ mod tests {
     #[test]
     fn libmc_chdir_callback_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040a7d0__generated,
             libmc_chdir_callback_a,
             180,
             &chdir_real_setup,
@@ -376,7 +361,6 @@ mod tests {
     #[test]
     fn libmc_chdir_callback_answers_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040a7d0__generated,
             libmc_chdir_callback_a,
             256,
             &chdir_answers_setup,
@@ -415,7 +399,6 @@ mod tests {
     #[test]
     fn libmc_chdir_callback_pointers_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040a7d0__generated,
             libmc_chdir_callback_a,
             120,
             &chdir_pointers_setup,

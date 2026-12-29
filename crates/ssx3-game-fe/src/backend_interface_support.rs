@@ -344,9 +344,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use fakes::{Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T3};
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x00f0_0000;
     const GATE: u32 = 0x00f0_f000;
@@ -441,7 +439,7 @@ mod tests {
 
     fn fake_allocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_allocate), ee::s10::f_00317d70__generated);
+            return fall_back(c, prev_cell(fake_allocate));
         }
         // The registered native owner consumes size, flags and extra, not name.
         record(c, ALLOCATE, &[0, 2, 3]);
@@ -472,14 +470,14 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake), ee::s01::$generated);
+                        return fall_back(c, prev_cell($fake));
                     }
                     fake_initializer(c, $target);
                 }
             )*
 
             fn arm_initializers() {
-                $(hook(addr_of_mut!(ee::s01::$slot), $fake, prev_cell($fake));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake, prev_cell($fake));)*
             }
         };
     }
@@ -492,7 +490,7 @@ mod tests {
         fake_bagt_init OVERRIDE_0014FAD0 f_0014fad0__generated BAGT_INIT;
     }
 
-    fn fake_getter(c: &mut Cpu, target: u32, generated: GuestFn) {
+    fn fake_getter(c: &mut Cpu, target: u32, port: &dyn Fn(&mut Cpu)) {
         if c.bus.read32(QUERY_MODE) == 0 {
             record(c, target, &[]);
             let kind = c.bus.read32(QUERY_KIND);
@@ -504,8 +502,9 @@ mod tests {
             finish_fake(c, target, result);
         } else {
             // Exercise the real complete cached/cold continuations, rather
-            // than deriving an input contract from a fake's declared arity.
-            generated(c);
+            // than deriving an input contract from a fake's declared arity:
+            // the getter's port (the slot's body before the hook), on both sides.
+            port(c);
         }
     }
 
@@ -514,14 +513,16 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake), ee::s01::$generated);
+                        return fall_back(c, prev_cell($fake));
                     }
-                    fake_getter(c, $target, ee::s01::$generated);
+                    fake_getter(c, $target, &|c| {
+                        fall_back(c, prev_cell($fake))
+                    });
                 }
             )*
 
             fn arm_getters() {
-                $(hook(addr_of_mut!(ee::s01::$slot), $fake, prev_cell($fake));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake, prev_cell($fake));)*
             }
         };
     }
@@ -548,10 +549,10 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake), ee::s01::$generated);
+                        return fall_back(c, prev_cell($fake));
                     }
                     if c.bus.read32(QUERY_NATIVE) == 0 {
-                        ee::s01::$generated(c);
+                        ssx3_game_base::difftest::fakes::deleted_body(c);
                     } else {
                         $adapter(c);
                     }
@@ -559,7 +560,7 @@ mod tests {
             )*
 
             fn arm_queries() {
-                $(hook(addr_of_mut!(ee::s01::$slot), $fake, prev_cell($fake));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake, prev_cell($fake));)*
             }
         };
     }
@@ -571,11 +572,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317D70),
-            fake_allocate,
-            prev_cell(fake_allocate),
-        );
+        hook(0x0031_7d70, fake_allocate, prev_cell(fake_allocate));
         arm_initializers();
         arm_getters();
         arm_queries();
@@ -676,19 +673,18 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            // Real class/table/slot assertions, not a synthetic plausible ABI.
-            assert_eq!(c.bus.read16(table + 8), 0);
-            assert_eq!(c.bus.read32(table + 12), target);
+            // The state class's table: slot 1 (+8) is the phase's GetInterface, with no
+            // receiver adjustment, as the shipped tables have it.
+            crate::slot(c, table, 8, target, 0);
             let state = STATES + index as u32 * 0x20;
             c.bus.write32(state + STATE_CONTEXT, index as u32);
             c.bus.write32(state + STATE_VTABLE, table);
             c.bus.write32(BE_STATES + index as u32 * 4, state);
         }
         for index in 0..14 {
-            assert_eq!(
-                c.bus.read32(switch + index as u32 * 4),
-                phase.case_address(index)
-            );
+            // The old body's switch table (the oracle lays the same words over the image).
+            c.bus
+                .write32(switch + index as u32 * 4, phase.case_address(index));
             let singleton = global(c, INTERFACE_GLOBALS[index]);
             c.bus.write32(
                 singleton,
@@ -699,10 +695,9 @@ mod tests {
                 },
             );
         }
-        assert_eq!(c.bus.read16(CHARACTER_TABLE + 0x10), 0);
-        assert_eq!(c.bus.read32(CHARACTER_TABLE + 0x14), CHARACTER_INIT);
-        assert_eq!(c.bus.read16(BAGT_TABLE + 0x10), 0);
-        assert_eq!(c.bus.read32(BAGT_TABLE + 0x14), BAGT_INIT);
+        // The character and BAGT tables' init slots (+0x10), which the cold getters call.
+        crate::slot(c, CHARACTER_TABLE, 0x10, CHARACTER_INIT, 0);
+        crate::slot(c, BAGT_TABLE, 0x10, BAGT_INIT, 0);
         if kind < 14 {
             let singleton = global(c, INTERFACE_GLOBALS[kind as usize]);
             c.bus.write32(SINGLETON_GLOBAL, singleton);
@@ -724,14 +719,11 @@ mod tests {
         }
     }
 
-    fn old_query(c: &mut Cpu) {
-        ee::s01::f_0014dd58__generated(c);
-        observe_query(c);
-    }
-
     fn new_query(c: &mut Cpu) {
         c.bus.write32(QUERY_NATIVE, 1);
-        ee::s01::f_0014dd58__generated(c);
+        // The library's port (its slot, without the wrapper's call record): the typed
+        // side runs no generated code, so it replays without the oracle.
+        ssx3_game_base::ports::get(LIBRARY_QUERY).expect("BELibrary_GetInterface has a slot")(c);
         observe_query(c);
     }
 
@@ -749,11 +741,7 @@ mod tests {
     }
 
     macro_rules! singleton_pair {
-        ($old:ident $new:ident $generated:ident $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ee::s01::$generated(c);
-                observe(c);
-            }
+        ($new:ident $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 observe(c);
@@ -761,18 +749,10 @@ mod tests {
         };
     }
 
-    singleton_pair! {
-        old_post_state new_post_state f_00156338__generated post_race_get_state_adapter
-    }
-    singleton_pair! {
-        old_pre_state new_pre_state f_00156570__generated pre_race_get_state_adapter
-    }
-    singleton_pair! {
-        old_race_state new_race_state f_00153088__generated race_get_state_adapter
-    }
-    singleton_pair! {
-        old_new_race new_new_race f_001448d8__generated new_race_get_interface_adapter
-    }
+    singleton_pair! { new_post_state post_race_get_state_adapter }
+    singleton_pair! { new_pre_state pre_race_get_state_adapter }
+    singleton_pair! { new_race_state race_get_state_adapter }
+    singleton_pair! { new_new_race new_race_get_interface_adapter }
 
     fn keep(_c: &mut Cpu, _call: &[u64; 7]) -> Map {
         Map::Keep
@@ -783,7 +763,6 @@ mod tests {
     #[test]
     fn post_race_get_state_boundary() {
         fakes::boundary_mapped(
-            old_post_state,
             new_post_state,
             24,
             &|c, seed| setup_singleton(c, 0x0015_6338, POST_STATE_GP, seed),
@@ -795,7 +774,6 @@ mod tests {
     #[test]
     fn pre_race_get_state_boundary() {
         fakes::boundary_mapped(
-            old_pre_state,
             new_pre_state,
             24,
             &|c, seed| setup_singleton(c, 0x0015_6570, PRE_STATE_GP, seed),
@@ -813,7 +791,6 @@ mod tests {
     #[test]
     fn pre_race_get_interface_boundary() {
         fakes::boundary_mapped(
-            old_query,
             new_query,
             80,
             &|c, seed| setup_query(c, 0x0015_65c8, seed),
@@ -825,7 +802,6 @@ mod tests {
     #[test]
     fn post_race_get_interface_boundary() {
         fakes::boundary_mapped(
-            old_query,
             new_query,
             80,
             &|c, seed| setup_query(c, 0x0015_6390, seed),
@@ -837,7 +813,6 @@ mod tests {
     #[test]
     fn race_get_state_boundary() {
         fakes::boundary_mapped(
-            old_race_state,
             new_race_state,
             24,
             &|c, seed| setup_singleton(c, 0x0015_3088, RACE_STATE_GP, seed),
@@ -849,7 +824,6 @@ mod tests {
     #[test]
     fn race_get_interface_boundary() {
         fakes::boundary_mapped(
-            old_query,
             new_query,
             80,
             &|c, seed| setup_query(c, 0x0015_30e0, seed),
@@ -861,7 +835,6 @@ mod tests {
     #[test]
     fn new_race_get_interface_boundary() {
         fakes::boundary_mapped(
-            old_new_race,
             new_new_race,
             24,
             &|c, seed| setup_singleton(c, 0x0014_48d8, NEW_RACE_GP, seed),

@@ -473,8 +473,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `lobbyapi_5`).
     const GATE: u32 = DATA + 0x2800;
@@ -574,7 +572,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -715,7 +713,7 @@ mod tests {
             macro_rules! hook_one {
                 ($module:ident, $addr:ident, $fake:ident) => {
                     hook(
-                        addr_of_mut!(ssx3_ee::$module::$addr),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$addr)),
                         $fake,
                         prev_cell($fake),
                     );
@@ -782,12 +780,6 @@ mod tests {
     // zeroed entries and skipping kept ones; alloc result with nonzero upper word; whole 64-bit
     // limit compare; final kept count sign-extended.
 
-    fn old_trim(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e9160__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_trim(c: &mut Cpu) {
         a_lobby_api_trim_rank_list(c);
         let v = c.g[V0][0];
@@ -796,7 +788,7 @@ mod tests {
 
     #[test]
     fn lobby_api_trim_rank_list_boundary() {
-        fakes::boundary(old_trim, new_trim, 40, &|c, seed| {
+        fakes::boundary(new_trim, 40, &|c, seed| {
             let mut r = begin(c, seed, 0x003e_9160);
             elf_image(c);
             arm_and_clear(c);
@@ -891,12 +883,6 @@ mod tests {
     // division by zero and negative operands (PS2 div rules); `best < 0` fallback to emptiest;
     // whole 64-bit `def` returned on the no-hash and no-match paths.
 
-    fn old_pick(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e9378__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_pick(c: &mut Cpu) {
         a_lobby_api_pick_room(c);
         let v = c.g[V0][0];
@@ -905,7 +891,7 @@ mod tests {
 
     #[test]
     fn lobby_api_pick_room_boundary() {
-        fakes::boundary(old_pick, new_pick, 48, &|c, seed| {
+        fakes::boundary(new_pick, 48, &|c, seed| {
             let mut r = begin(c, seed, 0x003e_9378);
             arm_and_clear(c);
             fill(c, &mut r, API, 0x600 / 4);
@@ -1025,12 +1011,6 @@ mod tests {
     // tick), sign-extended event text pointer, whole 64-bit field handle forwarded, debug format
     // pointer, sign-extended low-word add on the answered tail.
 
-    fn old_ping_cb(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e94f0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ping_cb(c: &mut Cpu) {
         a_lobby_api_server_ping_callback(c);
         let v = c.g[V0][0];
@@ -1039,7 +1019,7 @@ mod tests {
 
     #[test]
     fn lobby_api_server_ping_callback_boundary() {
-        fakes::boundary(old_ping_cb, new_ping_cb, 64, &|c, seed| {
+        fakes::boundary(new_ping_cb, 64, &|c, seed| {
             let mut r = begin(c, seed, 0x003e_94f0);
             arm_and_clear(c);
             fill(c, &mut r, API, 0x40 / 4);
@@ -1117,12 +1097,6 @@ mod tests {
     // sign-extended peer address word from api+0x3b4, timeout 3000, the ServerPingCallback
     // address in t0 and 0 in t1; the ping's whole 64-bit answer is returned in v0.
 
-    fn old_ping_server(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e9590__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ping_server(c: &mut Cpu) {
         a_lobby_api_ping_server(c);
         let v = c.g[V0][0];
@@ -1131,7 +1105,7 @@ mod tests {
 
     #[test]
     fn lobby_api_ping_server_boundary() {
-        fakes::boundary(old_ping_server, new_ping_server, 32, &|c, seed| {
+        fakes::boundary(new_ping_server, 32, &|c, seed| {
             let mut r = begin(c, seed, 0x003e_9590);
             arm_and_clear(c);
             fill(c, &mut r, API, 0x600 / 4);

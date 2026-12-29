@@ -210,9 +210,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f064;
@@ -295,7 +293,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -305,7 +303,7 @@ mod tests {
     fake!(
         fake_show,
         PREV_SHOW,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SHOW, 2);
             let row = c.bus.read32(ROW);
@@ -340,7 +338,7 @@ mod tests {
     fake!(
         fake_song_title,
         PREV_SONG_TITLE,
-        ee::s03::f_00198a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, GET_SONG_TITLE, 2);
             c.g[V0][0] = 0x1234_5678_0000_0000 | TITLE as u64 | (args[1] & 0x3f);
@@ -357,7 +355,7 @@ mod tests {
     fake!(
         fake_set_string,
         PREV_SET_STRING,
-        ee::s13::f_003a0c50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SET_STRING, 2);
             c.bus.write32(args[0] as u32 + 0x78, u32::MAX);
@@ -374,7 +372,7 @@ mod tests {
     fake!(
         fake_audio,
         PREV_AUDIO,
-        ee::s07::f_0028b180__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, AUDIO_GET, 0);
             let n = c.bus.read32(AUDIO_CALLS);
@@ -390,7 +388,7 @@ mod tests {
     fake!(
         fake_music_title,
         PREV_MUSIC_TITLE,
-        ee::s08::f_002b40f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, MUSIC_SONG_TITLE, 2);
             c.g[V0][0] = c.bus.read64(TITLE_ANSWER);
@@ -400,7 +398,7 @@ mod tests {
     fake!(
         fake_music_artist,
         PREV_MUSIC_ARTIST,
-        ee::s08::f_002b4120__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, MUSIC_SONG_ARTIST, 2);
             c.g[V0][0] = c.bus.read64(ARTIST_ANSWER);
@@ -413,7 +411,7 @@ mod tests {
     fake!(
         fake_strlen,
         PREV_STRLEN,
-        ee::s15::f_00416810__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, STRLEN, 1);
             let text = args[0] as u32;
@@ -436,7 +434,7 @@ mod tests {
     fake!(
         fake_hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, HASH, 1);
             c.g[V0][0] = 0x1234_5678_8123_4000 ^ args[0];
@@ -456,7 +454,7 @@ mod tests {
     fake!(
         fake_lookup,
         PREV_LOOKUP,
-        ee::s02::f_00195eb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, LOOKUP, 2);
             c.g[V0][0] = wide(
@@ -473,7 +471,7 @@ mod tests {
     fake!(
         fake_wide_length,
         PREV_WIDE_LENGTH,
-        ee::s14::f_003dbca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, WIDE_LENGTH, 1);
             assert!([WIDE_FORMAT, OTHER_WIDE_FORMAT].contains(&(args[0] as u32)));
@@ -488,7 +486,7 @@ mod tests {
     fake!(
         fake_allocate,
         PREV_ALLOCATE,
-        ee::s10::f_00317e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, ALLOCATE, 4);
             let n = c.bus.read32(ALLOCATION_CALLS);
@@ -501,7 +499,7 @@ mod tests {
     fake!(
         fake_format,
         PREV_FORMAT,
-        ee::s08::f_002c26d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, FORMAT, 8);
             let output = args[0] as u32;
@@ -521,7 +519,7 @@ mod tests {
     fake!(
         fake_set_wide,
         PREV_SET_WIDE,
-        ee::s13::f_003a0e90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SET_WIDE_STRING, 2);
             let widget = args[0] as u32;
@@ -534,7 +532,7 @@ mod tests {
     fake!(
         fake_free,
         PREV_FREE,
-        ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FREE, 1);
             if c.bus.read32(FLAGS) & MUTATE_PLAYING != 0 {
@@ -552,24 +550,16 @@ mod tests {
         for offset in (0..0x4000).step_by(4) {
             c.bus.write32(BASE + offset, 0);
         }
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003A4A88),
-            fake_show,
-            &PREV_SHOW,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s03::OVERRIDE_00198A88),
-            fake_song_title,
-            &PREV_SONG_TITLE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003A0C50),
-            fake_set_string,
-            &PREV_SET_STRING,
-        );
+        fakes::hook(0x003a_4a88, fake_show, &PREV_SHOW);
+        fakes::hook(0x0019_8a88, fake_song_title, &PREV_SONG_TITLE);
+        fakes::hook(0x003a_0c50, fake_set_string, &PREV_SET_STRING);
         macro_rules! hook {
             ($slot:path, $fake:ident, $previous:ident) => {
-                fakes::hook(addr_of_mut!($slot), $fake, &$previous);
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    &$previous,
+                );
             };
         }
         hook!(ee::s07::OVERRIDE_0028B180, fake_audio, PREV_AUDIO);
@@ -597,7 +587,9 @@ mod tests {
         hook!(ee::s10::OVERRIDE_00317E98, fake_free, PREV_FREE);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(UNWIND_AT, u32::MAX);
-        assert_eq!(c.bus.read32(0x0049_41b8 + WIDGET_SHOW + 4), SHOW);
+        // The real widget vtable's show slot, written here: the synthetic image has a hash word
+        // there.
+        c.bus.write32(0x0049_41b8 + WIDGET_SHOW + 4, SHOW);
         for (table, delta) in [(WIDGET_TABLE, -4i16), (OTHER_WIDGET_TABLE, 4i16)] {
             c.bus.write16(table + WIDGET_SHOW, delta as u16);
             c.bus.write32(table + WIDGET_SHOW + 4, SHOW);
@@ -628,10 +620,6 @@ mod tests {
         c.bus.write32(OUTCOME, if c.pc == ra { 1 } else { c.pc });
     }
 
-    fn old_song_names(c: &mut Cpu) {
-        outcome(c, ee::s02::f_00197bc8__generated);
-    }
-
     fn new_song_names(c: &mut Cpu) {
         outcome(c, song_names_adapter);
     }
@@ -641,7 +629,7 @@ mod tests {
     // values, both this deltas, and an unwind at every call of a full list.
     #[test]
     fn update_song_names_boundary() {
-        fakes::boundary(old_song_names, new_song_names, 64, &|c, seed| {
+        fakes::boundary(new_song_names, 64, &|c, seed| {
             setup(c, seed, 0x0019_7bc8);
             let (first, count) = if seed >= 16 {
                 (0, 8)
@@ -666,10 +654,6 @@ mod tests {
                 c.bus.write32(UNWIND_AT, seed - 16);
             }
         });
-    }
-
-    fn old_now_playing(c: &mut Cpu) {
-        outcome(c, ee::s02::f_00197e70__generated);
     }
 
     fn new_now_playing(c: &mut Cpu) {
@@ -704,7 +688,9 @@ mod tests {
         c.bus.write32(LOCALE + LOCALE_VTABLE, LOCALE_TABLE);
         c.bus
             .write32(OTHER_LOCALE + LOCALE_VTABLE, OTHER_LOCALE_TABLE);
-        assert_eq!(c.bus.read32(0x0046_bf98 + LOCALE_GET_STRING + 4), LOOKUP);
+        // The real locale vtable's get-string slot, written here: the synthetic image has a hash
+        // word there.
+        c.bus.write32(0x0046_bf98 + LOCALE_GET_STRING + 4, LOOKUP);
         for (table, delta) in [(LOCALE_TABLE, -8i16), (OTHER_LOCALE_TABLE, 16i16)] {
             c.bus.write16(table + LOCALE_GET_STRING, delta as u16);
             c.bus.write32(table + LOCALE_GET_STRING + 4, LOOKUP);
@@ -780,7 +766,7 @@ mod tests {
     // UIText Show and FELocale lookup implementations, checked against the ELF.
     #[test]
     fn update_now_playing_boundary() {
-        fakes::boundary(old_now_playing, new_now_playing, 96, &|c, seed| {
+        fakes::boundary(new_now_playing, 96, &|c, seed| {
             setup_now_playing(c, seed);
         });
     }

@@ -66,27 +66,20 @@ mod tests {
     /// one to six, some with bits above the low word.
     #[test]
     fn noise_fractal_1d_boundary() {
-        compare(
-            old_noise,
-            new_noise,
-            240,
-            (6, 0),
-            &[0x002d_1970],
-            &|c, seed| {
-                arm();
-                let mut r = machine(c, GATE, seed, 0x002d_1928, 6);
-                let few = [0, u64::MAX, 0xffff_ffff_0000_0003, 1, 2, 3, 4, 1 << 32 | 5];
-                c.g[A0][0] = if seed % 4 == 3 {
-                    6
-                } else {
-                    few[r.next_u32() as usize % 8]
-                };
-                c.f[12] = if seed % 3 == 0 {
-                    r.edge_f32()
-                } else {
-                    r.f32(50.0)
-                };
-            },
-        );
+        compare(new_noise, 240, (6, 0), &[0x002d_1970], &|c, seed| {
+            arm();
+            let mut r = machine(c, GATE, seed, 0x002d_1928, 6);
+            let few = [0, u64::MAX, 0xffff_ffff_0000_0003, 1, 2, 3, 4, 1 << 32 | 5];
+            c.g[A0][0] = if seed % 4 == 3 {
+                6
+            } else {
+                few[r.next_u32() as usize % 8]
+            };
+            c.f[12] = if seed % 3 == 0 {
+                r.edge_f32()
+            } else {
+                r.f32(50.0)
+            };
+        });
     }
 }

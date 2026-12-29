@@ -793,10 +793,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `lobbyapi`).
     const GATE: u32 = DATA + 0x27c0;
@@ -830,11 +828,7 @@ mod tests {
 
     fn fake_dirty_rpc_init_request(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dirty_rpc_init_request),
-                ssx3_ee::s14::f_003f4c98__generated,
-            );
+            return fall_back(c, prev_cell(fake_dirty_rpc_init_request));
         }
         for (i, reg) in [A0, A1, A2].into_iter().enumerate() {
             let v = c.g[reg][0];
@@ -845,11 +839,7 @@ mod tests {
 
     fn fake_dirty_rpc_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dirty_rpc_call),
-                ssx3_ee::s14::f_003f4c68__generated,
-            );
+            return fall_back(c, prev_cell(fake_dirty_rpc_call));
         }
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
             c.bus.write64(JOURNAL + J_CALL + 8 * i as u32, c.g[reg][0]);
@@ -864,11 +854,7 @@ mod tests {
 
     fn fake_net_rpc_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_net_rpc_free),
-                ssx3_ee::s06::f_00256bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_net_rpc_free));
         }
         c.bus.write64(JOURNAL + J_FREE, c.g[A0][0]);
         answer(c, 0x1357_9bdf);
@@ -876,11 +862,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus
@@ -893,25 +875,17 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C98),
+                0x003f_4c98,
                 fake_dirty_rpc_init_request,
                 prev_cell(fake_dirty_rpc_init_request),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C68),
+                0x003f_4c68,
                 fake_dirty_rpc_call,
                 prev_cell(fake_dirty_rpc_call),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256BD8),
-                fake_net_rpc_free,
-                prev_cell(fake_net_rpc_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
+            hook(0x0025_6bd8, fake_net_rpc_free, prev_cell(fake_net_rpc_free));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -919,12 +893,6 @@ mod tests {
     // --- NetGameLinkDestroy. ------------------------------------------------------------------
     // Branches: handle word positive/negative, whole 64-bit link forwarded to NetRpcFree,
     // full 64-bit handle sign extension in the RPC call arguments.
-
-    fn old_destroy(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e67f8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_destroy(c: &mut Cpu) {
         a_net_game_link_destroy(c);
@@ -934,7 +902,7 @@ mod tests {
 
     #[test]
     fn net_game_link_destroy_boundary() {
-        fakes::boundary(old_destroy, new_destroy, 32, &|c, seed| {
+        fakes::boundary(new_destroy, 32, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3e67f8, 0);
             c.pc = 0x003e_67f8;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -961,12 +929,6 @@ mod tests {
     // overlapping source == destination, wrap-safe loop extent, state word cleared, return 0.
     // (Leaf: no fake calls; boundary_mapped with the kernel map and no skipped ranges.)
 
-    fn old_copy_stats(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e6878__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_copy_stats(c: &mut Cpu) {
         a_net_game_link_copy_stats(c);
         let v = c.g[V0][0];
@@ -976,7 +938,6 @@ mod tests {
     #[test]
     fn net_game_link_copy_stats_boundary() {
         fakes::boundary_mapped(
-            old_copy_stats,
             new_copy_stats,
             120,
             &|c, seed| {
@@ -1010,12 +971,6 @@ mod tests {
     // request with callback on the stack), busy states 1 and 0x8000_0000 (no calls, returns
     // link+8); full 64-bit sign extension of the handle and stats fields in RPC arguments.
 
-    fn old_status(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e6958__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_status(c: &mut Cpu) {
         a_net_game_link_status(c);
         let v = c.g[V0][0];
@@ -1024,7 +979,7 @@ mod tests {
 
     #[test]
     fn net_game_link_status_boundary() {
-        fakes::boundary(old_status, new_status, 48, &|c, seed| {
+        fakes::boundary(new_status, 48, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3e6958, 0);
             c.pc = 0x003e_6958;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1061,12 +1016,6 @@ mod tests {
     // (header copied and memcpy with aligned src/dst), non-empty unaligned source/destination
     // (lwl/lwr + swl/swr), non-empty negative cursors; *out clearing leaves the upper word.
 
-    fn old_peek(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e6a70__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_peek(c: &mut Cpu) {
         a_net_game_link_peek_packet(c);
         let v = c.g[V0][0];
@@ -1075,7 +1024,7 @@ mod tests {
 
     #[test]
     fn net_game_link_peek_packet_boundary() {
-        fakes::boundary(old_peek, new_peek, 60, &|c, seed| {
+        fakes::boundary(new_peek, 60, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3e6a70, 0);
             c.pc = 0x003e_6a70;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1137,12 +1086,6 @@ mod tests {
     // wrap, full 64-bit len compare (noncanonical upper word and -1), whole 64-bit buf/len
     // forwarded in the RPC register lanes, unaligned consumed-word read (pointer low bits).
 
-    fn old_send(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e6c80__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_send(c: &mut Cpu) {
         a_net_game_link_send(c);
         let v = c.g[V0][0];
@@ -1151,7 +1094,7 @@ mod tests {
 
     #[test]
     fn net_game_link_send_boundary() {
-        fakes::boundary(old_send, new_send, 64, &|c, seed| {
+        fakes::boundary(new_send, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3e6c80, 0);
             c.pc = 0x003e_6c80;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1210,7 +1153,6 @@ mod request_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::net_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const LINK: u32 = OTHER;
     const BUFFER: u32 = OBJECT + 0x3000;
@@ -1235,7 +1177,7 @@ mod request_tests {
     fn net_game_link_create_boundary() {
         check(row(
             TYPED,
-            (0x003e_66f0, s14::f_003e66f0__generated),
+            (0x003e_66f0, ssx3_game_base::difftest::fakes::deleted_body),
             40,
             create,
             &[(&[BLOCK_ALLOC, CLEAR, SYNC, SYNC, SYNC, SEND], None)],
@@ -1330,7 +1272,6 @@ mod request_tests {
 
     const RECV: Row = Row {
         entry: 0x003e_6b10,
-        old: s14::f_003e6b10__generated,
         table: TYPED,
         seeds: 98,
         fixture: recv,
@@ -1428,13 +1369,19 @@ mod request_tests {
 
     #[test]
     fn net_game_util_create_boundary() {
-        let old = (0x003e_6e08, s14::f_003e6e08__generated as GuestFn);
+        let old = (
+            0x003e_6e08,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 16, util, &[(&[SEND], Some(0))]));
     }
 
     #[test]
     fn net_game_util_destroy_boundary() {
-        let old = (0x003e_6e70, s14::f_003e6e70__generated as GuestFn);
+        let old = (
+            0x003e_6e70,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 16, util, &[(&[SEND], None)]));
     }
 
@@ -1445,37 +1392,55 @@ mod request_tests {
             let flags = pick(r, &[0, 1, 0x0001_0003, u64::MAX]);
             (c.g[A1][0], c.g[A3][0]) = (flags, rand64(r));
         }
-        let old = (0x003e_6f40, s14::f_003e6f40__generated as GuestFn);
+        let old = (
+            0x003e_6f40,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 24, connect, &[(&[SEND], Some(0))]));
     }
 
     #[test]
     fn net_game_util_complete_boundary() {
-        let old = (0x003e_6fc8, s14::f_003e6fc8__generated as GuestFn);
+        let old = (
+            0x003e_6fc8,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 16, util, &[(&[SEND], Some(0))]));
     }
 
     #[test]
     fn net_game_util_reset_boundary() {
-        let old = (0x003e_6ed8, s14::f_003e6ed8__generated as GuestFn);
+        let old = (
+            0x003e_6ed8,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 16, util, &[(&[SEND], None)]));
     }
 
     #[test]
     fn net_game_util_status_boundary() {
-        let old = (0x003e_7038, s14::f_003e7038__generated as GuestFn);
+        let old = (
+            0x003e_7038,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 24, util, &[(&[SEND], Some(0))]));
     }
 
     #[test]
     fn net_game_util_stat_boundary() {
-        let old = (0x003e_70b8, s14::f_003e70b8__generated as GuestFn);
+        let old = (
+            0x003e_70b8,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 16, util, &[(&[SEND], None)]));
     }
 
     #[test]
     fn net_game_util_withdraw_boundary() {
-        let old = (0x003e_71b0, s14::f_003e71b0__generated as GuestFn);
+        let old = (
+            0x003e_71b0,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 16, util, &[(&[SEND], None)]));
     }
 
@@ -1496,7 +1461,10 @@ mod request_tests {
             let words = [pointer(r, LINK), rand64(r), rand64(r), rand64(r)];
             args(c, &words);
         }
-        let old = (0x003e_6d78, s14::f_003e6d78__generated as GuestFn);
+        let old = (
+            0x003e_6d78,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 32, control, &[(&[SEND], Some(0))]));
     }
 
@@ -1513,7 +1481,6 @@ mod request_tests {
 
     const ADVERT: Row = Row {
         entry: 0x003e_7120,
-        old: s14::f_003e7120__generated,
         table: TYPED,
         seeds: 26,
         fixture: advert,
@@ -1542,7 +1509,10 @@ mod request_tests {
                 c.g[A2][0] = 0;
             }
         }
-        let old = (0x003e_7218, s14::f_003e7218__generated as GuestFn);
+        let old = (
+            0x003e_7218,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 40, locate, &[(&[SEND], Some(0))]));
     }
 
@@ -1554,10 +1524,13 @@ mod request_tests {
             dirty_stack(c);
         }
         for old in [
-            (0x003e_6e08, s14::f_003e6e08__generated as GuestFn),
-            (0x003e_6f40, s14::f_003e6f40__generated),
-            (0x003e_6fc8, s14::f_003e6fc8__generated),
-            (0x003e_7218, s14::f_003e7218__generated),
+            (
+                0x003e_6e08,
+                ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+            ),
+            (0x003e_6f40, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x003e_6fc8, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x003e_7218, ssx3_game_base::difftest::fakes::deleted_body),
         ] {
             let (outcome, _) = alone(row(TYPED, old, 1, lost, &[]), 0);
             assert_eq!((outcome.calls.len(), outcome.v0), (1, 0), "{:#x}", old.0);

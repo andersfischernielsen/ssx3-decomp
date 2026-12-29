@@ -689,9 +689,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row `quadtree_10`).
     const GATE: u32 = DATA + 0x3bc0;
@@ -746,13 +744,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $gen:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                let f: fn(&mut Cpu) = $gen;
-                f(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 let f: fn(&mut Cpu) = $adapter;
                 f(c);
@@ -779,11 +771,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let answer = c.bus.read64(ANS_NEW);
         finish_fake(c, UNWIND_NEW, answer);
@@ -791,11 +779,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s06::f_002523a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         let answer = c.bus.read64(ANS_FREE);
         finish_fake(c, UNWIND_FREE, answer);
@@ -803,11 +787,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_copy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -824,33 +804,21 @@ mod tests {
 
     fn fake_mutex_lock(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_lock),
-                ssx3_ee::s14::f_003e5700__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_lock));
         }
         finish_fake(c, UNWIND_LOCK, 0);
     }
 
     fn fake_mutex_unlock(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_unlock),
-                ssx3_ee::s14::f_003e5760__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_unlock));
         }
         finish_fake(c, UNWIND_UNLOCK, 0);
     }
 
     fn fake_resize(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_resize),
-                ssx3_ee::s10::f_00319bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_resize));
         }
         let answer = c.bus.read64(ANS_RESIZE);
         finish_fake(c, UNWIND_RESIZE, answer);
@@ -859,36 +827,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319BD8),
-                fake_resize,
-                prev_cell(fake_resize),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002523A8),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-                fake_mutex_lock,
-                prev_cell(fake_mutex_lock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-                fake_mutex_unlock,
-                prev_cell(fake_mutex_unlock),
-            );
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+            hook(0x0031_9bd8, fake_resize, prev_cell(fake_resize));
+            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
+            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -932,66 +876,20 @@ mod tests {
 
     // --- cPS2MemCard leaf slots. ---------------------------------------------------------------
 
-    pair!(
-        old_v50,
-        new_v50,
-        ssx3_ee::s08::f_002c67a8__generated,
-        a_ps2_mem_card_v50
-    );
-    pair!(
-        old_v25,
-        new_v25,
-        ssx3_ee::s08::f_002c67e0__generated,
-        a_ps2_mem_card_v25
-    );
-    pair!(
-        old_get_current_port,
-        new_get_current_port,
-        ssx3_ee::s09::f_002d37d8__generated,
-        a_ps2_mem_card_get_current_port
-    );
-    pair!(
-        old_v59,
-        new_v59,
-        ssx3_ee::s09::f_002d3920__generated,
-        a_ps2_mem_card_v59
-    );
-    pair!(
-        old_v60,
-        new_v60,
-        ssx3_ee::s09::f_002d3928__generated,
-        a_ps2_mem_card_v60
-    );
-    pair!(
-        old_get_14,
-        new_get_14,
-        ssx3_ee::s09::f_002d3970__generated,
-        a_ps2_mem_card_get_14
-    );
-    pair!(
-        old_v69,
-        new_v69,
-        ssx3_ee::s09::f_002d3978__generated,
-        a_ps2_mem_card_v69
-    );
-    pair!(
-        old_v72,
-        new_v72,
-        ssx3_ee::s09::f_002d39a8__generated,
-        a_ps2_mem_card_v72
-    );
-    pair!(
-        old_is_sync_done,
-        new_is_sync_done,
-        ssx3_ee::s09::f_002d39b0__generated,
-        a_ps2_mem_card_is_sync_done
-    );
+    pair!(new_v50, a_ps2_mem_card_v50);
+    pair!(new_v25, a_ps2_mem_card_v25);
+    pair!(new_get_current_port, a_ps2_mem_card_get_current_port);
+    pair!(new_v59, a_ps2_mem_card_v59);
+    pair!(new_v60, a_ps2_mem_card_v60);
+    pair!(new_get_14, a_ps2_mem_card_get_14);
+    pair!(new_v69, a_ps2_mem_card_v69);
+    pair!(new_v72, a_ps2_mem_card_v72);
+    pair!(new_is_sync_done, a_ps2_mem_card_is_sync_done);
 
     /// Branch: the single constant return (whole `v0`).
     #[test]
     fn ps2_mem_card_v50_boundary() {
         fakes::boundary_mapped(
-            old_v50,
             new_v50,
             8,
             &|c, seed| {
@@ -1007,7 +905,6 @@ mod tests {
     #[test]
     fn ps2_mem_card_v25_boundary() {
         fakes::boundary_mapped(
-            old_v25,
             new_v25,
             8,
             &|c, seed| {
@@ -1023,7 +920,6 @@ mod tests {
     #[test]
     fn ps2_mem_card_get_current_port_boundary() {
         fakes::boundary_mapped(
-            old_get_current_port,
             new_get_current_port,
             32,
             &|c, seed| {
@@ -1042,7 +938,6 @@ mod tests {
     #[test]
     fn ps2_mem_card_v59_boundary() {
         fakes::boundary_mapped(
-            old_v59,
             new_v59,
             8,
             &|c, seed| {
@@ -1058,7 +953,6 @@ mod tests {
     #[test]
     fn ps2_mem_card_v60_boundary() {
         fakes::boundary_mapped(
-            old_v60,
             new_v60,
             8,
             &|c, seed| {
@@ -1074,7 +968,6 @@ mod tests {
     #[test]
     fn ps2_mem_card_get_14_boundary() {
         fakes::boundary_mapped(
-            old_get_14,
             new_get_14,
             32,
             &|c, seed| {
@@ -1093,7 +986,6 @@ mod tests {
     #[test]
     fn ps2_mem_card_v69_boundary() {
         fakes::boundary_mapped(
-            old_v69,
             new_v69,
             8,
             &|c, seed| {
@@ -1109,7 +1001,6 @@ mod tests {
     #[test]
     fn ps2_mem_card_v72_boundary() {
         fakes::boundary_mapped(
-            old_v72,
             new_v72,
             8,
             &|c, seed| {
@@ -1125,7 +1016,6 @@ mod tests {
     #[test]
     fn ps2_mem_card_is_sync_done_boundary() {
         fakes::boundary_mapped(
-            old_is_sync_done,
             new_is_sync_done,
             32,
             &|c, seed| {
@@ -1142,10 +1032,6 @@ mod tests {
 
     // --- QuadTree_InsertRecursive. -------------------------------------------------------------
 
-    fn old_insert_recursive(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c1a00__generated(c);
-    }
-
     fn new_insert_recursive(c: &mut Cpu) {
         a_quad_tree_insert_recursive(c);
     }
@@ -1158,98 +1044,73 @@ mod tests {
     /// allocator array growth (free list supplies every allocation).
     #[test]
     fn quad_tree_insert_recursive_boundary() {
-        fakes::boundary(
-            old_insert_recursive,
-            new_insert_recursive,
-            400,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002c_1a00, 0);
-                c.pc = 0x002c_1a00;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                c.bus.write32(GATE, MAGIC);
-                let tree = TREE;
-                let base = NODE_BASE;
-                c.bus.write32(tree + 0x20, base);
-                c.bus.write32(tree + 0x24, base + 0x40 * 8);
-                c.bus.write32(tree + 0xc, seed % 9);
-                c.bus.write32(tree + 0x10, 0x400);
-                for i in 0x40..0x100u32 {
-                    c.bus.write16(base + i * 8, (i + 1) as u16);
+        fakes::boundary(new_insert_recursive, 400, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002c_1a00, 0);
+            c.pc = 0x002c_1a00;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            c.bus.write32(GATE, MAGIC);
+            let tree = TREE;
+            let base = NODE_BASE;
+            c.bus.write32(tree + 0x20, base);
+            c.bus.write32(tree + 0x24, base + 0x40 * 8);
+            c.bus.write32(tree + 0xc, seed % 9);
+            c.bus.write32(tree + 0x10, 0x400);
+            for i in 0x40..0x100u32 {
+                c.bus.write16(base + i * 8, (i + 1) as u16);
+            }
+            let node = |i: u32| base + i * 8;
+            let x_old = r.next_u32() & !1;
+            let y_old = r.next_u32();
+            let same = seed % 3 == 0;
+            match seed % 4 {
+                0 | 2 => {
+                    c.bus.write32(node(1), x_old);
+                    c.bus.write32(node(1) + 4, y_old);
                 }
-                let node = |i: u32| base + i * 8;
-                let x_old = r.next_u32() & !1;
-                let y_old = r.next_u32();
-                let same = seed % 3 == 0;
-                match seed % 4 {
-                    0 | 2 => {
-                        c.bus.write32(node(1), x_old);
-                        c.bus.write32(node(1) + 4, y_old);
-                    }
-                    _ => {
-                        c.bus.write16(node(1), (2 << 1) | 1);
-                        c.bus.write16(node(1) + 2, 3 << 1);
-                        c.bus.write16(node(1) + 4, 4 << 1);
-                        c.bus.write16(node(1) + 6, 5 << 1);
-                        for k in 0..4u32 {
-                            let alt = !same && (seed / 4 >> k) & 1 == 1;
-                            c.bus
-                                .write32(node(2 + k), if alt { x_old ^ 0x10 } else { x_old });
-                            c.bus.write32(node(2 + k) + 4, y_old);
-                        }
+                _ => {
+                    c.bus.write16(node(1), (2 << 1) | 1);
+                    c.bus.write16(node(1) + 2, 3 << 1);
+                    c.bus.write16(node(1) + 4, 4 << 1);
+                    c.bus.write16(node(1) + 6, 5 << 1);
+                    for k in 0..4u32 {
+                        let alt = !same && (seed / 4 >> k) & 1 == 1;
+                        c.bus
+                            .write32(node(2 + k), if alt { x_old ^ 0x10 } else { x_old });
+                        c.bus.write32(node(2 + k) + 4, y_old);
                     }
                 }
-                let (mut new_b, mut new_a) = match seed % 5 {
-                    0 | 1 => (x_old, y_old),
-                    _ => (r.next_u32() & !1, r.next_u32()),
-                };
-                if seed % 13 == 0 {
-                    new_b = (new_b & 0xffff) | 1;
-                    new_a &= 0xffff;
-                }
-                let sizes = [0u32, 1, 2, 3, 4, 8, 16];
-                c.g[A0][0] = sx(tree);
-                c.g[A1][0] = sx(node(1));
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-                c.g[T0][0] = sx(sizes[(seed as usize / 2) % 7]);
-                c.g[T1][0] = sx(new_a);
-                c.g[T2][0] = sx(new_b);
-            },
-        );
+            }
+            let (mut new_b, mut new_a) = match seed % 5 {
+                0 | 1 => (x_old, y_old),
+                _ => (r.next_u32() & !1, r.next_u32()),
+            };
+            if seed % 13 == 0 {
+                new_b = (new_b & 0xffff) | 1;
+                new_a &= 0xffff;
+            }
+            let sizes = [0u32, 1, 2, 3, 4, 8, 16];
+            c.g[A0][0] = sx(tree);
+            c.g[A1][0] = sx(node(1));
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+            c.g[T0][0] = sx(sizes[(seed as usize / 2) % 7]);
+            c.g[T1][0] = sx(new_a);
+            c.g[T2][0] = sx(new_b);
+        });
     }
 
     // --- ISTR helpers. -------------------------------------------------------------------------
 
-    pair!(
-        old_istr_alloc,
-        new_istr_alloc,
-        ssx3_ee::s08::f_002c2d30__generated,
-        a_istr_alloc
-    );
-    pair!(
-        old_istr_free,
-        new_istr_free,
-        ssx3_ee::s08::f_002c2d68__generated,
-        a_istr_free
-    );
-    pair!(
-        old_istr_mem_copy,
-        new_istr_mem_copy,
-        ssx3_ee::s08::f_002c2d88__generated,
-        a_istr_mem_copy
-    );
-    pair!(
-        old_istr_realloc,
-        new_istr_realloc,
-        ssx3_ee::s08::f_002c2db0__generated,
-        a_istr_realloc
-    );
+    pair!(new_istr_alloc, a_istr_alloc);
+    pair!(new_istr_free, a_istr_free);
+    pair!(new_istr_mem_copy, a_istr_mem_copy);
+    pair!(new_istr_realloc, a_istr_realloc);
 
     /// Branches: zeroFlag 0, 1, high-word-only and random; whole 64-bit size/name lanes; fake
     /// operator new returning whole 64-bit values (including high bits) and one unwind.
     #[test]
     fn istr_alloc_boundary() {
-        fakes::boundary(old_istr_alloc, new_istr_alloc, 64, &|c, seed| {
+        fakes::boundary(new_istr_alloc, 64, &|c, seed| {
             let mut r = ist_setup(c, seed, 0x002c_2d30);
             c.g[A0][0] = full64(&mut r);
             c.g[A1][0] = full64(&mut r);
@@ -1267,7 +1128,7 @@ mod tests {
     /// lane; fake unwind path.
     #[test]
     fn istr_free_boundary() {
-        fakes::boundary(old_istr_free, new_istr_free, 64, &|c, seed| {
+        fakes::boundary(new_istr_free, 64, &|c, seed| {
             let mut r = ist_setup(c, seed, 0x002c_2d68);
             c.g[A0][0] = full64(&mut r);
         });
@@ -1277,7 +1138,7 @@ mod tests {
     /// fake copy in place and unwind path.
     #[test]
     fn istr_mem_copy_boundary() {
-        fakes::boundary(old_istr_mem_copy, new_istr_mem_copy, 64, &|c, seed| {
+        fakes::boundary(new_istr_mem_copy, 64, &|c, seed| {
             let mut r = ist_setup(c, seed, 0x002c_2d88);
             fill(c, &mut r, SRC, 0x40 / 4);
             fill(c, &mut r, DST, 0x40 / 4);
@@ -1294,7 +1155,7 @@ mod tests {
     /// lock/resize/unlock and unwinds at each call, plus nested ISTR_Alloc/ISTR_Free paths.
     #[test]
     fn istr_realloc_boundary() {
-        fakes::boundary(old_istr_realloc, new_istr_realloc, 192, &|c, seed| {
+        fakes::boundary(new_istr_realloc, 192, &|c, seed| {
             let mut r = ist_setup(c, seed, 0x002c_2db0);
             let (block, size) = match seed % 6 {
                 0 => (0u64, full64(&mut r)),
@@ -1321,12 +1182,7 @@ mod tests {
 
     // --- LocStringTable_GetInfo. ---------------------------------------------------------------
 
-    pair!(
-        old_get_info,
-        new_get_info,
-        ssx3_ee::s14::f_003db9d8__generated,
-        a_loc_string_table_get_info
-    );
+    pair!(new_get_info, a_loc_string_table_get_info);
 
     /// Branches: kind 1 and kind 0 big-endian byte pairs, kind 2 language-offset string-count
     /// word (positive and high-bit sign-extended), kind 3 flag bit 0/1, negative kinds, 5 and
@@ -1334,7 +1190,6 @@ mod tests {
     #[test]
     fn loc_string_table_get_info_boundary() {
         fakes::boundary_mapped(
-            old_get_info,
             new_get_info,
             72,
             &|c, seed| {
@@ -1370,19 +1225,13 @@ mod tests {
 
     // --- LocStringTable_CompareId. -------------------------------------------------------------
 
-    pair!(
-        old_compare_id,
-        new_compare_id,
-        ssx3_ee::s14::f_003dbac8__generated,
-        a_loc_string_table_compare_id
-    );
+    pair!(new_compare_id, a_loc_string_table_compare_id);
 
     /// Branches: key/entry less, equal and greater (positive, zero and negative difference);
     /// entry key is the big-endian byte pair at +1/+0; pointer high bits ignored.
     #[test]
     fn loc_string_table_compare_id_boundary() {
         fakes::boundary_mapped(
-            old_compare_id,
             new_compare_id,
             64,
             &|c, seed| {
@@ -1406,12 +1255,7 @@ mod tests {
 
     // --- LocStringTable_RemapId. ---------------------------------------------------------------
 
-    pair!(
-        old_remap_id,
-        new_remap_id,
-        ssx3_ee::s14::f_003dbae8__generated,
-        a_loc_string_table_remap_id
-    );
+    pair!(new_remap_id, a_loc_string_table_remap_id);
 
     /// Branches: entry count 0..6, key found at first/middle/last entry and absent, values in
     /// the high halfword of sorted 4-byte entries, high pointer bits ignored. Not reached: the
@@ -1419,7 +1263,7 @@ mod tests {
     /// 60 Hz).
     #[test]
     fn loc_string_table_remap_id_boundary() {
-        fakes::boundary(old_remap_id, new_remap_id, 300, &|c, seed| {
+        fakes::boundary(new_remap_id, 300, &|c, seed| {
             let mut r = setup(c, seed, 0x003d_bae8);
             fill(c, &mut r, TABLE, 0x1000 / 4);
             let index = TABLE + 0x100;

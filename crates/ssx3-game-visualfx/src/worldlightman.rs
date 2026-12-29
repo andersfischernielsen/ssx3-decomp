@@ -718,10 +718,9 @@ mod tests {
     const TRAIL_FIELDS: [u32; 6] = [0x10, 0x14, 0x18, 0x1c, 0x20, 0x24];
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_game_base::lighting::{adopt_world_light_man, release_world_light_man};
+    use ssx3_game_base::lighting::adopt_world_light_man;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `worldlightman`).
@@ -770,7 +769,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -780,15 +779,14 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    use std::ptr::addr_of_mut;
-                    $( hook(addr_of_mut!($slot), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
                     hook(
-                        addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                        0x0031_7d70,
                         fake_00317d70,
                         prev_cell(fake_00317d70),
                     );
                     hook(
-                        addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F5D30),
+                        0x002f_5d30,
                         fake_002f5d30,
                         prev_cell(fake_002f5d30),
                     );
@@ -799,20 +797,16 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_002d9a80, 0x002d_9a80, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_ee::s09::f_002d9a80__generated;
-        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated;
-        fake_00317e98, 0x0031_7e98, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated;
-        fake_00416210, 0x0041_6210, ssx3_ee::s15::OVERRIDE_00416210, ssx3_ee::s15::f_00416210__generated;
+        fake_002d9a80, 0x002d_9a80, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00317e98, 0x0031_7e98, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00416210, 0x0041_6210, ssx3_ee::s15::OVERRIDE_00416210, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     /// `operator new` fake: returns distinct buffers in the fixture arena, one per call.
     fn fake_00317d70(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00317d70),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_00317d70));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW, ra);
@@ -824,11 +818,7 @@ mod tests {
     /// `WorldLightMan_LightContribution` fake: answers the fixture's score table.
     fn fake_002f5d30(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002f5d30),
-                ssx3_ee::s09::f_002f5d30__generated,
-            );
+            return fall_back(c, prev_cell(fake_002f5d30));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIGHT_CONTRIBUTION, ra);
@@ -838,11 +828,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -851,50 +837,22 @@ mod tests {
     }
 
     pair_u64!(
-        old_rider_base_get_main_state_name,
         new_rider_base_get_main_state_name,
-        ssx3_ee::s00::f_00111830__generated,
         a_rider_base_get_main_state_name
     );
     pair_u64!(
-        old_rider_base_get_sub_state_name,
         new_rider_base_get_sub_state_name,
-        ssx3_ee::s00::f_00111860__generated,
         a_rider_base_get_sub_state_name
     );
     pair_u64!(
-        old_c_ps2_fog_particle_man_base_ctor,
         new_c_ps2_fog_particle_man_base_ctor,
-        ssx3_ee::s09::f_002dbf80__generated,
         a_c_ps2_fog_particle_man_base_ctor
     );
-    fn old_evict_generated(c: &mut Cpu) {
-        release_world_light_man(c, c.g[A0][0] as u32);
-        ssx3_ee::s09::f_002f59d0__generated(c);
-    }
 
     pair_u64!(
-        old_world_light_man_evict_oldest_instance,
         new_world_light_man_evict_oldest_instance,
-        old_evict_generated,
         a_world_light_man_evict_oldest_instance
     );
-
-    /// The old bodies read the manager as guest bytes: its typed parts are written back first.
-    fn old_world_light_man_alloc_overlap_list(c: &mut Cpu) {
-        release_world_light_man(c, c.g[A0][0] as u32);
-        ssx3_ee::s09::f_002f5298__generated(c);
-    }
-
-    fn old_world_light_man_free_overlap_lists(c: &mut Cpu) {
-        release_world_light_man(c, c.g[A0][0] as u32);
-        ssx3_ee::s09::f_002f53b0__generated(c);
-    }
-
-    fn old_world_light_man_reset_regions(c: &mut Cpu) {
-        release_world_light_man(c, c.g[A0][0] as u32);
-        ssx3_ee::s09::f_002f5998__generated(c);
-    }
 
     // --- WorldLightMan_AllocOverlapList (0x2f5298). -------------------------------------------
     // 8 header allocations + 32 node records + 32 instance head slots; straight-line loops (no
@@ -902,7 +860,6 @@ mod tests {
     #[test]
     fn world_light_man_alloc_overlap_list_boundary() {
         fakes::boundary_mapped(
-            old_world_light_man_alloc_overlap_list,
             a_world_light_man_alloc_overlap_list,
             32,
             &|c, seed| {
@@ -928,7 +885,6 @@ mod tests {
     #[test]
     fn rider_base_get_main_state_name_boundary() {
         fakes::boundary_mapped(
-            old_rider_base_get_main_state_name,
             new_rider_base_get_main_state_name,
             64,
             &|c, seed| {
@@ -961,7 +917,6 @@ mod tests {
     #[test]
     fn rider_base_get_sub_state_name_boundary() {
         fakes::boundary_mapped(
-            old_rider_base_get_sub_state_name,
             new_rider_base_get_sub_state_name,
             64,
             &|c, seed| {
@@ -994,7 +949,6 @@ mod tests {
     #[test]
     fn avalanche_destroy_all_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002d9b40__generated,
             a_avalanche_destroy_all,
             32,
             &|c, seed| {
@@ -1042,7 +996,6 @@ mod tests {
     #[test]
     fn c_board_spark_fx_reset_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002daa78__generated,
             a_c_board_spark_fx_reset,
             32,
             &|c, seed| {
@@ -1067,7 +1020,6 @@ mod tests {
     #[test]
     fn c_ps2_fog_particle_man_base_ctor_boundary() {
         fakes::boundary_mapped(
-            old_c_ps2_fog_particle_man_base_ctor,
             new_c_ps2_fog_particle_man_base_ctor,
             32,
             &|c, seed| {
@@ -1092,7 +1044,6 @@ mod tests {
     #[test]
     fn c_board_trail_fx_reset_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002e8560__generated,
             a_c_board_trail_fx_reset,
             32,
             &|c, seed| {
@@ -1148,7 +1099,6 @@ mod tests {
     #[test]
     fn world_light_man_free_overlap_lists_boundary() {
         fakes::boundary_mapped(
-            old_world_light_man_free_overlap_lists,
             a_world_light_man_free_overlap_lists,
             32,
             &|c, seed| {
@@ -1175,7 +1125,6 @@ mod tests {
     #[test]
     fn world_light_man_reset_regions_boundary() {
         fakes::boundary_mapped(
-            old_world_light_man_reset_regions,
             a_world_light_man_reset_regions,
             32,
             &|c, seed| {
@@ -1199,7 +1148,6 @@ mod tests {
     #[test]
     fn world_light_man_evict_oldest_instance_boundary() {
         fakes::boundary_mapped(
-            old_world_light_man_evict_oldest_instance,
             new_world_light_man_evict_oldest_instance,
             64,
             &|c, seed| {
@@ -1256,9 +1204,8 @@ mod tests {
         );
     }
 
-    /// The strongest-light fixture. With `real`, the old body's `LightContribution` calls run the
-    /// real port (the fake is off) on light records of type 0 (the score is the scale word) or
-    /// another type (score 0).
+    /// The strongest-light fixture. With `real`, the `LightContribution` fake is off (the real port
+    /// scores) on light records of type 0 (the score is the scale word) or another type (score 0).
     fn strongest_setup(c: &mut Cpu, seed: u32, real: bool) {
         let mut r = prepare(c, seed, 0x002f_5b68);
         let block = seed / 16;
@@ -1343,7 +1290,6 @@ mod tests {
     #[test]
     fn world_light_man_find_strongest_lights_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f5b68__generated,
             a_world_light_man_find_strongest_lights,
             96,
             &|c, seed| {
@@ -1371,10 +1317,9 @@ mod tests {
     }
 
     // --- The value core `find_strongest_lights_at`. ---------------------------------------------
-    // Same branches as the pointer version; the old body runs the real `LightContribution` port
-    // (the fake is off) on ambient lights (score = scale word) and on lights of another type
-    // (score 0), so the typed side's direct `light_contribution_at` call must give the same
-    // scores and the same `out`.
+    // Same branches as the pointer version; the `LightContribution` fake is off, so the typed
+    // side's direct `light_contribution_at` call scores ambient lights (score = scale word) and
+    // lights of another type (score 0).
     /// The old body scores by calling `LightContribution`; the core calls it directly.
     fn contribution_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         match r[0] as u32 {
@@ -1386,7 +1331,6 @@ mod tests {
     #[test]
     fn find_strongest_lights_at_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f5b68__generated,
             a_find_strongest_lights_at,
             96,
             &|c, seed| strongest_setup(c, seed, true),

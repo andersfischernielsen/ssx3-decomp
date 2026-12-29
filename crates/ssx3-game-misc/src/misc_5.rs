@@ -852,7 +852,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -892,11 +891,7 @@ mod tests {
 
     fn fake_path_time(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_path_time),
-                ssx3_ee::s08::f_002af370__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_path_time));
         }
         fakes::fake_call(c, PATH_PLAT_GET_TIME_MS);
         unwind_if_armed(c, PATH_PLAT_GET_TIME_MS);
@@ -904,11 +899,7 @@ mod tests {
 
     fn fake_path_refresh(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_path_refresh),
-                ssx3_ee::s08::f_002aefa8__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_path_refresh));
         }
         fakes::fake_call(c, PATH_PLAT_REFRESH_STATUS);
         unwind_if_armed(c, PATH_PLAT_REFRESH_STATUS);
@@ -916,11 +907,7 @@ mod tests {
 
     fn fake_path_select(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_path_select),
-                ssx3_ee::s14::f_003d4b00__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_path_select));
         }
         fakes::fake_call(c, PATH_SELECT_MASTER_TRACK);
         unwind_if_armed(c, PATH_SELECT_MASTER_TRACK);
@@ -928,47 +915,34 @@ mod tests {
 
     fn fake_path_tracks(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_path_tracks),
-                ssx3_ee::s14::f_003d4f10__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_path_tracks));
         }
         fakes::fake_call(c, PATH_UPDATE_TRACKS);
         unwind_if_armed(c, PATH_UPDATE_TRACKS);
     }
 
     fn arm_path(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF370),
+            0x002a_f370,
             fake_path_time,
             fakes::prev_cell(fake_path_time),
         );
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AEFA8),
+            0x002a_efa8,
             fake_path_refresh,
             fakes::prev_cell(fake_path_refresh),
         );
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D4B00),
+            0x003d_4b00,
             fake_path_select,
             fakes::prev_cell(fake_path_select),
         );
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D4F10),
+            0x003d_4f10,
             fake_path_tracks,
             fakes::prev_cell(fake_path_tracks),
         );
         c.bus.write32(GATE, MAGIC);
-    }
-
-    fn old_path_update(c: &mut Cpu) {
-        ssx3_ee::s14::f_003d5128__generated(c);
-        let v = c.g[V0][0];
-        let pc = c.pc as u64;
-        c.bus.write64(RESULT, v);
-        c.bus.write64(RESULT_PC, pc);
     }
 
     fn new_path_update(c: &mut Cpu) {
@@ -987,7 +961,7 @@ mod tests {
     // make an event due).
     #[test]
     fn path_update_boundary() {
-        fakes::boundary(old_path_update, new_path_update, 64, &|c, seed| {
+        fakes::boundary(new_path_update, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_PATH_UPDATE);
             arm_path(c);
             fill(c, &mut r, 0x0044_f410, 0x10);
@@ -1089,32 +1063,19 @@ mod tests {
 
     fn fake_sync_dcache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_sync_dcache),
-                ssx3_ee::s15::f_00424698__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_sync_dcache));
         }
         fakes::fake_call(c, SYNC_DCACHE);
         unwind_if_armed(c, SYNC_DCACHE);
     }
 
     fn arm_sync(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424698),
+            0x0042_4698,
             fake_sync_dcache,
             fakes::prev_cell(fake_sync_dcache),
         );
         c.bus.write32(GATE, MAGIC);
-    }
-
-    fn old_libpad_get_dma_buffer(c: &mut Cpu) {
-        ssx3_ee::s15::f_003ff9a8__generated(c);
-        let v = c.g[V0][0];
-        let pc = c.pc as u64;
-        c.bus.write64(RESULT, v);
-        c.bus.write64(RESULT_PC, pc);
     }
 
     fn new_libpad_get_dma_buffer(c: &mut Cpu) {
@@ -1131,52 +1092,39 @@ mod tests {
     // none.
     #[test]
     fn libpad_get_dma_buffer_boundary() {
-        fakes::boundary(
-            old_libpad_get_dma_buffer,
-            new_libpad_get_dma_buffer,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_LIBPAD_GET_DMA_BUFFER);
-                arm_sync(c);
-                let port = seed % 2;
-                let slot = (seed / 2) % 2;
-                let buf = BUF + 0x10 * (r.next_u32() % 8);
-                fill(c, &mut r, BUF, 0x100);
-                fill(c, &mut r, PAD_PORTS, 0x100);
-                c.bus
-                    .write32(PAD_PORTS + port * PAD_PORT_SIZE + slot * PAD_SLOT_SIZE, buf);
-                let (low, high) = match seed % 8 {
-                    0 => (0u32, 0u32),
-                    1 => (1, 2),
-                    2 => (2, 1),
-                    3 => (0xffff_ffff, 0),
-                    4 => (0, 0xffff_ffff),
-                    5 => (0x8000_0000, 0x7fff_ffff),
-                    6 => (0x7fff_ffff, 0x8000_0000),
-                    _ => (r.next_u32(), r.next_u32()),
-                };
-                c.bus.write32(buf + PAD_FIRST_COUNTER, low);
-                c.bus.write32(buf + PAD_SECOND_COUNTER, high);
-                if seed % 16 == 7 {
-                    c.bus.write32(CFG_UNWIND, SYNC_DCACHE);
-                }
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | port as u64;
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | slot as u64;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_libpad_get_dma_buffer, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_LIBPAD_GET_DMA_BUFFER);
+            arm_sync(c);
+            let port = seed % 2;
+            let slot = (seed / 2) % 2;
+            let buf = BUF + 0x10 * (r.next_u32() % 8);
+            fill(c, &mut r, BUF, 0x100);
+            fill(c, &mut r, PAD_PORTS, 0x100);
+            c.bus
+                .write32(PAD_PORTS + port * PAD_PORT_SIZE + slot * PAD_SLOT_SIZE, buf);
+            let (low, high) = match seed % 8 {
+                0 => (0u32, 0u32),
+                1 => (1, 2),
+                2 => (2, 1),
+                3 => (0xffff_ffff, 0),
+                4 => (0, 0xffff_ffff),
+                5 => (0x8000_0000, 0x7fff_ffff),
+                6 => (0x7fff_ffff, 0x8000_0000),
+                _ => (r.next_u32(), r.next_u32()),
+            };
+            c.bus.write32(buf + PAD_FIRST_COUNTER, low);
+            c.bus.write32(buf + PAD_SECOND_COUNTER, high);
+            if seed % 16 == 7 {
+                c.bus.write32(CFG_UNWIND, SYNC_DCACHE);
+            }
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | port as u64;
+            c.g[A1][0] = ((r.next_u32() as u64) << 32) | slot as u64;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- EATimer_Rcnt1Handler. ------------------------------------------------------------------
-
-    fn old_ea_timer_rcnt1_handler(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e4db8__generated(c);
-        let v = c.g[V0][0];
-        let pc = c.pc as u64;
-        c.bus.write64(RESULT, v);
-        c.bus.write64(RESULT_PC, pc);
-    }
 
     fn new_ea_timer_rcnt1_handler(c: &mut Cpu) {
         a_ea_timer_rcnt1_handler(c);
@@ -1198,67 +1146,62 @@ mod tests {
     // event back-edge delivery is gone (native code charges no cycles).
     #[test]
     fn ea_timer_rcnt1_handler_boundary() {
-        fakes::boundary(
-            old_ea_timer_rcnt1_handler,
-            new_ea_timer_rcnt1_handler,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_EA_TIMER_RCNT1_HANDLER);
-                fill(c, &mut r, 0x0045_0da0, 0x14);
-                let ticks = match seed % 3 {
-                    0 => 0xffff_ffff,
-                    1 => 0,
-                    _ => r.next_u32(),
+        fakes::boundary(new_ea_timer_rcnt1_handler, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_EA_TIMER_RCNT1_HANDLER);
+            fill(c, &mut r, 0x0045_0da0, 0x14);
+            let ticks = match seed % 3 {
+                0 => 0xffff_ffff,
+                1 => 0,
+                _ => r.next_u32(),
+            };
+            let ticks2 = match seed % 3 {
+                0 => 0xffff_ffff,
+                1 => 0,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(EATIMER_TICKS, ticks);
+            c.bus.write32(EATIMER_TICKS2, ticks2);
+            c.bus.write32(EATIMER_IN_CALLBACK, r.next_u32());
+            for i in 0..8u32 {
+                let cb = match seed % 8 {
+                    0 => 0,
+                    1 => fakes::FAKE + 0x10 * i,
+                    2 => {
+                        if i % 2 == 0 {
+                            fakes::FAKE + 0x10 * i
+                        } else {
+                            0
+                        }
+                    }
+                    3 => {
+                        if i == 0 {
+                            fakes::FAKE + 0x10 * i
+                        } else {
+                            0
+                        }
+                    }
+                    4 => {
+                        if i == 7 {
+                            fakes::FAKE + 0x10 * i
+                        } else {
+                            0
+                        }
+                    }
+                    _ => {
+                        if r.next_u32() % 3 == 0 {
+                            0
+                        } else {
+                            fakes::FAKE + 0x10 * i
+                        }
+                    }
                 };
-                let ticks2 = match seed % 3 {
-                    0 => 0xffff_ffff,
-                    1 => 0,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(EATIMER_TICKS, ticks);
-                c.bus.write32(EATIMER_TICKS2, ticks2);
-                c.bus.write32(EATIMER_IN_CALLBACK, r.next_u32());
-                for i in 0..8u32 {
-                    let cb = match seed % 8 {
-                        0 => 0,
-                        1 => fakes::FAKE + 0x10 * i,
-                        2 => {
-                            if i % 2 == 0 {
-                                fakes::FAKE + 0x10 * i
-                            } else {
-                                0
-                            }
-                        }
-                        3 => {
-                            if i == 0 {
-                                fakes::FAKE + 0x10 * i
-                            } else {
-                                0
-                            }
-                        }
-                        4 => {
-                            if i == 7 {
-                                fakes::FAKE + 0x10 * i
-                            } else {
-                                0
-                            }
-                        }
-                        _ => {
-                            if r.next_u32() % 3 == 0 {
-                                0
-                            } else {
-                                fakes::FAKE + 0x10 * i
-                            }
-                        }
-                    };
-                    c.bus.write32(EATIMER_CALLBACKS + 4 * i, cb);
-                }
-                c.g[A0][0] = r.next_u32() as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+                c.bus.write32(EATIMER_CALLBACKS + 4 * i, cb);
+            }
+            c.g[A0][0] = r.next_u32() as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 }
 
@@ -1283,10 +1226,8 @@ mod chase_tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_floats, put_vec, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x4ac0;
     const MAGIC: u32 = 0x5e43_0c03;
@@ -1323,11 +1264,7 @@ mod chase_tests {
 
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_query),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_query));
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..48u32 {
@@ -1342,11 +1279,7 @@ mod chase_tests {
 
     fn fake_point_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_point_at),
-                ssx3_ee::s07::f_0026ab20__generated,
-            );
+            return fall_back(c, prev_cell(fake_point_at));
         }
         let out = c.g[A0][0] as u32;
         let w = [
@@ -1364,11 +1297,7 @@ mod chase_tests {
     /// The not-ready answer of the target's path interface (slot 9).
     fn fake_not_ready(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_not_ready),
-                ssx3_ee::s00::f_00100680__generated,
-            );
+            return fall_back(c, prev_cell(fake_not_ready));
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 2, &regs);
@@ -1377,11 +1306,7 @@ mod chase_tests {
 
     fn fake_crouch_boost(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_crouch_boost),
-                ssx3_ee::s00::f_0010c140__generated,
-            );
+            return fall_back(c, prev_cell(fake_crouch_boost));
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 3, &regs);
@@ -1390,11 +1315,7 @@ mod chase_tests {
 
     fn fake_set_crouch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_crouch),
-                ssx3_ee::s00::f_0010c0a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_crouch));
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 4, &regs);
@@ -1403,11 +1324,7 @@ mod chase_tests {
 
     fn fake_select_path(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_select_path),
-                ssx3_ee::s00::f_00112a50__generated,
-            );
+            return fall_back(c, prev_cell(fake_select_path));
         }
         let regs = [c.g[A0][0], c.g[A1][0]];
         journal(c, 5, &regs);
@@ -1418,57 +1335,61 @@ mod chase_tests {
         ($name:ident, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let _ = ssx3_ee_rt::prof::trace::pop_last();
                 $generated(c);
             }
         };
     }
-    folded!(fold_find_jump_marker, ssx3_ee::s00::f_0010b980__generated);
-    folded!(fold_get_steer_target, ssx3_ee::s00::f_00100610__generated);
-    folded!(fold_compute_steer, ssx3_ee::s00::f_00100348__generated);
-    folded!(fold_select_target, ssx3_ee::s00::f_0010bd10__generated);
+    folded!(
+        fold_find_jump_marker,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    folded!(
+        fold_get_steer_target,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    folded!(
+        fold_compute_steer,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    folded!(
+        fold_select_target,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 10] = [
-            (addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0), fake_query),
-            (addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026AB20), fake_point_at),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 10] = [
+            (0x0014_06c0, fake_query, prev_cell(fake_query)),
+            (0x0026_ab20, fake_point_at, prev_cell(fake_point_at)),
+            (0x0010_0680, fake_not_ready, prev_cell(fake_not_ready)),
+            (0x0010_c140, fake_crouch_boost, prev_cell(fake_crouch_boost)),
+            (0x0010_c0a8, fake_set_crouch, prev_cell(fake_set_crouch)),
+            (0x0011_2a50, fake_select_path, prev_cell(fake_select_path)),
             (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100680),
-                fake_not_ready,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010C140),
-                fake_crouch_boost,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010C0A8),
-                fake_set_crouch,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00112A50),
-                fake_select_path,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010B980),
+                0x0010_b980,
                 fold_find_jump_marker,
+                prev_cell(fold_find_jump_marker),
             ),
             (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100610),
+                0x0010_0610,
                 fold_get_steer_target,
+                prev_cell(fold_get_steer_target),
             ),
             (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100348),
+                0x0010_0348,
                 fold_compute_steer,
+                prev_cell(fold_compute_steer),
             ),
             (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010BD10),
+                0x0010_bd10,
                 fold_select_target,
+                prev_cell(fold_select_target),
             ),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -1488,10 +1409,6 @@ mod chase_tests {
         }
     }
 
-    fn old_chase(c: &mut Cpu) {
-        ssx3_ee::s00::f_00100f88__generated(c);
-    }
-
     fn new_chase(c: &mut Cpu) {
         a_computer_actor_rider_cruise_chase_rider(c);
     }
@@ -1503,7 +1420,6 @@ mod chase_tests {
     #[test]
     fn computer_actor_rider_cruise_chase_rider_boundary() {
         fakes::boundary_mapped(
-            old_chase,
             new_chase,
             360,
             &|c, seed| {
@@ -1696,10 +1612,8 @@ mod board_press_tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x4b28;
     const MAGIC: u32 = 0x5e43_0c04;
@@ -1715,41 +1629,29 @@ mod board_press_tests {
     /// `Path_QueryEvents`, real and folded.
     fn fake_query_events(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_query_events),
-                ssx3_ee::s07::f_0026aa80__generated,
-            );
+            return fall_back(c, prev_cell(fake_query_events));
         }
         if c.bus.read32(IN_FOLD) != 0 {
             // Inside the folded reversed query: plain real code.
-            return ssx3_ee::s07::f_0026aa80__generated(c);
+            return ssx3_game_base::difftest::fakes::deleted_body(c);
         }
-        fakes::fold(c, ssx3_ee::s07::f_0026aa80__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     /// `Path_QueryEventsReversed`, real and folded.
     fn fake_query_events_reversed(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_query_events_reversed),
-                ssx3_ee::s07::f_0026a090__generated,
-            );
+            return fall_back(c, prev_cell(fake_query_events_reversed));
         }
         c.bus.write32(IN_FOLD, 1);
-        fakes::fold(c, ssx3_ee::s07::f_0026a090__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         c.bus.write32(IN_FOLD, 0);
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0026_aa80, fake_query_events, prev_cell(fake_query_events));
         hook(
-            addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026AA80),
-            fake_query_events,
-            prev_cell(fake_query_events),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026A090),
+            0x0026_a090,
             fake_query_events_reversed,
             prev_cell(fake_query_events_reversed),
         );
@@ -1758,13 +1660,6 @@ mod board_press_tests {
 
     fn keep(_c: &mut Cpu, _r: &[u64; 7]) -> Map {
         Map::Keep
-    }
-
-    fn old_board_press(c: &mut Cpu) {
-        ssx3_ee::s00::f_0010bbf8__generated(c);
-        let (v, pc) = (c.g[V0][0], c.pc);
-        c.bus.write64(RESULT, v);
-        c.bus.write64(RESULT + 8, pc as u64);
     }
 
     fn new_board_press(c: &mut Cpu) {
@@ -1782,7 +1677,6 @@ mod board_press_tests {
     #[test]
     fn computer_actor_rider_find_board_press_marker_boundary() {
         fakes::boundary_mapped(
-            old_board_press,
             new_board_press,
             384,
             &|c, seed| {
@@ -1894,10 +1788,8 @@ mod slot32_expf_tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::WScriptMan;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (cluster n47).
     const GATE: u32 = DATA + 0x4c00;
@@ -1923,39 +1815,23 @@ mod slot32_expf_tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) == MAGIC {
-            return fakes::fold(c, ssx3_ee::s14::f_003e6574__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
-        fall_back(
-            c,
-            prev_cell(fake_mem_copy),
-            ssx3_ee::s14::f_003e6574__generated,
-        );
+        fall_back(c, prev_cell(fake_mem_copy));
     }
 
     fn fake_rem_pio2f(c: &mut Cpu) {
         if c.bus.read32(GATE) == MAGIC {
-            return fakes::fold(c, ssx3_ee::s15::f_0040e878__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
-        fall_back(
-            c,
-            prev_cell(fake_rem_pio2f),
-            ssx3_ee::s15::f_0040e878__generated,
-        );
+        fall_back(c, prev_cell(fake_rem_pio2f));
     }
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040E878),
-                fake_rem_pio2f,
-                prev_cell(fake_rem_pio2f),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
+            hook(0x0040_e878, fake_rem_pio2f, prev_cell(fake_rem_pio2f));
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1990,11 +1866,6 @@ mod slot32_expf_tests {
         c.bus.write32(RESULT_F0, 0);
     }
 
-    fn old_slot32(c: &mut Cpu) {
-        ssx3_ee::s10::f_003019c8__generated(c);
-        record_int(c);
-    }
-
     fn new_slot32(c: &mut Cpu) {
         a_wscript_fn_get_object_slot32(c);
         record_int(c);
@@ -2009,7 +1880,7 @@ mod slot32_expf_tests {
     // 12-byte buffer), the loop back edge (no cycles due at 60 Hz).
     #[test]
     fn wscript_fn_get_object_slot32_boundary() {
-        fakes::boundary(old_slot32, new_slot32, 192, &|c, seed| {
+        fakes::boundary(new_slot32, 192, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_19c8);
             let gp = |off: i32| GAME_GP.wrapping_add(off as u32);
             c.bus.write32(gp(0x25fc), (seed % 4 != 0) as u32);
@@ -2090,11 +1961,6 @@ mod slot32_expf_tests {
         });
     }
 
-    fn old_expf(c: &mut Cpu) {
-        ssx3_ee::s15::f_0040d758__generated(c);
-        record_float(c);
-    }
-
     fn new_expf(c: &mut Cpu) {
         a_expf(c);
         record_float(c);
@@ -2107,7 +1973,6 @@ mod slot32_expf_tests {
     #[test]
     fn expf_boundary() {
         fakes::boundary_mapped(
-            old_expf,
             new_expf,
             144,
             &|c, seed| {
@@ -2146,11 +2011,6 @@ mod slot32_expf_tests {
         }
     }
 
-    fn old_tanf(c: &mut Cpu) {
-        ssx3_ee::s15::f_0040d588__generated(c);
-        record_float(c);
-    }
-
     fn new_tanf(c: &mut Cpu) {
         a_tanf(c);
         record_float(c);
@@ -2163,7 +2023,6 @@ mod slot32_expf_tests {
     #[test]
     fn tanf_boundary() {
         fakes::boundary_mapped(
-            old_tanf,
             new_tanf,
             160,
             &|c, seed| {

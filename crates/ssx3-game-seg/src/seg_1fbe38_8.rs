@@ -625,7 +625,6 @@ mod tests {
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -784,73 +783,49 @@ mod tests {
 
     fn fake_arity2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_arity2),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_arity2));
         }
         gated(c, VT_ARITY2, 2);
     }
 
     fn fake_arity1(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_arity1),
-                ssx3_ee::s01::f_001406c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_arity1));
         }
         gated(c, VT_ARITY1, 1);
     }
 
     fn fake_rail(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rail), ssx3_ee::s11::f_00358b28__generated);
+            return fall_back(c, prev_cell(fake_rail));
         }
         gated(c, RAIL_ADD, 2);
     }
 
     fn fake_nis_hash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_nis_hash),
-                ssx3_ee::s07::f_00278ed0__generated,
-            );
+            return fall_back(c, prev_cell(fake_nis_hash));
         }
         gated(c, NIS_ADD_BY_HASH, 7);
     }
 
     fn fake_nis_cat(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_nis_cat),
-                ssx3_ee::s07::f_00278e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_nis_cat));
         }
         gated(c, NIS_ADD_BY_CATEGORY, 8);
     }
 
     fn fake_nis_ready(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_nis_ready),
-                ssx3_ee::s07::f_00278f38__generated,
-            );
+            return fall_back(c, prev_cell(fake_nis_ready));
         }
         gated(c, NIS_READY, 2);
     }
 
     fn fake_nis_play(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_nis_play),
-                ssx3_ee::s07::f_00278f68__generated,
-            );
+            return fall_back(c, prev_cell(fake_nis_play));
         }
         gated(c, NIS_PLAY, 4);
     }
@@ -858,42 +833,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_arity2,
-                prev_cell(fake_arity2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_arity1,
-                prev_cell(fake_arity1),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00358B28),
-                fake_rail,
-                prev_cell(fake_rail),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278ED0),
-                fake_nis_hash,
-                prev_cell(fake_nis_hash),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278E50),
-                fake_nis_cat,
-                prev_cell(fake_nis_cat),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278F38),
-                fake_nis_ready,
-                prev_cell(fake_nis_ready),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278F68),
-                fake_nis_play,
-                prev_cell(fake_nis_play),
-            );
+            hook(0x0014_06c0, fake_arity2, prev_cell(fake_arity2));
+            hook(0x0014_06c8, fake_arity1, prev_cell(fake_arity1));
+            hook(0x0035_8b28, fake_rail, prev_cell(fake_rail));
+            hook(0x0027_8ed0, fake_nis_hash, prev_cell(fake_nis_hash));
+            hook(0x0027_8e50, fake_nis_cat, prev_cell(fake_nis_cat));
+            hook(0x0027_8f38, fake_nis_ready, prev_cell(fake_nis_ready));
+            hook(0x0027_8f68, fake_nis_play, prev_cell(fake_nis_play));
         });
         put32(c, GATE, MAGIC);
     }
@@ -1087,14 +1033,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1114,16 +1053,11 @@ mod tests {
     // copy to an aligned slot with whole 64-bit high junk returned. Event back-edges not reached
     // (native code charges no cycles, so the 60 Hz fixture never makes an event due).
 
-    pair!(
-        old_unhide,
-        new_unhide,
-        ssx3_ee::s10::f_002ffd58__generated,
-        a_wscript_fn_unhide
-    );
+    pair!(new_unhide, a_wscript_fn_unhide);
 
     #[test]
     fn wscript_fn_unhide_boundary() {
-        fakes::boundary(old_unhide, new_unhide, 128, &|c, seed| {
+        fakes::boundary(new_unhide, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_fd58);
             seed_scene(c, &mut r, seed);
             seed_nil(c, &mut r);
@@ -1156,16 +1090,11 @@ mod tests {
     // active 0; active non-zero with expire type 0, 1, 2 and 3; unwind at the expire call; nil
     // copy and whole 64-bit returned sret.
 
-    pair!(
-        old_kill_restorable,
-        new_kill_restorable,
-        ssx3_ee::s10::f_00300418__generated,
-        a_wscript_fn_kill_restorable
-    );
+    pair!(new_kill_restorable, a_wscript_fn_kill_restorable);
 
     #[test]
     fn wscript_fn_kill_restorable_boundary() {
-        fakes::boundary(old_kill_restorable, new_kill_restorable, 128, &|c, seed| {
+        fakes::boundary(new_kill_restorable, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_0418);
             seed_scene(c, &mut r, seed);
             seed_nil(c, &mut r);
@@ -1199,16 +1128,11 @@ mod tests {
     // -1/tagged/missing; instance 0 (null active read), active 0 and active non-zero; loseFocus
     // call with varied vtable deltas; unwind at the call; nil copy and whole 64-bit sret.
 
-    pair!(
-        old_kill,
-        new_kill,
-        ssx3_ee::s10::f_003005e8__generated,
-        a_wscript_fn_kill
-    );
+    pair!(new_kill, a_wscript_fn_kill);
 
     #[test]
     fn wscript_fn_kill_boundary() {
-        fakes::boundary(old_kill, new_kill, 128, &|c, seed| {
+        fakes::boundary(new_kill, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_05e8);
             seed_scene(c, &mut r, seed);
             seed_nil(c, &mut r);
@@ -1239,16 +1163,11 @@ mod tests {
     // high-only pointer); transport call receives the whole 64-bit root in a1; unwinds at
     // getRootTransform and at transport (skipping the nil copy); nil copy and whole sret.
 
-    pair!(
-        old_reset_rider,
-        new_reset_rider,
-        ssx3_ee::s10::f_00300770__generated,
-        a_wscript_fn_reset_rider_at_object
-    );
+    pair!(new_reset_rider, a_wscript_fn_reset_rider_at_object);
 
     #[test]
     fn wscript_fn_reset_rider_at_object_boundary() {
-        fakes::boundary(old_reset_rider, new_reset_rider, 128, &|c, seed| {
+        fakes::boundary(new_reset_rider, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_0770);
             seed_scene(c, &mut r, seed);
             seed_nil(c, &mut r);
@@ -1281,16 +1200,11 @@ mod tests {
     // Branches: as ResetRiderAtObject, with the place template/flag and the initForMission
     // vtable slot 0x60.
 
-    pair!(
-        old_place_rider,
-        new_place_rider,
-        ssx3_ee::s10::f_00300948__generated,
-        a_wscript_fn_place_rider_at_object
-    );
+    pair!(new_place_rider, a_wscript_fn_place_rider_at_object);
 
     #[test]
     fn wscript_fn_place_rider_at_object_boundary() {
-        fakes::boundary(old_place_rider, new_place_rider, 128, &|c, seed| {
+        fakes::boundary(new_place_rider, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_0948);
             seed_scene(c, &mut r, seed);
             seed_nil(c, &mut r);
@@ -1325,16 +1239,11 @@ mod tests {
     // ids passed whole sign-extended in a0; cmd 0, 1, 2, 3, -1 and 0x7fffffff; addRail calls
     // with a1 0 and 1; unwind at the call; nil copy and whole sret.
 
-    pair!(
-        old_set_rail,
-        new_set_rail,
-        ssx3_ee::s10::f_00300b20__generated,
-        a_wscript_fn_set_rail_enabled
-    );
+    pair!(new_set_rail, a_wscript_fn_set_rail_enabled);
 
     #[test]
     fn wscript_fn_set_rail_enabled_boundary() {
-        fakes::boundary(old_set_rail, new_set_rail, 96, &|c, seed| {
+        fakes::boundary(new_set_rail, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_0b20);
             seed_scene(c, &mut r, seed);
             seed_nil(c, &mut r);
@@ -1369,48 +1278,38 @@ mod tests {
     // 0x7fffffff (nothing); whole sign-extended script ids including 0x80000000/0xdeadbeef in
     // a2; unwinds at the add and at ready; nil copy and whole sret.
 
-    pair!(
-        old_play_script_list,
-        new_play_script_list,
-        ssx3_ee::s10::f_00300c78__generated,
-        a_wscript_fn_play_script_list
-    );
+    pair!(new_play_script_list, a_wscript_fn_play_script_list);
 
     #[test]
     fn wscript_fn_play_script_list_boundary() {
-        fakes::boundary(
-            old_play_script_list,
-            new_play_script_list,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_0c78);
-                seed_scene(c, &mut r, seed);
-                seed_nil(c, &mut r);
-                seed_kinds(c, TYPES_NIS);
-                let flag = (seed % 2) as u32;
-                let mode_case = ((seed / 2) % 6) as usize;
-                let k = ((seed / 12) % 8) as usize;
-                let count_sel = (k + mode_case) % 8;
-                let id = NIS_IDS[k];
-                let cmd = CMD_CASES[mode_case];
-                let word0 = if flag == 0 { r.next_u32() } else { id };
-                let word1 = if flag == 0 { r.next_u32() } else { cmd };
-                let byte8 = r.next_u32() as u8;
-                let word2 = (r.next_u32() & 0xffff_ff00) | byte8 as u32;
-                seed_abs_template(c, 0x004f_bb58, 0x25b8, word0, word1, word2, flag);
-                seed_fixed_record(c, 0, 0, id);
-                seed_fixed_record(c, 1, 1, cmd);
-                seed_extra_records(c, &mut r, seed);
-                let unwind = if k == 1 {
-                    0
-                } else if k == 2 {
-                    1
-                } else {
-                    u32::MAX
-                };
-                seed_ctrl(c, unwind, 0, u32::MAX, 0);
-                seed_args(c, &mut r, seed, COUNTS[count_sel]);
-            },
-        );
+        fakes::boundary(new_play_script_list, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_0c78);
+            seed_scene(c, &mut r, seed);
+            seed_nil(c, &mut r);
+            seed_kinds(c, TYPES_NIS);
+            let flag = (seed % 2) as u32;
+            let mode_case = ((seed / 2) % 6) as usize;
+            let k = ((seed / 12) % 8) as usize;
+            let count_sel = (k + mode_case) % 8;
+            let id = NIS_IDS[k];
+            let cmd = CMD_CASES[mode_case];
+            let word0 = if flag == 0 { r.next_u32() } else { id };
+            let word1 = if flag == 0 { r.next_u32() } else { cmd };
+            let byte8 = r.next_u32() as u8;
+            let word2 = (r.next_u32() & 0xffff_ff00) | byte8 as u32;
+            seed_abs_template(c, 0x004f_bb58, 0x25b8, word0, word1, word2, flag);
+            seed_fixed_record(c, 0, 0, id);
+            seed_fixed_record(c, 1, 1, cmd);
+            seed_extra_records(c, &mut r, seed);
+            let unwind = if k == 1 {
+                0
+            } else if k == 2 {
+                1
+            } else {
+                u32::MAX
+            };
+            seed_ctrl(c, unwind, 0, u32::MAX, 0);
+            seed_args(c, &mut r, seed, COUNTS[count_sel]);
+        });
     }
 }

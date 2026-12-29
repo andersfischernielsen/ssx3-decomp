@@ -310,7 +310,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -400,7 +399,7 @@ mod tests {
         ($name:ident, $addr:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = 0;
                 finish(c);
@@ -412,7 +411,7 @@ mod tests {
         ($name:ident, $addr:expr, $gen:path, $cfg:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = c.bus.read64($cfg);
                 finish(c);
@@ -424,11 +423,7 @@ mod tests {
     /// (the key's address is a stack cell and is not compared), answers 0.
     fn fake_hash_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hash_remove),
-                ssx3_ee::s10::f_003284b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_hash_remove));
         }
         let n = c.bus.read32(F + 0x80);
         c.bus.write32(F + 0x80, n.wrapping_add(1));
@@ -450,199 +445,122 @@ mod tests {
     gated_zero!(
         fake_delete,
         0x0031_7e50,
-        ssx3_ee::s10::f_00317e50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_u64!(
         fake_28b1c8,
         0x0028_b1c8,
-        ssx3_ee::s07::f_0028b1c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_MODULE
     );
     gated_zero!(
         fake_2b6b30,
         0x002b_6b30,
-        ssx3_ee::s08::f_002b6b30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_16cf18,
         0x0016_cf18,
-        ssx3_ee::s02::f_0016cf18__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_2bb5a8,
         0x002b_b5a8,
-        ssx3_ee::s08::f_002bb5a8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_278a58,
         0x0027_8a58,
-        ssx3_ee::s07::f_00278a58__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_u64!(
         fake_28b180,
         0x0028_b180,
-        ssx3_ee::s07::f_0028b180__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_AUDIO
     );
     gated_zero!(
         fake_286d18,
         0x0028_6d18,
-        ssx3_ee::s07::f_00286d18__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_u64!(
         fake_14dc80,
         0x0014_dc80,
-        ssx3_ee::s01::f_0014dc80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_BE
     );
     gated_u64!(
         fake_14dd58,
         0x0014_dd58,
-        ssx3_ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_IFACE
     );
     gated_zero!(
         fake_1547e0,
         0x0015_47e0,
-        ssx3_ee::s01::f_001547e0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_210608,
         0x0021_0608,
-        ssx3_ee::s05::f_00210608__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_u64!(
         fake_3ad198,
         0x003a_d198,
-        ssx3_ee::s13::f_003ad198__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_OCC
     );
     gated_zero!(
         fake_242570,
         0x0024_2570,
-        ssx3_ee::s06::f_00242570__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_12a490,
         0x0012_a490,
-        ssx3_ee::s00::f_0012a490__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_2d9b40,
         0x002d_9b40,
-        ssx3_ee::s09::f_002d9b40__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_virt_mgr,
         0x003a_bf20,
-        ssx3_ee::s13::f_003abf20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_u64!(
         fake_virt6,
         0x003a_bf50,
-        ssx3_ee::s13::f_003abf50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_VIRT6
     );
 
     #[allow(unused_unsafe)]
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         unsafe {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003284B8),
-                fake_hash_remove,
-                prev_cell(fake_hash_remove),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B1C8),
-                fake_28b1c8,
-                prev_cell(fake_28b1c8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B6B30),
-                fake_2b6b30,
-                prev_cell(fake_2b6b30),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016CF18),
-                fake_16cf18,
-                prev_cell(fake_16cf18),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB5A8),
-                fake_2bb5a8,
-                prev_cell(fake_2bb5a8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278A58),
-                fake_278a58,
-                prev_cell(fake_278a58),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
-                fake_28b180,
-                prev_cell(fake_28b180),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00286D18),
-                fake_286d18,
-                prev_cell(fake_286d18),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_14dc80,
-                prev_cell(fake_14dc80),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_14dd58,
-                prev_cell(fake_14dd58),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001547E0),
-                fake_1547e0,
-                prev_cell(fake_1547e0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00210608),
-                fake_210608,
-                prev_cell(fake_210608),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AD198),
-                fake_3ad198,
-                prev_cell(fake_3ad198),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00242570),
-                fake_242570,
-                prev_cell(fake_242570),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012A490),
-                fake_12a490,
-                prev_cell(fake_12a490),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D9B40),
-                fake_2d9b40,
-                prev_cell(fake_2d9b40),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ABF20),
-                fake_virt_mgr,
-                prev_cell(fake_virt_mgr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ABF50),
-                fake_virt6,
-                prev_cell(fake_virt6),
-            );
+            hook(0x0032_84b8, fake_hash_remove, prev_cell(fake_hash_remove));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0028_b1c8, fake_28b1c8, prev_cell(fake_28b1c8));
+            hook(0x002b_6b30, fake_2b6b30, prev_cell(fake_2b6b30));
+            hook(0x0016_cf18, fake_16cf18, prev_cell(fake_16cf18));
+            hook(0x002b_b5a8, fake_2bb5a8, prev_cell(fake_2bb5a8));
+            hook(0x0027_8a58, fake_278a58, prev_cell(fake_278a58));
+            hook(0x0028_b180, fake_28b180, prev_cell(fake_28b180));
+            hook(0x0028_6d18, fake_286d18, prev_cell(fake_286d18));
+            hook(0x0014_dc80, fake_14dc80, prev_cell(fake_14dc80));
+            hook(0x0014_dd58, fake_14dd58, prev_cell(fake_14dd58));
+            hook(0x0015_47e0, fake_1547e0, prev_cell(fake_1547e0));
+            hook(0x0021_0608, fake_210608, prev_cell(fake_210608));
+            hook(0x003a_d198, fake_3ad198, prev_cell(fake_3ad198));
+            hook(0x0024_2570, fake_242570, prev_cell(fake_242570));
+            hook(0x0012_a490, fake_12a490, prev_cell(fake_12a490));
+            hook(0x002d_9b40, fake_2d9b40, prev_cell(fake_2d9b40));
+            hook(0x003a_bf20, fake_virt_mgr, prev_cell(fake_virt_mgr));
+            hook(0x003a_bf50, fake_virt6, prev_cell(fake_virt6));
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -882,15 +800,6 @@ mod tests {
         r
     }
 
-    fn old_release(c: &mut Cpu) {
-        // The generated body reads the blocks: the live modules are written back first.
-        c.release_object(MODULE_OBJ);
-        c.release_object(WORLD_WRAP);
-        ssx3_ee::s13::f_003ab498__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_release(c: &mut Cpu) {
         a_cps2_chunk_resolve_release(c);
         let v = c.g[V0][0];
@@ -923,7 +832,6 @@ mod tests {
     #[test]
     fn cps2_chunk_resolve_release_boundary() {
         fakes::boundary_mapped(
-            old_release,
             new_release,
             720,
             &|c, seed| {

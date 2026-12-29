@@ -55,7 +55,6 @@ mod tests {
     #[test]
     fn get_beat_ms_boundary() {
         fakes::boundary_mapped(
-            |c| keep_result(c, ssx3_ee::s08::f_002b2690__generated),
             |c| keep_result(c, a_get_beat_ms),
             400,
             &|c, seed| {

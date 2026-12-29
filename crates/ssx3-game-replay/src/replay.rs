@@ -787,7 +787,6 @@ mod tests {
     use ssx3_game_base::replay::{
         ReplayFrameList, ReplayHighlight, adopt_replay, adopt_replay_frame,
     };
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     // Offsets of the fixtures' raw writes (C++ names): the frame list's `Tail` and `Head`, a
@@ -994,7 +993,6 @@ mod tests {
     }
 
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -1002,7 +1000,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1046,7 +1043,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1054,66 +1051,66 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gate_fakes! {
-        (fk_0026e448, PV_0026E448, 0x0026e448, ssx3_ee::s07::OVERRIDE_0026E448, ssx3_ee::s07::f_0026e448__generated),
-        (fk_0026e608, PV_0026E608, 0x0026e608, ssx3_ee::s07::OVERRIDE_0026E608, ssx3_ee::s07::f_0026e608__generated),
-        (fk_0026d4d8, PV_0026D4D8, 0x0026d4d8, ssx3_ee::s07::OVERRIDE_0026D4D8, ssx3_ee::s07::f_0026d4d8__generated),
-        (fk_0026e4b8, PV_0026E4B8, 0x0026e4b8, ssx3_ee::s07::OVERRIDE_0026E4B8, ssx3_ee::s07::f_0026e4b8__generated),
-        (fk_0026e468, PV_0026E468, 0x0026e468, ssx3_ee::s07::OVERRIDE_0026E468, ssx3_ee::s07::f_0026e468__generated),
-        (fk_0026e490, PV_0026E490, 0x0026e490, ssx3_ee::s07::OVERRIDE_0026E490, ssx3_ee::s07::f_0026e490__generated),
-        (fk_0026d730, PV_0026D730, 0x0026d730, ssx3_ee::s07::OVERRIDE_0026D730, ssx3_ee::s07::f_0026d730__generated),
-        (fk_00354c98, PV_00354C98, 0x00354c98, ssx3_ee::s11::OVERRIDE_00354C98, ssx3_ee::s11::f_00354c98__generated),
-        (fk_00354ea8, PV_00354EA8, 0x00354ea8, ssx3_ee::s11::OVERRIDE_00354EA8, ssx3_ee::s11::f_00354ea8__generated),
-        (fk_00354ef8, PV_00354EF8, 0x00354ef8, ssx3_ee::s11::OVERRIDE_00354EF8, ssx3_ee::s11::f_00354ef8__generated),
-        (fk_0026ded8, PV_0026DED8, 0x0026ded8, ssx3_ee::s07::OVERRIDE_0026DED8, ssx3_ee::s07::f_0026ded8__generated),
-        (fk_0026ea68, PV_0026EA68, 0x0026ea68, ssx3_ee::s07::OVERRIDE_0026EA68, ssx3_ee::s07::f_0026ea68__generated),
-        (fk_00317d70, PV_00317D70, 0x00317d70, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_ee::s10::f_00317d70__generated),
-        (fk_00342d10, PV_00342D10, 0x00342d10, ssx3_ee::s11::OVERRIDE_00342D10, ssx3_ee::s11::f_00342d10__generated),
-        (fk_00341c80, PV_00341C80, 0x00341c80, ssx3_ee::s11::OVERRIDE_00341C80, ssx3_ee::s11::f_00341c80__generated),
-        (fk_00359270, PV_00359270, 0x00359270, ssx3_ee::s11::OVERRIDE_00359270, ssx3_ee::s11::f_00359270__generated),
-        (fk_00358db0, PV_00358DB0, 0x00358db0, ssx3_ee::s11::OVERRIDE_00358DB0, ssx3_ee::s11::f_00358db0__generated),
-        (fk_003422e8, PV_003422E8, 0x003422e8, ssx3_ee::s11::OVERRIDE_003422E8, ssx3_ee::s11::f_003422e8__generated),
-        (fk_003464e0, PV_003464E0, 0x003464e0, ssx3_ee::s11::OVERRIDE_003464E0, ssx3_ee::s11::f_003464e0__generated),
-        (fk_003437c0, PV_003437C0, 0x003437c0, ssx3_ee::s11::OVERRIDE_003437C0, ssx3_ee::s11::f_003437c0__generated),
-        (fk_00341548, PV_00341548, 0x00341548, ssx3_ee::s11::OVERRIDE_00341548, ssx3_ee::s11::f_00341548__generated),
-        (fk_0034cbe8, PV_0034CBE8, 0x0034cbe8, ssx3_ee::s11::OVERRIDE_0034CBE8, ssx3_ee::s11::f_0034cbe8__generated),
-        (fk_0034ae68, PV_0034AE68, 0x0034ae68, ssx3_ee::s11::OVERRIDE_0034AE68, ssx3_ee::s11::f_0034ae68__generated),
-        (fk_00352168, PV_00352168, 0x00352168, ssx3_ee::s11::OVERRIDE_00352168, ssx3_ee::s11::f_00352168__generated),
-        (fk_00357918, PV_00357918, 0x00357918, ssx3_ee::s11::OVERRIDE_00357918, ssx3_ee::s11::f_00357918__generated),
-        (fk_00358588, PV_00358588, 0x00358588, ssx3_ee::s11::OVERRIDE_00358588, ssx3_ee::s11::f_00358588__generated),
-        (fk_00350fd8, PV_00350FD8, 0x00350fd8, ssx3_ee::s11::OVERRIDE_00350FD8, ssx3_ee::s11::f_00350fd8__generated),
-        (fk_0034ed88, PV_0034ED88, 0x0034ed88, ssx3_ee::s11::OVERRIDE_0034ED88, ssx3_ee::s11::f_0034ed88__generated),
-        (fk_003430d0, PV_003430D0, 0x003430d0, ssx3_ee::s11::OVERRIDE_003430D0, ssx3_ee::s11::f_003430d0__generated),
-        (fk_00350f08, PV_00350F08, 0x00350f08, ssx3_ee::s11::OVERRIDE_00350F08, ssx3_ee::s11::f_00350f08__generated),
-        (fk_00356e60, PV_00356E60, 0x00356e60, ssx3_ee::s11::OVERRIDE_00356E60, ssx3_ee::s11::f_00356e60__generated),
-        (fk_00348fa0, PV_00348FA0, 0x00348fa0, ssx3_ee::s11::OVERRIDE_00348FA0, ssx3_ee::s11::f_00348fa0__generated),
-        (fk_00349db0, PV_00349DB0, 0x00349db0, ssx3_ee::s11::OVERRIDE_00349DB0, ssx3_ee::s11::f_00349db0__generated),
-        (fk_00350b98, PV_00350B98, 0x00350b98, ssx3_ee::s11::OVERRIDE_00350B98, ssx3_ee::s11::f_00350b98__generated),
-        (fk_003506d8, PV_003506D8, 0x003506d8, ssx3_ee::s11::OVERRIDE_003506D8, ssx3_ee::s11::f_003506d8__generated),
-        (fk_00355118, PV_00355118, 0x00355118, ssx3_ee::s11::OVERRIDE_00355118, ssx3_ee::s11::f_00355118__generated),
-        (fk_003a6800, PV_003A6800, 0x003a6800, ssx3_ee::s13::OVERRIDE_003A6800, ssx3_ee::s13::f_003a6800__generated),
-        (fk_0026e9b0, PV_0026E9B0, 0x0026e9b0, ssx3_ee::s07::OVERRIDE_0026E9B0, ssx3_ee::s07::f_0026e9b0__generated),
-        (fk_00317908, PV_00317908, 0x00317908, ssx3_ee::s10::OVERRIDE_00317908, ssx3_ee::s10::f_00317908__generated),
-        (fk_002c03e8, PV_002C03E8, 0x002c03e8, ssx3_ee::s08::OVERRIDE_002C03E8, ssx3_ee::s08::f_002c03e8__generated),
-        (fk_0014dc80, PV_0014DC80, 0x0014dc80, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_ee::s01::f_0014dc80__generated),
-        (fk_0014dfa8, PV_0014DFA8, 0x0014dfa8, ssx3_ee::s01::OVERRIDE_0014DFA8, ssx3_ee::s01::f_0014dfa8__generated),
-        (fk_002d9d68, PV_002D9D68, 0x002d9d68, ssx3_ee::s09::OVERRIDE_002D9D68, ssx3_ee::s09::f_002d9d68__generated),
-        (fk_0030bd20, PV_0030BD20, 0x0030bd20, ssx3_ee::s10::OVERRIDE_0030BD20, ssx3_ee::s10::f_0030bd20__generated),
-        (fk_00229e58, PV_00229E58, 0x00229e58, ssx3_ee::s05::OVERRIDE_00229E58, ssx3_ee::s05::f_00229e58__generated),
-        (fk_00344240, PV_00344240, 0x00344240, ssx3_ee::s11::OVERRIDE_00344240, ssx3_ee::s11::f_00344240__generated),
-        (fk_00357d28, PV_00357D28, 0x00357d28, ssx3_ee::s11::OVERRIDE_00357D28, ssx3_ee::s11::f_00357d28__generated),
-        (fk_0026ddc0, PV_0026DDC0, 0x0026ddc0, ssx3_ee::s07::OVERRIDE_0026DDC0, ssx3_ee::s07::f_0026ddc0__generated),
-        (fk_0026e340, PV_0026E340, 0x0026e340, ssx3_ee::s07::OVERRIDE_0026E340, ssx3_ee::s07::f_0026e340__generated),
-        (fk_00103578, PV_00103578, 0x00103578, ssx3_ee::s00::OVERRIDE_00103578, ssx3_ee::s00::f_00103578__generated),
-        (fk_0026de58, PV_0026DE58, 0x0026de58, ssx3_ee::s07::OVERRIDE_0026DE58, ssx3_ee::s07::f_0026de58__generated),
-        (fk_0012b788, PV_0012B788, 0x0012b788, ssx3_ee::s00::OVERRIDE_0012B788, ssx3_ee::s00::f_0012b788__generated),
-        (fk_0022e840, PV_0022E840, 0x0022e840, ssx3_ee::s05::OVERRIDE_0022E840, ssx3_ee::s05::f_0022e840__generated),
+        (fk_0026e448, PV_0026E448, 0x0026e448, ssx3_ee::s07::OVERRIDE_0026E448, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026e608, PV_0026E608, 0x0026e608, ssx3_ee::s07::OVERRIDE_0026E608, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026d4d8, PV_0026D4D8, 0x0026d4d8, ssx3_ee::s07::OVERRIDE_0026D4D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026e4b8, PV_0026E4B8, 0x0026e4b8, ssx3_ee::s07::OVERRIDE_0026E4B8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026e468, PV_0026E468, 0x0026e468, ssx3_ee::s07::OVERRIDE_0026E468, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026e490, PV_0026E490, 0x0026e490, ssx3_ee::s07::OVERRIDE_0026E490, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026d730, PV_0026D730, 0x0026d730, ssx3_ee::s07::OVERRIDE_0026D730, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00354c98, PV_00354C98, 0x00354c98, ssx3_ee::s11::OVERRIDE_00354C98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00354ea8, PV_00354EA8, 0x00354ea8, ssx3_ee::s11::OVERRIDE_00354EA8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00354ef8, PV_00354EF8, 0x00354ef8, ssx3_ee::s11::OVERRIDE_00354EF8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026ded8, PV_0026DED8, 0x0026ded8, ssx3_ee::s07::OVERRIDE_0026DED8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026ea68, PV_0026EA68, 0x0026ea68, ssx3_ee::s07::OVERRIDE_0026EA68, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00317d70, PV_00317D70, 0x00317d70, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00342d10, PV_00342D10, 0x00342d10, ssx3_ee::s11::OVERRIDE_00342D10, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00341c80, PV_00341C80, 0x00341c80, ssx3_ee::s11::OVERRIDE_00341C80, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00359270, PV_00359270, 0x00359270, ssx3_ee::s11::OVERRIDE_00359270, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00358db0, PV_00358DB0, 0x00358db0, ssx3_ee::s11::OVERRIDE_00358DB0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_003422e8, PV_003422E8, 0x003422e8, ssx3_ee::s11::OVERRIDE_003422E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_003464e0, PV_003464E0, 0x003464e0, ssx3_ee::s11::OVERRIDE_003464E0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_003437c0, PV_003437C0, 0x003437c0, ssx3_ee::s11::OVERRIDE_003437C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00341548, PV_00341548, 0x00341548, ssx3_ee::s11::OVERRIDE_00341548, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0034cbe8, PV_0034CBE8, 0x0034cbe8, ssx3_ee::s11::OVERRIDE_0034CBE8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0034ae68, PV_0034AE68, 0x0034ae68, ssx3_ee::s11::OVERRIDE_0034AE68, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00352168, PV_00352168, 0x00352168, ssx3_ee::s11::OVERRIDE_00352168, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00357918, PV_00357918, 0x00357918, ssx3_ee::s11::OVERRIDE_00357918, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00358588, PV_00358588, 0x00358588, ssx3_ee::s11::OVERRIDE_00358588, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00350fd8, PV_00350FD8, 0x00350fd8, ssx3_ee::s11::OVERRIDE_00350FD8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0034ed88, PV_0034ED88, 0x0034ed88, ssx3_ee::s11::OVERRIDE_0034ED88, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_003430d0, PV_003430D0, 0x003430d0, ssx3_ee::s11::OVERRIDE_003430D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00350f08, PV_00350F08, 0x00350f08, ssx3_ee::s11::OVERRIDE_00350F08, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00356e60, PV_00356E60, 0x00356e60, ssx3_ee::s11::OVERRIDE_00356E60, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00348fa0, PV_00348FA0, 0x00348fa0, ssx3_ee::s11::OVERRIDE_00348FA0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00349db0, PV_00349DB0, 0x00349db0, ssx3_ee::s11::OVERRIDE_00349DB0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00350b98, PV_00350B98, 0x00350b98, ssx3_ee::s11::OVERRIDE_00350B98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_003506d8, PV_003506D8, 0x003506d8, ssx3_ee::s11::OVERRIDE_003506D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00355118, PV_00355118, 0x00355118, ssx3_ee::s11::OVERRIDE_00355118, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_003a6800, PV_003A6800, 0x003a6800, ssx3_ee::s13::OVERRIDE_003A6800, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026e9b0, PV_0026E9B0, 0x0026e9b0, ssx3_ee::s07::OVERRIDE_0026E9B0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00317908, PV_00317908, 0x00317908, ssx3_ee::s10::OVERRIDE_00317908, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_002c03e8, PV_002C03E8, 0x002c03e8, ssx3_ee::s08::OVERRIDE_002C03E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0014dc80, PV_0014DC80, 0x0014dc80, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0014dfa8, PV_0014DFA8, 0x0014dfa8, ssx3_ee::s01::OVERRIDE_0014DFA8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_002d9d68, PV_002D9D68, 0x002d9d68, ssx3_ee::s09::OVERRIDE_002D9D68, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0030bd20, PV_0030BD20, 0x0030bd20, ssx3_ee::s10::OVERRIDE_0030BD20, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00229e58, PV_00229E58, 0x00229e58, ssx3_ee::s05::OVERRIDE_00229E58, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00344240, PV_00344240, 0x00344240, ssx3_ee::s11::OVERRIDE_00344240, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00357d28, PV_00357D28, 0x00357d28, ssx3_ee::s11::OVERRIDE_00357D28, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026ddc0, PV_0026DDC0, 0x0026ddc0, ssx3_ee::s07::OVERRIDE_0026DDC0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026e340, PV_0026E340, 0x0026e340, ssx3_ee::s07::OVERRIDE_0026E340, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_00103578, PV_00103578, 0x00103578, ssx3_ee::s00::OVERRIDE_00103578, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0026de58, PV_0026DE58, 0x0026de58, ssx3_ee::s07::OVERRIDE_0026DE58, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0012b788, PV_0012B788, 0x0012b788, ssx3_ee::s00::OVERRIDE_0012B788, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_0022e840, PV_0022E840, 0x0022e840, ssx3_ee::s05::OVERRIDE_0022E840, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------
@@ -1149,9 +1146,8 @@ mod tests {
 
     #[test]
     fn snapshot_list_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e5a8__generated);
         store_v0!(t, a_snapshot_list_ctor);
-        run(o, t, 0x0026_e5a8, 40, fakes::kernel_map, &|c, r, seed| {
+        run(t, 0x0026_e5a8, 40, fakes::kernel_map, &|c, r, seed| {
             for w in 0..4 {
                 put32(c, LIST + 4 * w, r.next_u32());
             }
@@ -1163,7 +1159,6 @@ mod tests {
     #[test]
     fn snapshot_list_clear_boundary() {
         run(
-            ssx3_ee::s07::f_0026e5c0__generated,
             a_snapshot_list_clear,
             0x0026_e5c0,
             40,
@@ -1182,48 +1177,32 @@ mod tests {
     /// the middle (the count a real count or random).
     #[test]
     fn snapshot_list_remove_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e608__generated);
         store_v0!(t, a_snapshot_list_remove);
-        run(
-            o,
-            t,
-            0x0026_e608,
-            SEEDS,
-            fakes::kernel_map,
-            &|c, r, seed| {
-                let n = 1 + r.next_u32() as usize % 4;
-                let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
-                let nodes = snapshots(c, &frames);
-                if r.next_u32() % 4 == 0 {
-                    let count = r.next_u32();
-                    put32(c, LIST + LIST_NUM, count);
-                }
-                let node = nodes[r.next_u32() as usize % n];
-                adopt_list(c, seed, &nodes);
-                args(c, &[LIST, node]);
-            },
-        );
+        run(t, 0x0026_e608, SEEDS, fakes::kernel_map, &|c, r, seed| {
+            let n = 1 + r.next_u32() as usize % 4;
+            let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
+            let nodes = snapshots(c, &frames);
+            if r.next_u32() % 4 == 0 {
+                let count = r.next_u32();
+                put32(c, LIST + LIST_NUM, count);
+            }
+            let node = nodes[r.next_u32() as usize % n];
+            adopt_list(c, seed, &nodes);
+            args(c, &[LIST, node]);
+        });
     }
 
     #[test]
     fn snapshot_list_pop_front_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e670__generated);
         store_v0!(t, a_snapshot_list_pop_front);
-        run(
-            o,
-            t,
-            0x0026_e670,
-            SEEDS,
-            fakes::kernel_map,
-            &|c, r, seed| {
-                arm(c);
-                let n = 1 + r.next_u32() as usize % 4;
-                let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
-                let nodes = snapshots(c, &frames);
-                adopt_list(c, seed, &nodes);
-                args(c, &[LIST]);
-            },
-        );
+        run(t, 0x0026_e670, SEEDS, fakes::kernel_map, &|c, r, seed| {
+            arm(c);
+            let n = 1 + r.next_u32() as usize % 4;
+            let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
+            let nodes = snapshots(c, &frames);
+            adopt_list(c, seed, &nodes);
+            args(c, &[LIST]);
+        });
     }
 
     /// Lists of one to five nodes with frames from a small signed set (equal, smaller, greater,
@@ -1231,9 +1210,8 @@ mod tests {
     /// before a greater one, and the walk past nodes whose frame is greater.
     #[test]
     fn snapshot_list_find_by_frame_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e6a0__generated);
         store_v0!(t, a_snapshot_list_find_by_frame);
-        run(o, t, 0x0026_e6a0, 400, fakes::kernel_map, &|c, r, seed| {
+        run(t, 0x0026_e6a0, 400, fakes::kernel_map, &|c, r, seed| {
             let set = [
                 0xffff_fff0u32,
                 0,
@@ -1258,50 +1236,33 @@ mod tests {
     /// The found snapshot with and without a successor.
     #[test]
     fn replay_find_next_snapshot_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e468__generated);
         store_v0!(t, a_find_next_snapshot);
-        run(
-            o,
-            t,
-            0x0026_e468,
-            SEEDS,
-            fakes::kernel_map,
-            &|c, r, seed| {
-                arm(c);
-                found(c, r);
-                adopt_list(c, seed, &[SNAPS]);
-                let frame = r.next_u32();
-                args(c, &[SELF, frame]);
-            },
-        );
+        run(t, 0x0026_e468, SEEDS, fakes::kernel_map, &|c, r, seed| {
+            arm(c);
+            found(c, r);
+            adopt_list(c, seed, &[SNAPS]);
+            let frame = r.next_u32();
+            args(c, &[SELF, frame]);
+        });
     }
 
     /// The found snapshot with and without a predecessor.
     #[test]
     fn replay_find_prev_snapshot_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e490__generated);
         store_v0!(t, a_find_prev_snapshot);
-        run(
-            o,
-            t,
-            0x0026_e490,
-            SEEDS,
-            fakes::kernel_map,
-            &|c, r, seed| {
-                arm(c);
-                found(c, r);
-                adopt_list(c, seed, &[SNAPS]);
-                let frame = r.next_u32();
-                args(c, &[SELF, frame]);
-            },
-        );
+        run(t, 0x0026_e490, SEEDS, fakes::kernel_map, &|c, r, seed| {
+            arm(c);
+            found(c, r);
+            adopt_list(c, seed, &[SNAPS]);
+            let frame = r.next_u32();
+            args(c, &[SELF, frame]);
+        });
     }
 
     /// Both run lists, one of them or neither set.
     #[test]
     fn replay_snap_to_snapshot_boundary() {
         run(
-            ssx3_ee::s07::f_0026e4b8__generated,
             a_snap_to_snapshot,
             0x0026_e4b8,
             SEEDS,
@@ -1324,7 +1285,6 @@ mod tests {
     #[test]
     fn replay_seek_next_snapshot_boundary() {
         run(
-            ssx3_ee::s07::f_0026e528__generated,
             a_seek_next_snapshot,
             0x0026_e528,
             SEEDS,
@@ -1343,7 +1303,6 @@ mod tests {
     #[test]
     fn replay_seek_prev_snapshot_boundary() {
         run(
-            ssx3_ee::s07::f_0026e568__generated,
             a_seek_prev_snapshot,
             0x0026_e568,
             SEEDS,
@@ -1363,7 +1322,6 @@ mod tests {
     #[test]
     fn replay_highlight_slot_clear_boundary() {
         run(
-            ssx3_ee::s07::f_0026e800__generated,
             a_highlight_slot_clear,
             0x0026_e800,
             SEEDS,
@@ -1384,7 +1342,6 @@ mod tests {
     #[test]
     fn replay_highlight_slot_detach_boundary() {
         run(
-            ssx3_ee::s07::f_0026e7f8__generated,
             a_highlight_slot_detach,
             0x0026_e7f8,
             40,
@@ -1400,9 +1357,8 @@ mod tests {
 
     #[test]
     fn replay_stream_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e8e0__generated);
         store_v0!(t, a_replay_stream_ctor);
-        run(o, t, 0x0026_e8e0, 40, fakes::kernel_map, &|c, r, seed| {
+        run(t, 0x0026_e8e0, 40, fakes::kernel_map, &|c, r, seed| {
             for w in 0..6 {
                 put32(c, STREAM + 4 * w, r.next_u32());
             }
@@ -1419,7 +1375,6 @@ mod tests {
     #[test]
     fn replay_highlight_slot_begin_boundary() {
         run(
-            ssx3_ee::s07::f_0026e6e0__generated,
             a_highlight_slot_begin,
             0x0026_e6e0,
             SEEDS,
@@ -1451,9 +1406,8 @@ mod tests {
     /// is at least 5.0, else the time), large and negative; time differences zero and not.
     #[test]
     fn replay_highlight_slot_score_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e838__generated);
         store_v0!(t, a_highlight_slot_score);
-        run(o, t, 0x0026_e838, 600, fakes::kernel_map, &|c, r, seed| {
+        run(t, 0x0026_e838, 600, fakes::kernel_map, &|c, r, seed| {
             arm(c);
             let base = r.next_u32() % 5000;
             let off = pick(r, &[0, 1, 999, 1000, 5000, 0xffff_ffff, 0xffff_f830]);
@@ -1493,7 +1447,6 @@ mod tests {
     #[test]
     fn world_state_notify_objects_restored_boundary() {
         run(
-            ssx3_ee::s07::f_0026de58__generated,
             a_notify_objects_restored,
             0x0026_de58,
             SEEDS,
@@ -1523,7 +1476,6 @@ mod tests {
     #[test]
     fn world_state_read_objects_boundary() {
         run(
-            ssx3_ee::s07::f_0026ddc0__generated,
             a_read_objects,
             0x0026_ddc0,
             SEEDS,
@@ -1544,32 +1496,25 @@ mod tests {
     /// negative, large).
     #[test]
     fn world_state_create_object_boundary() {
-        run(
-            ssx3_ee::s07::f_0026ded8__generated,
-            a_create_object,
-            0x0026_ded8,
-            400,
-            map_create,
-            &|c, r, _| {
-                elf_image(c);
-                arm(c);
-                let ty = match r.next_u32() % 30 {
-                    t @ 0..=22 => t,
-                    23 => 23,
-                    24 => 0xffff_ffff,
-                    25 => 0xffff_8000,
-                    26 => 0x7fff_ffff,
-                    _ => 22,
-                };
-                put32(c, A_TYPE, ty);
-                let object = pick(r, &[0, DF_OBJ]);
-                put32(c, A_DEAD_FADE, object);
-                put32(c, DF_OBJ + NODE_VTABLE, DF_VT);
-                slot(c, r, DF_VT, 8, fakes::FAKE);
-                let (this, bucket) = (r.next_u32(), r.next_u32());
-                args(c, &[this, bucket, STREAM]);
-            },
-        );
+        run(a_create_object, 0x0026_ded8, 400, map_create, &|c, r, _| {
+            elf_image(c);
+            arm(c);
+            let ty = match r.next_u32() % 30 {
+                t @ 0..=22 => t,
+                23 => 23,
+                24 => 0xffff_ffff,
+                25 => 0xffff_8000,
+                26 => 0x7fff_ffff,
+                _ => 22,
+            };
+            put32(c, A_TYPE, ty);
+            let object = pick(r, &[0, DF_OBJ]);
+            put32(c, A_DEAD_FADE, object);
+            put32(c, DF_OBJ + NODE_VTABLE, DF_VT);
+            slot(c, r, DF_VT, 8, fakes::FAKE);
+            let (this, bucket) = (r.next_u32(), r.next_u32());
+            args(c, &[this, bucket, STREAM]);
+        });
     }
 
     /// Counts 0, 1, 2, 3 and negative; handles whose set is missing, whose reference is empty or
@@ -1577,7 +1522,6 @@ mod tests {
     #[test]
     fn world_state_read_dead_objects_boundary() {
         run(
-            ssx3_ee::s07::f_0026e340__generated,
             a_read_dead_objects,
             0x0026_e340,
             SEEDS,
@@ -1607,7 +1551,6 @@ mod tests {
     #[test]
     fn world_state_read_boundary() {
         run(
-            ssx3_ee::s07::f_0026dbf0__generated,
             a_world_state_read,
             0x0026_dbf0,
             60,

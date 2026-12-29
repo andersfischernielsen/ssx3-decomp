@@ -1094,7 +1094,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -1227,7 +1226,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if !gate_on($c) {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1545,7 +1544,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1607,15 +1606,8 @@ mod tests {
         r
     }
 
-    fn run_at(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_at(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1628,11 +1620,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write32(RESULT, c.f[0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write32(RESULT, c.f[0]);
@@ -1641,12 +1629,7 @@ mod tests {
     }
 
     macro_rules! pair_v0_64 {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1659,34 +1642,26 @@ mod tests {
     // Leaf: reads one float from +0x62bc + channel*0x10; input high word of a1 is ignored.
 
     pair_f0!(
-        old_get_channel_volume,
         new_get_channel_volume,
-        ssx3_ee::s07::f_00287920__generated,
         a_ssx_audio_system_get_channel_volume
     );
 
     #[test]
     fn ssx_audio_system_get_channel_volume_boundary() {
-        run_at(
-            old_get_channel_volume,
-            new_get_channel_volume,
-            0x0028_7920,
-            40,
-            &|c, r, seed| {
-                let this = DATA + 0x20000;
-                let channel = seed % 8;
-                for i in 0..8u32 {
-                    put32(c, this + i * 0x10 + CHANNEL_VOLUME_BASE, r.next_u32());
-                }
-                c.g[A0][0] = sx(this);
-                let high = if seed & 1 == 0 {
-                    0
-                } else {
-                    0x1234_0000_0000u64
-                };
-                c.g[A1][0] = high | channel as u64;
-            },
-        );
+        run_at(new_get_channel_volume, 0x0028_7920, 40, &|c, r, seed| {
+            let this = DATA + 0x20000;
+            let channel = seed % 8;
+            for i in 0..8u32 {
+                put32(c, this + i * 0x10 + CHANNEL_VOLUME_BASE, r.next_u32());
+            }
+            c.g[A0][0] = sx(this);
+            let high = if seed & 1 == 0 {
+                0
+            } else {
+                0x1234_0000_0000u64
+            };
+            c.g[A1][0] = high | channel as u64;
+        });
     }
 
     // --- SSXAudioSystem_SetFadeMode ------------------------------------------------------------
@@ -1698,7 +1673,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_set_fade_mode_boundary() {
         run_at(
-            ssx3_ee::s07::f_00287f00__generated,
             a_ssx_audio_system_set_fade_mode,
             0x0028_7f00,
             96,
@@ -1744,44 +1718,38 @@ mod tests {
 
     #[test]
     fn midi_banks_base_dtor_boundary() {
-        run_at(
-            ssx3_ee::s07::f_0028fea0__generated,
-            a_midi_banks_base_dtor,
-            0x0028_fea0,
-            64,
-            &|c, r, seed| {
-                put_words(c, VT_BANKSYS_SOUNDSYS, &RODATA_BANKSYS_SOUNDSYS);
-                put_words(c, VT_BANKSYS_BANKMANAGER, &RODATA_BANKSYS_BANKMANAGER);
-                let banks = DATA + 0x20000;
-                let owner = DATA + 0x21000;
-                let sub = DATA + 0x22000;
-                fill(c, r, banks, 0x100 / 4);
-                fill(c, r, owner, 0xac0 / 4);
-                fill(c, r, sub, 0x100 / 4);
-                put32(c, banks, owner);
-                let ptr4 = if seed % 3 == 0 { 0 } else { DATA + 0x23000 };
-                let ptr8 = if seed % 5 == 0 { 0 } else { DATA + 0x23100 };
-                put32(c, banks + 4, ptr4);
-                put32(c, banks + 8, ptr8);
-                put32(c, owner + BANK_MONITOR_OFFSET, sub);
-                put32(c, owner + BANK_MONITOR_VTABLE, DATA + 0x24000);
-                put32(c, owner + 0x1d4, DATA + 0x24100);
-                put32(c, sub + 4, DATA + 0x24200);
-                let flags = match seed % 8 {
-                    0 => 0u64,
-                    1 => 1u64,
-                    2 => 2u64,
-                    3 => 3u64,
-                    4 => 0x0000_0001_0000_0000u64,
-                    5 => 0x0000_0001_0000_0003u64,
-                    6 => 0xffff_ffff_ffff_fffeu64,
-                    _ => 0xffff_ffff_ffff_ffffu64,
-                };
-                c.g[A0][0] = sx(banks);
-                c.g[A1][0] = flags;
-                adopt_vbases(c, seed, &[banks, owner + BANK_MONITOR_OFFSET]);
-            },
-        );
+        run_at(a_midi_banks_base_dtor, 0x0028_fea0, 64, &|c, r, seed| {
+            put_words(c, VT_BANKSYS_SOUNDSYS, &RODATA_BANKSYS_SOUNDSYS);
+            put_words(c, VT_BANKSYS_BANKMANAGER, &RODATA_BANKSYS_BANKMANAGER);
+            let banks = DATA + 0x20000;
+            let owner = DATA + 0x21000;
+            let sub = DATA + 0x22000;
+            fill(c, r, banks, 0x100 / 4);
+            fill(c, r, owner, 0xac0 / 4);
+            fill(c, r, sub, 0x100 / 4);
+            put32(c, banks, owner);
+            let ptr4 = if seed % 3 == 0 { 0 } else { DATA + 0x23000 };
+            let ptr8 = if seed % 5 == 0 { 0 } else { DATA + 0x23100 };
+            put32(c, banks + 4, ptr4);
+            put32(c, banks + 8, ptr8);
+            put32(c, owner + BANK_MONITOR_OFFSET, sub);
+            put32(c, owner + BANK_MONITOR_VTABLE, DATA + 0x24000);
+            put32(c, owner + 0x1d4, DATA + 0x24100);
+            put32(c, sub + 4, DATA + 0x24200);
+            let flags = match seed % 8 {
+                0 => 0u64,
+                1 => 1u64,
+                2 => 2u64,
+                3 => 3u64,
+                4 => 0x0000_0001_0000_0000u64,
+                5 => 0x0000_0001_0000_0003u64,
+                6 => 0xffff_ffff_ffff_fffeu64,
+                _ => 0xffff_ffff_ffff_ffffu64,
+            };
+            c.g[A0][0] = sx(banks);
+            c.g[A1][0] = flags;
+            adopt_vbases(c, seed, &[banks, owner + BANK_MONITOR_OFFSET]);
+        });
     }
 
     // --- Audio_EvalCurve5 ----------------------------------------------------------------------
@@ -1789,47 +1757,36 @@ mod tests {
     // at/above the last key (y[4]), and a large positive bit pattern (y[4]). The trailing
     // `0.0` arm needs an inconsistent table re-read (no fixed curve reaches it).
 
-    pair_f0!(
-        old_audio_eval_curve5,
-        new_audio_eval_curve5,
-        ssx3_ee::s07::f_00290b58__generated,
-        a_audio_eval_curve5
-    );
+    pair_f0!(new_audio_eval_curve5, a_audio_eval_curve5);
 
     #[test]
     fn audio_eval_curve5_boundary() {
-        run_at(
-            old_audio_eval_curve5,
-            new_audio_eval_curve5,
-            0x0029_0b58,
-            120,
-            &|c, r, seed| {
-                let table = DATA + 0x20000;
-                let keys = [
-                    0xc000_0000u32,
-                    0xbf00_0000,
-                    0x0000_0000,
-                    0x3fc0_0000,
-                    0x4080_0000,
-                ];
-                for (i, k) in keys.iter().enumerate() {
-                    put32(c, table + 4 * i as u32, *k);
-                    put32(c, table + 0x14 + 4 * i as u32, r.edge_f32());
-                }
-                let xs = [
-                    0xbf80_0000u32,
-                    0xbe80_0000,
-                    0x3f00_0000,
-                    0x4020_0000,
-                    0xc040_0000,
-                    0x40a0_0000,
-                    0x3fc0_0000,
-                    0x7fc0_0000,
-                ];
-                c.g[A0][0] = sx(table);
-                c.f[12] = xs[(seed as usize) % xs.len()];
-            },
-        );
+        run_at(new_audio_eval_curve5, 0x0029_0b58, 120, &|c, r, seed| {
+            let table = DATA + 0x20000;
+            let keys = [
+                0xc000_0000u32,
+                0xbf00_0000,
+                0x0000_0000,
+                0x3fc0_0000,
+                0x4080_0000,
+            ];
+            for (i, k) in keys.iter().enumerate() {
+                put32(c, table + 4 * i as u32, *k);
+                put32(c, table + 0x14 + 4 * i as u32, r.edge_f32());
+            }
+            let xs = [
+                0xbf80_0000u32,
+                0xbe80_0000,
+                0x3f00_0000,
+                0x4020_0000,
+                0xc040_0000,
+                0x40a0_0000,
+                0x3fc0_0000,
+                0x7fc0_0000,
+            ];
+            c.g[A0][0] = sx(table);
+            c.f[12] = xs[(seed as usize) % xs.len()];
+        });
     }
 
     // --- SSXAudioSystem_PlaySound --------------------------------------------------------------
@@ -1840,7 +1797,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_sound_boundary() {
         run_at(
-            ssx3_ee::s07::f_00290cc0__generated,
             a_ssx_audio_system_play_sound,
             0x0029_0cc0,
             48,
@@ -1915,7 +1871,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_set_player_trick_score_boundary() {
         run_at(
-            ssx3_ee::s07::f_00290f58__generated,
             a_ssx_audio_system_set_player_trick_score,
             0x0029_0f58,
             80,
@@ -1948,7 +1903,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_stop_ambience_loop_boundary() {
         run_at(
-            ssx3_ee::s07::f_002913d8__generated,
             a_ssx_audio_system_stop_ambience_loop,
             0x0029_13d8,
             32,
@@ -1983,16 +1937,13 @@ mod tests {
     // out-of-range ids.
 
     pair_v0_64!(
-        old_get_surface_sound_type,
         new_get_surface_sound_type,
-        ssx3_ee::s07::f_00291710__generated,
         a_ssx_audio_get_surface_sound_type
     );
 
     #[test]
     fn ssx_audio_get_surface_sound_type_boundary() {
         run_at(
-            old_get_surface_sound_type,
             new_get_surface_sound_type,
             0x0029_1710,
             160,
@@ -2050,34 +2001,23 @@ mod tests {
     // --- SSXAudioSystem_GetSurfaceBank ---------------------------------------------------------
     // Leaf: signed 64-bit compare `3 < surface_type`; low-only, high-word and negative values.
 
-    pair_v0_64!(
-        old_get_surface_bank,
-        new_get_surface_bank,
-        ssx3_ee::s07::f_002917b8__generated,
-        a_ssx_audio_system_get_surface_bank
-    );
+    pair_v0_64!(new_get_surface_bank, a_ssx_audio_system_get_surface_bank);
 
     #[test]
     fn ssx_audio_system_get_surface_bank_boundary() {
-        run_at(
-            old_get_surface_bank,
-            new_get_surface_bank,
-            0x0029_17b8,
-            40,
-            &|c, r, seed| {
-                let vals = [
-                    0u64,
-                    3,
-                    4,
-                    0xffff_ffff,
-                    0x0000_0001_0000_0000,
-                    0xffff_ffff_0000_0000,
-                    0xffff_ffff_ffff_ffff,
-                    ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                ];
-                c.g[A1][0] = vals[(seed as usize) % vals.len()];
-            },
-        );
+        run_at(new_get_surface_bank, 0x0029_17b8, 40, &|c, r, seed| {
+            let vals = [
+                0u64,
+                3,
+                4,
+                0xffff_ffff,
+                0x0000_0001_0000_0000,
+                0xffff_ffff_0000_0000,
+                0xffff_ffff_ffff_ffff,
+                ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            ];
+            c.g[A1][0] = vals[(seed as usize) % vals.len()];
+        });
     }
 
     // --- SSXAudioSystem_RestartAllBoardLoops ---------------------------------------------------
@@ -2087,7 +2027,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_restart_all_board_loops_boundary() {
         run_at(
-            ssx3_ee::s07::f_002929d8__generated,
             a_ssx_audio_system_restart_all_board_loops,
             0x0029_29d8,
             48,
@@ -2120,7 +2059,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_start_rider_board_loops_boundary() {
         run_at(
-            ssx3_ee::s07::f_00292a50__generated,
             a_ssx_audio_system_start_rider_board_loops,
             0x0029_2a50,
             64,
@@ -2158,7 +2096,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_kill_rider_timers_boundary() {
         run_at(
-            ssx3_ee::s07::f_00292ae8__generated,
             a_ssx_audio_system_kill_rider_timers,
             0x0029_2ae8,
             32,
@@ -2202,7 +2139,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_stop_board_loops_boundary() {
         run_at(
-            ssx3_ee::s07::f_00292b48__generated,
             a_ssx_audio_system_stop_board_loops,
             0x0029_2b48,
             60,
@@ -2242,67 +2178,56 @@ mod tests {
     // Branches: group 3 dispatch (main state 4 -> 2, high-word-nonzero 4 -> 0, other -> 0),
     // table handler results 0/1/2, out-of-range low ids, high-word and negative group ids.
 
-    pair_v0_64!(
-        old_get_surface_group,
-        new_get_surface_group,
-        ssx3_ee::s07::f_002934d0__generated,
-        a_ssx_audio_get_surface_group
-    );
+    pair_v0_64!(new_get_surface_group, a_ssx_audio_get_surface_group);
 
     #[test]
     fn ssx_audio_get_surface_group_boundary() {
-        run_at(
-            old_get_surface_group,
-            new_get_surface_group,
-            0x0029_34d0,
-            144,
-            &|c, r, seed| {
-                put_words(c, SURFACE_GROUP_TABLE, &SURFACE_GROUP_HANDLERS);
-                let sys = DATA + 0x20000;
-                let rider = DATA + 0x21000 + 0x10 * (seed % 4);
-                fill(c, r, sys, 0x100 / 4);
-                fill(c, r, rider, 0x100 / 4);
-                let ridx = ((rider & 0xffff) >> 4) & 3;
-                for i in 0..4u32 {
-                    put64(
-                        c,
-                        CFG_RIDER_STATE + 8 * i,
-                        0x2000_0000_0000_0000u64 | r.next_u32() as u64,
-                    );
-                }
-                let state = match (seed / 12) % 4 {
-                    0 | 1 => 4u64,
-                    2 => 0x2000_0000_0000_0004u64,
-                    _ => 0x2000_0000_0000_0009u64,
-                };
-                put64(c, CFG_RIDER_STATE + 8 * ridx, state);
-                let group: u64 = match seed % 12 {
-                    0 | 1 | 2 | 3 => 3,
-                    4 => 0,
-                    5 => 1,
-                    6 => 2,
-                    7 => 4,
-                    8 => 9,
-                    9 => 0x100,
-                    10 => 0x0000_0001_0000_0000,
-                    _ => {
-                        if seed % 2 == 0 {
-                            0xffff_ffff_ffff_ffff
-                        } else {
-                            0x0000_0001_0000_0003
-                        }
+        run_at(new_get_surface_group, 0x0029_34d0, 144, &|c, r, seed| {
+            put_words(c, SURFACE_GROUP_TABLE, &SURFACE_GROUP_HANDLERS);
+            let sys = DATA + 0x20000;
+            let rider = DATA + 0x21000 + 0x10 * (seed % 4);
+            fill(c, r, sys, 0x100 / 4);
+            fill(c, r, rider, 0x100 / 4);
+            let ridx = ((rider & 0xffff) >> 4) & 3;
+            for i in 0..4u32 {
+                put64(
+                    c,
+                    CFG_RIDER_STATE + 8 * i,
+                    0x2000_0000_0000_0000u64 | r.next_u32() as u64,
+                );
+            }
+            let state = match (seed / 12) % 4 {
+                0 | 1 => 4u64,
+                2 => 0x2000_0000_0000_0004u64,
+                _ => 0x2000_0000_0000_0009u64,
+            };
+            put64(c, CFG_RIDER_STATE + 8 * ridx, state);
+            let group: u64 = match seed % 12 {
+                0 | 1 | 2 | 3 => 3,
+                4 => 0,
+                5 => 1,
+                6 => 2,
+                7 => 4,
+                8 => 9,
+                9 => 0x100,
+                10 => 0x0000_0001_0000_0000,
+                _ => {
+                    if seed % 2 == 0 {
+                        0xffff_ffff_ffff_ffff
+                    } else {
+                        0x0000_0001_0000_0003
                     }
-                };
-                let high = if seed & 0x20 != 0 {
-                    0x3000_0000_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = sx(sys);
-                c.g[A1][0] = group;
-                c.g[A2][0] = high | rider as u64;
-            },
-        );
+                }
+            };
+            let high = if seed & 0x20 != 0 {
+                0x3000_0000_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = sx(sys);
+            c.g[A1][0] = group;
+            c.g[A2][0] = high | rider as u64;
+        });
     }
 
     // --- SSXAudioSystem_SetRiderAirFlag --------------------------------------------------------
@@ -2312,7 +2237,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_set_rider_air_flag_boundary() {
         run_at(
-            ssx3_ee::s07::f_00294880__generated,
             a_ssx_audio_system_set_rider_air_flag,
             0x0029_4880,
             120,
@@ -2344,7 +2268,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_tick_listener_boundary() {
         run_at(
-            ssx3_ee::s08::f_00294f48__generated,
             a_ssx_audio_system_tick_listener,
             0x0029_4f48,
             48,
@@ -2371,7 +2294,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_stop_object_loop_boundary() {
         run_at(
-            ssx3_ee::s08::f_00297eb8__generated,
             a_ssx_audio_system_stop_object_loop,
             0x0029_7eb8,
             80,

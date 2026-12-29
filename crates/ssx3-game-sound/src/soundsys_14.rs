@@ -1037,7 +1037,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -1116,7 +1115,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1125,7 +1124,7 @@ mod tests {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
                     $(hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );)*
@@ -1253,28 +1252,20 @@ mod tests {
         r
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = base(c, seed, entry);
             fix(c, &mut r, seed);
         });
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1287,11 +1278,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RES, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RES, c.g[V0][0]);
@@ -1310,7 +1297,6 @@ mod tests {
         const VOICE: u32 = DATA + 0x11400;
         const TABLE: u32 = DATA + 0x11800;
         run(
-            ssx3_ee::s08::f_002a68b0__generated,
             a_crowd_audio_update_pitch_bend,
             0x002a_68b0,
             240,
@@ -1368,13 +1354,8 @@ mod tests {
             (-20.0f32).to_bits(),
             (-0.4f32).to_bits(),
         ];
-        v0_pair!(
-            old_290c40,
-            new_290c40,
-            ssx3_ee::s07::f_00290c40__generated,
-            a_ssx_audio_system_get_rider_speed_volume
-        );
-        run(old_290c40, new_290c40, 0x0029_0c40, 120, &|c, r, seed| {
+        v0_pair!(new_290c40, a_ssx_audio_system_get_rider_speed_volume);
+        run(new_290c40, 0x0029_0c40, 120, &|c, r, seed| {
             fill(c, r, RIDER, 0x700 / 4);
             fill(c, r, VT, 0x20 / 4);
             let delta = ((r.next_u32() as i16 as i32) & !3) as i16;
@@ -1399,7 +1380,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_calc_surface_loop_remote_group1_boundary() {
         run(
-            ssx3_ee::s07::f_00293b70__generated,
             a_ssx_audio_system_calc_surface_loop_remote_group1,
             0x0029_3b70,
             60,
@@ -1432,7 +1412,6 @@ mod tests {
         const OUT_V: u32 = DATA + 0x2b000;
         const OUT_P: u32 = DATA + 0x2b008;
         run(
-            ssx3_ee::s07::f_00293dc0__generated,
             a_ssx_audio_system_calc_edge_loop_group1,
             0x0029_3dc0,
             80,
@@ -1493,7 +1472,6 @@ mod tests {
             (-0.3f32).to_bits(),
         ];
         run(
-            ssx3_ee::s08::f_002961f0__generated,
             a_ssxaudiosystem_play_wipeout_crowd_reaction,
             0x0029_61f0,
             200,
@@ -1547,7 +1525,6 @@ mod tests {
         const MGR: u32 = DATA + 0x11000;
         const RIDER: u32 = DATA + 0x18000;
         run_leaf(
-            ssx3_ee::s08::f_0029ab08__generated,
             a_ssx_audio_system_reset_boost_tick_pitch,
             0x0029_ab08,
             64,
@@ -1590,13 +1567,8 @@ mod tests {
             &b"AJ_x"[..],
             &b"Zzz"[..],
         ];
-        v0_pair!(
-            old_29eee0,
-            new_29eee0,
-            ssx3_ee::s08::f_0029eee0__generated,
-            a_ssxaudiosystem_get_speech_category
-        );
-        run(old_29eee0, new_29eee0, 0x0029_eee0, 200, &|c, r, seed| {
+        v0_pair!(new_29eee0, a_ssxaudiosystem_get_speech_category);
+        run(new_29eee0, 0x0029_eee0, 200, &|c, r, seed| {
             fill(c, r, THIS + AUDIO_CATEGORY, 4);
             let s = names[(seed % 10) as usize];
             for (i, b) in s.iter().enumerate() {
@@ -1622,13 +1594,8 @@ mod tests {
     fn ssx_audio_system_get_grunt_voice_boundary() {
         const RIDER: u32 = DATA + 0x18000;
         let chars: [u32; 10] = [14, 16, 21, 0, 15, 1, 13, 0xffff_ffff, 0x8000_0000, 32];
-        v0_pair!(
-            old_29f378,
-            new_29f378,
-            ssx3_ee::s08::f_0029f378__generated,
-            a_ssx_audio_system_get_grunt_voice
-        );
-        run(old_29f378, new_29f378, 0x0029_f378, 140, &|c, r, seed| {
+        v0_pair!(new_29f378, a_ssx_audio_system_get_grunt_voice);
+        run(new_29f378, 0x0029_f378, 140, &|c, r, seed| {
             c.bus.write32(CFG_PLAYER_CHAR, chars[(seed % 10) as usize]);
             c.bus.write32(CFG_CHAR, r.next_u32());
             set_args(c, &[0, RIDER, 0, 0]);
@@ -1646,13 +1613,8 @@ mod tests {
         const ROOT: u32 = DATA + 0x18000;
         const OBJ: u32 = DATA + 0x18100;
         const INST: u32 = DATA + 0x1a000;
-        v0_pair!(
-            old_2a1028,
-            new_2a1028,
-            ssx3_ee::s08::f_002a1028__generated,
-            a_ssx_audio_system_stop_character_speech
-        );
-        run(old_2a1028, new_2a1028, 0x002a_1028, 180, &|c, r, seed| {
+        v0_pair!(new_2a1028, a_ssx_audio_system_stop_character_speech);
+        run(new_2a1028, 0x002a_1028, 180, &|c, r, seed| {
             c.bus.write32(THIS + AUDIO_SOUND_ROOT, ROOT);
             c.bus.write32(ROOT, OBJ);
             let mode = seed % 6;
@@ -1704,13 +1666,8 @@ mod tests {
         const ROOT: u32 = DATA + 0x18000;
         const OBJ: u32 = DATA + 0x18100;
         const INST: u32 = DATA + 0x1a000;
-        v0_pair!(
-            old_2a10c0,
-            new_2a10c0,
-            ssx3_ee::s08::f_002a10c0__generated,
-            a_ssx_audio_system_is_character_speaking
-        );
-        run(old_2a10c0, new_2a10c0, 0x002a_10c0, 160, &|c, r, seed| {
+        v0_pair!(new_2a10c0, a_ssx_audio_system_is_character_speaking);
+        run(new_2a10c0, 0x002a_10c0, 160, &|c, r, seed| {
             c.bus.write32(THIS + AUDIO_SOUND_ROOT, ROOT);
             c.bus.write32(ROOT, OBJ);
             let mode = seed % 5;
@@ -1768,15 +1725,11 @@ mod tests {
             9.0f32.to_bits(),
             0x3f80_0000,
         ];
-        fn old_aect(c: &mut Cpu) {
-            ssx3_ee::s07::f_00290c10__generated(c);
-            c.bus.write64(RES, c.f[0] as u64);
-        }
         fn new_aect(c: &mut Cpu) {
             a_audio_eval_curve_table(c);
             c.bus.write64(RES, c.f[0] as u64);
         }
-        run(old_aect, new_aect, 0x0029_0c10, 80, &|c, r, seed| {
+        run(new_aect, 0x0029_0c10, 80, &|c, r, seed| {
             fill(c, r, TABLE, (5 * AECT_CURVE_SIZE) / 4);
             c.bus.write32(CFG_CURVE, 0);
             let i = seed % 5;
@@ -1814,7 +1767,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_stop_wipeout_loop_boundary() {
         run(
-            ssx3_ee::s08::f_00296e20__generated,
             a_ssx_audio_system_stop_wipeout_loop,
             0x0029_6e20,
             120,
@@ -1825,7 +1777,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_stop_wipeout_loop_2_boundary() {
         run(
-            ssx3_ee::s08::f_00297438__generated,
             a_ssx_audio_system_stop_wipeout_loop_2,
             0x0029_7438,
             120,
@@ -1842,13 +1793,8 @@ mod tests {
     #[test]
     fn ssx_audio_system_get_speech_category_volume_boundary() {
         const THIS: u32 = DATA + 0x11000;
-        v0_pair!(
-            old_29f000,
-            new_29f000,
-            ssx3_ee::s08::f_0029f000__generated,
-            a_ssx_audio_system_get_speech_category_volume
-        );
-        run(old_29f000, new_29f000, 0x0029_f000, 180, &|c, r, seed| {
+        v0_pair!(new_29f000, a_ssx_audio_system_get_speech_category_volume);
+        run(new_29f000, 0x0029_f000, 180, &|c, r, seed| {
             fill(c, r, THIS + AUDIO_CATEGORY_GAIN, 0x10 / 4);
             c.bus.write32(GAME_GP.wrapping_sub(GP_FADE_A), r.f32(5.0));
             c.bus.write32(
@@ -1887,13 +1833,8 @@ mod tests {
     fn ssx_audio_system_get_grunt_bank_id_boundary() {
         const RIDER: u32 = DATA + 0x18000;
         const VT: u32 = DATA + 0x1a000;
-        v0_pair!(
-            old_29f620,
-            new_29f620,
-            ssx3_ee::s08::f_0029f620__generated,
-            a_ssx_audio_system_get_grunt_bank_id
-        );
-        run(old_29f620, new_29f620, 0x0029_f620, 80, &|c, r, seed| {
+        v0_pair!(new_29f620, a_ssx_audio_system_get_grunt_bank_id);
+        run(new_29f620, 0x0029_f620, 80, &|c, r, seed| {
             fill(c, r, VT, 0x40 / 4);
             c.bus.write32(RIDER + RIDER_AUDIO, VT);
             let delta = ((r.next_u32() as i16 as i32) & !3) as i16;
@@ -1924,7 +1865,6 @@ mod tests {
         const VT: u32 = DATA + 0x2a000;
         const POS: u32 = DATA + 0x2c000;
         run(
-            ssx3_ee::s08::f_002a0e70__generated,
             a_ssx_audio_system_rider_say_2077,
             0x002a_0e70,
             240,

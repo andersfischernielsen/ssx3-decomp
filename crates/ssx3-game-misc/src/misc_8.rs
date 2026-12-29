@@ -860,7 +860,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, S0, S1, S2, S6, S7, SP, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -910,14 +909,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1113,12 +1112,6 @@ mod tests {
         s
     }
 
-    fn old_refpack_decode(c: &mut Cpu) {
-        ssx3_ee::s13::f_003b49d0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_refpack_decode(c: &mut Cpu) {
         a_refpack_decode(c);
         let v = c.g[V0][0];
@@ -1136,7 +1129,6 @@ mod tests {
         const DST: u32 = FIX + 0x20000;
         const USED: u32 = FIX + 0x100;
         fakes::boundary_mapped(
-            old_refpack_decode,
             new_refpack_decode,
             240,
             &|c, seed| {
@@ -1155,12 +1147,6 @@ mod tests {
 
     // --- StreamFile_ParseChunks. --------------------------------------------------------------
 
-    fn old_parse_chunks(c: &mut Cpu) {
-        ssx3_ee::s14::f_003dfed0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_parse_chunks(c: &mut Cpu) {
         a_stream_file_parse_chunks(c);
         let v = c.g[V0][0];
@@ -1178,7 +1164,7 @@ mod tests {
     /// and the loop event check (cycles stay below `next_event`).
     #[test]
     fn stream_file_parse_chunks_boundary() {
-        fakes::boundary(old_parse_chunks, new_parse_chunks, 160, &|c, seed| {
+        fakes::boundary(new_parse_chunks, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_PARSE_CHUNKS);
             let this = FIX + 0x1000;
             let header = FIX + 0x2000;
@@ -1296,12 +1282,6 @@ mod tests {
 
     // --- StreamFile_OnRead. -------------------------------------------------------------------
 
-    fn old_on_read(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e0170__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_on_read(c: &mut Cpu) {
         a_stream_file_on_read(c);
         let v = c.g[V0][0];
@@ -1317,7 +1297,7 @@ mod tests {
     /// due in 60 Hz fixtures.
     #[test]
     fn stream_file_on_read_boundary() {
-        fakes::boundary(old_on_read, new_on_read, 160, &|c, seed| {
+        fakes::boundary(new_on_read, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_ON_READ);
             let file = FIX + 0x1000;
             let header = FIX + 0x2000;
@@ -1413,12 +1393,6 @@ mod tests {
 
     // --- StreamFile_StartNextRequest. ---------------------------------------------------------
 
-    fn old_start_next(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e0270__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_start_next(c: &mut Cpu) {
         a_stream_file_start_next_request(c);
         let v = c.g[V0][0];
@@ -1432,7 +1406,7 @@ mod tests {
     /// request branches; the event loops are not present in this body.
     #[test]
     fn stream_file_start_next_request_boundary() {
-        fakes::boundary(old_start_next, new_start_next, 160, &|c, seed| {
+        fakes::boundary(new_start_next, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_START_NEXT);
             let this = FIX + 0x1000;
             let req = FIX + 0x2000;
@@ -1555,12 +1529,6 @@ mod tests {
 
     // --- libpad_SendActDma. -------------------------------------------------------------------
 
-    fn old_send_act_dma(c: &mut Cpu) {
-        ssx3_ee::s15::f_003ff390__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_send_act_dma(c: &mut Cpu) {
         a_libpad_send_act_dma(c);
         let v = c.g[V0][0];
@@ -1574,7 +1542,7 @@ mod tests {
     /// scePrintf. The 16-byte DMA record is journalled by the fake.
     #[test]
     fn libpad_send_act_dma_boundary() {
-        fakes::boundary(old_send_act_dma, new_send_act_dma, 160, &|c, seed| {
+        fakes::boundary(new_send_act_dma, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SEND_ACT_DMA);
             let case = seed % 10;
             let port = (seed / 2) % 2;
@@ -1637,12 +1605,6 @@ mod tests {
 
     // --- scePadSetActDirect. ------------------------------------------------------------------
 
-    fn old_set_act_direct(c: &mut Cpu) {
-        ssx3_ee::s15::f_00400190__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_set_act_direct(c: &mut Cpu) {
         a_sce_pad_set_act_direct(c);
         let v = c.g[V0][0];
@@ -1656,7 +1618,7 @@ mod tests {
     /// Not reached: the copy-loop event check (cycles stay below `next_event`).
     #[test]
     fn sce_pad_set_act_direct_boundary() {
-        fakes::boundary(old_set_act_direct, new_set_act_direct, 120, &|c, seed| {
+        fakes::boundary(new_set_act_direct, 120, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SET_ACT_DIRECT);
             let case = seed % 8;
             let port = seed % 2;

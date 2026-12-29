@@ -89,7 +89,7 @@ pub(crate) fn boot(
     skip_movies: bool,
     code_plugins: Vec<Box<dyn ssx3_plugin::Plugin>>,
 ) -> (Box<Cpu>, ssx3_plugin::Loaded) {
-    machine::register_functions(&ssx3_ee::FUNCTIONS);
+    machine::register_functions(ssx3_game_base::ports::ranges());
     // Hand-written replacements (crates/ssx3-game); SSX3_NO_OVERRIDES=1 runs
     // the generated code everywhere.
     let n = ssx3_game::install();

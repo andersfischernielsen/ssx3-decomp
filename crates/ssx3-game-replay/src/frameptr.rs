@@ -1546,7 +1546,6 @@ mod tests {
     use ssx3_game_base::replay::{
         HIGHLIGHTS, Replay, ReplayFrame, ReplayFrameList, ReplayHighlight,
     };
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const THE_WORLD: u32 = 0x004a_47b8;
@@ -1641,15 +1640,8 @@ mod tests {
         fakes::fake_call(c, target);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1686,7 +1678,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1694,30 +1686,30 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gate_fakes! {
-        (fk_stream_ctor, PV_STREAM_CTOR, REPLAY_STREAM_CTOR, ssx3_ee::s07::OVERRIDE_0026E8E0, ssx3_ee::s07::f_0026e8e0__generated),
-        (fk_world_reset, PV_WORLD_RESET, WORLD_STATE_STREAM_RESET, ssx3_ee::s07::OVERRIDE_0026D628, ssx3_ee::s07::f_0026d628__generated),
-        (fk_alloc_buffer, PV_ALLOC_BUFFER, REPLAY_STREAM_ALLOC_BUFFER, ssx3_ee::s07::OVERRIDE_0026E908, ssx3_ee::s07::f_0026e908__generated),
-        (fk_free_buffer, PV_FREE_BUFFER, REPLAY_STREAM_FREE_BUFFER, ssx3_ee::s07::OVERRIDE_0026E968, ssx3_ee::s07::f_0026e968__generated),
-        (fk_set_state, PV_SET_STATE, REPLAY_SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_ee::s07::f_0026f4a0__generated),
-        (fk_reset, PV_RESET, REPLAY_RESET, ssx3_ee::s07::OVERRIDE_0026F228, ssx3_ee::s07::f_0026f228__generated),
-        (fk_list_clear, PV_LIST_CLEAR, SNAPSHOT_LIST_CLEAR, ssx3_ee::s07::OVERRIDE_0026E5C0, ssx3_ee::s07::f_0026e5c0__generated),
-        (fk_apply_camera, PV_APPLY_CAMERA, REPLAY_APPLY_CAMERA, ssx3_ee::s07::OVERRIDE_0026EDD8, ssx3_ee::s07::f_0026edd8__generated),
-        (fk_new, PV_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
-        (fk_mem_free, PV_MEM_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
-        (fk_copy, PV_COPY, REPLAY_STREAM_WRITE, ssx3_ee::s14::OVERRIDE_003E6574, ssx3_ee::s14::f_003e6574__generated),
-        (fk_resolve, PV_RESOLVE, RESOLVE_HANDLE, ssx3_ee::s11::OVERRIDE_003512C0, ssx3_ee::s11::f_003512c0__generated),
-        (fk_mask1, PV_MASK1, CAMERA_TRIGGER_MAN_UPDATE_MASK1, ssx3_ee::s02::OVERRIDE_0016D1D8, ssx3_ee::s02::f_0016d1d8__generated),
-        (fk_in_game, PV_IN_GAME, CAMERA_TRIGGER_MAN_SET_IN_GAME_TRIGGERS, ssx3_ee::s02::OVERRIDE_0016D1B8, ssx3_ee::s02::f_0016d1b8__generated),
-        (fk_begin_script, PV_BEGIN_SCRIPT, CAMERA_BEGIN_SCRIPT, ssx3_ee::s01::OVERRIDE_00161FA0, ssx3_ee::s01::f_00161fa0__generated),
-        (fk_set_owner, PV_SET_OWNER, CAMERA_SET_OWNER, ssx3_ee::s01::OVERRIDE_00161F50, ssx3_ee::s01::f_00161f50__generated),
-        (fk_input, PV_INPUT, RIDER_SET_INPUT_ENABLED, ssx3_ee::s01::OVERRIDE_0015DFD8, ssx3_ee::s01::f_0015dfd8__generated),
+        (fk_stream_ctor, PV_STREAM_CTOR, REPLAY_STREAM_CTOR, ssx3_ee::s07::OVERRIDE_0026E8E0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_world_reset, PV_WORLD_RESET, WORLD_STATE_STREAM_RESET, ssx3_ee::s07::OVERRIDE_0026D628, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_alloc_buffer, PV_ALLOC_BUFFER, REPLAY_STREAM_ALLOC_BUFFER, ssx3_ee::s07::OVERRIDE_0026E908, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_free_buffer, PV_FREE_BUFFER, REPLAY_STREAM_FREE_BUFFER, ssx3_ee::s07::OVERRIDE_0026E968, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_state, PV_SET_STATE, REPLAY_SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_reset, PV_RESET, REPLAY_RESET, ssx3_ee::s07::OVERRIDE_0026F228, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_clear, PV_LIST_CLEAR, SNAPSHOT_LIST_CLEAR, ssx3_ee::s07::OVERRIDE_0026E5C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_apply_camera, PV_APPLY_CAMERA, REPLAY_APPLY_CAMERA, ssx3_ee::s07::OVERRIDE_0026EDD8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_new, PV_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_mem_free, PV_MEM_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_copy, PV_COPY, REPLAY_STREAM_WRITE, ssx3_ee::s14::OVERRIDE_003E6574, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_resolve, PV_RESOLVE, RESOLVE_HANDLE, ssx3_ee::s11::OVERRIDE_003512C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_mask1, PV_MASK1, CAMERA_TRIGGER_MAN_UPDATE_MASK1, ssx3_ee::s02::OVERRIDE_0016D1D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_in_game, PV_IN_GAME, CAMERA_TRIGGER_MAN_SET_IN_GAME_TRIGGERS, ssx3_ee::s02::OVERRIDE_0016D1B8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_begin_script, PV_BEGIN_SCRIPT, CAMERA_BEGIN_SCRIPT, ssx3_ee::s01::OVERRIDE_00161FA0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_owner, PV_SET_OWNER, CAMERA_SET_OWNER, ssx3_ee::s01::OVERRIDE_00161F50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_input, PV_INPUT, RIDER_SET_INPUT_ENABLED, ssx3_ee::s01::OVERRIDE_0015DFD8, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------
@@ -1753,9 +1745,8 @@ mod tests {
     /// Several streams, their buffers set or not.
     #[test]
     fn world_state_stream_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026d5e8__generated);
         store_v0!(t, a_world_state_stream_ctor);
-        run(o, t, 0x0026_d5e8, 40, &|c, r, _| {
+        run(t, 0x0026_d5e8, 40, &|c, r, _| {
             arm(c);
             put32(c, SELF, r.next_u32());
             args(c, &[SELF]);
@@ -1764,28 +1755,21 @@ mod tests {
 
     #[test]
     fn replay_stream_alloc_buffer_boundary() {
-        run(
-            ssx3_ee::s07::f_0026e908__generated,
-            a_alloc_buffer,
-            0x0026_e908,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                for w in 0..6 {
-                    put32(c, SELF + 4 * w, r.next_u32());
-                }
-                let size = r.next_u32();
-                maybe_adopt_frame(c, r, SELF);
-                args(c, &[SELF, size]);
-            },
-        );
+        run(a_alloc_buffer, 0x0026_e908, SEEDS, &|c, r, _| {
+            arm(c);
+            for w in 0..6 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            let size = r.next_u32();
+            maybe_adopt_frame(c, r, SELF);
+            args(c, &[SELF, size]);
+        });
     }
 
     #[test]
     fn replay_stream_set_buffer_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e950__generated);
         store_v0!(t, a_set_buffer);
-        run(o, t, 0x0026_e950, SEEDS, &|c, r, _| {
+        run(t, 0x0026_e950, SEEDS, &|c, r, _| {
             for w in 0..6 {
                 put32(c, SELF + 4 * w, r.next_u32());
             }
@@ -1800,29 +1784,22 @@ mod tests {
     /// A buffer (freed, then cleared) and none (cleared only).
     #[test]
     fn replay_stream_free_buffer_boundary() {
-        run(
-            ssx3_ee::s07::f_0026e968__generated,
-            a_free_buffer,
-            0x0026_e968,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                for w in 0..6 {
-                    put32(c, SELF + 4 * w, r.next_u32());
-                }
-                let buf = pick(r, &[0, DATA + 0x1000, 0xffff_0000]);
-                put32(c, SELF + RS_BEGIN, buf);
-                maybe_adopt_frame(c, r, SELF);
-                args(c, &[SELF]);
-            },
-        );
+        run(a_free_buffer, 0x0026_e968, SEEDS, &|c, r, _| {
+            arm(c);
+            for w in 0..6 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            let buf = pick(r, &[0, DATA + 0x1000, 0xffff_0000]);
+            put32(c, SELF + RS_BEGIN, buf);
+            maybe_adopt_frame(c, r, SELF);
+            args(c, &[SELF]);
+        });
     }
 
     #[test]
     fn replay_stream_rewind_read_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e9b0__generated);
         store_v0!(t, a_rewind_read);
-        run(o, t, 0x0026_e9b0, SEEDS, &|c, r, _| {
+        run(t, 0x0026_e9b0, SEEDS, &|c, r, _| {
             for w in 0..6 {
                 put32(c, SELF + 4 * w, r.next_u32());
             }
@@ -1833,9 +1810,8 @@ mod tests {
 
     #[test]
     fn replay_stream_read_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026ea20__generated);
         store_v0!(t, a_read);
-        run(o, t, 0x0026_ea20, SEEDS, &|c, r, _| {
+        run(t, 0x0026_ea20, SEEDS, &|c, r, _| {
             arm(c);
             for w in 0..6 {
                 put32(c, SELF + 4 * w, r.next_u32());
@@ -1853,9 +1829,8 @@ mod tests {
     /// put back.
     #[test]
     fn replay_stream_peek_int_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026ea68__generated);
         store_v0!(t, a_peek_int);
-        run(o, t, 0x0026_ea68, SEEDS, &|c, r, _| {
+        run(t, 0x0026_ea68, SEEDS, &|c, r, _| {
             vtable(c, r, SELF);
             for w in 1..6 {
                 put32(c, SELF + 4 * w, r.next_u32());
@@ -1872,9 +1847,8 @@ mod tests {
     /// column entry's high bits zero (none) or not (`(entry >> 8) << 2`).
     #[test]
     fn replay_stream_read_object_ref_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026eb48__generated);
         store_v0!(t, a_read_object_ref);
-        run(o, t, 0x0026_eb48, 400, &|c, r, seed| {
+        run(t, 0x0026_eb48, 400, &|c, r, seed| {
             arm(c);
             vtable(c, r, SELF);
             world(c, r, 0);
@@ -1897,66 +1871,42 @@ mod tests {
 
     #[test]
     fn replay_stream_write_object_ref_boundary() {
-        run(
-            ssx3_ee::s07::f_0026ecd8__generated,
-            a_write_object_ref,
-            0x0026_ecd8,
-            SEEDS,
-            &|c, r, _| {
-                vtable(c, r, SELF);
-                let obj = pick(r, &[0, TARGET]);
-                put32(c, TARGET + OBJ_ID, r.next_u32());
-                args(c, &[SELF, obj]);
-            },
-        );
+        run(a_write_object_ref, 0x0026_ecd8, SEEDS, &|c, r, _| {
+            vtable(c, r, SELF);
+            let obj = pick(r, &[0, TARGET]);
+            put32(c, TARGET + OBJ_ID, r.next_u32());
+            args(c, &[SELF, obj]);
+        });
     }
 
     /// A node with no object, and with one.
     #[test]
     fn replay_stream_write_node_ref_boundary() {
-        run(
-            ssx3_ee::s07::f_0026ed28__generated,
-            a_write_node_ref,
-            0x0026_ed28,
-            SEEDS,
-            &|c, r, _| {
-                vtable(c, r, SELF);
-                let obj = pick(r, &[0, TARGET]);
-                put32(c, TARGET + 0x400 + NODE_OBJECT, obj);
-                put32(c, TARGET + OBJ_ID, r.next_u32());
-                put32(c, TARGET + OBJ_TYPE, r.next_u32());
-                args(c, &[SELF, TARGET + 0x400]);
-            },
-        );
+        run(a_write_node_ref, 0x0026_ed28, SEEDS, &|c, r, _| {
+            vtable(c, r, SELF);
+            let obj = pick(r, &[0, TARGET]);
+            put32(c, TARGET + 0x400 + NODE_OBJECT, obj);
+            put32(c, TARGET + OBJ_ID, r.next_u32());
+            put32(c, TARGET + OBJ_TYPE, r.next_u32());
+            args(c, &[SELF, TARGET + 0x400]);
+        });
     }
 
     #[test]
     fn snapshot_empty_hook_a_boundary() {
-        run(
-            ssx3_ee::s07::f_0026ed88__generated,
-            a_snapshot_empty_hook_a,
-            0x0026_ed88,
-            20,
-            &|_, _, _| {},
-        );
+        run(a_snapshot_empty_hook_a, 0x0026_ed88, 20, &|_, _, _| {});
     }
 
     /// Camera indices across the wrap (8 -> 0), a negative one and the extremes.
     #[test]
     fn replay_next_camera_boundary() {
-        run(
-            ssx3_ee::s07::f_0026ed98__generated,
-            a_next_camera,
-            0x0026_ed98,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let i = pick(r, &[0, 1, 7, 8, 0xffff_ffff, 0x7fff_ffff, 0x8000_0000, 100]);
-                put32(c, SELF + R_CAMERA, i);
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF]);
-            },
-        );
+        run(a_next_camera, 0x0026_ed98, SEEDS, &|c, r, _| {
+            arm(c);
+            let i = pick(r, &[0, 1, 7, 8, 0xffff_ffff, 0x7fff_ffff, 0x8000_0000, 100]);
+            put32(c, SELF + R_CAMERA, i);
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF]);
+        });
     }
 
     /// No, one, several and a negative number of riders; every camera index of the table.
@@ -1964,13 +1914,7 @@ mod tests {
     /// written back).
     #[test]
     fn replay_apply_camera_boundary() {
-        fn old(c: &mut Cpu) {
-            for i in 0..4 {
-                c.release_object(RIDERS + 0x100 * i);
-            }
-            ssx3_ee::s07::f_0026edd8__generated(c)
-        }
-        run(old, a_apply_camera, 0x0026_edd8, SEEDS, &|c, r, _| {
+        run(a_apply_camera, 0x0026_edd8, SEEDS, &|c, r, _| {
             elf_image(c);
             arm(c);
             let n = pick(r, &[0, 1, 3, 4, 0xffff_ffff]);
@@ -1991,41 +1935,28 @@ mod tests {
 
     #[test]
     fn replay_enable_replay_cameras_boundary() {
-        run(
-            ssx3_ee::s07::f_0026ee68__generated,
-            a_enable_replay_cameras,
-            0x0026_ee68,
-            40,
-            &|c, _, _| {
-                arm(c);
-                args(c, &[SELF]);
-            },
-        );
+        run(a_enable_replay_cameras, 0x0026_ee68, 40, &|c, _, _| {
+            arm(c);
+            args(c, &[SELF]);
+        });
     }
 
     #[test]
     fn replay_restore_game_cameras_boundary() {
-        run(
-            ssx3_ee::s07::f_0026eea0__generated,
-            a_restore_game_cameras,
-            0x0026_eea0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let n = pick(r, &[0, 1, 3, 4, 0xffff_ffff]);
-                world(c, r, n);
-                put32(c, SELF + R_CAMERA, r.next_u32());
-                maybe_adopt_replay(c, r, SELF);
-                maybe_adopt_views(c, r);
-                args(c, &[SELF]);
-            },
-        );
+        run(a_restore_game_cameras, 0x0026_eea0, SEEDS, &|c, r, _| {
+            arm(c);
+            let n = pick(r, &[0, 1, 3, 4, 0xffff_ffff]);
+            world(c, r, n);
+            put32(c, SELF + R_CAMERA, r.next_u32());
+            maybe_adopt_replay(c, r, SELF);
+            maybe_adopt_views(c, r);
+            args(c, &[SELF]);
+        });
     }
 
     #[test]
     fn replay_enable_instant_replay_cameras_boundary() {
         run(
-            ssx3_ee::s07::f_0026ef30__generated,
             a_enable_instant_replay_cameras,
             0x0026_ef30,
             SEEDS,
@@ -2042,7 +1973,6 @@ mod tests {
     #[test]
     fn replay_restore_instant_replay_cameras_boundary() {
         run(
-            ssx3_ee::s07::f_0026ef80__generated,
             a_restore_instant_replay_cameras,
             0x0026_ef80,
             40,
@@ -2058,58 +1988,40 @@ mod tests {
     /// The fixed number of streams (ten): the loop runs ten times, then the reset.
     #[test]
     fn replay_init_boundary() {
-        run(
-            ssx3_ee::s07::f_0026f180__generated,
-            a_init,
-            0x0026_f180,
-            40,
-            &|c, r, _| {
-                arm(c);
-                for w in 0..8 {
-                    put32(c, SELF + 4 * w, r.next_u32());
-                }
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF]);
-            },
-        );
+        run(a_init, 0x0026_f180, 40, &|c, r, _| {
+            arm(c);
+            for w in 0..8 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF]);
+        });
     }
 
     /// No, one, several, a negative count of streams.
     #[test]
     fn replay_free_buffers_boundary() {
-        run(
-            ssx3_ee::s07::f_0026f428__generated,
-            a_free_buffers,
-            0x0026_f428,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let n = pick(r, &[0, 1, 3, 10, 0xffff_ffff]);
-                put32(c, SELF + R_STREAM_COUNT, n);
-                put32(c, SELF + R_STREAM_SIZE, r.next_u32());
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF]);
-            },
-        );
+        run(a_free_buffers, 0x0026_f428, SEEDS, &|c, r, _| {
+            arm(c);
+            let n = pick(r, &[0, 1, 3, 10, 0xffff_ffff]);
+            put32(c, SELF + R_STREAM_COUNT, n);
+            put32(c, SELF + R_STREAM_SIZE, r.next_u32());
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF]);
+        });
     }
 
     /// States 10 (moves on), 14 and 15 (ignored by the old body, no effect either way), others.
     #[test]
     fn replay_advance_from_state10_boundary() {
-        run(
-            ssx3_ee::s07::f_0026f7b8__generated,
-            a_advance_from_state10,
-            0x0026_f7b8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let x = r.next_u32();
-                let s = pick(r, &[10, 10, 11, 14, 15, 0, 13, 16, 0xffff_ffff, x]);
-                put32(c, SELF + R_STATE, s);
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF]);
-            },
-        );
+        run(a_advance_from_state10, 0x0026_f7b8, SEEDS, &|c, r, _| {
+            arm(c);
+            let x = r.next_u32();
+            let s = pick(r, &[10, 10, 11, 14, 15, 0, 13, 16, 0xffff_ffff, x]);
+            put32(c, SELF + R_STATE, s);
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF]);
+        });
     }
 
     // =============================================================================================
@@ -2194,7 +2106,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE2) != MAGIC2 {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     answer2(c, $addr);
                 }
@@ -2202,56 +2114,56 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm2(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE2, MAGIC2);
             }
         };
     }
 
     gate2_fakes! {
-        (fk2_world_state_stream_ctor, PV2_WORLD_STATE_STREAM_CTOR, WORLD_STATE_STREAM_CTOR, ssx3_ee::s07::OVERRIDE_0026D5E8, ssx3_ee::s07::f_0026d5e8__generated),
-        (fk2_snapshot_list_ctor, PV2_SNAPSHOT_LIST_CTOR, SNAPSHOT_LIST_CTOR, ssx3_ee::s07::OVERRIDE_0026E5A8, ssx3_ee::s07::f_0026e5a8__generated),
-        (fk2_snapshot_list_push_back, PV2_SNAPSHOT_LIST_PUSH_BACK, SNAPSHOT_LIST_PUSH_BACK, ssx3_ee::s07::OVERRIDE_0026E5D0, ssx3_ee::s07::f_0026e5d0__generated),
-        (fk2_snapshot_list_clear, PV2_SNAPSHOT_LIST_CLEAR, SNAPSHOT_LIST_CLEAR, ssx3_ee::s07::OVERRIDE_0026E5C0, ssx3_ee::s07::f_0026e5c0__generated),
-        (fk2_highlight_slot_init, PV2_HIGHLIGHT_SLOT_INIT, HIGHLIGHT_SLOT_INIT, ssx3_ee::s07::OVERRIDE_00272288, ssx3_ee::s07::f_00272288__generated),
-        (fk2_replay_empty_reset_hook, PV2_REPLAY_EMPTY_RESET_HOOK, REPLAY_EMPTY_RESET_HOOK, ssx3_ee::s07::OVERRIDE_0026F498, ssx3_ee::s07::f_0026f498__generated),
-        (fk2_replay_set_state, PV2_REPLAY_SET_STATE, REPLAY_SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_ee::s07::f_0026f4a0__generated),
-        (fk2_replay_end_playback, PV2_REPLAY_END_PLAYBACK, REPLAY_END_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F980, ssx3_ee::s07::f_0026f980__generated),
-        (fk2_replay_free_buffers, PV2_REPLAY_FREE_BUFFERS, REPLAY_FREE_BUFFERS, ssx3_ee::s07::OVERRIDE_0026F428, ssx3_ee::s07::f_0026f428__generated),
-        (fk2_replay_save_resume_snapshot, PV2_REPLAY_SAVE_RESUME_SNAPSHOT, REPLAY_SAVE_RESUME_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026F7F8, ssx3_ee::s07::f_0026f7f8__generated),
-        (fk2_replay_begin_playback, PV2_REPLAY_BEGIN_PLAYBACK, REPLAY_BEGIN_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F8A0, ssx3_ee::s07::f_0026f8a0__generated),
-        (fk2_replay_handle_input, PV2_REPLAY_HANDLE_INPUT, REPLAY_HANDLE_INPUT, ssx3_ee::s07::OVERRIDE_0026FB88, ssx3_ee::s07::f_0026fb88__generated),
-        (fk2_replay_process_command, PV2_REPLAY_PROCESS_COMMAND, REPLAY_PROCESS_COMMAND, ssx3_ee::s07::OVERRIDE_0026FE50, ssx3_ee::s07::f_0026fe50__generated),
-        (fk2_replay_next_camera, PV2_REPLAY_NEXT_CAMERA, REPLAY_NEXT_CAMERA, ssx3_ee::s07::OVERRIDE_0026ED98, ssx3_ee::s07::f_0026ed98__generated),
-        (fk2_replay_enable_replay_cameras, PV2_REPLAY_ENABLE_REPLAY_CAMERAS, REPLAY_ENABLE_REPLAY_CAMERAS, ssx3_ee::s07::OVERRIDE_0026EE68, ssx3_ee::s07::f_0026ee68__generated),
-        (fk2_replay_enable_instant_replay_cameras, PV2_REPLAY_ENABLE_INSTANT_REPLAY_CAMERAS, REPLAY_ENABLE_INSTANT_REPLAY_CAMERAS, ssx3_ee::s07::OVERRIDE_0026EF30, ssx3_ee::s07::f_0026ef30__generated),
-        (fk2_replay_record_snapshot, PV2_REPLAY_RECORD_SNAPSHOT, REPLAY_RECORD_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026D760, ssx3_ee::s07::f_0026d760__generated),
-        (fk2_replay_add_snapshot, PV2_REPLAY_ADD_SNAPSHOT, REPLAY_ADD_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026D740, ssx3_ee::s07::f_0026d740__generated),
-        (fk2_replay_restore_snapshot, PV2_REPLAY_RESTORE_SNAPSHOT, REPLAY_RESTORE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026DB88, ssx3_ee::s07::f_0026db88__generated),
-        (fk2_replay_free_snapshot, PV2_REPLAY_FREE_SNAPSHOT, REPLAY_FREE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_00270238, ssx3_ee::s07::f_00270238__generated),
-        (fk2_replay_prune_snapshots, PV2_REPLAY_PRUNE_SNAPSHOTS, REPLAY_PRUNE_SNAPSHOTS, ssx3_ee::s07::OVERRIDE_00270538, ssx3_ee::s07::f_00270538__generated),
-        (fk2_replay_cancel_instant_replay, PV2_REPLAY_CANCEL_INSTANT_REPLAY, REPLAY_CANCEL_INSTANT_REPLAY, ssx3_ee::s07::OVERRIDE_00270628, ssx3_ee::s07::f_00270628__generated),
-        (fk2_replay_end_instant_replay, PV2_REPLAY_END_INSTANT_REPLAY, REPLAY_END_INSTANT_REPLAY, ssx3_ee::s07::OVERRIDE_00270670, ssx3_ee::s07::f_00270670__generated),
-        (fk2_replay_clear_all_highlights, PV2_REPLAY_CLEAR_ALL_HIGHLIGHTS, REPLAY_CLEAR_ALL_HIGHLIGHTS, ssx3_ee::s07::OVERRIDE_00270E18, ssx3_ee::s07::f_00270e18__generated),
-        (fk2_replay_seek_to_snapshot, PV2_REPLAY_SEEK_TO_SNAPSHOT, REPLAY_SEEK_TO_SNAPSHOT, ssx3_ee::s07::OVERRIDE_002702F8, ssx3_ee::s07::f_002702f8__generated),
-        (fk2_replay_seek_to_end, PV2_REPLAY_SEEK_TO_END, REPLAY_SEEK_TO_END, ssx3_ee::s07::OVERRIDE_00270378, ssx3_ee::s07::f_00270378__generated),
-        (fk2_replay_step_frame, PV2_REPLAY_STEP_FRAME, REPLAY_STEP_FRAME, ssx3_ee::s07::OVERRIDE_002703F0, ssx3_ee::s07::f_002703f0__generated),
-        (fk2_replay_find_snapshot, PV2_REPLAY_FIND_SNAPSHOT, REPLAY_FIND_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E448, ssx3_ee::s07::f_0026e448__generated),
-        (fk2_replay_seek_next_snapshot, PV2_REPLAY_SEEK_NEXT_SNAPSHOT, REPLAY_SEEK_NEXT_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E528, ssx3_ee::s07::f_0026e528__generated),
-        (fk2_replay_seek_prev_snapshot, PV2_REPLAY_SEEK_PREV_SNAPSHOT, REPLAY_SEEK_PREV_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E568, ssx3_ee::s07::f_0026e568__generated),
-        (fk2_replay_cache_reset, PV2_REPLAY_CACHE_RESET, REPLAY_CACHE_RESET, ssx3_ee::s07::OVERRIDE_0026D168, ssx3_ee::s07::f_0026d168__generated),
-        (fk2_replay_stream_rewind_read, PV2_REPLAY_STREAM_REWIND_READ, REPLAY_STREAM_REWIND_READ, ssx3_ee::s07::OVERRIDE_0026E9B0, ssx3_ee::s07::f_0026e9b0__generated),
-        (fk2_huff_decode, PV2_HUFF_DECODE, HUFF_DECODE, ssx3_ee::s09::OVERRIDE_002C85A0, ssx3_ee::s09::f_002c85a0__generated),
-        (fk2_ea_mem_set, PV2_EA_MEM_SET, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_ee::s14::f_003e6448__generated),
-        (fk2_replay_stream_write, PV2_REPLAY_STREAM_WRITE, REPLAY_STREAM_WRITE, ssx3_ee::s14::OVERRIDE_003E6574, ssx3_ee::s14::f_003e6574__generated),
-        (fk2_operator_delete, PV2_OPERATOR_DELETE, OPERATOR_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
-        (fk2_input_eval_bool, PV2_INPUT_EVAL_BOOL, INPUT_EVAL_BOOL, ssx3_ee::s10::OVERRIDE_00320C48, ssx3_ee::s10::f_00320c48__generated),
-        (fk2_input_eval_float, PV2_INPUT_EVAL_FLOAT, INPUT_EVAL_FLOAT, ssx3_ee::s10::OVERRIDE_00320BF0, ssx3_ee::s10::f_00320bf0__generated),
-        (fk2_game_end_replay_playback, PV2_GAME_END_REPLAY_PLAYBACK, GAME_END_REPLAY_PLAYBACK, ssx3_ee::s06::OVERRIDE_002305C8, ssx3_ee::s06::f_002305c8__generated),
-        (fk2_game_views_update, PV2_GAME_VIEWS_UPDATE, GAME_VIEWS_UPDATE, ssx3_ee::s05::OVERRIDE_0022E840, ssx3_ee::s05::f_0022e840__generated),
-        (fk2_chase_clear_override, PV2_CHASE_CLEAR_OVERRIDE, CHASE_CLEAR_OVERRIDE, ssx3_ee::s01::OVERRIDE_001620D0, ssx3_ee::s01::f_001620d0__generated),
-        (fk2_audio_get_instance, PV2_AUDIO_GET_INSTANCE, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_ee::s07::f_0028b180__generated),
-        (fk2_audio_on_replay_begin, PV2_AUDIO_ON_REPLAY_BEGIN, AUDIO_ON_REPLAY_BEGIN, ssx3_ee::s07::OVERRIDE_0028F200, ssx3_ee::s07::f_0028f200__generated),
+        (fk2_world_state_stream_ctor, PV2_WORLD_STATE_STREAM_CTOR, WORLD_STATE_STREAM_CTOR, ssx3_ee::s07::OVERRIDE_0026D5E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_snapshot_list_ctor, PV2_SNAPSHOT_LIST_CTOR, SNAPSHOT_LIST_CTOR, ssx3_ee::s07::OVERRIDE_0026E5A8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_snapshot_list_push_back, PV2_SNAPSHOT_LIST_PUSH_BACK, SNAPSHOT_LIST_PUSH_BACK, ssx3_ee::s07::OVERRIDE_0026E5D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_snapshot_list_clear, PV2_SNAPSHOT_LIST_CLEAR, SNAPSHOT_LIST_CLEAR, ssx3_ee::s07::OVERRIDE_0026E5C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_highlight_slot_init, PV2_HIGHLIGHT_SLOT_INIT, HIGHLIGHT_SLOT_INIT, ssx3_ee::s07::OVERRIDE_00272288, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_empty_reset_hook, PV2_REPLAY_EMPTY_RESET_HOOK, REPLAY_EMPTY_RESET_HOOK, ssx3_ee::s07::OVERRIDE_0026F498, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_set_state, PV2_REPLAY_SET_STATE, REPLAY_SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_end_playback, PV2_REPLAY_END_PLAYBACK, REPLAY_END_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F980, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_free_buffers, PV2_REPLAY_FREE_BUFFERS, REPLAY_FREE_BUFFERS, ssx3_ee::s07::OVERRIDE_0026F428, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_save_resume_snapshot, PV2_REPLAY_SAVE_RESUME_SNAPSHOT, REPLAY_SAVE_RESUME_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026F7F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_begin_playback, PV2_REPLAY_BEGIN_PLAYBACK, REPLAY_BEGIN_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F8A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_handle_input, PV2_REPLAY_HANDLE_INPUT, REPLAY_HANDLE_INPUT, ssx3_ee::s07::OVERRIDE_0026FB88, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_process_command, PV2_REPLAY_PROCESS_COMMAND, REPLAY_PROCESS_COMMAND, ssx3_ee::s07::OVERRIDE_0026FE50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_next_camera, PV2_REPLAY_NEXT_CAMERA, REPLAY_NEXT_CAMERA, ssx3_ee::s07::OVERRIDE_0026ED98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_enable_replay_cameras, PV2_REPLAY_ENABLE_REPLAY_CAMERAS, REPLAY_ENABLE_REPLAY_CAMERAS, ssx3_ee::s07::OVERRIDE_0026EE68, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_enable_instant_replay_cameras, PV2_REPLAY_ENABLE_INSTANT_REPLAY_CAMERAS, REPLAY_ENABLE_INSTANT_REPLAY_CAMERAS, ssx3_ee::s07::OVERRIDE_0026EF30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_record_snapshot, PV2_REPLAY_RECORD_SNAPSHOT, REPLAY_RECORD_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026D760, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_add_snapshot, PV2_REPLAY_ADD_SNAPSHOT, REPLAY_ADD_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026D740, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_restore_snapshot, PV2_REPLAY_RESTORE_SNAPSHOT, REPLAY_RESTORE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026DB88, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_free_snapshot, PV2_REPLAY_FREE_SNAPSHOT, REPLAY_FREE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_00270238, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_prune_snapshots, PV2_REPLAY_PRUNE_SNAPSHOTS, REPLAY_PRUNE_SNAPSHOTS, ssx3_ee::s07::OVERRIDE_00270538, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_cancel_instant_replay, PV2_REPLAY_CANCEL_INSTANT_REPLAY, REPLAY_CANCEL_INSTANT_REPLAY, ssx3_ee::s07::OVERRIDE_00270628, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_end_instant_replay, PV2_REPLAY_END_INSTANT_REPLAY, REPLAY_END_INSTANT_REPLAY, ssx3_ee::s07::OVERRIDE_00270670, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_clear_all_highlights, PV2_REPLAY_CLEAR_ALL_HIGHLIGHTS, REPLAY_CLEAR_ALL_HIGHLIGHTS, ssx3_ee::s07::OVERRIDE_00270E18, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_seek_to_snapshot, PV2_REPLAY_SEEK_TO_SNAPSHOT, REPLAY_SEEK_TO_SNAPSHOT, ssx3_ee::s07::OVERRIDE_002702F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_seek_to_end, PV2_REPLAY_SEEK_TO_END, REPLAY_SEEK_TO_END, ssx3_ee::s07::OVERRIDE_00270378, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_step_frame, PV2_REPLAY_STEP_FRAME, REPLAY_STEP_FRAME, ssx3_ee::s07::OVERRIDE_002703F0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_find_snapshot, PV2_REPLAY_FIND_SNAPSHOT, REPLAY_FIND_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E448, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_seek_next_snapshot, PV2_REPLAY_SEEK_NEXT_SNAPSHOT, REPLAY_SEEK_NEXT_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E528, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_seek_prev_snapshot, PV2_REPLAY_SEEK_PREV_SNAPSHOT, REPLAY_SEEK_PREV_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E568, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_cache_reset, PV2_REPLAY_CACHE_RESET, REPLAY_CACHE_RESET, ssx3_ee::s07::OVERRIDE_0026D168, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_stream_rewind_read, PV2_REPLAY_STREAM_REWIND_READ, REPLAY_STREAM_REWIND_READ, ssx3_ee::s07::OVERRIDE_0026E9B0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_huff_decode, PV2_HUFF_DECODE, HUFF_DECODE, ssx3_ee::s09::OVERRIDE_002C85A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_ea_mem_set, PV2_EA_MEM_SET, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_replay_stream_write, PV2_REPLAY_STREAM_WRITE, REPLAY_STREAM_WRITE, ssx3_ee::s14::OVERRIDE_003E6574, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_operator_delete, PV2_OPERATOR_DELETE, OPERATOR_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_input_eval_bool, PV2_INPUT_EVAL_BOOL, INPUT_EVAL_BOOL, ssx3_ee::s10::OVERRIDE_00320C48, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_input_eval_float, PV2_INPUT_EVAL_FLOAT, INPUT_EVAL_FLOAT, ssx3_ee::s10::OVERRIDE_00320BF0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_game_end_replay_playback, PV2_GAME_END_REPLAY_PLAYBACK, GAME_END_REPLAY_PLAYBACK, ssx3_ee::s06::OVERRIDE_002305C8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_game_views_update, PV2_GAME_VIEWS_UPDATE, GAME_VIEWS_UPDATE, ssx3_ee::s05::OVERRIDE_0022E840, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_chase_clear_override, PV2_CHASE_CLEAR_OVERRIDE, CHASE_CLEAR_OVERRIDE, ssx3_ee::s01::OVERRIDE_001620D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_audio_get_instance, PV2_AUDIO_GET_INSTANCE, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_audio_on_replay_begin, PV2_AUDIO_ON_REPLAY_BEGIN, AUDIO_ON_REPLAY_BEGIN, ssx3_ee::s07::OVERRIDE_0028F200, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// The stream read's fake writes the id and (for an 8 byte record) the type words.
@@ -2268,14 +2180,8 @@ mod tests {
         fakes::fake_call(c, target);
     }
 
-    fn run2(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run2_mapped(old, typed, entry, seeds, fakes::kernel_map, fix);
+    fn run2(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run2_mapped(typed, entry, seeds, fakes::kernel_map, fix);
     }
 
     /// `Replay_Reset`: the old body's `EA_MemSet` of the highlight stats is a typed clear in the
@@ -2289,7 +2195,6 @@ mod tests {
     }
 
     fn run2_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -2297,7 +2202,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -2344,20 +2248,14 @@ mod tests {
 
     #[test]
     fn replay_save_resume_snapshot_boundary() {
-        run2(
-            ssx3_ee::s07::f_0026f7f8__generated,
-            a_save_resume_snapshot,
-            0x0026_f7f8,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                let x = r.next_u32();
-                let held = pick(r, &[0, 0, x]);
-                put32(c, SELF + R_SAVE_FRAME, held);
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF]);
-            },
-        );
+        run2(a_save_resume_snapshot, 0x0026_f7f8, SEEDS, &|c, r, _| {
+            arm2(c);
+            let x = r.next_u32();
+            let held = pick(r, &[0, 0, x]);
+            put32(c, SELF + R_SAVE_FRAME, held);
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF]);
+        });
     }
 
     /// Branches: a pending command; locked by auto / instant replay; each binding alone (0x6a,
@@ -2366,9 +2264,8 @@ mod tests {
     /// the held speed controller or the default one.
     #[test]
     fn replay_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026fb88__generated);
         store_v0!(t, a_handle_input);
-        run2(o, t, 0x0026_fb88, 600, &|c, r, _| {
+        run2(t, 0x0026_fb88, 600, &|c, r, _| {
             arm2(c);
             world(c, r, 0);
             controllers(c, r);
@@ -2456,80 +2353,74 @@ mod tests {
     /// player's input missing or not.
     #[test]
     fn replay_update_boundary() {
-        run2(
-            ssx3_ee::s07::f_0026f4a8__generated,
-            a_update,
-            0x0026_f4a8,
-            800,
-            &|c, r, _| {
-                elf_image(c);
-                arm2(c);
-                world(c, r, 0);
-                inputs(c, r);
-                let x = r.next_u32();
-                let state = pick(
-                    r,
-                    &[
-                        0,
-                        0,
-                        1,
-                        2,
-                        2,
-                        2,
-                        3,
-                        3,
-                        3,
-                        4,
-                        5,
-                        6,
-                        7,
-                        8,
-                        9,
-                        10,
-                        11,
-                        12,
-                        12,
-                        13,
-                        14,
-                        15,
-                        0xffff_ffff,
-                        16,
-                        x,
-                    ],
-                );
-                put32(c, SELF + R_STATE, state);
-                let errors = pick(r, &[0, 1, 5, 0xffff_ffff]);
-                put32(c, SELF + R_SHOW_ERROR, errors);
-                let cmd = pick(r, &[0, 0, 7, 7, 1, 5]);
-                put32(c, SELF + R_CMD, cmd);
-                let end = pick(r, &[0, 0, 1]);
-                put32(c, SELF + R_END_REPLAY, end);
-                let loaded = pick(r, &[0, 1]);
-                put32(c, SELF + R_LOADED, loaded);
-                let start = pick(r, &[0, 0, 1]);
-                put32(c, SELF + R_START_INSTANT, start);
-                put32(c, SELF + R_INSTANT_FRAME, x ^ 0x1234);
-                let error = pick(r, &[0, 0, 1]);
-                put32(c, SELF + R_REPLAY_ERROR, error);
-                let record = pick(
-                    r,
-                    &[0, 1, 59, 60, 61, 120, 180, 0xffff_ffc4, 0x8000_0000, x],
-                );
-                put32(c, SELF + R_RECORD_TICK, record);
-                put32(c, SELF + R_END_RECORD_TICK, x.rotate_left(7));
-                let every = pick(r, &[0, 1, 3, 60, 120, 0xffff_ffff, 7, x]);
-                put32(c, SELF + R_SAVE_FRAME_TICKS, every);
-                let last = record.wrapping_sub(1);
-                let cursor = pick(r, &[last, last.wrapping_sub(1), last.wrapping_sub(5), 0, x]);
-                put32(c, SELF + R_PLAYBACK_TICK, cursor);
-                let pad = r.next_u32() % 4;
-                put32(c, SELF + R_PAD_NUM, pad);
-                let mask = pick(r, &[0, 1 << (0x6b - 0x60), 1 << (0x6b - 0x60), x]);
-                put32(c, BIND_MASK, mask);
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF]);
-            },
-        );
+        run2(a_update, 0x0026_f4a8, 800, &|c, r, _| {
+            elf_image(c);
+            arm2(c);
+            world(c, r, 0);
+            inputs(c, r);
+            let x = r.next_u32();
+            let state = pick(
+                r,
+                &[
+                    0,
+                    0,
+                    1,
+                    2,
+                    2,
+                    2,
+                    3,
+                    3,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    12,
+                    13,
+                    14,
+                    15,
+                    0xffff_ffff,
+                    16,
+                    x,
+                ],
+            );
+            put32(c, SELF + R_STATE, state);
+            let errors = pick(r, &[0, 1, 5, 0xffff_ffff]);
+            put32(c, SELF + R_SHOW_ERROR, errors);
+            let cmd = pick(r, &[0, 0, 7, 7, 1, 5]);
+            put32(c, SELF + R_CMD, cmd);
+            let end = pick(r, &[0, 0, 1]);
+            put32(c, SELF + R_END_REPLAY, end);
+            let loaded = pick(r, &[0, 1]);
+            put32(c, SELF + R_LOADED, loaded);
+            let start = pick(r, &[0, 0, 1]);
+            put32(c, SELF + R_START_INSTANT, start);
+            put32(c, SELF + R_INSTANT_FRAME, x ^ 0x1234);
+            let error = pick(r, &[0, 0, 1]);
+            put32(c, SELF + R_REPLAY_ERROR, error);
+            let record = pick(
+                r,
+                &[0, 1, 59, 60, 61, 120, 180, 0xffff_ffc4, 0x8000_0000, x],
+            );
+            put32(c, SELF + R_RECORD_TICK, record);
+            put32(c, SELF + R_END_RECORD_TICK, x.rotate_left(7));
+            let every = pick(r, &[0, 1, 3, 60, 120, 0xffff_ffff, 7, x]);
+            put32(c, SELF + R_SAVE_FRAME_TICKS, every);
+            let last = record.wrapping_sub(1);
+            let cursor = pick(r, &[last, last.wrapping_sub(1), last.wrapping_sub(5), 0, x]);
+            put32(c, SELF + R_PLAYBACK_TICK, cursor);
+            let pad = r.next_u32() % 4;
+            put32(c, SELF + R_PAD_NUM, pad);
+            let mask = pick(r, &[0, 1 << (0x6b - 0x60), 1 << (0x6b - 0x60), x]);
+            put32(c, BIND_MASK, mask);
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF]);
+        });
     }
 
     /// Commands 0 (none) to 9 and out of range; the playback frame with and without a next one;
@@ -2537,115 +2428,95 @@ mod tests {
     /// of playback input.
     #[test]
     fn replay_process_command_boundary() {
-        run2(
-            ssx3_ee::s07::f_0026fe50__generated,
-            a_process_command,
-            0x0026_fe50,
-            800,
-            &|c, r, _| {
-                elf_image(c);
-                arm2(c);
-                world(c, r, 0);
-                chase(c, r);
-                let cmd = pick(r, &[0, 1, 2, 3, 3, 3, 4, 4, 5, 6, 6, 7, 8, 9, 0xffff_ffff]);
-                put32(c, SELF + R_CMD, cmd);
-                let state = pick(r, &[3, 3, 1, 0, 5]);
-                put32(c, SELF + R_STATE, state);
-                let x = r.next_u32();
-                let tick = pick(r, &[0, 0, 10, x]);
-                put32(c, SELF + R_PLAYBACK_TICK, tick);
-                put32(c, SELF + R_PLAYBACK_FRAME, SNAP_A);
-                let next = pick(r, &[0, SNAP_B]);
-                put32(c, SNAP_A + FRAME_NEXT, next);
-                let start = pick(r, &[tick, tick ^ 1]);
-                put32(c, SNAP_C + FRAME_START_TICK, start);
-                let next = pick(r, &[0, SNAP_B]);
-                put32(c, SNAP_C + FRAME_NEXT, next);
-                let start = pick(r, &[tick, tick.wrapping_add(5)]);
-                put32(c, SNAP_B + FRAME_START_TICK, start);
-                for at in [SNAP_A, SNAP_B, SNAP_C] {
-                    maybe_adopt_frame(c, r, at);
-                }
-                maybe_adopt_replay(c, r, SELF);
-                maybe_adopt_views(c, r);
-                args(c, &[SELF]);
-            },
-        );
+        run2(a_process_command, 0x0026_fe50, 800, &|c, r, _| {
+            elf_image(c);
+            arm2(c);
+            world(c, r, 0);
+            chase(c, r);
+            let cmd = pick(r, &[0, 1, 2, 3, 3, 3, 4, 4, 5, 6, 6, 7, 8, 9, 0xffff_ffff]);
+            put32(c, SELF + R_CMD, cmd);
+            let state = pick(r, &[3, 3, 1, 0, 5]);
+            put32(c, SELF + R_STATE, state);
+            let x = r.next_u32();
+            let tick = pick(r, &[0, 0, 10, x]);
+            put32(c, SELF + R_PLAYBACK_TICK, tick);
+            put32(c, SELF + R_PLAYBACK_FRAME, SNAP_A);
+            let next = pick(r, &[0, SNAP_B]);
+            put32(c, SNAP_A + FRAME_NEXT, next);
+            let start = pick(r, &[tick, tick ^ 1]);
+            put32(c, SNAP_C + FRAME_START_TICK, start);
+            let next = pick(r, &[0, SNAP_B]);
+            put32(c, SNAP_C + FRAME_NEXT, next);
+            let start = pick(r, &[tick, tick.wrapping_add(5)]);
+            put32(c, SNAP_B + FRAME_START_TICK, start);
+            for at in [SNAP_A, SNAP_B, SNAP_C] {
+                maybe_adopt_frame(c, r, at);
+            }
+            maybe_adopt_replay(c, r, SELF);
+            maybe_adopt_views(c, r);
+            args(c, &[SELF]);
+        });
     }
 
     /// In and out of playback input; the binding pressed or not; the camera table entry the manual
     /// chase camera (11) or not; each axis alone non-zero, all zero (+0 and -0), NaN.
     #[test]
     fn replay_update_camera_input_boundary() {
-        run2(
-            ssx3_ee::s07::f_0026fa78__generated,
-            a_update_camera_input,
-            0x0026_fa78,
-            600,
-            &|c, r, _| {
-                arm2(c);
-                world(c, r, 0);
-                inputs(c, r);
-                let state = pick(r, &[3, 3, 3, 3, 0, 1]);
-                put32(c, SELF + R_STATE, state);
-                let pad = r.next_u32() % 4;
-                put32(c, SELF + R_PAD_NUM, pad);
-                let x = r.next_u32();
-                let mask = pick(r, &[0, 1 << (0x6c - 0x60), x]);
-                put32(c, BIND_MASK, mask);
-                for i in 0..9 {
-                    let algo = pick(r, &[11, 11, 2, 0]);
-                    put32(c, REPLAY_CAMERAS + 4 * i, algo);
-                }
-                put32(c, SELF + R_CAMERA, r.next_u32() % 9);
-                for i in 0..4 {
-                    let bits = pick(r, &[0, 0, 0, 0x8000_0000, 0x3f80_0000, 0x7fc0_0000, x]);
-                    put32(c, AXIS_BITS + 4 * i, bits);
-                }
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF]);
-            },
-        );
+        run2(a_update_camera_input, 0x0026_fa78, 600, &|c, r, _| {
+            arm2(c);
+            world(c, r, 0);
+            inputs(c, r);
+            let state = pick(r, &[3, 3, 3, 3, 0, 1]);
+            put32(c, SELF + R_STATE, state);
+            let pad = r.next_u32() % 4;
+            put32(c, SELF + R_PAD_NUM, pad);
+            let x = r.next_u32();
+            let mask = pick(r, &[0, 1 << (0x6c - 0x60), x]);
+            put32(c, BIND_MASK, mask);
+            for i in 0..9 {
+                let algo = pick(r, &[11, 11, 2, 0]);
+                put32(c, REPLAY_CAMERAS + 4 * i, algo);
+            }
+            put32(c, SELF + R_CAMERA, r.next_u32() % 9);
+            for i in 0..4 {
+                let bits = pick(r, &[0, 0, 0, 0x8000_0000, 0x3f80_0000, 0x7fc0_0000, x]);
+                put32(c, AXIS_BITS + 4 * i, bits);
+            }
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF]);
+        });
     }
 
     /// Idle states (14, 15) and others; no caches, one or both; no, one, several and a
     /// negative number of frames; the AI's player count 1 or not.
     #[test]
     fn replay_reset_boundary() {
-        run2_mapped(
-            ssx3_ee::s07::f_0026f228__generated,
-            a_reset,
-            0x0026_f228,
-            SEEDS,
-            reset_map,
-            &|c, r, _| {
-                arm2(c);
-                world(c, r, 0);
-                put32(c, GAME + GAME_AI, AI_OBJ);
-                let players = pick(r, &[1, 1, 2, 0]);
-                put32(c, AI_OBJ + AI_PLAYERS_ALLOCATED, players);
-                for w in 0..0x1a0 {
-                    put32(c, SELF + 4 * w, r.next_u32());
-                }
-                let state = pick(r, &[14, 15, 0, 10, 3, 13, 0xffff_ffff]);
-                put32(c, SELF + R_STATE, state);
-                let frames = pick(r, &[0, 1, 3, 10, 0xffff_ffff]);
-                put32(c, SELF + R_STREAM_COUNT, frames);
-                for i in 0..2 {
-                    let cache = pick(r, &[0, DATA + 0x5e00]);
-                    put32(c, SELF + R_INPUT_CACHE + 4 * i, cache);
-                }
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF]);
-            },
-        );
+        run2_mapped(a_reset, 0x0026_f228, SEEDS, reset_map, &|c, r, _| {
+            arm2(c);
+            world(c, r, 0);
+            put32(c, GAME + GAME_AI, AI_OBJ);
+            let players = pick(r, &[1, 1, 2, 0]);
+            put32(c, AI_OBJ + AI_PLAYERS_ALLOCATED, players);
+            for w in 0..0x1a0 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            let state = pick(r, &[14, 15, 0, 10, 3, 13, 0xffff_ffff]);
+            put32(c, SELF + R_STATE, state);
+            let frames = pick(r, &[0, 1, 3, 10, 0xffff_ffff]);
+            put32(c, SELF + R_STREAM_COUNT, frames);
+            for i in 0..2 {
+                let cache = pick(r, &[0, DATA + 0x5e00]);
+                put32(c, SELF + R_INPUT_CACHE + 4 * i, cache);
+            }
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF]);
+        });
     }
 
     #[test]
     fn replay_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026efb8__generated);
         store_v0!(t, a_ctor);
-        run2(o, t, 0x0026_efb8, 40, &|c, r, _| {
+        run2(t, 0x0026_efb8, 40, &|c, r, _| {
             arm2(c);
             for w in 0..0x1a0 {
                 put32(c, SELF + 4 * w, r.next_u32());
@@ -2656,33 +2527,20 @@ mod tests {
 
     #[test]
     fn replay_empty_reset_hook_boundary() {
-        run2(
-            ssx3_ee::s07::f_0026f498__generated,
-            a_empty_reset_hook,
-            0x0026_f498,
-            20,
-            &|_, _, _| {},
-        );
+        run2(a_empty_reset_hook, 0x0026_f498, 20, &|_, _, _| {});
     }
 
     #[test]
     fn replay_snapshot_empty_hook_b_boundary() {
-        run2(
-            ssx3_ee::s07::f_0026ed90__generated,
-            a_snapshot_empty_hook_b,
-            0x0026_ed90,
-            20,
-            &|_, _, _| {},
-        );
+        run2(a_snapshot_empty_hook_b, 0x0026_ed90, 20, &|_, _, _| {});
     }
 
     /// An id of -1 (no node), a row that is missing, a column entry with no node (the old body
     /// then stores through address 0) and with one; random owners, flags and record types.
     #[test]
     fn replay_stream_read_node_ref_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026ec08__generated);
         store_v0!(t, a_read_node_ref);
-        run2(o, t, 0x0026_ec08, 400, &|c, r, seed| {
+        run2(t, 0x0026_ec08, 400, &|c, r, seed| {
             vtable(c, r, SELF);
             put32(c, THE_WORLD, WORLD);
             for word in 0..0x40 {
@@ -2711,56 +2569,43 @@ mod tests {
     /// the delete bit.
     #[test]
     fn replay_dtor_boundary() {
-        run2(
-            ssx3_ee::s07::f_0026f088__generated,
-            a_dtor,
-            0x0026_f088,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                for w in 0..0x1a0 {
-                    put32(c, SELF + 4 * w, r.next_u32());
-                }
-                let state = pick(r, &[0, 1, 5, 9, 10, 13, 0xffff_ffff, 0x7fff_ffff]);
-                put32(c, SELF + R_STATE, state);
-                let delta = (r.next_u32() as i16 as i32 & !3) as u32;
-                c.bus.write16(FRAME_VT + 0x38, delta as u16);
-                put32(c, FRAME_VT + 0x3c, fakes::FAKE);
-                for i in 0..16 {
-                    put32(c, SELF + R_STREAMS + R_STREAM_STRIDE * i, FRAME_VT);
-                }
-                let flags = pick(r, &[0, 1, 2, 3]);
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF, flags]);
-            },
-        );
+        run2(a_dtor, 0x0026_f088, SEEDS, &|c, r, _| {
+            arm2(c);
+            for w in 0..0x1a0 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            let state = pick(r, &[0, 1, 5, 9, 10, 13, 0xffff_ffff, 0x7fff_ffff]);
+            put32(c, SELF + R_STATE, state);
+            let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+            c.bus.write16(FRAME_VT + 0x38, delta as u16);
+            put32(c, FRAME_VT + 0x3c, fakes::FAKE);
+            for i in 0..16 {
+                put32(c, SELF + R_STREAMS + R_STREAM_STRIDE * i, FRAME_VT);
+            }
+            let flags = pick(r, &[0, 1, 2, 3]);
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF, flags]);
+        });
     }
 
     #[test]
     fn replay_set_controller_index_boundary() {
-        run2(
-            ssx3_ee::s07::f_0026f898__generated,
-            a_set_controller_index,
-            0x0026_f898,
-            40,
-            &|c, r, _| {
-                for w in 0..0x20 {
-                    put32(c, SELF + 4 * w, r.next_u32());
-                }
-                let index = r.next_u32();
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF, index]);
-            },
-        );
+        run2(a_set_controller_index, 0x0026_f898, 40, &|c, r, _| {
+            for w in 0..0x20 {
+                put32(c, SELF + 4 * w, r.next_u32());
+            }
+            let index = r.next_u32();
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF, index]);
+        });
     }
 
     /// The block header copied by the (real) memory copy: random sizes and tags; the decoder's
     /// answer; the packed pointer advanced past the size and the packed bytes.
     #[test]
     fn replay_stream_decompress_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026eab8__generated);
         store_v0!(t, a_decompress);
-        run2(o, t, 0x0026_eab8, SEEDS, &|c, r, _| {
+        run2(t, 0x0026_eab8, SEEDS, &|c, r, _| {
             arm2(c);
             for w in 0..6 {
                 put32(c, SELF + 4 * w, r.next_u32());
@@ -2778,43 +2623,31 @@ mod tests {
     /// A held resume snapshot (restored, freed, cleared) and none.
     #[test]
     fn replay_restore_resume_snapshot_boundary() {
-        run2(
-            ssx3_ee::s07::f_0026f850__generated,
-            a_restore_resume_snapshot,
-            0x0026_f850,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                let x = r.next_u32() | 1;
-                let held = pick(r, &[0, x]);
-                put32(c, SELF + R_SAVE_FRAME, held);
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF]);
-            },
-        );
+        run2(a_restore_resume_snapshot, 0x0026_f850, SEEDS, &|c, r, _| {
+            arm2(c);
+            let x = r.next_u32() | 1;
+            let held = pick(r, &[0, x]);
+            put32(c, SELF + R_SAVE_FRAME, held);
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF]);
+        });
     }
 
     /// Idle states (14, 15) and others; a loaded replay or not; instant, automatic or neither.
     #[test]
     fn replay_begin_playback_boundary() {
-        run2(
-            ssx3_ee::s07::f_0026f8a0__generated,
-            a_begin_playback,
-            0x0026_f8a0,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                let state = pick(r, &[14, 15, 0, 3, 10, 13, 0xffff_ffff]);
-                put32(c, SELF + R_STATE, state);
-                let loaded = pick(r, &[0, 1]);
-                put32(c, SELF + R_LOADED, loaded);
-                let frame = r.next_u32();
-                let instant = pick(r, &[0, 0, 1, 7]);
-                let auto = pick(r, &[0, 1, 3]);
-                maybe_adopt_replay(c, r, SELF);
-                args(c, &[SELF, frame, instant, auto]);
-            },
-        );
+        run2(a_begin_playback, 0x0026_f8a0, SEEDS, &|c, r, _| {
+            arm2(c);
+            let state = pick(r, &[14, 15, 0, 3, 10, 13, 0xffff_ffff]);
+            put32(c, SELF + R_STATE, state);
+            let loaded = pick(r, &[0, 1]);
+            put32(c, SELF + R_LOADED, loaded);
+            let frame = r.next_u32();
+            let instant = pick(r, &[0, 0, 1, 7]);
+            let auto = pick(r, &[0, 1, 3]);
+            maybe_adopt_replay(c, r, SELF);
+            args(c, &[SELF, frame, instant, auto]);
+        });
     }
 
     /// Calls that do not come back: a scheduled fake call unwinds, on both sides, and the function
@@ -2887,9 +2720,8 @@ mod tests {
         #[test]
         fn replay_stream_decompress_unwinds() {
             fakes::in_child(module_path!(), "replay_stream_decompress_unwinds", || {
-                store_v0!(o, ssx3_ee::s07::f_0026eab8__generated);
                 store_v0!(t, a_decompress);
-                fakes::boundary_unwinding(o, t, 100, &|c, seed| {
+                fakes::boundary_unwinding(t, 100, &|c, seed| {
                     let mut r = machine(c, seed, 0x0026_eab8, 4);
                     put32(c, STREAM + RS_BEGIN, BLOCK);
                     put32(c, STREAM + RS_END, r.next_u32());
@@ -2933,7 +2765,6 @@ mod tests {
                 || {
                     // Each call stops in turn, the free of the snapshot (the last) among them.
                     fakes::boundary_mapped_unwinding(
-                        ssx3_ee::s07::f_0026f850__generated,
                         a_restore_resume_snapshot,
                         192,
                         64,
@@ -2965,22 +2796,17 @@ mod tests {
         #[test]
         fn replay_begin_playback_unwinds() {
             fakes::in_child(module_path!(), "replay_begin_playback_unwinds", || {
-                fakes::boundary_unwinding(
-                    ssx3_ee::s07::f_0026f8a0__generated,
-                    a_begin_playback,
-                    400,
-                    &|c, seed| {
-                        let mut r = machine(c, seed, 0x0026_f8a0, 8);
-                        let this = DATA + 0x1000;
-                        let state = [14u32, 15, 0, 7, 13, 16, 3][(seed % 7) as usize];
-                        put32(c, this + R_STATE, state);
-                        put32(c, this + R_LOADED, (seed / 7) % 2);
-                        c.g[A0][0] = sx(this);
-                        c.g[A1][0] = r.next_u32() as u64;
-                        c.g[A2][0] = ((seed / 14) % 2) as u64 * (1 + r.next_u32() as u64 % 5);
-                        c.g[A3][0] = ((seed / 28) % 2) as u64;
-                    },
-                );
+                fakes::boundary_unwinding(a_begin_playback, 400, &|c, seed| {
+                    let mut r = machine(c, seed, 0x0026_f8a0, 8);
+                    let this = DATA + 0x1000;
+                    let state = [14u32, 15, 0, 7, 13, 16, 3][(seed % 7) as usize];
+                    put32(c, this + R_STATE, state);
+                    put32(c, this + R_LOADED, (seed / 7) % 2);
+                    c.g[A0][0] = sx(this);
+                    c.g[A1][0] = r.next_u32() as u64;
+                    c.g[A2][0] = ((seed / 14) % 2) as u64 * (1 + r.next_u32() as u64 % 5);
+                    c.g[A3][0] = ((seed / 28) % 2) as u64;
+                });
             });
         }
     }

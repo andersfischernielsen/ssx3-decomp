@@ -479,7 +479,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let n = journal(c, $tag, &[$($reg),*]);
                     let effect: fn(&mut Cpu, u32) = $effect;
@@ -491,7 +491,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -535,15 +535,8 @@ mod tests {
     }
 
     // A scrambled machine at `entry`, the fakes armed, the world set up, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        calls: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, calls: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -581,7 +574,6 @@ mod tests {
 
     // --- WorldObj_KillRestorable. ----------------------------------------------------------------
 
-    wrapped!(old_kill_restorable, ssx3_ee::s11::f_0034fd00__generated);
     wrapped!(typed_kill_restorable, a_world_obj_kill_restorable);
 
     // The object, its nodes and v-tables (the destructor slot at +8: the six adjustments and the
@@ -630,36 +622,29 @@ mod tests {
     // destructor.
     #[test]
     fn world_obj_kill_restorable_boundary() {
-        run(
-            old_kill_restorable,
-            typed_kill_restorable,
-            0x0034_fd00,
-            2,
-            &|c, r, _| {
-                kill_fixture(c, r);
-                let this = match r.next_u32() % 8 {
-                    0 => 0,
-                    1 => 0x1_0000_0000,
-                    2 => 0xffff_ffff_0000_0000,
-                    3 | 4 => junk(r, THIS),
-                    _ => sx(THIS),
-                };
-                let run_script = match r.next_u32() % 8 {
-                    0 => 0,
-                    1 => 0x1_0000_0000,
-                    2 => 0xffff_ffff_0000_0000,
-                    3 => !0,
-                    4 => 3,
-                    _ => 1,
-                };
-                args64(c, &[this, run_script]);
-            },
-        );
+        run(typed_kill_restorable, 0x0034_fd00, 2, &|c, r, _| {
+            kill_fixture(c, r);
+            let this = match r.next_u32() % 8 {
+                0 => 0,
+                1 => 0x1_0000_0000,
+                2 => 0xffff_ffff_0000_0000,
+                3 | 4 => junk(r, THIS),
+                _ => sx(THIS),
+            };
+            let run_script = match r.next_u32() % 8 {
+                0 => 0,
+                1 => 0x1_0000_0000,
+                2 => 0xffff_ffff_0000_0000,
+                3 => !0,
+                4 => 3,
+                _ => 1,
+            };
+            args64(c, &[this, run_script]);
+        });
     }
 
     // --- ModifierBlock_HandleEvent. --------------------------------------------------------------
 
-    wrapped!(old_handle_event, ssx3_ee::s11::f_00352f40__generated);
     wrapped!(typed_handle_event, a_modifier_block_handle_event);
 
     // The block with each word null or an object (the UV and texture-flip pointers also negative
@@ -721,30 +706,24 @@ mod tests {
     // seven unwinds at one of the up to eight calls.
     #[test]
     fn modifier_block_handle_event_boundary() {
-        run(
-            old_handle_event,
-            typed_handle_event,
-            0x0035_2f40,
-            8,
-            &|c, r, _| {
-                event_fixture(c, r);
-                let id = if r.next_u32() % 8 == 0 {
-                    pick64(r, &WIDE)
-                } else {
-                    pick64(r, &IDS)
-                };
-                args64(c, &[junk(r, BLOCK), id]);
-                c.f[12] = fpick(r);
-                maybe_stale::<ModifierBlock>(c, r, BLOCK);
-                // The list head and every link typed on half of the seeds.
-                if r.next_u32() % 2 == 0 {
-                    adopt_stale::<ModLink>(c, BLOCK + BLOCK_EFFECTS);
-                    for link in LINKS.into_iter().chain(ALT_LINKS) {
-                        adopt_stale::<ModLink>(c, link);
-                    }
+        run(typed_handle_event, 0x0035_2f40, 8, &|c, r, _| {
+            event_fixture(c, r);
+            let id = if r.next_u32() % 8 == 0 {
+                pick64(r, &WIDE)
+            } else {
+                pick64(r, &IDS)
+            };
+            args64(c, &[junk(r, BLOCK), id]);
+            c.f[12] = fpick(r);
+            maybe_stale::<ModifierBlock>(c, r, BLOCK);
+            // The list head and every link typed on half of the seeds.
+            if r.next_u32() % 2 == 0 {
+                adopt_stale::<ModLink>(c, BLOCK + BLOCK_EFFECTS);
+                for link in LINKS.into_iter().chain(ALT_LINKS) {
+                    adopt_stale::<ModLink>(c, link);
                 }
-            },
-        );
+            }
+        });
     }
 
     // --- The four Boost hooks. -------------------------------------------------------------------
@@ -754,9 +733,8 @@ mod tests {
             $(
                 #[test]
                 fn $test() {
-                    wrapped!(old_hook, $twin);
                     wrapped!(typed_hook, a_boost_hook);
-                    run(old_hook, typed_hook, $entry, 0, &|_, _, _| {});
+                    run( typed_hook, $entry, 0, &|_, _, _| {});
                 }
             )*
         };
@@ -765,9 +743,9 @@ mod tests {
     // Branches: none; the hooks make no call, touch no memory and return to `ra`, whatever the
     // scrambled registers hold.
     hook_tests! {
-        boost_v49_boundary 0x0036_0af0 ssx3_ee::s12::f_00360af0__generated;
-        boost_v50_boundary 0x0036_0af8 ssx3_ee::s12::f_00360af8__generated;
-        boost_modifier_v09_boundary 0x0036_14c0 ssx3_ee::s12::f_003614c0__generated;
-        boost_modifier_v10_boundary 0x0036_14c8 ssx3_ee::s12::f_003614c8__generated;
+        boost_v49_boundary 0x0036_0af0 ssx3_game_base::difftest::fakes::deleted_body;
+        boost_v50_boundary 0x0036_0af8 ssx3_game_base::difftest::fakes::deleted_body;
+        boost_modifier_v09_boundary 0x0036_14c0 ssx3_game_base::difftest::fakes::deleted_body;
+        boost_modifier_v10_boundary 0x0036_14c8 ssx3_game_base::difftest::fakes::deleted_body;
     }
 }

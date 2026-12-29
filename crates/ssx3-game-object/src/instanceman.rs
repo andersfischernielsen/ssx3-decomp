@@ -832,7 +832,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -908,11 +907,7 @@ mod tests {
 
     fn fake_run_kill_script(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_run_kill_script),
-                ssx3_ee::s11::f_0034fcc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_run_kill_script));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_RUN_RET);
         c.pc = c.g[RA][0] as u32;
@@ -920,11 +915,7 @@ mod tests {
 
     fn fake_replace_dead(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_replace_dead),
-                ssx3_ee::s11::f_0034fe28__generated,
-            );
+            return fall_back(c, prev_cell(fake_replace_dead));
         }
         let this = c.g[A0][0] as u32;
         let kind = c.bus.read32(CFG + CFG_DEAD);
@@ -935,11 +926,7 @@ mod tests {
 
     fn fake_world_obj_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_obj_save),
-                ssx3_ee::s11::f_0034fe90__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_obj_save));
         }
         let stream = c.g[A1][0] as u32;
         let new_vt = c.bus.read32(CFG + CFG_NEW_VT);
@@ -953,19 +940,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FCC0),
+                0x0034_fcc0,
                 fake_run_kill_script,
                 prev_cell(fake_run_kill_script),
             );
+            hook(0x0034_fe28, fake_replace_dead, prev_cell(fake_replace_dead));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FE28),
-                fake_replace_dead,
-                prev_cell(fake_replace_dead),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FE90),
+                0x0034_fe90,
                 fake_world_obj_save,
                 prev_cell(fake_world_obj_save),
             );
@@ -986,12 +968,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1001,10 +978,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1016,18 +990,12 @@ mod tests {
     // random high bits in both pointer lanes (ignored); flags word and RID word random/signed;
     // mismatching stored generation.
 
-    pair_u64!(
-        old_resolve_handle,
-        new_resolve_handle,
-        ssx3_ee::s11::f_003512c0__generated,
-        a_instances_man_resolve_handle
-    );
+    pair_u64!(new_resolve_handle, a_instances_man_resolve_handle);
 
     #[test]
     fn instances_man_resolve_handle_boundary() {
         const ENTRY: u32 = 0x0035_12c0;
         fakes::boundary_mapped(
-            old_resolve_handle,
             new_resolve_handle,
             64,
             &|c, seed| {
@@ -1061,18 +1029,12 @@ mod tests {
     // --- IntersectInfo_SetSource. -------------------------------------------------------------
     // Branches: none (straight line); src aliases info+0x40, info+0x44, info or is separate.
 
-    pair_void!(
-        old_set_source,
-        new_set_source,
-        ssx3_ee::s11::f_00351398__generated,
-        a_intersect_info_set_source
-    );
+    pair_void!(new_set_source, a_intersect_info_set_source);
 
     #[test]
     fn intersect_info_set_source_boundary() {
         const ENTRY: u32 = 0x0035_1398;
         fakes::boundary_mapped(
-            old_set_source,
             new_set_source,
             48,
             &|c, seed| {
@@ -1100,12 +1062,6 @@ mod tests {
     // Branches: action null, cell null (b == 0), out pointer null, valid float (edge/random);
     // returns 0.0 in the three null cases.
 
-    fn old_get_duration(c: &mut Cpu) {
-        ssx3_ee::s11::f_00351508__generated(c);
-        let v = c.f[0];
-        c.bus.write32(RESULT, v);
-    }
-
     fn new_get_duration(c: &mut Cpu) {
         a_intersect_info_get_duration(c);
         let v = c.f[0];
@@ -1116,7 +1072,6 @@ mod tests {
     fn intersect_info_get_duration_boundary() {
         const ENTRY: u32 = 0x0035_1508;
         fakes::boundary_mapped(
-            old_get_duration,
             new_get_duration,
             64,
             &|c, seed| {
@@ -1166,18 +1121,12 @@ mod tests {
     // 20.0 / edge; full high bits in self/vel/rot (self is forwarded whole on the first call);
     // vel == rot alias on every seventh seed; full 64-bit `a2` forwarded to the finder.
 
-    pair_void!(
-        old_eval_derivative,
-        new_eval_derivative,
-        ssx3_ee::s11::f_00351660__generated,
-        a_intersect_info_eval_derivative
-    );
+    pair_void!(new_eval_derivative, a_intersect_info_eval_derivative);
 
     #[test]
     fn intersect_info_eval_derivative_boundary() {
         const ENTRY: u32 = 0x0035_1660;
         fakes::boundary_mapped(
-            old_eval_derivative,
             new_eval_derivative,
             64,
             &|c, seed| {
@@ -1248,17 +1197,12 @@ mod tests {
     // fake writes 0/2/7), 2 or 7; final kind 2 with self null (skip) and non-null (vtable slot 1
     // with signed deltas); self high bits ignored by addressing.
 
-    pair_void!(
-        old_kill_restorable,
-        new_kill_restorable,
-        ssx3_ee::s11::f_00352708__generated,
-        a_mesh_anim_kill_restorable
-    );
+    pair_void!(new_kill_restorable, a_mesh_anim_kill_restorable);
 
     #[test]
     fn mesh_anim_kill_restorable_boundary() {
         const ENTRY: u32 = 0x0035_2708;
-        fakes::boundary(old_kill_restorable, new_kill_restorable, 120, &|c, seed| {
+        fakes::boundary(new_kill_restorable, 120, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let vt = DATA + 0x21000;
@@ -1306,17 +1250,12 @@ mod tests {
     // stream pointer, `self + 0x1c` and size 0x0c; high bits of self/stream are forwarded whole to
     // WorldObj_Save and stripped for the slot `this`.
 
-    pair_void!(
-        old_save,
-        new_save,
-        ssx3_ee::s11::f_00352a58__generated,
-        a_mesh_anim_save
-    );
+    pair_void!(new_save, a_mesh_anim_save);
 
     #[test]
     fn mesh_anim_save_boundary() {
         const ENTRY: u32 = 0x0035_2a58;
-        fakes::boundary(old_save, new_save, 64, &|c, seed| {
+        fakes::boundary(new_save, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let stream = DATA + 0x21000;
@@ -1347,17 +1286,12 @@ mod tests {
     // alpha limit < 0 (1.0), fade <= limit (fade), fade > limit (1.0); vtable draw slot with
     // signed deltas. Event back edges are not reached at 60 Hz.
 
-    pair_void!(
-        old_render,
-        new_render,
-        ssx3_ee::s11::f_00352810__generated,
-        a_mesh_anim_render
-    );
+    pair_void!(new_render, a_mesh_anim_render);
 
     #[test]
     fn mesh_anim_render_boundary() {
         const ENTRY: u32 = RENDER_OLD_HEAD;
-        fakes::boundary(old_render, new_render, 120, &|c, seed| {
+        fakes::boundary(new_render, 120, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let me = DATA + 0x20000;
             let model = DATA + 0x21000;
@@ -1459,12 +1393,7 @@ mod tests {
     // gravity move); signed kill deltas. The old body's Math_SinCos calls are dropped from the
     // call log (the pure core replaces them) and the 60 Hz fixtures never reach loop events.
 
-    pair_void!(
-        old_update,
-        new_update,
-        ssx3_ee::s11::f_00352500__generated,
-        a_mesh_anim_update
-    );
+    pair_void!(new_update, a_mesh_anim_update);
 
     fn drop_sin_cos(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         if r[0] as u32 == 0x0031_be50 {
@@ -1478,7 +1407,6 @@ mod tests {
     fn mesh_anim_update_boundary() {
         const ENTRY: u32 = 0x0035_2500;
         fakes::boundary_mapped(
-            old_update,
             new_update,
             120,
             &|c, seed| {

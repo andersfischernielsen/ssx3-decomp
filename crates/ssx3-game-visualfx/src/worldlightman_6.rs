@@ -156,7 +156,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -177,11 +176,6 @@ mod tests {
         c.bus.write64(RESULT, 0);
         c.bus.write32(GATE, MAGIC);
         r
-    }
-
-    fn old_init_part2(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f9838__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_init_part2(c: &mut Cpu) {
@@ -224,7 +218,6 @@ mod tests {
     #[test]
     fn attached_emitter_type_data_init_part2_boundary() {
         fakes::boundary_mapped(
-            old_init_part2,
             new_init_part2,
             32,
             &|c, seed| init_part2_fixture(c, seed),

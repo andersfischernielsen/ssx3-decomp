@@ -327,7 +327,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{self, DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f000;
@@ -365,7 +364,7 @@ mod tests {
 
     fn fake_ui_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_UI_CTOR, ssx3_ee::s13::f_0039e2a0__generated);
+            return fall_back(c, &PREV_UI_CTOR);
         }
         let this = c.g[A0][0] as u32;
         let chat = c.bus.read16(CHAT_AFTER_CALL);
@@ -380,7 +379,7 @@ mod tests {
 
     fn fake_ui_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_UI_DTOR, ssx3_ee::s13::f_0039e390__generated);
+            return fall_back(c, &PREV_UI_DTOR);
         }
         let this = c.g[A0][0] as u32;
         let vtable = c.bus.read32(this + STATE_VTABLE);
@@ -392,16 +391,8 @@ mod tests {
     }
 
     fn install_fakes() {
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039E2A0),
-            fake_ui_ctor,
-            &PREV_UI_CTOR,
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039E390),
-            fake_ui_dtor,
-            &PREV_UI_DTOR,
-        );
+        hook(0x0039_e2a0, fake_ui_ctor, &PREV_UI_CTOR);
+        hook(0x0039_e390, fake_ui_dtor, &PREV_UI_DTOR);
     }
 
     fn fill(c: &mut Cpu, r: &mut Rng, at: u32, bytes: u32) {
@@ -458,14 +449,10 @@ mod tests {
     // whole-pointer results (including noncanonical upper words).
     #[test]
     fn ui_icon_flags_ctor_boundary() {
-        fn old(c: &mut Cpu) {
-            store_result(c, ssx3_ee::s05::f_0021ccc8__generated);
-        }
         fn native(c: &mut Cpu) {
             store_result(c, ui_icon_flags_ctor_a);
         }
         fakes::boundary_mapped(
-            old,
             native,
             256,
             &|c, seed| {
@@ -486,7 +473,6 @@ mod tests {
     #[test]
     fn ov_state_static_init_record_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s05::f_0021cb70__generated,
             ov_state_static_init_record_a,
             SEEDS,
             &|c, seed| {
@@ -507,7 +493,6 @@ mod tests {
             fn $test() {
                 install_fakes();
                 fakes::boundary(
-                    ssx3_ee::s05::$old,
                     $adapter,
                     SEEDS,
                     &|c, seed| ui_setup(c, seed, $entry),
@@ -551,15 +536,11 @@ mod tests {
         ($($test:ident $adapter:ident $entry:literal $old:ident;)*) => {$(
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    store_result(c, ssx3_ee::s05::$old);
-                }
                 fn native(c: &mut Cpu) {
                     store_result(c, $adapter);
                 }
                 install_fakes();
                 fakes::boundary(
-                    old,
                     native,
                     SEEDS,
                     &|c, seed| ui_setup(c, seed, $entry),

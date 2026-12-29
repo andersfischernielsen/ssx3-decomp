@@ -288,9 +288,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f07c;
@@ -358,7 +356,7 @@ mod tests {
 
     fn fake_post_event(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_POST_EVENT, ee::s08::f_002b3b88__generated);
+            return fakes::fall_back(c, &PREV_POST_EVENT);
         }
         let arguments = record(c, POST_EVENT, true);
         if c.bus.read32(FLAGS) != 0 {
@@ -375,7 +373,7 @@ mod tests {
 
     fn fake_music_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_MUSIC_UPDATE, ee::s08::f_002b4388__generated);
+            return fakes::fall_back(c, &PREV_MUSIC_UPDATE);
         }
         let arguments = record(c, MUSIC_UPDATE, true);
         assert_eq!(arguments[0], sx(AUDIO + AUDIO_PLAYER));
@@ -404,7 +402,7 @@ mod tests {
 
     fn fake_master_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_MASTER_VOLUME, ee::s13::f_003b8160__generated);
+            return fakes::fall_back(c, &PREV_MASTER_VOLUME);
         }
         // Installed native snd::set_master_volume takes only the integer
         // volume. Its incoming float and extended integer lanes are unused.
@@ -423,22 +421,11 @@ mod tests {
         c.bus.write32(OUTCOME, 0);
         c.bus.write64(RESULT, 0);
         c.bus.write32(UNWIND_PC, 0);
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B3B88),
-            fake_post_event,
-            &PREV_POST_EVENT,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B4388),
-            fake_music_update,
-            &PREV_MUSIC_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B8160),
-            fake_master_volume,
-            &PREV_MASTER_VOLUME,
-        );
-        assert_eq!(c.bus.read32(0x0048_38f8 + POST_EVENT_SLOT + 4), POST_EVENT);
+        fakes::hook(0x002b_3b88, fake_post_event, &PREV_POST_EVENT);
+        fakes::hook(0x002b_4388, fake_music_update, &PREV_MUSIC_UPDATE);
+        fakes::hook(0x003b_8160, fake_master_volume, &PREV_MASTER_VOLUME);
+        // The real MusicPlayer table (0x4838f8) holds POST_EVENT in this slot; the
+        // fixtures point the player at their own TABLE instead.
         c.g[A0][0] = wide(seed, PLAYER);
     }
 
@@ -454,12 +441,6 @@ mod tests {
         }
     }
 
-    fn old_event(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s08::f_002b3bc0__generated(c);
-        finish(c, return_address, true);
-    }
-
     fn new_event(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         event_adapter(c);
@@ -470,7 +451,7 @@ mod tests {
     fn set_event_state_boundary() {
         // Missing sequence, unchanged/changed ids, wide equality, both signs
         // of this-adjustment, callback mutations and callback unwind.
-        fakes::boundary(old_event, new_event, 48, &|c, seed| {
+        fakes::boundary(new_event, 48, &|c, seed| {
             setup(c, seed, 0x002b_3bc0);
             let event = if seed % 8 == 1 {
                 sx(0x8000_0042)
@@ -510,7 +491,6 @@ mod tests {
         // All five pending words, the count and both mask halves; adjacent
         // words remain live. Incoming a1..t3/f12..f15 are not read or called on.
         fakes::boundary_mapped(
-            ee::s08::f_002b3eb0__generated,
             clear_adapter,
             24,
             &|c, seed| {
@@ -529,12 +509,6 @@ mod tests {
         );
     }
 
-    fn old_volume(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s07::f_00287700__generated(c);
-        finish(c, return_address, false);
-    }
-
     fn new_volume(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         volume_adapter(c);
@@ -546,7 +520,7 @@ mod tests {
         // Every switch arm/default, clamp endpoints/exceptional PS2 floats,
         // signed and wide channel comparisons, both music callback unwinds,
         // callback mutations, and multiplier/config-output aliases.
-        fakes::boundary(old_volume, new_volume, 80, &|c, seed| {
+        fakes::boundary(new_volume, 80, &|c, seed| {
             setup(c, seed, 0x0028_7700);
             let channels = [
                 0,

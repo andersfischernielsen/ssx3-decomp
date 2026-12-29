@@ -1210,7 +1210,6 @@ mod tests {
     use crate::difftest::hold_live;
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::obj_node::{ModLink, NodeLinks};
@@ -1307,7 +1306,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     if $c.bus.read32(CFG + CFG_UNWIND) != 0 {
                         $c.pc = 0xdead_0000;
@@ -1325,7 +1324,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1455,12 +1454,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1470,10 +1464,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1481,12 +1472,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.f[0];
@@ -1499,17 +1485,11 @@ mod tests {
     // Branches: straight-line leaf (world/viewer/table chain, view index shifted by 2 and added
     // to the table, camera pointer loaded at +4 and eye offset +0x20, sign-extended return).
 
-    pair_u64!(
-        old_camera_eye,
-        new_camera_eye,
-        ssx3_ee::s09::f_002d1c20__generated,
-        a_world_get_camera_eye
-    );
+    pair_u64!(new_camera_eye, a_world_get_camera_eye);
 
     #[test]
     fn world_get_camera_eye_boundary() {
         fakes::boundary_mapped(
-            old_camera_eye,
             new_camera_eye,
             40,
             &|c, seed| {
@@ -1534,17 +1514,11 @@ mod tests {
     // --- World_GetCurrentViewIndex. -----------------------------------------------------------
     // Branches: straight-line leaf (three pointer loads, signed word at +0x14).
 
-    pair_u64!(
-        old_view_index,
-        new_view_index,
-        ssx3_ee::s09::f_002d1c58__generated,
-        a_world_get_current_view_index
-    );
+    pair_u64!(new_view_index, a_world_get_current_view_index);
 
     #[test]
     fn world_get_current_view_index_boundary() {
         fakes::boundary_mapped(
-            old_view_index,
             new_view_index,
             40,
             &|c, seed| {
@@ -1573,17 +1547,11 @@ mod tests {
     // Branches: straight-line (two vtable stores, eight zeroed words, whole incoming pointer
     // returned).
 
-    pair_u64!(
-        old_mb_ctor,
-        new_mb_ctor,
-        ssx3_ee::s11::f_00352aa8__generated,
-        a_modifier_block_ctor
-    );
+    pair_u64!(new_mb_ctor, a_modifier_block_ctor);
 
     #[test]
     fn modifier_block_ctor_boundary() {
         fakes::boundary_mapped(
-            old_mb_ctor,
             new_mb_ctor,
             40,
             &|c, seed| {
@@ -1618,16 +1586,11 @@ mod tests {
     // Branches: no node (f0 = 0), node present with slot 14 deltas 0/4/-4/0x7ffc/0x8000, fake
     // returning a deterministic f0, and a virtual call that unwinds early.
 
-    pair_f0!(
-        old_get_radius,
-        new_get_radius,
-        ssx3_ee::s11::f_00352bf8__generated,
-        a_modifier_block_get_transform_radius
-    );
+    pair_f0!(new_get_radius, a_modifier_block_get_transform_radius);
 
     #[test]
     fn modifier_block_get_transform_radius_boundary() {
-        fakes::boundary(old_get_radius, new_get_radius, 60, &|c, seed| {
+        fakes::boundary(new_get_radius, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_2bf8);
             let block = DATA + 0x62000;
             let node = DATA + 0x62100;
@@ -1650,16 +1613,11 @@ mod tests {
     // --- ModifierBlock_HasTransformChanged. ---------------------------------------------------
     // Branches: no node -> 0; node slot 17 returns zero -> 0, nonzero -> 1; unwind early.
 
-    pair_u64!(
-        old_has_changed,
-        new_has_changed,
-        ssx3_ee::s11::f_00352e50__generated,
-        a_modifier_block_has_transform_changed
-    );
+    pair_u64!(new_has_changed, a_modifier_block_has_transform_changed);
 
     #[test]
     fn modifier_block_has_transform_changed_boundary() {
-        fakes::boundary(old_has_changed, new_has_changed, 60, &|c, seed| {
+        fakes::boundary(new_has_changed, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_2e50);
             let block = DATA + 0x62000;
             let node = DATA + 0x62100;
@@ -1689,16 +1647,11 @@ mod tests {
     // Branches: no node -> 0; node slot 6 returns a whole 64-bit value (0, 3, or noncanonical
     // high bits) passed through unchanged; unwind early.
 
-    pair_u64!(
-        old_is_finished,
-        new_is_finished,
-        ssx3_ee::s11::f_00352ed0__generated,
-        a_modifier_block_is_transform_finished
-    );
+    pair_u64!(new_is_finished, a_modifier_block_is_transform_finished);
 
     #[test]
     fn modifier_block_is_transform_finished_boundary() {
-        fakes::boundary(old_is_finished, new_is_finished, 60, &|c, seed| {
+        fakes::boundary(new_is_finished, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_2ed0);
             let block = DATA + 0x62000;
             let node = DATA + 0x62100;
@@ -1738,16 +1691,11 @@ mod tests {
     // Branches: no node (no calls); node getParent returns 0 (one call); returns an object
     // (second call with a1/a2 forwarded); getParent unwinds; second call unwinds.
 
-    pair_void!(
-        old_forward_v43,
-        new_forward_v43,
-        ssx3_ee::s11::f_00353020__generated,
-        a_modifier_block_forward_v43
-    );
+    pair_void!(new_forward_v43, a_modifier_block_forward_v43);
 
     #[test]
     fn modifier_block_forward_v43_boundary() {
-        fakes::boundary(old_forward_v43, new_forward_v43, 96, &|c, seed| {
+        fakes::boundary(new_forward_v43, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3020);
             let block = DATA + 0x62000;
             let node = DATA + 0x62100;
@@ -1794,16 +1742,11 @@ mod tests {
     // Branches: no node (no call); node present with slot 22 target fake/zero/unwind; a1
     // forwarded whole.
 
-    pair_void!(
-        old_forward_v42,
-        new_forward_v42,
-        ssx3_ee::s11::f_00353098__generated,
-        a_modifier_block_forward_v42
-    );
+    pair_void!(new_forward_v42, a_modifier_block_forward_v42);
 
     #[test]
     fn modifier_block_forward_v42_boundary() {
-        fakes::boundary(old_forward_v42, new_forward_v42, 60, &|c, seed| {
+        fakes::boundary(new_forward_v42, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3098);
             let block = DATA + 0x62000;
             let node = DATA + 0x62100;
@@ -1833,16 +1776,11 @@ mod tests {
     // --- ModifierBlock_ResetParticles. --------------------------------------------------------
     // Branches: empty list; 1-3 links with per-node vtables and deltas; a call that unwinds.
 
-    pair_void!(
-        old_reset_particles,
-        new_reset_particles,
-        ssx3_ee::s11::f_00353228__generated,
-        a_modifier_block_reset_particles
-    );
+    pair_void!(new_reset_particles, a_modifier_block_reset_particles);
 
     #[test]
     fn modifier_block_reset_particles_boundary() {
-        fakes::boundary(old_reset_particles, new_reset_particles, 80, &|c, seed| {
+        fakes::boundary(new_reset_particles, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3228);
             let block = DATA + 0x62000;
             let nodes = DATA + 0x64000;
@@ -1878,16 +1816,11 @@ mod tests {
     // Branches: empty list; 1-3 links; state call returning 3 (delete with flags 3) or nonzero
     // other (no delete); all combinations of dead/live; a call that unwinds.
 
-    pair_void!(
-        old_remove_dead,
-        new_remove_dead,
-        ssx3_ee::s11::f_00353278__generated,
-        a_modifier_block_remove_dead_particles
-    );
+    pair_void!(new_remove_dead, a_modifier_block_remove_dead_particles);
 
     #[test]
     fn modifier_block_remove_dead_particles_boundary() {
-        fakes::boundary(old_remove_dead, new_remove_dead, 120, &|c, seed| {
+        fakes::boundary(new_remove_dead, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3278);
             let block = DATA + 0x62000;
             let nodes = DATA + 0x64000;
@@ -1942,17 +1875,11 @@ mod tests {
     // Branches: empty rail list; 1-3 links; id matched or not; whole 64-bit id comparison
     // including high-half mismatches and negative ids.
 
-    pair_u64!(
-        old_has_rail,
-        new_has_rail,
-        ssx3_ee::s11::f_00353418__generated,
-        a_modifier_block_has_rail_modifier
-    );
+    pair_u64!(new_has_rail, a_modifier_block_has_rail_modifier);
 
     #[test]
     fn modifier_block_has_rail_modifier_boundary() {
         fakes::boundary_mapped(
-            old_has_rail,
             new_has_rail,
             60,
             &|c, seed| {
@@ -1996,17 +1923,11 @@ mod tests {
     // --- SkyBox_ctor / FlexBridge_SpringsCtor. ------------------------------------------------
     // Both straight-line leaves (vtable/fields stores and whole incoming pointer returned).
 
-    pair_u64!(
-        old_skybox_ctor,
-        new_skybox_ctor,
-        ssx3_ee::s11::f_00353ac0__generated,
-        a_sky_box_ctor
-    );
+    pair_u64!(new_skybox_ctor, a_sky_box_ctor);
 
     #[test]
     fn sky_box_ctor_boundary() {
         fakes::boundary_mapped(
-            old_skybox_ctor,
             new_skybox_ctor,
             40,
             &|c, seed| {
@@ -2021,17 +1942,11 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_springs_ctor,
-        new_springs_ctor,
-        ssx3_ee::s11::f_00353da8__generated,
-        a_flex_bridge_springs_ctor
-    );
+    pair_u64!(new_springs_ctor, a_flex_bridge_springs_ctor);
 
     #[test]
     fn flex_bridge_springs_ctor_boundary() {
         fakes::boundary_mapped(
-            old_springs_ctor,
             new_springs_ctor,
             40,
             &|c, seed| {
@@ -2049,16 +1964,11 @@ mod tests {
     // Branches: nodes null/present (EA_MemFree with flags lane), flags bit 0 clear/set
     // (operator delete), direct call unwinding early.
 
-    pair_void!(
-        old_springs_dtor,
-        new_springs_dtor,
-        ssx3_ee::s11::f_00353db8__generated,
-        a_flex_bridge_springs_dtor
-    );
+    pair_void!(new_springs_dtor, a_flex_bridge_springs_dtor);
 
     #[test]
     fn flex_bridge_springs_dtor_boundary() {
-        fakes::boundary(old_springs_dtor, new_springs_dtor, 80, &|c, seed| {
+        fakes::boundary(new_springs_dtor, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3db8);
             let obj = DATA + 0x62000;
             let nodes = DATA + 0x62100;
@@ -2085,16 +1995,11 @@ mod tests {
     // all header copies; allocation call with f12 segment length; high garbage in this/desc;
     // allocation call unwinding early).
 
-    pair_void!(
-        old_springs_init,
-        new_springs_init,
-        ssx3_ee::s11::f_00353e08__generated,
-        a_flex_bridge_springs_init
-    );
+    pair_void!(new_springs_init, a_flex_bridge_springs_init);
 
     #[test]
     fn flex_bridge_springs_init_boundary() {
-        fakes::boundary(old_springs_init, new_springs_init, 80, &|c, seed| {
+        fakes::boundary(new_springs_init, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3e08);
             let this = DATA + 0x62000;
             let desc = DATA + 0x62100;
@@ -2139,16 +2044,11 @@ mod tests {
     // pointer; second stream read reloads stream vtable and self->nodes and forwards count*0x50
     // sign-extended; allocator unwinding early; whole self returned.
 
-    pair_u64!(
-        old_springs_load,
-        new_springs_load,
-        ssx3_ee::s11::f_00353e80__generated,
-        a_flex_bridge_springs_load
-    );
+    pair_u64!(new_springs_load, a_flex_bridge_springs_load);
 
     #[test]
     fn flex_bridge_springs_load_boundary() {
-        fakes::boundary(old_springs_load, new_springs_load, 64, &|c, seed| {
+        fakes::boundary(new_springs_load, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3e80);
             let this = DATA + 0x62000;
             let stream = DATA + 0x62100;
@@ -2189,16 +2089,11 @@ mod tests {
     // 0/1/2/4/8/0x10/0x20; header journal copied to RAM verifies all 0x34 bytes; direct UV/rail
     // callees and virtual calls unwinding early.
 
-    pair_void!(
-        old_save,
-        new_save,
-        ssx3_ee::s11::f_00353448__generated,
-        a_modifier_block_save
-    );
+    pair_void!(new_save, a_modifier_block_save);
 
     #[test]
     fn modifier_block_save_boundary() {
-        fakes::boundary(old_save, new_save, 200, &|c, seed| {
+        fakes::boundary(new_save, 200, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3448);
             let block = DATA + 0x62000;
             let stream = DATA + 0x62100;
@@ -2348,16 +2243,11 @@ mod tests {
     // state push/pop and word1 bitfield updates, draw call unwinding; the inner instance-null
     // guard is not separately reachable because nothing between the two reads writes +0x14.
 
-    pair_void!(
-        old_skybox_render,
-        new_skybox_render,
-        ssx3_ee::s11::f_00353b10__generated,
-        a_skybox_render
-    );
+    pair_void!(new_skybox_render, a_skybox_render);
 
     #[test]
     fn skybox_render_boundary() {
-        fakes::boundary(old_skybox_render, new_skybox_render, 120, &|c, seed| {
+        fakes::boundary(new_skybox_render, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3b10);
             const SKY: u32 = DATA + 0x62000;
             const MODEL: u32 = DATA + 0x62100;
@@ -2423,16 +2313,11 @@ mod tests {
     // Branches: flags bit 0 clear/set; five free calls, free-rail (-1), vtable stores and two
     // unlink calls; first free call unwinding early.
 
-    pair_void!(
-        old_mb_dtor,
-        new_mb_dtor,
-        ssx3_ee::s11::f_00352ae8__generated,
-        a_modifier_block_dtor
-    );
+    pair_void!(new_mb_dtor, a_modifier_block_dtor);
 
     #[test]
     fn modifier_block_dtor_boundary() {
-        fakes::boundary(old_mb_dtor, new_mb_dtor, 100, &|c, seed| {
+        fakes::boundary(new_mb_dtor, 100, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_2ae8);
             let obj = DATA + 0x62000;
             fill(c, &mut r, obj, 0x40 / 4);
@@ -2452,16 +2337,11 @@ mod tests {
     // Branches: no node (no call); node present with slot 15 deltas/fake/zero/unwind; f12 radius
     // left untouched and compared by the oracle.
 
-    pair_void!(
-        old_set_radius,
-        new_set_radius,
-        ssx3_ee::s11::f_00352c38__generated,
-        a_modifier_block_set_transform_radius
-    );
+    pair_void!(new_set_radius, a_modifier_block_set_transform_radius);
 
     #[test]
     fn modifier_block_set_transform_radius_boundary() {
-        fakes::boundary(old_set_radius, new_set_radius, 60, &|c, seed| {
+        fakes::boundary(new_set_radius, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_2c38);
             let block = DATA + 0x62000;
             let node = DATA + 0x62100;
@@ -2495,16 +2375,11 @@ mod tests {
     // block list, next saved before PushBack overwrites it); destination list empty/pre-filled;
     // fade call unwinding.
 
-    pair_void!(
-        old_take_particles,
-        new_take_particles,
-        ssx3_ee::s11::f_00353398__generated,
-        a_modifier_block_take_particle_list
-    );
+    pair_void!(new_take_particles, a_modifier_block_take_particle_list);
 
     #[test]
     fn modifier_block_take_particle_list_boundary() {
-        fakes::boundary(old_take_particles, new_take_particles, 100, &|c, seed| {
+        fakes::boundary(new_take_particles, 100, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3398);
             let block = DATA + 0x62000;
             let list = DATA + 0x62100;
@@ -2553,15 +2428,13 @@ mod tests {
     // Branches: no node (no call); node present with slot 7 fake/zero/unwind.
 
     pair_void!(
-        old_clear_finished,
         new_clear_finished,
-        ssx3_ee::s11::f_00352f08__generated,
         a_modifier_block_clear_transform_finished
     );
 
     #[test]
     fn modifier_block_clear_transform_finished_boundary() {
-        fakes::boundary(old_clear_finished, new_clear_finished, 60, &|c, seed| {
+        fakes::boundary(new_clear_finished, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_2f08);
             let block = DATA + 0x62000;
             let node = DATA + 0x62100;
@@ -2592,16 +2465,11 @@ mod tests {
     // non-negative id (World_GetInstance, entry count <=0 vs >0, set ptr null/non-null, ref
     // word <256 vs shifted non-zero), id low byte and high-half sign checks.
 
-    pair_void!(
-        old_set_section,
-        new_set_section,
-        ssx3_ee::s11::f_00353cf0__generated,
-        a_sky_box_set_section
-    );
+    pair_void!(new_set_section, a_sky_box_set_section);
 
     #[test]
     fn sky_box_set_section_boundary() {
-        fakes::boundary(old_set_section, new_set_section, 120, &|c, seed| {
+        fakes::boundary(new_set_section, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3cf0);
             const SKY: u32 = DATA + 0x62000;
             const CELL: u32 = DATA + 0x62100;
@@ -2674,60 +2542,45 @@ mod tests {
     // --- ModifierBlock_UpdateTransform. -------------------------------------------------------
     // Branches: no node (no call); node present with slot 3 fake/zero/unwind.
 
-    pair_void!(
-        old_update_transform,
-        new_update_transform,
-        ssx3_ee::s11::f_00352e98__generated,
-        a_modifier_block_update_transform
-    );
+    pair_void!(new_update_transform, a_modifier_block_update_transform);
 
     #[test]
     fn modifier_block_update_transform_boundary() {
-        fakes::boundary(
-            old_update_transform,
-            new_update_transform,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_2e98);
-                let block = DATA + 0x62000;
-                let node = DATA + 0x62100;
-                let vt = DATA + 0x62200;
-                fill(c, &mut r, node, 0x20 / 4);
-                fill(c, &mut r, vt, 0x40 / 4);
-                if seed % 4 == 0 {
-                    put32(c, block, 0);
+        fakes::boundary(new_update_transform, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_2e98);
+            let block = DATA + 0x62000;
+            let node = DATA + 0x62100;
+            let vt = DATA + 0x62200;
+            fill(c, &mut r, node, 0x20 / 4);
+            fill(c, &mut r, vt, 0x40 / 4);
+            if seed % 4 == 0 {
+                put32(c, block, 0);
+            } else {
+                put32(c, block, node);
+                put32(c, node, vt);
+                let target = if seed % 7 == 0 {
+                    UNWIND_TARGET
+                } else if seed % 3 == 0 {
+                    RET_ZERO
                 } else {
-                    put32(c, block, node);
-                    put32(c, node, vt);
-                    let target = if seed % 7 == 0 {
-                        UNWIND_TARGET
-                    } else if seed % 3 == 0 {
-                        RET_ZERO
-                    } else {
-                        FAKE
-                    };
-                    put_slot(c, vt, SLOT_UPDATE_ROOT, delta_for(seed, &mut r), target);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
-                maybe_stale::<ModifierBlock>(c, &mut r, block);
-            },
-        );
+                    FAKE
+                };
+                put_slot(c, vt, SLOT_UPDATE_ROOT, delta_for(seed, &mut r), target);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
+            maybe_stale::<ModifierBlock>(c, &mut r, block);
+        });
     }
 
     // --- SkyBox_dtor. -------------------------------------------------------------------------
     // Branches: vtable store at +0xc and GameProcess_dtor call forwarding whole self and both
     // flags values; gated dtor fake unwinding early.
 
-    pair_void!(
-        old_skybox_dtor,
-        new_skybox_dtor,
-        ssx3_ee::s11::f_00353ae8__generated,
-        a_sky_box_dtor
-    );
+    pair_void!(new_skybox_dtor, a_sky_box_dtor);
 
     #[test]
     fn sky_box_dtor_boundary() {
-        fakes::boundary(old_skybox_dtor, new_skybox_dtor, 60, &|c, seed| {
+        fakes::boundary(new_skybox_dtor, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3ae8);
             let obj = DATA + 0x62000;
             fill(c, &mut r, obj, 0x40 / 4);
@@ -2763,7 +2616,7 @@ mod tests {
     #[test]
     fn sky_box_set_section_unwinds() {
         fakes::in_child(module_path!(), "sky_box_set_section_unwinds", || {
-            fakes::boundary_unwinding(old_set_section, new_set_section, 200, &|c, seed| {
+            fakes::boundary_unwinding(new_set_section, 200, &|c, seed| {
                 c.pc = 0x0035_3cf0;
                 let mut r = fakes::machine(c, seed, 0x35_3cf0, 2);
                 section_callees();

@@ -2457,7 +2457,6 @@ mod status_value_tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, Map};
-    use std::ptr::addr_of_mut;
 
     const BASE: u32 = DATA + 0xf_0000;
     const GATE: u32 = BASE;
@@ -2494,13 +2493,9 @@ mod status_value_tests {
         n
     }
 
-    fn nothing_behind(_: &mut Cpu) {
-        panic!("a status-value fake runs only behind its gate");
-    }
-
     fn external<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(external::<A>), nothing_behind);
+            return fakes::fall_back(c, fakes::prev_cell(external::<A>));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -2613,7 +2608,7 @@ mod status_value_tests {
         macro_rules! hook {
             ($addr:literal, $shard:ident, $slot:ident) => {
                 fakes::hook(
-                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     external::<$addr>,
                     fakes::prev_cell(external::<$addr>),
                 );
@@ -2780,10 +2775,6 @@ mod status_value_tests {
 
     #[test]
     fn stream_status_value_matches_pointer() {
-        fn pointer(c: &mut Cpu) {
-            let code = get_status(c, ID, OUT).unwrap();
-            check_stream(c, code);
-        }
         fn owned(c: &mut Cpu) {
             let status = get_status_value(c, ID).unwrap();
             for (i, word) in [status.state, status.request_handle, status.buffered_ms]
@@ -2796,7 +2787,7 @@ mod status_value_tests {
         }
         // Missing/empty stream, zero rate, buffered frames, no data rate, file bytes below/above
         // the cap, and nonzero frames whose milliseconds truncate to zero.
-        fakes::boundary(pointer, owned, 8, &|c, case| {
+        fakes::boundary(owned, 8, &|c, case| {
             fakes::may_not_return();
             setup(c, case, STREAM_VALUES)
         });
@@ -2804,11 +2795,6 @@ mod status_value_tests {
 
     #[test]
     fn request_status_value_matches_pointer() {
-        fn pointer(c: &mut Cpu) {
-            let handle = arg(c, 0);
-            let code = get_request_status(c, handle, OUT).unwrap();
-            check_request(c, code);
-        }
         fn owned(c: &mut Cpu) {
             let handle = arg(c, 0);
             let status = get_request_status_value(c, handle).unwrap();
@@ -2826,7 +2812,7 @@ mod status_value_tests {
             check_request(c, status.code);
         }
         // Negative handle, missing stream/request, inactive request, and current/queued rates.
-        fakes::boundary(pointer, owned, 6, &|c, case| {
+        fakes::boundary(owned, 6, &|c, case| {
             fakes::may_not_return();
             setup(c, case, REQUEST_VALUES)
         });
@@ -2838,11 +2824,6 @@ mod status_value_tests {
 
     #[test]
     fn stream_status_pointer_keeps_output_alias_timing() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s13::f_003b7b48__generated(c);
-            let code = c.g[V0][0] as u32;
-            check_stream(c, code);
-        }
         fn pointer(c: &mut Cpu) {
             adapt_get_status(c);
             let code = c.g[V0][0] as u32;
@@ -2851,7 +2832,6 @@ mod status_value_tests {
         // Output aliases file/voice/packet or the allocated-list fields. The buffered callback
         // changes out[1] and the sample rate; the byte callback changes the divisor.
         fakes::boundary_mapped(
-            old,
             pointer,
             3,
             &|c, case| setup(c, case, STREAM_ALIASES),
@@ -2862,11 +2842,6 @@ mod status_value_tests {
 
     #[test]
     fn request_status_pointer_keeps_output_alias_timing() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s13::f_003b7c40__generated(c);
-            let code = c.g[V0][0] as u32;
-            check_request(c, code);
-        }
         fn pointer(c: &mut Cpu) {
             adapt_get_request_status(c);
             let code = c.g[V0][0] as u32;
@@ -2875,7 +2850,6 @@ mod status_value_tests {
         // Output aliases the sample rate or request counters. Arithmetic callbacks change
         // request counters and earlier output words before the producer's next read/store.
         fakes::boundary_mapped(
-            old,
             pointer,
             3,
             &|c, case| setup(c, case, REQUEST_ALIASES),
@@ -2897,7 +2871,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{DATA, Rng, fill};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0xd_e000;
     const MAGIC: u32 = 0x5354_524d;
@@ -2969,13 +2942,9 @@ mod tests {
         }
     }
 
-    fn nothing_behind(_: &mut Cpu) {
-        panic!("a gated fake runs with nothing behind it");
-    }
-
     fn gated<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated::<A>), nothing_behind);
+            return fakes::fall_back(c, fakes::prev_cell(gated::<A>));
         }
         fake_call(c, A)
     }
@@ -2984,7 +2953,7 @@ mod tests {
         ($(($addr:literal, $shard:ident, $slot:ident)),* $(,)?) => {
             fn hook_all() {
                 $( fakes::hook(
-                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     gated::<$addr>,
                     fakes::prev_cell(gated::<$addr>),
                 ); )*
@@ -3039,19 +3008,13 @@ mod tests {
         ($test:ident, $old:path, $typed:ident, $seeds:expr, $ret:expr, $setup:expr) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    if $ret {
-                        keep_result(c);
-                    }
-                }
                 fn typed(c: &mut Cpu) {
                     $typed(c);
                     if $ret {
                         keep_result(c);
                     }
                 }
-                fakes::boundary_mapped(old, typed, $seeds, &$setup, map, &[]);
+                fakes::boundary_mapped(typed, $seeds, &$setup, map, &[]);
             }
         };
     }
@@ -3104,7 +3067,7 @@ mod tests {
     // SNDSTRM_StopSlotUnsupported: a constant.
     typed_test!(
         stop_slot_unsupported_matches,
-        ssx3_ee::s13::f_003c6ce0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_stop_slot_unsupported,
         2,
         true,
@@ -3117,7 +3080,7 @@ mod tests {
     // channels (the products wrap at 32 bits for the large ones), any rate.
     typed_test!(
         calc_data_rate_matches,
-        ssx3_ee::s13::f_003b6948__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_calc_data_rate,
         120,
         true,
@@ -3139,7 +3102,7 @@ mod tests {
     // SNDSTRM_GetBufferedBytes: two random counts (the sum wraps).
     typed_test!(
         get_buffered_bytes_matches,
-        ssx3_ee::s13::f_003c6c98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_buffered_bytes,
         24,
         true,
@@ -3157,7 +3120,7 @@ mod tests {
     // and above the largest (negative counts too); ring sizes small and large.
     typed_test!(
         get_free_blocks_matches,
-        ssx3_ee::s13::f_003c6c28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_free_blocks,
         120,
         true,
@@ -3189,7 +3152,7 @@ mod tests {
     // size, a random sequence.
     typed_test!(
         push_block_matches,
-        ssx3_ee::s13::f_003c6ab8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_push_block,
         160,
         true,
@@ -3236,7 +3199,7 @@ mod tests {
     // (answered -1); a block flag set or clear.
     typed_test!(
         pop_block_matches,
-        ssx3_ee::s13::f_003c6de0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_pop_block,
         400,
         true,
@@ -3292,7 +3255,7 @@ mod tests {
     // callback set or not, any event count.
     typed_test!(
         release_bytes_matches,
-        ssx3_ee::s13::f_003c7010__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_release_bytes,
         96,
         false,
@@ -3316,7 +3279,7 @@ mod tests {
     // SNDSTRM_ReleaseChunkCallback: any stream number below three.
     typed_test!(
         release_chunk_callback_matches,
-        ssx3_ee::s13::f_003b6ad8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_release_chunk_callback,
         12,
         false,
@@ -3336,7 +3299,7 @@ mod tests {
     // SNDSTRM_HandleChunk: a data chunk, a header chunk, any other tag; slots 0 to 3.
     typed_test!(
         handle_chunk_matches,
-        ssx3_ee::s13::f_003b7080__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_handle_chunk,
         48,
         true,
@@ -3358,7 +3321,7 @@ mod tests {
     // the whole value passed on).
     typed_test!(
         set_volume_matches,
-        ssx3_ee::s13::f_003b7e70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_volume,
         32,
         true,
@@ -3379,7 +3342,7 @@ mod tests {
     // (negative: the stored signed byte).
     typed_test!(
         get_volume_matches,
-        ssx3_ee::s13::f_003b7f18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_volume,
         48,
         true,
@@ -3402,7 +3365,7 @@ mod tests {
     // the list or not found.
     typed_test!(
         find_request_matches,
-        ssx3_ee::s13::f_003b7a70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_find_request,
         80,
         true,
@@ -3427,7 +3390,7 @@ mod tests {
     // release kind (1 and others), different instances.
     typed_test!(
         run_callbacks_matches,
-        ssx3_ee::s13::f_003c7080__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_run_callbacks,
         60,
         false,
@@ -3459,7 +3422,7 @@ mod tests {
     // (released), a first block or a later one (the pushed flag), a set top bit in the count.
     typed_test!(
         parse_data_matches,
-        ssx3_ee::s13::f_003b6ea8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_parse_data,
         120,
         false,
@@ -3496,7 +3459,7 @@ mod tests {
     // the head), and the 200-round cut-off (heads with nothing outstanding and a long way to go).
     typed_test!(
         consume_callback_matches,
-        ssx3_ee::s13::f_003b6b10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_consume_callback,
         120,
         false,
@@ -3531,7 +3494,7 @@ mod tests {
     // (also 0), and any frame counts.
     typed_test!(
         get_request_status_matches,
-        ssx3_ee::s13::f_003b7c40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_request_status,
         96,
         true,
@@ -3571,7 +3534,7 @@ mod tests {
     // with the file's bytes below and above the cap.
     typed_test!(
         get_status_matches,
-        ssx3_ee::s13::f_003b7b48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_status,
         96,
         true,
@@ -3615,7 +3578,7 @@ mod tests {
     // idle.
     typed_test!(
         is_prebuffering_matches,
-        ssx3_ee::s13::f_003b70f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_is_prebuffering,
         200,
         true,
@@ -3651,7 +3614,7 @@ mod tests {
     // sequence wrapping past 2^31, a stream number in the low byte.
     typed_test!(
         queue_request_matches,
-        ssx3_ee::s13::f_003b76e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_queue_request,
         120,
         true,
@@ -3702,7 +3665,7 @@ mod tests {
     // blocks or a number of them, chunks missing or ending the pass (a header).
     typed_test!(
         service_matches,
-        ssx3_ee::s13::f_003b71d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_service,
         200,
         false,
@@ -3828,7 +3791,7 @@ mod tests {
 
     fn gated2<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated2::<A>), nothing_behind);
+            return fakes::fall_back(c, fakes::prev_cell(gated2::<A>));
         }
         fake_call2(c, A)
     }
@@ -3837,7 +3800,7 @@ mod tests {
         ($(($addr:literal, $shard:ident, $slot:ident)),* $(,)?) => {
             fn hook_all2() {
                 $( fakes::hook(
-                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     gated2::<$addr>,
                     fakes::prev_cell(gated2::<$addr>),
                 ); )*
@@ -3919,7 +3882,7 @@ mod tests {
     // cleared) or another one, or nothing was found; handles of any sequence in the high bits.
     typed_test!(
         retire_request_matches,
-        ssx3_ee::s13::f_003b6a70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_retire_request,
         60,
         false,
@@ -3943,7 +3906,7 @@ mod tests {
     // the whole values passed on).
     typed_test!(
         set_pan_matches,
-        ssx3_ee::s13::f_003b7f60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_pan,
         24,
         true,
@@ -3961,7 +3924,7 @@ mod tests {
     // positive and negative.
     typed_test!(
         set_prebuffer_matches,
-        ssx3_ee::s13::f_003b7d80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_prebuffer,
         24,
         true,
@@ -3978,7 +3941,7 @@ mod tests {
     // and large ones.
     typed_test!(
         set_pitch_matches,
-        ssx3_ee::s13::f_003b7fb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_pitch,
         48,
         true,
@@ -4004,7 +3967,7 @@ mod tests {
     // SNDSTRM_StopSlot: no channels, one to four channel buffers, set or not.
     typed_test!(
         stop_slot_matches,
-        ssx3_ee::s13::f_003c6ce8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_stop_slot,
         60,
         true,
@@ -4030,7 +3993,7 @@ mod tests {
     // SNDSTRM_StartPlayback: a stream with and without a filter function set.
     typed_test!(
         start_playback_matches,
-        ssx3_ee::s13::f_003b68b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_start_playback,
         24,
         true,
@@ -4047,7 +4010,7 @@ mod tests {
     // SNDSTRM_FindByChannel: no streams, empty slots, a match at each index or none.
     typed_test!(
         find_by_channel_matches,
-        ssx3_ee::s14::f_003ce378__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_find_by_channel,
         80,
         true,
@@ -4074,7 +4037,7 @@ mod tests {
     // (the switch is deferred); a stream already in state 1 or not (started).
     typed_test!(
         parse_header_matches,
-        ssx3_ee::s13::f_003b6bd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_parse_header,
         480,
         true,
@@ -4144,7 +4107,7 @@ mod tests {
     // SNDSTRM_FadeVolume: an unknown stream, any fade time (negative, zero, large) and volume.
     typed_test!(
         fade_volume_matches,
-        ssx3_ee::s13::f_003b7eb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_fade_volume,
         36,
         true,
@@ -4163,7 +4126,7 @@ mod tests {
     // SNDSTRM_SetLowpass: an unknown stream, any cutoff.
     typed_test!(
         set_lowpass_matches,
-        ssx3_ee::s13::f_003b80a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_lowpass,
         24,
         true,
@@ -4180,7 +4143,7 @@ mod tests {
     // first four argument registers are logged; the typed test of `QueueRequest` covers it).
     typed_test!(
         queue_file_matches,
-        ssx3_ee::s13::f_003b7de8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_queue_file,
         12,
         true,
@@ -4198,7 +4161,7 @@ mod tests {
     // SNDSTRM_QueueFileOffset: any stream, hold, buffer and offset (the sum wraps).
     typed_test!(
         queue_file_offset_matches,
-        ssx3_ee::s13::f_003b7e10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_queue_file_offset,
         12,
         true,
@@ -4216,7 +4179,7 @@ mod tests {
     // SNDSTRM_OpenEx: six arguments, rearranged into the call of `SNDSTRM_Open`.
     typed_test!(
         open_ex_matches,
-        ssx3_ee::s13::f_003b7e38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_open_ex,
         12,
         true,
@@ -4231,7 +4194,7 @@ mod tests {
     // SNDSTRM_SetFxEnable: an unknown stream, any level.
     typed_test!(
         set_fx_enable_matches,
-        ssx3_ee::s13::f_003b8010__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_fx_enable,
         24,
         true,
@@ -4247,7 +4210,7 @@ mod tests {
     // SNDSTRM_CloseAll: no streams, one to four (each slot closed in order).
     typed_test!(
         close_all_matches,
-        ssx3_ee::s13::f_003b69d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_close_all,
         10,
         true,
@@ -4260,7 +4223,7 @@ mod tests {
     // SNDSTRM_CountOpen: no streams, up to eight slots, each open or not.
     typed_test!(
         count_open_matches,
-        ssx3_ee::s13::f_003b7410__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_count_open,
         60,
         true,
@@ -4283,7 +4246,7 @@ mod tests {
     // callback goes) or not, with a file of its own (destroyed) or the caller's.
     typed_test!(
         close_matches,
-        ssx3_ee::s13::f_003b7838__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_close,
         60,
         true,
@@ -4306,7 +4269,7 @@ mod tests {
     // SNDSTRM_CalcMemSize: any request and chunk counts (the product wraps).
     typed_test!(
         calc_mem_size_matches,
-        ssx3_ee::s13::f_003b7ac8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_calc_mem_size,
         24,
         true,
@@ -4320,7 +4283,7 @@ mod tests {
     // SNDSTRM_CalcMemSizeEx: any request count (the sum wraps).
     typed_test!(
         calc_mem_size_ex_matches,
-        ssx3_ee::s13::f_003b7b00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_calc_mem_size_ex,
         24,
         true,
@@ -4337,7 +4300,7 @@ mod tests {
     // the next mode is tried, which works or ends the list).
     typed_test!(
         start_channel_matches,
-        ssx3_ee::s13::f_003c6760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_start_channel,
         240,
         true,
@@ -4450,7 +4413,7 @@ mod tests {
 
     fn gated3<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated3::<A>), nothing_behind);
+            return fakes::fall_back(c, fakes::prev_cell(gated3::<A>));
         }
         fake_call3(c, A)
     }
@@ -4459,7 +4422,7 @@ mod tests {
         ($(($addr:literal, $shard:ident, $slot:ident)),* $(,)?) => {
             fn hook_all3() {
                 $( fakes::hook(
-                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     gated3::<$addr>,
                     fakes::prev_cell(gated3::<$addr>),
                 ); )*
@@ -4518,7 +4481,7 @@ mod tests {
     // is stored, the whole value passed on).
     typed_test!(
         set_channel_param6a_matches,
-        ssx3_ee::s13::f_003b80e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_channel_param6a,
         24,
         true,
@@ -4534,7 +4497,7 @@ mod tests {
     // SNDSTRM_SetLowWater: an unknown stream, a known one with any mark.
     typed_test!(
         set_low_water_matches,
-        ssx3_ee::s13::f_003b8120__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_low_water,
         24,
         true,
@@ -4551,7 +4514,7 @@ mod tests {
     // stored, the whole level passed on).
     typed_test!(
         set_aux_send_matches,
-        ssx3_ee::s13::f_003b8050__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_aux_send,
         24,
         true,
@@ -4569,7 +4532,7 @@ mod tests {
     // wraps).
     typed_test!(
         calc_ring_size_matches,
-        ssx3_ee::s13::f_003c65e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_calc_ring_size,
         24,
         true,
@@ -4582,7 +4545,7 @@ mod tests {
     // The three platform stubs: constants.
     typed_test!(
         slot_mem_stub_matches,
-        ssx3_ee::s14::f_003ce198__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_platform_stub,
         2,
         true,
@@ -4592,7 +4555,7 @@ mod tests {
     );
     typed_test!(
         alloc_slot_stub_matches,
-        ssx3_ee::s14::f_003ce1a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_platform_stub,
         2,
         true,
@@ -4602,7 +4565,7 @@ mod tests {
     );
     typed_test!(
         free_slot_stub_matches,
-        ssx3_ee::s14::f_003ce1a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_platform_stub,
         2,
         true,
@@ -4614,7 +4577,7 @@ mod tests {
     // SNDSTRM_CalcSlotMemSize: any frame count; the callees answer from the call-index hash.
     typed_test!(
         calc_slot_mem_size_matches,
-        ssx3_ee::s13::f_003c65f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_calc_slot_mem_size,
         24,
         true,
@@ -4630,7 +4593,7 @@ mod tests {
     // it working with platform memory offsets of 0, 0x40 and 0x100 (the ring size halfword).
     typed_test!(
         alloc_slot_matches,
-        ssx3_ee::s13::f_003c6620__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_alloc_slot,
         240,
         true,
@@ -4685,7 +4648,7 @@ mod tests {
     // SNDSTRM_FreeSlot: any slot below 64; the entry is cleared, the neighbours stay.
     typed_test!(
         free_slot_matches,
-        ssx3_ee::s13::f_003c6da0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_free_slot,
         24,
         true,
@@ -4706,7 +4669,7 @@ mod tests {
     // and negative: the low-water mark is a third); zero, small and negative request counts.
     typed_test!(
         open_matches,
-        ssx3_ee::s13::f_003b7450__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_open,
         480,
         true,
@@ -4758,7 +4721,7 @@ mod tests {
     // SNDSTRM_Create: Open's arguments with no tap stream; the answer of Open comes back.
     typed_test!(
         create_matches,
-        ssx3_ee::s13::f_003b7818__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_create,
         24,
         true,
@@ -4776,7 +4739,7 @@ mod tests {
     // with 0, 1 and 3 channels; zero, one and several queued requests.
     typed_test!(
         stop_matches,
-        ssx3_ee::s13::f_003b78f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_stop,
         240,
         true,

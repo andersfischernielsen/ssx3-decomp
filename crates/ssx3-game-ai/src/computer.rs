@@ -986,15 +986,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1036,7 +1029,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1045,7 +1038,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
                 for k in 0..8 {
                     c.bus.write32(CNT + 4 * k, 0);
@@ -1250,9 +1243,8 @@ mod tests {
 
     #[test]
     fn compute_steer_boundary() {
-        store_f0!(o, ssx3_ee::s00::f_00100348__generated);
         store_f0!(t, a_computer_actor_rider_compute_steer);
-        run(o, t, 0x0010_0348, SEEDS, &|c, r, seed| {
+        run(t, 0x0010_0348, SEEDS, &|c, r, seed| {
             steer_fixture(c, r, seed)
         });
     }
@@ -1332,7 +1324,6 @@ mod tests {
     #[test]
     fn cruise_follow_path_boundary() {
         run(
-            ssx3_ee::s00::f_00100680__generated,
             a_computer_actor_rider_cruise_follow_path,
             0x0010_0680,
             1500,
@@ -1348,7 +1339,6 @@ mod tests {
     #[test]
     fn get_control_input_boundary() {
         run(
-            ssx3_ee::s00::f_0010a768__generated,
             a_computer_actor_rider_get_control_input,
             0x0010_a768,
             SEEDS,
@@ -1466,7 +1456,6 @@ mod tests {
     #[test]
     fn think_spin_boundary() {
         run(
-            ssx3_ee::s00::f_0010b250__generated,
             a_computer_actor_rider_think_spin,
             0x0010_b250,
             2000,
@@ -1511,9 +1500,8 @@ mod tests {
     /// The forwarder: `Init` (a fake) gets `this`, its `v0` comes back.
     #[test]
     fn init_2_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00108f88__generated);
         store_v0!(t, a_computer_actor_rider_init_2);
-        run(o, t, 0x0010_8f88, 100, &|c, r, _| {
+        run(t, 0x0010_8f88, 100, &|c, r, _| {
             arm(c);
             let v = pick(r, &[0, 1, 0xffff_ffff, 0x1234_5678]);
             put32(c, A_INIT_V0, v);

@@ -310,7 +310,7 @@ mod tests {
         pub const SHADOW_X: u32 = 0x28;
         pub const SHADOW_Y: u32 = 0x2c;
     }
-    use crate::difftest::{self, DATA, Rng, fakes, ram_diff_skipping, vectors};
+    use crate::difftest::{self, DATA, Rng, fakes, vectors};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA};
 
     const GATE: u32 = DATA + 0x3f060;
@@ -328,11 +328,6 @@ mod tests {
         c.pc = entry;
     }
 
-    fn old_measure(c: &mut Cpu) {
-        ssx3_ee::s12::f_003921f0__generated(c);
-        c.bus.write32(RESULT, c.f[0]);
-    }
-
     fn new_measure(c: &mut Cpu) {
         font_measure_text_w_a(c);
         c.bus.write32(RESULT, c.f[0]);
@@ -344,7 +339,6 @@ mod tests {
     #[test]
     fn font_measure_text_w_boundary() {
         fakes::boundary_mapped(
-            old_measure,
             new_measure,
             240,
             &|c, seed| {
@@ -527,19 +521,7 @@ mod tests {
         c
     }
 
-    fn until_nul(c: &mut Cpu, at: u32) -> Vec<u8> {
-        let mut out = Vec::new();
-        for k in 0..DEST_LEN {
-            let b = c.bus.read8(at + k);
-            if b == 0 {
-                break;
-            }
-            out.push(b);
-        }
-        out
-    }
-
-    /// The stack window below `sp` (the old stack `FILE`, frames and va_list spill) and the old
+    /// The stack window below `sp` (the stack `FILE`, frames and va_list spill) and the
     /// chain's own statics, which only it writes and reads: `vfprintf_FloatToStr`'s digit buffer
     /// and the two `BufferedWrite` iov blocks (0x52adf0..0x52afa0).
     fn skips() -> [std::ops::Range<u32>; 4] {
@@ -556,30 +538,11 @@ mod tests {
         let mut b = sprintf_world(case, seed);
         sprintf_a(&mut b);
         assert_eq!(b.pc, difftest::RA, "{what}\nreturn address");
-        if vectors::replay() {
-            // A replay has no old body: the text is part of the RAM.
-            let mut outcome = vectors::Digest::default();
-            outcome.u64(b.g[V0][0]);
-            outcome.ram(&b, &skips());
-            return vectors::check_outcome(seed, &outcome);
-        }
-        let mut a = sprintf_world(case, seed);
-        difftest::events::drive(&mut a, ssx3_ee::s15::f_00417828__generated);
-        let (old, new) = (until_nul(&mut a, DEST), until_nul(&mut b, DEST));
-        assert!(
-            old == new,
-            "{what}\nbytes: \"{}\" vs \"{}\"",
-            old.escape_ascii(),
-            new.escape_ascii()
-        );
-        assert!(
-            a.g[V0][0] == b.g[V0][0],
-            "{what}\nv0: {:#x} vs {:#x}",
-            a.g[V0][0],
-            b.g[V0][0]
-        );
-        let diff = ram_diff_skipping(&a, &b, &skips());
-        assert!(diff.is_empty(), "{what}\nram: {diff:#?}");
+        // The text is part of the RAM.
+        let mut outcome = vectors::Digest::default();
+        outcome.u64(b.g[V0][0]);
+        outcome.ram(&b, &skips());
+        vectors::check_outcome(seed, &outcome)
     }
 
     fn pick<T: Clone>(r: &mut Rng, xs: &[T]) -> T {

@@ -35,26 +35,10 @@ pub fn on() -> bool {
     ssx3_core::config::var("SSX3_NATIVE_MPEG").is_none_or(|v| v != "0")
 }
 
-/// The replacements to install: the native libmpeg, or with
-/// `SSX3_NATIVE_MPEG=0 SSX3_MOVIE_HASH=1` (a build with the `ee-reference`
-/// feature) only a wrapper around the generated `sceMpegGetPicture` that prints
-/// each picture's hash (to compare the two paths picture by picture).
-/// `sceMpegGetPicture` has no other port: without the generated code
-/// `SSX3_NATIVE_MPEG=0` has nothing to run.
+/// The replacements to install: the native libmpeg (`SSX3_NATIVE_MPEG=0`: none, and the movies
+/// have nothing to run).
 pub fn overrides() -> &'static [(u32, GuestFn, &'static str)] {
-    if on() {
-        OVERRIDES
-    } else {
-        #[cfg(feature = "ee-reference")]
-        if hash_on() {
-            return &[(
-                0x0040_2a10,
-                generated_get_picture_hashed,
-                "sceMpegGetPicture",
-            )];
-        }
-        &[]
-    }
+    if on() { OVERRIDES } else { &[] }
 }
 
 fn hash_on() -> bool {
@@ -78,13 +62,6 @@ fn print_hash(c: &Cpu, a: u32, n: usize) {
     {
         let _ = std::fs::write(std::path::Path::new(&dir).join(format!("pic{k}.rgba")), b);
     }
-}
-
-#[cfg(feature = "ee-reference")]
-fn generated_get_picture_hashed(c: &mut Cpu) {
-    let (dst, mbcount) = (arg(c, 1), arg(c, 2) as usize);
-    ssx3_ee::s15::f_00402a10__generated(c);
-    print_hash(c, dst, mbcount * 1024);
 }
 
 /// One `sceMpeg` object.

@@ -532,7 +532,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -566,11 +565,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let v = c.bus.read64(CFG + CFG_ALLOC_RET);
         c.g[V0][0] = v;
@@ -583,28 +578,21 @@ mod tests {
 
     fn fake_process_list_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_process_list_add),
-                ssx3_ee::s11::f_00354c08__generated,
-            );
+            return fall_back(c, prev_cell(fake_process_list_add));
         }
         if c.bus.read32(CFG + CFG_CTOR_UNWIND) != 0 {
             c.g[V0][0] = 0x1234_5678_9abc_def0;
             c.pc = 0xdead_0000;
             return;
         }
-        ssx3_ee::s11::f_00354c08__generated(c);
+        // The callee's port (the slot `arm` found), so that a replay runs it too.
+        fall_back(c, prev_cell(fake_process_list_add));
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_operator_new,
-            prev_cell(fake_operator_new),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354C08),
+            0x0035_4c08,
             fake_process_list_add,
             prev_cell(fake_process_list_add),
         );
@@ -624,20 +612,8 @@ mod tests {
         r
     }
 
-    fn old_step(c: &mut Cpu) {
-        ssx3_ee::s11::f_00353fc0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_step(c: &mut Cpu) {
         a_flex_bridge_springs_step(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_save(c: &mut Cpu) {
-        ssx3_ee::s11::f_003545d8__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -648,20 +624,8 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s11::f_00354648__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ctor(c: &mut Cpu) {
         a_game_process_ctor(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_alloc(c: &mut Cpu) {
-        ssx3_ee::s11::f_00353f00__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -685,7 +649,6 @@ mod tests {
     #[test]
     fn flex_bridge_springs_step_boundary() {
         fakes::boundary_mapped(
-            old_step,
             new_step,
             80,
             &|c, seed| {
@@ -749,7 +712,7 @@ mod tests {
 
     #[test]
     fn flex_bridge_springs_save_boundary() {
-        fakes::boundary(old_save, new_save, 64, &|c, seed| {
+        fakes::boundary(new_save, 64, &|c, seed| {
             let mut r = base(c, seed, ENTRY_SAVE);
             fill(c, &mut r, SAVE_SELF, 0x40 / 4);
             fill(c, &mut r, SAVE_STREAM, 0x20 / 4);
@@ -808,7 +771,7 @@ mod tests {
 
     #[test]
     fn game_process_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
+        fakes::boundary(new_ctor, 64, &|c, seed| {
             let mut r = base(c, seed, ENTRY_CTOR);
             arm(c);
             c.g[GP][0] = sx(GAME_GP);
@@ -855,7 +818,7 @@ mod tests {
 
     #[test]
     fn flex_bridge_alloc_spring_nodes_boundary() {
-        fakes::boundary(old_alloc, new_alloc, 64, &|c, seed| {
+        fakes::boundary(new_alloc, 64, &|c, seed| {
             let mut r = base(c, seed, ENTRY_ALLOC);
             arm(c);
             c.bus

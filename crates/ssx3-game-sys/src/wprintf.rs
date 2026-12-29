@@ -478,16 +478,15 @@ pub fn ustr_sprintf_ascii_units(format: &[u8], args: &[WArg]) -> Vec<u16> {
     }
 }
 
-// --- The oracle. -------------------------------------------------------------------------------
+// --- The tests. --------------------------------------------------------------------------------
 
-/// The engine and the entries against the generated twins (`f_003dc450`, `f_003dc9f8`,
-/// `f_002c26d0`, `f_002c2718`, `f_002c27c0`), which run the whole old chain as real code
-/// (`UStr_FromAscii`, `UStr_FormatNumberField`, `UStr_FormatFloat`, `fcvt`, `fcvtbuf`, `_dtoa_r`,
-/// the soft-float helpers). Both machines are built from the same fixture.
+/// The engine and the entries against their recorded outcomes, which were taken against the
+/// generated twins of the five entries (the whole old chain as real code: `UStr_FromAscii`,
+/// `UStr_FormatNumberField`, `UStr_FormatFloat`, `fcvt`, `fcvtbuf`, `_dtoa_r`, the soft-float
+/// helpers).
 ///
-/// Compared per case: the units through the NUL, `v0` (the pointer past the NUL, 32 bits and its
-/// sign extension), and all guest RAM except these skip ranges (`skips`), each the old `%f`
-/// path's leftovers that nothing reads:
+/// Recorded per case: `v0` (the pointer past the NUL), whether the entry halted, and all guest
+/// RAM except these skip ranges (`skips`), each the old `%f` path's leftovers that nothing reads:
 ///
 /// - the stack window below `sp` (frames, the old save area, the `va_list` block, the stack
 ///   scratch of the number field);
@@ -502,7 +501,7 @@ pub fn ustr_sprintf_ascii_units(format: &[u8], args: &[WArg]) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{self, DATA, Rng, elf_image, fakes, ram_diff_skipping};
+    use crate::difftest::{self, DATA, Rng, elf_image, fakes};
     use ssx3_ee_rt::cpu::sx;
 
     const SALT: u64 = 0x6e36_0000;
@@ -556,16 +555,6 @@ mod tests {
     impl Kind {
         fn ascii(self) -> bool {
             matches!(self, Kind::Ascii | Kind::Ascii2)
-        }
-
-        fn twin(self) -> (u32, GuestFn) {
-            match self {
-                Kind::Vsprintf => (0x003d_c450, ssx3_ee::s14::f_003dc450__generated as GuestFn),
-                Kind::Sprintf => (0x003d_c9f8, ssx3_ee::s14::f_003dc9f8__generated as GuestFn),
-                Kind::Sprintf2 => (0x002c_26d0, ssx3_ee::s08::f_002c26d0__generated as GuestFn),
-                Kind::Ascii => (0x002c_2718, ssx3_ee::s08::f_002c2718__generated as GuestFn),
-                Kind::Ascii2 => (0x002c_27c0, ssx3_ee::s08::f_002c27c0__generated as GuestFn),
-            }
         }
     }
 
@@ -685,11 +674,7 @@ mod tests {
     /// from a bigint's `sign` on is aligned), gated on `CALLOC_MAGIC`.
     fn fake_calloc_r(c: &mut Cpu) {
         if c.bus.read32(CALLOC) != CALLOC_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_calloc_r),
-                ssx3_ee::s15::f_004224a0__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_calloc_r));
         }
         let size = (c.g[A1][0] as u32).wrapping_mul(c.g[A2][0] as u32);
         let block = c.bus.read32(CALLOC + 4);
@@ -734,11 +719,7 @@ mod tests {
         for k in 0..CVTBUF_LEN {
             c.bus.write8(CVTBUF + k, 0xbb);
         }
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004224A0),
-            fake_calloc_r,
-            fakes::prev_cell(fake_calloc_r),
-        );
+        fakes::hook(0x0042_24a0, fake_calloc_r, fakes::prev_cell(fake_calloc_r));
         c.bus.write32(CALLOC, CALLOC_MAGIC);
         c.bus.write32(CALLOC + 4, ARENA);
         c.bus.write32(FATAL_FLAG, 0);
@@ -792,25 +773,6 @@ mod tests {
         }
     }
 
-    /// The generated twin, as the trampoline runs it. Returns `v0`.
-    fn run_old(c: &mut Cpu, case: &Case) -> u64 {
-        let (entry, twin) = case.kind.twin();
-        let words = case.words();
-        c.g[A0][0] = DEST as u64;
-        c.g[A1][0] = FORMAT as u64;
-        if case.kind == Kind::Vsprintf {
-            c.g[A2][0] = ap_block() as u64;
-        } else {
-            for (k, reg) in [A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
-                c.g[reg][0] = words.get(k).copied().unwrap_or(0);
-            }
-        }
-        c.g[RA][0] = difftest::RA as u64;
-        c.pc = entry;
-        difftest::events::drive(c, twin);
-        c.g[V0][0]
-    }
-
     /// The new entry. Returns `v0`.
     fn run_new(c: &mut Cpu, case: &Case) -> u32 {
         let (regs, ap) = new_slots(case);
@@ -856,9 +818,8 @@ mod tests {
     static FAULTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static LARGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-    /// One case against the twin. A case the engine flags (or an ASCII format of 0x400 bytes or
-    /// more) must halt the entry and is not compared with the twin; the others must match it,
-    /// `"old vs new"` in the failure message.
+    /// One case against its recorded outcome. A case the engine flags (or an ASCII format of
+    /// 0x400 bytes or more) must halt the entry; the others must not.
     fn check(case: &Case, seed: u32) {
         let mut b = world(case, seed);
         let overlong = case.kind.ascii() && case.format.len() >= ASCII_BUFFER_UNITS;
@@ -877,29 +838,16 @@ mod tests {
         );
         if halted {
             FAULTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return;
-        }
-        let new_units = written(&mut b, DEST, sx(new_v0));
-        if new_units.len() > MAX_UNITS_COMPARED {
+        } else if written(&mut b, DEST, sx(new_v0)).len() > MAX_UNITS_COMPARED {
             LARGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return;
         }
-        let mut a = world(case, seed);
-        let v0 = run_old(&mut a, case);
-        let old_units = written(&mut a, DEST, v0);
-        assert!(
-            old_units == new_units,
-            "{}\nunits: {old_units:x?} vs {new_units:x?}",
-            describe(case, seed)
-        );
-        assert!(
-            v0 == sx(new_v0) && a.bus.read16(DEST + 2 * old_units.len() as u32) == 0,
-            "{}\nv0: {v0:#x} vs {:#x}",
-            describe(case, seed),
-            new_v0
-        );
-        let diff = ram_diff_skipping(&a, &b, &skips());
-        assert!(diff.is_empty(), "{}\nram: {diff:#?}", describe(case, seed));
+        // The typed side alone (no oracle): the RAM it leaves, its `v0` and whether it
+        // halted, against the recorded outcome.
+        let mut digest = difftest::vectors::Digest::default();
+        digest.ram(&b, &skips());
+        digest.u64(new_v0 as u64);
+        digest.u64(halted as u64);
+        difftest::vectors::check_outcome(seed, &digest);
     }
 
     // --- The generator. ---
@@ -1328,7 +1276,7 @@ mod tests {
         }
     }
 
-    /// Faults: the flag is set (and the entry halts), not compared with the twin.
+    /// Faults: the flag is set (and the entry halts).
     #[test]
     fn faults_are_flagged() {
         let none: Vec<Slot> = Vec::new();
@@ -1398,7 +1346,7 @@ mod tests {
     }
 
     /// An ASCII format of 0x400 bytes overflows the old buffer (halt); 0x3ff bytes still
-    /// matches the twin; a null format halts.
+    /// formats; a null format halts.
     #[test]
     fn ascii_format_limit() {
         let ok = Case::units(Kind::Ascii, vec![b'a' as u16; 0x3ff], vec![]);

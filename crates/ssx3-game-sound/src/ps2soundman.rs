@@ -559,33 +559,21 @@ mod tests {
 
     fn fake_sound_manager_ref_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_sound_manager_ref_ctor),
-                ssx3_ee::s08::f_002ade88__generated,
-            );
+            return fall_back(c, prev_cell(fake_sound_manager_ref_ctor));
         }
         finish(c, c.g[A0][0] as u32);
     }
 
     fn fake_sound_manager_ref_dtor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_sound_manager_ref_dtor),
-                ssx3_ee::s08::f_002adee8__generated,
-            );
+            return fall_back(c, prev_cell(fake_sound_manager_ref_dtor));
         }
         finish(c, 0);
     }
 
     fn fake_operator_new(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let n = c.bus.read32(ALLOC_N);
         c.bus.write32(ALLOC_N, n.wrapping_add(1));
@@ -595,50 +583,33 @@ mod tests {
 
     fn fake_ea_mem_free(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_free));
         }
         finish(c, 0);
     }
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         finish(c, 0);
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADE88),
+            0x002a_de88,
             fake_sound_manager_ref_ctor,
             prev_cell(fake_sound_manager_ref_ctor),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADEE8),
+            0x002a_dee8,
             fake_sound_manager_ref_dtor,
             prev_cell(fake_sound_manager_ref_dtor),
         );
+        hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_operator_new,
-            prev_cell(fake_operator_new),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            0x0031_7e50,
             fake_builtin_delete,
             prev_cell(fake_builtin_delete),
         );
@@ -650,7 +621,6 @@ mod tests {
     #[test]
     fn snd_play_params_set_radius_vanish_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002a9988__generated,
             a_snd_play_params_set_radius_vanish,
             SEEDS,
             &|c, seed| {
@@ -727,12 +697,7 @@ mod tests {
     /// and unwinds through each call.
     #[test]
     fn snd_play_params_ctor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a9350__generated,
-            a_snd_play_params_ctor,
-            SEEDS,
-            &ctor_setup,
-        );
+        fakes::boundary(a_snd_play_params_ctor, SEEDS, &ctor_setup);
     }
 
     /// Fixture of `SndPlayParams_dtor`: random member pointers (null or live-looking) and all
@@ -776,11 +741,6 @@ mod tests {
     /// skipped, the sound system destructor and delete by flag bits, unwinds.
     #[test]
     fn snd_play_params_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a97c0__generated,
-            a_snd_play_params_dtor,
-            SEEDS,
-            &dtor_setup,
-        );
+        fakes::boundary(a_snd_play_params_dtor, SEEDS, &dtor_setup);
     }
 }

@@ -851,7 +851,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP};
-    use crate::ssx3_ee;
     use ssx3_game_base::race::Rider;
 
     const MODEL_SCALE: u32 = 0x140;
@@ -943,7 +942,7 @@ mod tests {
         ($name:ident, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -951,23 +950,37 @@ mod tests {
         };
     }
 
-    simple_fake!(fake_free_part1, ssx3_ee::s09::f_002f8ff8__generated);
-    simple_fake!(fake_free_part2, ssx3_ee::s10::f_002fa5f8__generated);
-    simple_fake!(fake_mem_free, ssx3_ee::s10::f_00317e98__generated);
-    simple_fake!(fake_init, ssx3_ee::s09::f_002f18d8__generated);
-    simple_fake!(fake_reset, ssx3_ee::s09::f_002f1a00__generated);
-    simple_fake!(fake_find_bones, ssx3_ee::s09::f_002f22c8__generated);
-    simple_fake!(fake_render_emitter, ssx3_ee::s12::f_00371380__generated);
-    simple_fake!(fake_init_part1, ssx3_ee::s09::f_002f83b0__generated);
-    simple_fake!(fake_init_part2, ssx3_ee::s09::f_002f9838__generated);
+    simple_fake!(
+        fake_free_part1,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    simple_fake!(
+        fake_free_part2,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    simple_fake!(fake_mem_free, ssx3_game_base::difftest::fakes::deleted_body);
+    simple_fake!(fake_init, ssx3_game_base::difftest::fakes::deleted_body);
+    simple_fake!(fake_reset, ssx3_game_base::difftest::fakes::deleted_body);
+    simple_fake!(
+        fake_find_bones,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    simple_fake!(
+        fake_render_emitter,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    simple_fake!(
+        fake_init_part1,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    simple_fake!(
+        fake_init_part2,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn fake_load_type_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_load_type_data),
-                ssx3_ee::s09::f_002f17d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_load_type_data));
         }
         let patch = c.bus.read32(CFG);
         if patch != u32::MAX {
@@ -980,11 +993,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         c.g[V0][0] = ALLOC_RESULT as u64;
         c.pc = c.g[RA][0] as u32;
@@ -992,11 +1001,7 @@ mod tests {
 
     fn fake_noise(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_noise),
-                ssx3_ee::s09::f_002d1928__generated,
-            );
+            return fall_back(c, prev_cell(fake_noise));
         }
         let phase_bits = c.f[12] as u32;
         c.f[0] = if phase_bits & 1 != 0 {
@@ -1010,11 +1015,7 @@ mod tests {
 
     fn fake_virtual_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_virtual_velocity),
-                ssx3_ee::s09::f_002f19f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_virtual_velocity));
         }
         // The fixture picks the rider's own velocity (the game's getter) or a separate vector.
         let at = match c.bus.read32(VEL_ANSWER) {
@@ -1027,11 +1028,7 @@ mod tests {
 
     fn fake_bone_lookup(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bone_lookup),
-                ssx3_ee::s10::f_00310c48__generated,
-            );
+            return fall_back(c, prev_cell(fake_bone_lookup));
         }
         let n = c.bus.read32(BONE_COUNTER);
         c.bus.write32(BONE_COUNTER, n.wrapping_add(1));
@@ -1042,11 +1039,7 @@ mod tests {
 
     fn fake_spawn(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spawn),
-                ssx3_ee::s12::f_003710d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spawn));
         }
         let n = c.bus.read32(JOURNAL_COUNT);
         let at = JOURNAL_START + 0x40 * n;
@@ -1075,78 +1068,30 @@ mod tests {
     }
 
     fn arm_hooks() {
+        hook(0x002f_8ff8, fake_free_part1, prev_cell(fake_free_part1));
+        hook(0x002f_a5f8, fake_free_part2, prev_cell(fake_free_part2));
+        hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+        hook(0x002f_18d8, fake_init, prev_cell(fake_init));
+        hook(0x002f_1a00, fake_reset, prev_cell(fake_reset));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F8FF8),
-            fake_free_part1,
-            prev_cell(fake_free_part1),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FA5F8),
-            fake_free_part2,
-            prev_cell(fake_free_part2),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_mem_free,
-            prev_cell(fake_mem_free),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F18D8),
-            fake_init,
-            prev_cell(fake_init),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F1A00),
-            fake_reset,
-            prev_cell(fake_reset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F17D0),
+            0x002f_17d0,
             fake_load_type_data,
             prev_cell(fake_load_type_data),
         );
+        hook(0x002f_22c8, fake_find_bones, prev_cell(fake_find_bones));
+        hook(0x002d_1928, fake_noise, prev_cell(fake_noise));
+        hook(0x0037_10d0, fake_spawn, prev_cell(fake_spawn));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F22C8),
-            fake_find_bones,
-            prev_cell(fake_find_bones),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1928),
-            fake_noise,
-            prev_cell(fake_noise),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003710D0),
-            fake_spawn,
-            prev_cell(fake_spawn),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371380),
+            0x0037_1380,
             fake_render_emitter,
             prev_cell(fake_render_emitter),
         );
+        hook(0x0031_0c48, fake_bone_lookup, prev_cell(fake_bone_lookup));
+        hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
+        hook(0x002f_83b0, fake_init_part1, prev_cell(fake_init_part1));
+        hook(0x002f_9838, fake_init_part2, prev_cell(fake_init_part2));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00310C48),
-            fake_bone_lookup,
-            prev_cell(fake_bone_lookup),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F83B0),
-            fake_init_part1,
-            prev_cell(fake_init_part1),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F9838),
-            fake_init_part2,
-            prev_cell(fake_init_part2),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F19F0),
+            0x002f_19f0,
             fake_virtual_velocity,
             prev_cell(fake_virtual_velocity),
         );
@@ -1165,9 +1110,6 @@ mod tests {
     // Branches: type-data array null (calls the two shutdown hooks only) vs non-null (also frees
     // it); the array pointer is cleared in both.
 
-    fn old_free_type_data(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f1810__generated(c);
-    }
     fn new_free_type_data(c: &mut Cpu) {
         a_attached_emitter_fx_free_type_data(c);
     }
@@ -1175,7 +1117,7 @@ mod tests {
     #[test]
     fn attached_emitter_fx_free_type_data_boundary() {
         arm_hooks();
-        fakes::boundary(old_free_type_data, new_free_type_data, 48, &|c, seed| {
+        fakes::boundary(new_free_type_data, 48, &|c, seed| {
             c.pc = 0x002f_1810;
             let _r = prepare(c, seed, 0x2f18_1000);
             let data = if seed % 2 == 0 { 0 } else { FIX + 0x1000 };
@@ -1187,11 +1129,6 @@ mod tests {
     // Branches: none; checks the vtable/field stores, the low-32 store of the whole 64-bit type
     // argument, the whole incoming this passed to Init, and the whole 64-bit return.
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f1850__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_ctor(c: &mut Cpu) {
         a_attached_emitter_fx_ctor(c);
         let v = c.g[V0][0];
@@ -1201,7 +1138,7 @@ mod tests {
     #[test]
     fn attached_emitter_fx_ctor_boundary() {
         arm_hooks();
-        fakes::boundary(old_ctor, new_ctor, 48, &|c, seed| {
+        fakes::boundary(new_ctor, 48, &|c, seed| {
             c.pc = 0x002f_1850;
             let mut r = prepare(c, seed, 0x2f18_5000);
             for i in 0..0x120 / 4 {
@@ -1218,11 +1155,6 @@ mod tests {
     // Branches: none; checks the vtable/field stores, the low-32 store of index, the whole this
     // passed to both Init and Reset, and the whole 64-bit return.
 
-    fn old_ctor_2(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f1890__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_ctor_2(c: &mut Cpu) {
         a_attached_emitter_fx_ctor_2(c);
         let v = c.g[V0][0];
@@ -1232,7 +1164,7 @@ mod tests {
     #[test]
     fn attached_emitter_fx_ctor_2_boundary() {
         arm_hooks();
-        fakes::boundary(old_ctor_2, new_ctor_2, 48, &|c, seed| {
+        fakes::boundary(new_ctor_2, 48, &|c, seed| {
             c.pc = 0x002f_1890;
             let mut r = prepare(c, seed, 0x2f18_9000);
             for i in 0..0x120 / 4 {
@@ -1251,9 +1183,6 @@ mod tests {
     // it) and clears the ten emitter slots at +0x90..+0x6c. Event back-edges are never due in the
     // 60 Hz fixtures.
 
-    fn old_init(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f18d8__generated(c);
-    }
     fn new_init(c: &mut Cpu) {
         a_attached_emitter_fx_init(c);
     }
@@ -1261,7 +1190,7 @@ mod tests {
     #[test]
     fn attached_emitter_fx_init_boundary() {
         arm_hooks();
-        fakes::boundary(old_init, new_init, 60, &|c, seed| {
+        fakes::boundary(new_init, 60, &|c, seed| {
             c.pc = 0x002f_18d8;
             let mut r = prepare(c, seed, 0x2f18_d800);
             for i in 0..0x140 / 4 {
@@ -1289,7 +1218,6 @@ mod tests {
     fn attached_emitter_fx_set_model_boundary() {
         arm_hooks();
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f19f0__generated,
             a_attached_emitter_fx_set_model,
             32,
             &|c, seed| {
@@ -1322,9 +1250,6 @@ mod tests {
     // quads journaled by the spawn fake. Seeds with no point 0x19 leave SPARKLED cleared. Event
     // back-edges are never due in the 60 Hz fixtures.
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f1a08__generated(c);
-    }
     fn new_update(c: &mut Cpu) {
         a_attached_emitter_fx_update(c);
     }
@@ -1332,7 +1257,7 @@ mod tests {
     #[test]
     fn attached_emitter_fx_update_boundary() {
         arm_hooks();
-        fakes::boundary(old_update, new_update, 120, &|c, seed| {
+        fakes::boundary(new_update, 120, &|c, seed| {
             c.pc = 0x002f_1a08;
             let mut r = prepare(c, seed, 0x2f1a_0800);
             putf(c, GAME_GP - GP_SPEED_WINDOW_SCALE, 27.777_778);
@@ -1513,9 +1438,6 @@ mod tests {
     // (reads the vtable at +0x1f8, calls slot +0x20 with emitter + signed delta in a0 and 3 in
     // a1), with signed deltas 0, +/-, extremes and random.
 
-    fn old_destroy_emitter(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f2218__generated(c);
-    }
     fn new_destroy_emitter(c: &mut Cpu) {
         a_attached_emitter_fx_destroy_emitter(c);
     }
@@ -1523,7 +1445,7 @@ mod tests {
     #[test]
     fn attached_emitter_fx_destroy_emitter_boundary() {
         arm_hooks();
-        fakes::boundary(old_destroy_emitter, new_destroy_emitter, 64, &|c, seed| {
+        fakes::boundary(new_destroy_emitter, 64, &|c, seed| {
             c.pc = 0x002f_2218;
             let mut r = prepare(c, seed, 0x2f22_1800);
             for i in 0..0xa0 / 4 {
@@ -1549,9 +1471,6 @@ mod tests {
     // (0x16), zero (1), positive and wrap-around level; visibility through rider only, info only,
     // both, neither; each visible emitter calls DynamicEmitter_Render with (emitter, level).
 
-    fn old_render(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f2088__generated(c);
-    }
     fn new_render(c: &mut Cpu) {
         a_attached_emitter_fx_render(c);
     }
@@ -1559,7 +1478,7 @@ mod tests {
     #[test]
     fn attached_emitter_fx_render_boundary() {
         arm_hooks();
-        fakes::boundary(old_render, new_render, 96, &|c, seed| {
+        fakes::boundary(new_render, 96, &|c, seed| {
             c.pc = 0x002f_2088;
             let mut r = prepare(c, seed, 0x2f20_8800);
             for i in 0..0x120 / 4 {
@@ -1597,9 +1516,6 @@ mod tests {
     // Branches: none; allocates with the named tag, stores the low 32 bits of the returned
     // pointer at gp+0xac0 before the two initialization calls.
 
-    fn old_load_type_data(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f17d0__generated(c);
-    }
     fn new_load_type_data(c: &mut Cpu) {
         a_attached_emitter_fx_load_type_data(c);
     }
@@ -1607,7 +1523,7 @@ mod tests {
     #[test]
     fn attached_emitter_fx_load_type_data_boundary() {
         arm_hooks();
-        fakes::boundary(old_load_type_data, new_load_type_data, 32, &|c, seed| {
+        fakes::boundary(new_load_type_data, 32, &|c, seed| {
             c.pc = 0x002f_17d0;
             let mut r = prepare(c, seed, 0x2f17_d000);
             put32(c, GAME_GP + GP_TYPE_DATA_ARRAY, r.next_u32());
@@ -1625,7 +1541,6 @@ mod tests {
     fn attached_emitter_fx_reset_boundary() {
         arm_hooks();
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f1a00__generated,
             a_attached_emitter_fx_reset,
             32,
             &|c, seed| {
@@ -1650,11 +1565,6 @@ mod tests {
     // return value 1, and the empty 25-check/26-iteration tail loop (its event back-edges are
     // never due in the 60 Hz fixtures).
 
-    fn old_find_bones(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f22c8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_find_bones(c: &mut Cpu) {
         a_attached_emitter_fx_find_bones(c);
         let v = c.g[V0][0];
@@ -1664,7 +1574,7 @@ mod tests {
     #[test]
     fn attached_emitter_fx_find_bones_boundary() {
         arm_hooks();
-        fakes::boundary(old_find_bones, new_find_bones, 32, &|c, seed| {
+        fakes::boundary(new_find_bones, 32, &|c, seed| {
             c.pc = 0x002f_22c8;
             let mut r = prepare(c, seed, 0x2f22_c800);
             for i in 0..0x80 / 4 {

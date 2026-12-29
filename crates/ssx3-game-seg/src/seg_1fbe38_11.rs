@@ -647,7 +647,6 @@ mod tests {
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1fbe38_11`).
@@ -808,7 +807,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $answer:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = $answer;
                 c.pc = c.g[RA][0] as u32;
@@ -829,65 +828,29 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_get_be,
-                prev_cell(fake_get_be),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_get_interface,
                 prev_cell(fake_get_interface),
             );
+            hook(0x0030_b4c0, fake_pending_a, prev_cell(fake_pending_a));
+            hook(0x0030_b4d8, fake_pending_b, prev_cell(fake_pending_b));
+            hook(0x0030_b4f0, fake_pending_c, prev_cell(fake_pending_c));
+            hook(0x0030_b508, fake_hud_target, prev_cell(fake_hud_target));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B4C0),
-                fake_pending_a,
-                prev_cell(fake_pending_a),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B4D8),
-                fake_pending_b,
-                prev_cell(fake_pending_b),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B4F0),
-                fake_pending_c,
-                prev_cell(fake_pending_c),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B508),
-                fake_hud_target,
-                prev_cell(fake_hud_target),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00238550),
+                0x0023_8550,
                 fake_rider_gate_hit,
                 prev_cell(fake_rider_gate_hit),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00343C60),
-                fake_crowd_add,
-                prev_cell(fake_crowd_add),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00343F38),
-                fake_crowd_remove,
-                prev_cell(fake_crowd_remove),
-            );
+            hook(0x0034_3c60, fake_crowd_add, prev_cell(fake_crowd_add));
+            hook(0x0034_3f38, fake_crowd_remove, prev_cell(fake_crowd_remove));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc as u64;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -905,16 +868,11 @@ mod tests {
     // found instance with command 0 (add), 1 (remove) and other (no call). Not reached: argument
     // index outside the four-word block (typed halts) and event back-edge delivery (no cycles).
 
-    pair!(
-        old_crowd3d_control,
-        new_crowd3d_control,
-        ssx3_ee::s10::f_003039f0__generated,
-        a_wscript_fn_crowd3d_control
-    );
+    pair!(new_crowd3d_control, a_wscript_fn_crowd3d_control);
 
     #[test]
     fn wscript_fn_crowd3d_control_boundary() {
-        fakes::boundary(old_crowd3d_control, new_crowd3d_control, 192, &|c, seed| {
+        fakes::boundary(new_crowd3d_control, 192, &|c, seed| {
             let mut r = prepare(c, seed, 0x39f0, ENTRY_CROWD3D);
             let k = seed / 6;
             let branch = seed % 6;
@@ -986,14 +944,6 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges). Straight-line:
     // v0 is preserved and the return pc is the incoming ra.
 
-    fn old_empty_helper(c: &mut Cpu) {
-        ssx3_ee::s10::f_00303d88__generated(c);
-        let v = c.g[V0][0];
-        let pc = c.pc as u64;
-        c.bus.write64(RESULT, v);
-        c.bus.write64(RESULT_PC, pc);
-    }
-
     fn new_empty_helper(c: &mut Cpu) {
         a_wscript_fn_empty_helper(c);
         let v = c.g[V0][0];
@@ -1005,7 +955,6 @@ mod tests {
     #[test]
     fn wscript_fn_empty_helper_boundary() {
         fakes::boundary_mapped(
-            old_empty_helper,
             new_empty_helper,
             16,
             &|c, seed| {
@@ -1061,25 +1010,15 @@ mod tests {
     // 0x80/0xff exercising the signed byte load) and mode >= 4 (exactly 4, sign bit, high-word
     // only with small low word, all ones); two BE calls on the taken path only.
 
-    pair!(
-        old_game_mode_matches,
-        new_game_mode_matches,
-        ssx3_ee::s10::f_00303d90__generated,
-        a_wscript_fn_game_mode_matches
-    );
+    pair!(new_game_mode_matches, a_wscript_fn_game_mode_matches);
 
     #[test]
     fn wscript_fn_game_mode_matches_boundary() {
-        fakes::boundary(
-            old_game_mode_matches,
-            new_game_mode_matches,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x3d90, ENTRY_GAME_MODE);
-                let mode = seed_mode_match(c, &mut r, seed, MODE_TABLE, MODE_BYTE, 4);
-                c.g[A0][0] = mode;
-            },
-        );
+        fakes::boundary(new_game_mode_matches, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x3d90, ENTRY_GAME_MODE);
+            let mode = seed_mode_match(c, &mut r, seed, MODE_TABLE, MODE_BYTE, 4);
+            c.g[A0][0] = mode;
+        });
     }
 
     // --- WScriptFn_EventMatches. --------------------------------------------------------------
@@ -1087,16 +1026,11 @@ mod tests {
     // and event >= 15 (exactly 15, sign bit, high-word only with small low word, all ones); two
     // BE calls on the taken path only.
 
-    pair!(
-        old_event_matches,
-        new_event_matches,
-        ssx3_ee::s10::f_00303e60__generated,
-        a_wscript_fn_event_matches
-    );
+    pair!(new_event_matches, a_wscript_fn_event_matches);
 
     #[test]
     fn wscript_fn_event_matches_boundary() {
-        fakes::boundary(old_event_matches, new_event_matches, 192, &|c, seed| {
+        fakes::boundary(new_event_matches, 192, &|c, seed| {
             let mut r = prepare(c, seed, 0x3e60, ENTRY_EVENT);
             let mode = seed_mode_match(c, &mut r, seed, EVENT_TABLE, EVENT_BYTE, 0xf);
             c.g[A0][0] = mode;
@@ -1109,16 +1043,11 @@ mod tests {
     // the gated 0x30b4c0 fake, result 0) and non-1 (miss fake, result 1); whole 64-bit self high
     // junk forwarded to LunoVMRegister_AsInt and returned.
 
-    pair!(
-        old_is_human_rider,
-        new_is_human_rider,
-        ssx3_ee::s10::f_00303ec8__generated,
-        a_wscript_fn_is_human_rider
-    );
+    pair!(new_is_human_rider, a_wscript_fn_is_human_rider);
 
     #[test]
     fn wscript_fn_is_human_rider_boundary() {
-        fakes::boundary(old_is_human_rider, new_is_human_rider, 192, &|c, seed| {
+        fakes::boundary(new_is_human_rider, 192, &|c, seed| {
             let mut r = prepare(c, seed, 0x3ec8, ENTRY_HUMAN);
             let being = if seed % 5 == 4 {
                 u32::MAX
@@ -1221,30 +1150,23 @@ mod tests {
     // argument index outside the four-word block (typed halts) and event back-edge (no cycles).
 
     pair!(
-        old_set_pending_request_a,
         new_set_pending_request_a,
-        ssx3_ee::s10::f_00303ff0__generated,
         a_wscript_fn_set_pending_request_a
     );
 
     #[test]
     fn wscript_fn_set_pending_request_a_boundary() {
-        fakes::boundary(
-            old_set_pending_request_a,
-            new_set_pending_request_a,
-            192,
-            &|c, seed| {
-                seed_pending_fixture(
-                    c,
-                    seed,
-                    0x3ff0,
-                    ENTRY_PENDING_A,
-                    PENDING_A_BLOCK,
-                    PENDING_A_FLAG,
-                    PENDING_A_KINDS,
-                );
-            },
-        );
+        fakes::boundary(new_set_pending_request_a, 192, &|c, seed| {
+            seed_pending_fixture(
+                c,
+                seed,
+                0x3ff0,
+                ENTRY_PENDING_A,
+                PENDING_A_BLOCK,
+                PENDING_A_FLAG,
+                PENDING_A_KINDS,
+            );
+        });
     }
 
     // --- WScriptFn_SetPendingRequestB. --------------------------------------------------------
@@ -1253,30 +1175,23 @@ mod tests {
     // reached: argument index outside the four-word block (typed halts) and event back-edge.
 
     pair!(
-        old_set_pending_request_b,
         new_set_pending_request_b,
-        ssx3_ee::s10::f_00304100__generated,
         a_wscript_fn_set_pending_request_b
     );
 
     #[test]
     fn wscript_fn_set_pending_request_b_boundary() {
-        fakes::boundary(
-            old_set_pending_request_b,
-            new_set_pending_request_b,
-            192,
-            &|c, seed| {
-                seed_pending_fixture(
-                    c,
-                    seed,
-                    0x4100,
-                    ENTRY_PENDING_B,
-                    PENDING_B_BLOCK,
-                    PENDING_B_FLAG,
-                    PENDING_B_KINDS,
-                );
-            },
-        );
+        fakes::boundary(new_set_pending_request_b, 192, &|c, seed| {
+            seed_pending_fixture(
+                c,
+                seed,
+                0x4100,
+                ENTRY_PENDING_B,
+                PENDING_B_BLOCK,
+                PENDING_B_FLAG,
+                PENDING_B_KINDS,
+            );
+        });
     }
 
     // --- WScriptFn_SetPendingRequestC. --------------------------------------------------------
@@ -1285,30 +1200,23 @@ mod tests {
     // reached: argument index outside the four-word block (typed halts) and event back-edge.
 
     pair!(
-        old_set_pending_request_c,
         new_set_pending_request_c,
-        ssx3_ee::s10::f_00304210__generated,
         a_wscript_fn_set_pending_request_c
     );
 
     #[test]
     fn wscript_fn_set_pending_request_c_boundary() {
-        fakes::boundary(
-            old_set_pending_request_c,
-            new_set_pending_request_c,
-            192,
-            &|c, seed| {
-                seed_pending_fixture(
-                    c,
-                    seed,
-                    0x4210,
-                    ENTRY_PENDING_C,
-                    PENDING_C_BLOCK,
-                    PENDING_C_FLAG,
-                    PENDING_C_KINDS,
-                );
-            },
-        );
+        fakes::boundary(new_set_pending_request_c, 192, &|c, seed| {
+            seed_pending_fixture(
+                c,
+                seed,
+                0x4210,
+                ENTRY_PENDING_C,
+                PENDING_C_BLOCK,
+                PENDING_C_FLAG,
+                PENDING_C_KINDS,
+            );
+        });
     }
 
     // --- WScriptFn_SetHudHeightTarget. --------------------------------------------------------
@@ -1319,77 +1227,70 @@ mod tests {
     // event back-edge (no cycles).
 
     pair!(
-        old_set_hud_height_target,
         new_set_hud_height_target,
-        ssx3_ee::s10::f_00304320__generated,
         a_wscript_fn_set_hud_height_target
     );
 
     #[test]
     fn wscript_fn_set_hud_height_target_boundary() {
-        fakes::boundary(
-            old_set_hud_height_target,
-            new_set_hud_height_target,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x4320, ENTRY_HUD);
-                let k = seed / 6;
-                let branch = seed % 6;
-                let flag_zero = k % 2 == 0;
-                let count = pick_count(seed);
-                fill(c, &mut r, MANAGER, 0x300 / 4);
-                put32(c, GAME_GP.wrapping_add(GP_MANAGER), MANAGER);
-                put32(c, MANAGER, r.next_u32());
-                seed_cache(c, &mut r);
-                let id = match branch {
-                    0 => {
-                        let inst = if (k / 2) % 2 == 0 {
-                            0
-                        } else {
-                            OBJ + 4 * (k % 4)
-                        };
-                        put32(c, MANAGER + MANAGER_INST, inst);
-                        u32::MAX
-                    }
-                    1 => {
-                        let sec = k % 4;
-                        put32(c, SECTIONS + 4 * sec, 0);
-                        put32(c, MANAGER + MANAGER_INST, OBJ);
-                        sec
-                    }
-                    2 => {
-                        let sec = k % 4;
-                        let t = (k / 4) % 4;
-                        put32(c, TAGS + 0x10 * sec + 4 * t, r.next_u32() & 0xff);
-                        put32(c, MANAGER + MANAGER_INST, OBJ);
-                        sec | (t << 8)
-                    }
-                    _ => {
-                        let sec = k % 4;
-                        let t = (k / 4 + branch as u32) % 4;
-                        put32(c, MANAGER + MANAGER_INST, OBJ);
-                        sec | (t << 8)
-                    }
-                };
-                fill(c, &mut r, OBJ, 0x200 / 4);
-                let unused = r.next_u32();
-                let block = GAME_GP.wrapping_add(HUD_BLOCK);
-                put32(c, block, id);
-                put32(c, block + 4, unused);
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(HUD_FLAG),
-                    if flag_zero { 0 } else { r.next_u32() | 1 },
-                );
-                seed_bind_args(c, &mut r, seed, PARAMS, 2, HUD_KINDS, &[id, unused]);
-                seed_nil(c, &mut r);
-                seed_out_args(c, seed, OUT, count, PARAMS);
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-                if seed % 7 == 0 {
-                    c.g[GP][0] = 0xdead_beef_0000_0000 | GAME_GP as u64;
+        fakes::boundary(new_set_hud_height_target, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x4320, ENTRY_HUD);
+            let k = seed / 6;
+            let branch = seed % 6;
+            let flag_zero = k % 2 == 0;
+            let count = pick_count(seed);
+            fill(c, &mut r, MANAGER, 0x300 / 4);
+            put32(c, GAME_GP.wrapping_add(GP_MANAGER), MANAGER);
+            put32(c, MANAGER, r.next_u32());
+            seed_cache(c, &mut r);
+            let id = match branch {
+                0 => {
+                    let inst = if (k / 2) % 2 == 0 {
+                        0
+                    } else {
+                        OBJ + 4 * (k % 4)
+                    };
+                    put32(c, MANAGER + MANAGER_INST, inst);
+                    u32::MAX
                 }
-            },
-        );
+                1 => {
+                    let sec = k % 4;
+                    put32(c, SECTIONS + 4 * sec, 0);
+                    put32(c, MANAGER + MANAGER_INST, OBJ);
+                    sec
+                }
+                2 => {
+                    let sec = k % 4;
+                    let t = (k / 4) % 4;
+                    put32(c, TAGS + 0x10 * sec + 4 * t, r.next_u32() & 0xff);
+                    put32(c, MANAGER + MANAGER_INST, OBJ);
+                    sec | (t << 8)
+                }
+                _ => {
+                    let sec = k % 4;
+                    let t = (k / 4 + branch as u32) % 4;
+                    put32(c, MANAGER + MANAGER_INST, OBJ);
+                    sec | (t << 8)
+                }
+            };
+            fill(c, &mut r, OBJ, 0x200 / 4);
+            let unused = r.next_u32();
+            let block = GAME_GP.wrapping_add(HUD_BLOCK);
+            put32(c, block, id);
+            put32(c, block + 4, unused);
+            put32(
+                c,
+                GAME_GP.wrapping_add(HUD_FLAG),
+                if flag_zero { 0 } else { r.next_u32() | 1 },
+            );
+            seed_bind_args(c, &mut r, seed, PARAMS, 2, HUD_KINDS, &[id, unused]);
+            seed_nil(c, &mut r);
+            seed_out_args(c, seed, OUT, count, PARAMS);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+            if seed % 7 == 0 {
+                c.g[GP][0] = 0xdead_beef_0000_0000 | GAME_GP as u64;
+            }
+        });
     }
 
     // --- WScriptFn_GameModeHandlerV07. --------------------------------------------------------
@@ -1399,67 +1300,60 @@ mod tests {
     // reached: argument index outside the four-word block (typed halts) and event back-edge.
 
     pair!(
-        old_game_mode_handler_v07,
         new_game_mode_handler_v07,
-        ssx3_ee::s10::f_003044a8__generated,
         a_wscript_fn_game_mode_handler_v07
     );
 
     #[test]
     fn wscript_fn_game_mode_handler_v07_boundary() {
-        fakes::boundary(
-            old_game_mode_handler_v07,
-            new_game_mode_handler_v07,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x44a8, ENTRY_V07);
-                let k = seed / 6;
-                let flag_zero = k % 2 == 0;
-                let count = pick_count(seed);
-                fill(c, &mut r, MANAGER, 0x40 / 4);
-                put32(c, GAME_GP.wrapping_add(GP_MANAGER), MANAGER);
-                let being = match k % 5 {
-                    0 => u32::MAX,
-                    1 => 0,
-                    2 => 0x8000_0000,
+        fakes::boundary(new_game_mode_handler_v07, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x44a8, ENTRY_V07);
+            let k = seed / 6;
+            let flag_zero = k % 2 == 0;
+            let count = pick_count(seed);
+            fill(c, &mut r, MANAGER, 0x40 / 4);
+            put32(c, GAME_GP.wrapping_add(GP_MANAGER), MANAGER);
+            let being = match k % 5 {
+                0 => u32::MAX,
+                1 => 0,
+                2 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            put32(c, MANAGER, being);
+            fill(c, &mut r, APP, 0x100 / 4);
+            put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
+            let game_mode_man = if k % 4 == 0 {
+                0
+            } else {
+                match k % 3 {
+                    0 => CROWD_MAN,
+                    1 => OBJ,
                     _ => r.next_u32(),
-                };
-                put32(c, MANAGER, being);
-                fill(c, &mut r, APP, 0x100 / 4);
-                put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
-                let game_mode_man = if k % 4 == 0 {
-                    0
-                } else {
-                    match k % 3 {
-                        0 => CROWD_MAN,
-                        1 => OBJ,
-                        _ => r.next_u32(),
-                    }
-                };
-                put32(c, APP + APP_GAME_MODE_MAN, game_mode_man);
-                let key0 = match seed % 5 {
-                    0 => u32::MAX,
-                    1 => 0,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                let unused = r.next_u32();
-                let block = GAME_GP.wrapping_add(V07_BLOCK);
-                put32(c, block, key0);
-                put32(c, block + 4, unused);
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(V07_FLAG),
-                    if flag_zero { 0 } else { r.next_u32() | 1 },
-                );
-                seed_bind_args(c, &mut r, seed, PARAMS, 2, V07_KINDS, &[key0, unused]);
-                seed_nil(c, &mut r);
-                seed_out_args(c, seed, OUT, count, PARAMS);
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-                if seed % 7 == 0 {
-                    c.g[GP][0] = 0xdead_beef_0000_0000 | GAME_GP as u64;
                 }
-            },
-        );
+            };
+            put32(c, APP + APP_GAME_MODE_MAN, game_mode_man);
+            let key0 = match seed % 5 {
+                0 => u32::MAX,
+                1 => 0,
+                2 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            let unused = r.next_u32();
+            let block = GAME_GP.wrapping_add(V07_BLOCK);
+            put32(c, block, key0);
+            put32(c, block + 4, unused);
+            put32(
+                c,
+                GAME_GP.wrapping_add(V07_FLAG),
+                if flag_zero { 0 } else { r.next_u32() | 1 },
+            );
+            seed_bind_args(c, &mut r, seed, PARAMS, 2, V07_KINDS, &[key0, unused]);
+            seed_nil(c, &mut r);
+            seed_out_args(c, seed, OUT, count, PARAMS);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+            if seed % 7 == 0 {
+                c.g[GP][0] = 0xdead_beef_0000_0000 | GAME_GP as u64;
+            }
+        });
     }
 }

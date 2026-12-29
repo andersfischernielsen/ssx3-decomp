@@ -941,7 +941,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
 
@@ -1016,7 +1015,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $c.g[V0][0] = 0;
                     $body;
@@ -1031,7 +1030,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1094,10 +1093,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1108,16 +1104,11 @@ mod tests {
     // Branches: flags bit 0 clear (no call) and set (operator delete receives the whole 64-bit
     // self lane), with zero/nonzero upper self bits.
 
-    pair_void!(
-        old_emitter_dtor,
-        new_emitter_dtor,
-        ssx3_ee::s12::f_00370758__generated,
-        a_emitter_dtor
-    );
+    pair_void!(new_emitter_dtor, a_emitter_dtor);
 
     #[test]
     fn emitter_dtor_boundary() {
-        fakes::boundary(old_emitter_dtor, new_emitter_dtor, 48, &|c, seed| {
+        fakes::boundary(new_emitter_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, EMITTER_DTOR);
             let this = F + 0x1000;
             fill(c, &mut r, this, 0x20 / 4);
@@ -1143,16 +1134,11 @@ mod tests {
     // the frame-rate divisor 1/30/60/120. Calls go to real generated AdvanceDescTime and
     // UpdateDescriptor (descriptor count/interval/time keep its emission loop false).
 
-    pair_void!(
-        old_emitter_update,
-        new_emitter_update,
-        ssx3_ee::s12::f_00370788__generated,
-        a_emitter_update
-    );
+    pair_void!(new_emitter_update, a_emitter_update);
 
     #[test]
     fn emitter_update_boundary() {
-        fakes::boundary(old_emitter_update, new_emitter_update, 192, &|c, seed| {
+        fakes::boundary(new_emitter_update, 192, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_0788);
             let e = F + 0x1000;
             fill(c, &mut r, e, 0x200 / 4);
@@ -1214,69 +1200,49 @@ mod tests {
     // Straight line (no branches): box's two quadwords and the centre vector are copied into the
     // descriptor at +0x160/+0x170/+0xc0 before Emitter_Render receives the whole 64-bit self.
 
-    pair_void!(
-        old_emitter_render_at,
-        new_emitter_render_at,
-        ssx3_ee::s12::f_00370888__generated,
-        a_emitter_render_at
-    );
+    pair_void!(new_emitter_render_at, a_emitter_render_at);
 
     #[test]
     fn emitter_render_at_boundary() {
-        fakes::boundary(
-            old_emitter_render_at,
-            new_emitter_render_at,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_0888);
-                let desc = F + 0x1000;
-                let bbox = F + 0x2000;
-                let center = F + 0x3000;
-                fill(c, &mut r, desc, 0x200 / 4);
-                fill(c, &mut r, bbox, 0x20 / 4);
-                fill(c, &mut r, center, 0x10 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | desc as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | bbox as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | center as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_emitter_render_at, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_0888);
+            let desc = F + 0x1000;
+            let bbox = F + 0x2000;
+            let center = F + 0x3000;
+            fill(c, &mut r, desc, 0x200 / 4);
+            fill(c, &mut r, bbox, 0x20 / 4);
+            fill(c, &mut r, center, 0x10 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | desc as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | bbox as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | center as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- DynamicEmitter_dtor. -----------------------------------------------------------------
     // Branches: flags bit 0 clear and set; the vtable word is written before FreeData(this, 1);
     // the whole 64-bit self reaches FreeData and, when set, operator delete.
 
-    pair_void!(
-        old_dynamic_emitter_dtor,
-        new_dynamic_emitter_dtor,
-        ssx3_ee::s12::f_00370c08__generated,
-        a_dynamic_emitter_dtor
-    );
+    pair_void!(new_dynamic_emitter_dtor, a_dynamic_emitter_dtor);
 
     #[test]
     fn dynamic_emitter_dtor_boundary() {
-        fakes::boundary(
-            old_dynamic_emitter_dtor,
-            new_dynamic_emitter_dtor,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_0c08);
-                let this = F + 0x1000;
-                fill(c, &mut r, this, 0x400 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0xffff_ffff_ffff_fffe,
-                    4 => full64(&mut r) | 1,
-                    _ => full64(&mut r) & !1,
-                };
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_dynamic_emitter_dtor, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_0c08);
+            let this = F + 0x1000;
+            fill(c, &mut r, this, 0x400 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 0xffff_ffff_ffff_fffe,
+                4 => full64(&mut r) | 1,
+                _ => full64(&mut r) & !1,
+            };
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- Emitter_UpdateDescriptor. ------------------------------------------------------------
@@ -1284,17 +1250,11 @@ mod tests {
     // iteration stores time, adds the position step, re-rolls nine seeds (the old side through the
     // real Vu0_RandNext, dropped from the compared calls) and re-checks); the real AdvanceDescTime advances time first.
 
-    pair_void!(
-        old_emitter_update_descriptor,
-        new_emitter_update_descriptor,
-        ssx3_ee::s12::f_0036d428__generated,
-        a_emitter_update_descriptor
-    );
+    pair_void!(new_emitter_update_descriptor, a_emitter_update_descriptor);
 
     #[test]
     fn emitter_update_descriptor_boundary() {
         fakes::boundary_mapped(
-            old_emitter_update_descriptor,
             new_emitter_update_descriptor,
             240,
             &|c, seed| {
@@ -1340,59 +1300,49 @@ mod tests {
     // (node + delta, 3). Event delivery is not due at 60 Hz.
 
     pair_void!(
-        old_deferred_delete_advance_frame,
         new_deferred_delete_advance_frame,
-        ssx3_ee::s12::f_0036a1e8__generated,
         a_deferred_delete_advance_frame
     );
 
     #[test]
     fn deferred_delete_advance_frame_boundary() {
         const NODES: u32 = F + 0x8000;
-        fakes::boundary(
-            old_deferred_delete_advance_frame,
-            new_deferred_delete_advance_frame,
-            300,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0036_a1e8);
-                let index = (seed % 12) as i32 - 6;
-                put32(c, GAME_GP + DD_INDEX, index as u32);
-                let next = (index + 1) % 4;
-                for k in 0..4u32 {
-                    put32(c, DEFERRED_BUCKETS + 4 * k, r.next_u32() & 0x7fff_ffff);
-                }
-                let n = (seed / 12) % 4;
-                let mut head = 0u32;
-                for i in (0..n).rev() {
-                    let node = NODES + 0x40 * i;
-                    put32(c, node, head);
-                    let vt = F + 0x2000 + 0x40 * i;
-                    fill(c, &mut r, vt, 0x20 / 4);
-                    set_slot(c, vt, 0x8, delta_for(seed + i, &mut r), EMITTER_DTOR);
-                    put32(c, node + 4, vt);
-                    head = node;
-                }
-                if next >= 0 {
-                    put32(c, DEFERRED_BUCKETS.wrapping_add((next * 4) as u32), head);
-                }
-            },
-        );
+        fakes::boundary(new_deferred_delete_advance_frame, 300, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0036_a1e8);
+            let index = (seed % 12) as i32 - 6;
+            put32(c, GAME_GP + DD_INDEX, index as u32);
+            let next = (index + 1) % 4;
+            for k in 0..4u32 {
+                put32(c, DEFERRED_BUCKETS + 4 * k, r.next_u32() & 0x7fff_ffff);
+            }
+            let n = (seed / 12) % 4;
+            let mut head = 0u32;
+            for i in (0..n).rev() {
+                let node = NODES + 0x40 * i;
+                put32(c, node, head);
+                let vt = F + 0x2000 + 0x40 * i;
+                fill(c, &mut r, vt, 0x20 / 4);
+                set_slot(c, vt, 0x8, delta_for(seed + i, &mut r), EMITTER_DTOR);
+                put32(c, node + 4, vt);
+                head = node;
+            }
+            if next >= 0 {
+                put32(c, DEFERRED_BUCKETS.wrapping_add((next * 4) as u32), head);
+            }
+        });
     }
 
     // --- PS2GraphicsMan_ResetBloomParams. -----------------------------------------------------
     // Leaf (no calls): default words at gp+0x12e4.. written to entries 0..11 of a random object.
 
     pair_void!(
-        old_ps2_graphics_man_reset_bloom_params,
         new_ps2_graphics_man_reset_bloom_params,
-        ssx3_ee::s12::f_0036c740__generated,
         a_ps2_graphics_man_reset_bloom_params
     );
 
     #[test]
     fn ps2_graphics_man_reset_bloom_params_boundary() {
         fakes::boundary_mapped(
-            old_ps2_graphics_man_reset_bloom_params,
             new_ps2_graphics_man_reset_bloom_params,
             96,
             &|c, seed| {
@@ -1416,12 +1366,7 @@ mod tests {
     // gated fakes at their real override slots, so only the caller's arguments and RAM are
     // compared.
 
-    pair_void!(
-        old_emitter_build_descriptor,
-        new_emitter_build_descriptor,
-        ssx3_ee::s12::f_00370058__generated,
-        a_emitter_build_descriptor
-    );
+    pair_void!(new_emitter_build_descriptor, a_emitter_build_descriptor);
 
     #[test]
     fn emitter_build_descriptor_boundary() {
@@ -1429,64 +1374,59 @@ mod tests {
         const PARAMS: u32 = F + 0x2000;
         const MATRIX: u32 = F + 0x3000;
         const BOUNDS: u32 = F + 0x3400;
-        fakes::boundary(
-            old_emitter_build_descriptor,
-            new_emitter_build_descriptor,
-            200,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_0058);
-                for i in 0..0x50u32 {
-                    let v = if i % 7 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(50.0)
-                    };
-                    put32(c, DESC + 4 * i, v);
-                }
-                for i in 0..0x34u32 {
-                    let v = if i % 5 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(50.0)
-                    };
-                    put32(c, PARAMS + 4 * i, v);
-                }
-                for i in 0..0x10u32 {
-                    let v = if i % 9 == 0 { r.edge_f32() } else { r.f32(4.0) };
-                    put32(c, MATRIX + 4 * i, v);
-                }
-                for i in 0..8u32 {
-                    put32(c, BOUNDS + 4 * i, r.f32(100.0));
-                }
-                put32(
-                    c,
-                    PARAMS + BD_LIFETIME,
-                    if seed % 5 == 0 { 0 } else { fbits(1.5) },
-                );
-                let time = r.f32(10.0) & 0x7fff_ffff;
-                c.f[12] = if seed % 2 == 0 {
-                    time | 0x8000_0000
+        fakes::boundary(new_emitter_build_descriptor, 200, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_0058);
+            for i in 0..0x50u32 {
+                let v = if i % 7 == 0 {
+                    r.edge_f32()
                 } else {
-                    time
+                    r.f32(50.0)
                 };
-                let sign = rd32(c, PARAMS + BD_TIME_SIGN) & 0x7fff_ffff;
-                put32(
-                    c,
-                    PARAMS + BD_TIME_SIGN,
-                    if seed % 3 == 0 {
-                        sign | 0x8000_0000
-                    } else {
-                        sign
-                    },
-                );
-                c.g[A0][0] = high_bits(&mut r, seed) | DESC as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | MATRIX as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | PARAMS as u64;
-                c.g[A3][0] = high_bits(&mut r, seed / 5) | BOUNDS as u64;
-                c.f[13] = r.edge_f32();
-                c.f[14] = r.edge_f32();
-            },
-        );
+                put32(c, DESC + 4 * i, v);
+            }
+            for i in 0..0x34u32 {
+                let v = if i % 5 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(50.0)
+                };
+                put32(c, PARAMS + 4 * i, v);
+            }
+            for i in 0..0x10u32 {
+                let v = if i % 9 == 0 { r.edge_f32() } else { r.f32(4.0) };
+                put32(c, MATRIX + 4 * i, v);
+            }
+            for i in 0..8u32 {
+                put32(c, BOUNDS + 4 * i, r.f32(100.0));
+            }
+            put32(
+                c,
+                PARAMS + BD_LIFETIME,
+                if seed % 5 == 0 { 0 } else { fbits(1.5) },
+            );
+            let time = r.f32(10.0) & 0x7fff_ffff;
+            c.f[12] = if seed % 2 == 0 {
+                time | 0x8000_0000
+            } else {
+                time
+            };
+            let sign = rd32(c, PARAMS + BD_TIME_SIGN) & 0x7fff_ffff;
+            put32(
+                c,
+                PARAMS + BD_TIME_SIGN,
+                if seed % 3 == 0 {
+                    sign | 0x8000_0000
+                } else {
+                    sign
+                },
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | DESC as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | MATRIX as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | PARAMS as u64;
+            c.g[A3][0] = high_bits(&mut r, seed / 5) | BOUNDS as u64;
+            c.f[13] = r.edge_f32();
+            c.f[14] = r.edge_f32();
+        });
     }
 
     // --- Emitter_Save. ------------------------------------------------------------------------
@@ -1494,19 +1434,14 @@ mod tests {
     // old 0x20 frame and written through the stream write virtual (real implementation slot
     // 0x26e9d0, gated fake journals the 12 bytes) with the signed delta adjustment.
 
-    pair_void!(
-        old_emitter_save,
-        new_emitter_save,
-        ssx3_ee::s12::f_00370aa8__generated,
-        a_emitter_save
-    );
+    pair_void!(new_emitter_save, a_emitter_save);
 
     #[test]
     fn emitter_save_boundary() {
         const DESC: u32 = F + 0x1000;
         const STREAM: u32 = F + 0x1100;
         const VT: u32 = F + 0x1200;
-        fakes::boundary(old_emitter_save, new_emitter_save, 96, &|c, seed| {
+        fakes::boundary(new_emitter_save, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_0aa8);
             fill(c, &mut r, DESC, 0x20 / 4);
             fill(c, &mut r, STREAM, 0x10 / 4);
@@ -1566,17 +1501,11 @@ mod tests {
         }
     }
 
-    pair_void!(
-        old_emitter_render,
-        new_emitter_render,
-        ssx3_ee::s12::f_003708c0__generated,
-        a_emitter_render
-    );
+    pair_void!(new_emitter_render, a_emitter_render);
 
     #[test]
     fn emitter_render_boundary() {
         fakes::boundary_mapped(
-            old_emitter_render,
             new_emitter_render,
             120,
             &|c, seed| {
@@ -1619,18 +1548,13 @@ mod tests {
     // buffer with hashed words) with deltas 0/+4/-4/0x7ffc/MIN/random, the two stores before the
     // bounds call and the third after it. The whole stream lane reaches the read call in `a3`.
 
-    pair_void!(
-        old_emitter_load,
-        new_emitter_load,
-        ssx3_ee::s12::f_00370af8__generated,
-        a_emitter_load
-    );
+    pair_void!(new_emitter_load, a_emitter_load);
 
     #[test]
     fn emitter_load_boundary() {
         const STREAM: u32 = F + 0x1100;
         const VT: u32 = F + 0x1200;
-        fakes::boundary(old_emitter_load, new_emitter_load, 96, &|c, seed| {
+        fakes::boundary(new_emitter_load, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_0af8);
             let this = F + 0x4000;
             fill(c, &mut r, this, 0x200 / 4);

@@ -6214,8 +6214,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 7).
     // Data layout: common 0x0000..0x4000, part A1 0x4000..0x7000, part A2 0x7000..0xa000,
@@ -6280,7 +6278,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -6288,7 +6286,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -7064,22 +7062,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    keep,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), keep, &[]);
             }
         };
     }
@@ -7102,16 +7089,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| setup(c, seed, $entry),
@@ -7277,196 +7259,196 @@ mod tests {
     boundary_test_p0!(
         attribute_raise_level_bdf_boundary,
         0x0015_0ea8,
-        ee::s01::f_00150ea8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_raise_level_bdf_a,
         64
     );
     boundary_test_p0!(
         attribute_raise_level_be0_boundary,
         0x0015_0ed0,
-        ee::s01::f_00150ed0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_raise_level_be0_a,
         64
     );
     boundary_test_p0!(
         attribute_raise_level_be1_boundary,
         0x0015_0ef8,
-        ee::s01::f_00150ef8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_raise_level_be1_a,
         64
     );
     boundary_test_p0!(
         attribute_raise_level_be2_boundary,
         0x0015_0f20,
-        ee::s01::f_00150f20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_raise_level_be2_a,
         64
     );
     boundary_test_p0!(
         attribute_raise_level_be3_boundary,
         0x0015_0f48,
-        ee::s01::f_00150f48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_raise_level_be3_a,
         64
     );
     boundary_test_p0!(
         attribute_raise_level_be4_boundary,
         0x0015_0f70,
-        ee::s01::f_00150f70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_raise_level_be4_a,
         64
     );
     boundary_test_p0!(
         attribute_raise_level_be5_boundary,
         0x0015_0f98,
-        ee::s01::f_00150f98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_raise_level_be5_a,
         64
     );
     boundary_test_p0!(
         attribute_cost_word_bdf_boundary,
         0x0015_1220,
-        ee::s01::f_00151220__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_cost_word_bdf_a,
         64
     );
     boundary_test_p0!(
         attribute_cost_word_be0_boundary,
         0x0015_1248,
-        ee::s01::f_00151248__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_cost_word_be0_a,
         64
     );
     boundary_test_p0!(
         attribute_cost_word_be1_boundary,
         0x0015_1270,
-        ee::s01::f_00151270__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_cost_word_be1_a,
         64
     );
     boundary_test_p0!(
         attribute_cost_word_be2_boundary,
         0x0015_1298,
-        ee::s01::f_00151298__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_cost_word_be2_a,
         64
     );
     boundary_test_p0!(
         attribute_cost_word_be3_boundary,
         0x0015_12c0,
-        ee::s01::f_001512c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_cost_word_be3_a,
         64
     );
     boundary_test_p0!(
         attribute_cost_word_be4_boundary,
         0x0015_12e8,
-        ee::s01::f_001512e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_cost_word_be4_a,
         64
     );
     boundary_test_p0!(
         attribute_cost_word_be5_boundary,
         0x0015_1310,
-        ee::s01::f_00151310__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         attribute_cost_word_be5_a,
         64
     );
     boundary_test_p0!(
         replay_count_check_boundary,
         0x0020_df10,
-        ee::s05::f_0020df10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         replay_count_check_a,
         64
     );
     boundary_test_p0!(
         record_update_div12_boundary,
         0x0039_2edc,
-        ee::s13::f_00392edc__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         record_update_div12_a,
         48
     );
     boundary_test_p0!(
         record_update_div6_boundary,
         0x0039_2ee4,
-        ee::s13::f_00392ee4__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         record_update_div6_a,
         48
     );
     boundary_test_p0!(
         record_update_div3_boundary,
         0x0039_2eec,
-        ee::s13::f_00392eec__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         record_update_div3_a,
         48
     );
     boundary_test_p0!(
         record_update_div16_boundary,
         0x0039_2f08,
-        ee::s13::f_00392f08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         record_update_div16_a,
         64
     );
     boundary_test_p0!(
         record_update_div8_boundary,
         0x0039_2f20,
-        ee::s13::f_00392f20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         record_update_div8_a,
         64
     );
     boundary_test_p0!(
         record_update_div4_boundary,
         0x0039_2f38,
-        ee::s13::f_00392f38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         record_update_div4_a,
         64
     );
     boundary_test_p0!(
         record_update_div2_boundary,
         0x0039_2f50,
-        ee::s13::f_00392f50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         record_update_div2_a,
         64
     );
     boundary_test_p0!(
         record_update_boundary,
         0x0039_2f5c,
-        ee::s13::f_00392f5c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         record_update_a,
         128
     );
     boundary_test_p0!(
         set_callback_slot_4958c8_boundary,
         0x003c_555c,
-        ee::s13::f_003c555c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         set_callback_slot_4958c8_a,
         16
     );
     boundary_test_p0!(
         set_callback_slot_4958d0_boundary,
         0x003c_556c,
-        ee::s13::f_003c556c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         set_callback_slot_4958d0_a,
         16
     );
     boundary_test_p0!(
         set_callback_slot_4958d8_boundary,
         0x003c_557c,
-        ee::s13::f_003c557c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         set_callback_slot_4958d8_a,
         16
     );
     boundary_test_p0!(
         set_callback_slot_4958e0_boundary,
         0x003c_558c,
-        ee::s13::f_003c558c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         set_callback_slot_4958e0_a,
         16
     );
     boundary_test_p0!(
         set_callback_slot_495920_boundary,
         0x003c_55dc,
-        ee::s13::f_003c55dc__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         set_callback_slot_495920_a,
         16
     );
@@ -7648,70 +7630,70 @@ mod tests {
     boundary_test!(
         mem_card_ui_on_save_start_boundary,
         0x001d_5f38,
-        ee::s04::f_001d5f38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_save_start_a,
         16
     );
     boundary_test!(
         mem_card_ui_apply_sound_mode_boundary,
         0x001d_64c0,
-        ee::s04::f_001d64c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_apply_sound_mode_a,
         192
     );
     boundary_test!(
         mem_card_ui_on_save_done_boundary,
         0x001d_66b0,
-        ee::s04::f_001d66b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_save_done_a,
         64
     );
     boundary_test!(
         mem_card_ui_on_load_done_boundary,
         0x001d_67c8,
-        ee::s04::f_001d67c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_load_done_a,
         64
     );
     boundary_test!(
         mem_card_ui_confirm_overwrite_boundary,
         0x001d_68e8,
-        ee::s04::f_001d68e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_confirm_overwrite_a,
         64
     );
     boundary_test!(
         mem_card_state_base_show_create_edit_msg_boundary,
         0x001d_69e0,
-        ee::s04::f_001d69e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_base_show_create_edit_msg_a,
         64
     );
     boundary_test!(
         mem_card_ui_on_load_failed_boundary,
         0x001d_6ad0,
-        ee::s04::f_001d6ad0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_load_failed_a,
         64
     );
     boundary_test!(
         mem_card_ui_on_save_failed_boundary,
         0x001d_6c28,
-        ee::s04::f_001d6c28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_save_failed_a,
         64
     );
     boundary_test!(
         mem_card_ui_on_card_not_detected_boundary,
         0x001d_6d88,
-        ee::s04::f_001d6d88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_card_not_detected_a,
         192
     );
     boundary_test!(
         mem_card_ui_on_save_corrupt_boundary,
         0x001d_7010,
-        ee::s04::f_001d7010__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_save_corrupt_a,
         96
     );
@@ -8066,189 +8048,189 @@ mod tests {
     boundary_test!(
         mem_card_ui_show_corrupt_save_boundary,
         0x001d_7190,
-        ee::s04::f_001d7190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_show_corrupt_save_a,
         64
     );
     boundary_test!(
         mem_card_ui_on_load_aborted_boundary,
         0x001d_72a8,
-        ee::s04::f_001d72a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_load_aborted_a,
         48
     );
     boundary_test!(
         mem_card_ui_confirm_format_boundary,
         0x001d_7318,
-        ee::s04::f_001d7318__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_confirm_format_a,
         64
     );
     boundary_test!(
         mem_card_ui_on_format_done_boundary,
         0x001d_7420,
-        ee::s04::f_001d7420__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_format_done_a,
         64
     );
     boundary_test!(
         mem_card_ui_on_format_failed_boundary,
         0x001d_7548,
-        ee::s04::f_001d7548__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_format_failed_a,
         64
     );
     boundary_test!(
         mem_card_ui_confirm_delete_boundary,
         0x001d_7688,
-        ee::s04::f_001d7688__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_confirm_delete_a,
         128
     );
     boundary_test!(
         mem_card_ui_on_card_not_detected2_boundary,
         0x001d_77e8,
-        ee::s04::f_001d77e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_card_not_detected2_a,
         96
     );
     boundary_test!(
         mem_card_ui_on_not_enough_space_boundary,
         0x001d_7998,
-        ee::s04::f_001d7998__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_not_enough_space_a,
         96
     );
     boundary_test!(
         mem_card_ui_on_not_enough_space2_boundary,
         0x001d_7b18,
-        ee::s04::f_001d7b18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_not_enough_space2_a,
         96
     );
     boundary_test!(
         mem_card_ui_on_name_exists_boundary,
         0x001d_7c68,
-        ee::s04::f_001d7c68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_name_exists_a,
         64
     );
     boundary_test!(
         mem_card_ui_on_different_card_boundary,
         0x001d_7d70,
-        ee::s04::f_001d7d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_different_card_a,
         96
     );
     boundary_test!(
         mem_card_ui_on_delete_done_boundary,
         0x001d_7ed0,
-        ee::s04::f_001d7ed0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_delete_done_a,
         128
     );
     boundary_test!(
         mem_card_ui_on_delete_failed_boundary,
         0x001d_8020,
-        ee::s04::f_001d8020__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_delete_failed_a,
         96
     );
     boundary_test!(
         mem_card_ui_try_next_slot_boundary,
         0x001d_8160,
-        ee::s04::f_001d8160__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_try_next_slot_a,
         128
     );
     boundary_test!(
         mem_card_ui_on_no_cards_boundary,
         0x001d_8240,
-        ee::s04::f_001d8240__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_on_no_cards_a,
         128
     );
     boundary_test!(
         mem_card_ui_show_file_display_boundary,
         0x001d_8358,
-        ee::s04::f_001d8358__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_show_file_display_a,
         48
     );
     boundary_test!(
         mem_card_ui_check_cards_present_boundary,
         0x001d_83a8,
-        ee::s04::f_001d83a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_check_cards_present_a,
         192
     );
     boundary_test!(
         mem_card_ui_get_field_1dc_boundary,
         0x001d_dd28,
-        ee::s04::f_001ddd28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_get_field_1dc_a,
         16
     );
     boundary_test!(
         mem_card_ui_get_field_1f4_boundary,
         0x001d_dd38,
-        ee::s04::f_001ddd38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_get_field_1f4_a,
         16
     );
     boundary_test!(
         mem_card_ui_get_field_1e0_boundary,
         0x001d_dd48,
-        ee::s04::f_001ddd48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_get_field_1e0_a,
         16
     );
     boundary_test!(
         mem_card_ui_take_flag_1e4_boundary,
         0x001d_dd58,
-        ee::s04::f_001ddd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_take_flag_1e4_a,
         16
     );
     boundary_test!(
         mem_card_ui_get_field_1f0_boundary,
         0x001d_dd68,
-        ee::s04::f_001ddd68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_get_field_1f0_a,
         16
     );
     boundary_test!(
         mem_card_ui_get_field_1a8_boundary,
         0x001d_dd78,
-        ee::s04::f_001ddd78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_get_field_1a8_a,
         16
     );
     boundary_test!(
         mem_card_ui_take_flag_1f8_boundary,
         0x001d_dd88,
-        ee::s04::f_001ddd88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_take_flag_1f8_a,
         16
     );
     boundary_test!(
         mem_card_ui_take_flag_1fc_boundary,
         0x001d_dd98,
-        ee::s04::f_001ddd98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_take_flag_1fc_a,
         16
     );
     boundary_test!(
         mem_card_ui_get_field_1e8_boundary,
         0x001d_dda8,
-        ee::s04::f_001ddda8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_get_field_1e8_a,
         16
     );
     boundary_test!(
         mem_card_ui_take_flag_1ec_boundary,
         0x001d_ddb8,
-        ee::s04::f_001dddb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_ui_take_flag_1ec_a,
         16
     );
@@ -8728,245 +8710,245 @@ mod tests {
     boundary_test!(
         mem_card_state_show_message_boundary,
         0x001d_8530,
-        ee::s04::f_001d8530__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_show_message_a,
         64
     );
     boundary_test!(
         mem_card_state_v46_boundary,
         0x001d_8670,
-        ee::s04::f_001d8670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v46_a,
         32
     );
     boundary_test!(
         mem_card_state_finish_boundary,
         0x001d_86a0,
-        ee::s04::f_001d86a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_finish_a,
         16
     );
     boundary_test!(
         mem_card_state_v45_boundary,
         0x001d_86b0,
-        ee::s04::f_001d86b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v45_a,
         32
     );
     boundary_test!(
         mem_card_state_on_child_event_boundary,
         0x001d_8700,
-        ee::s04::f_001d8700__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_on_child_event_a,
         288
     );
     boundary_test!(
         mem_card_state_reset_state_boundary,
         0x001d_8be0,
-        ee::s04::f_001d8be0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_reset_state_a,
         32
     );
     boundary_test!(
         mem_card_state_reset_after_save_boundary,
         0x001d_8c38,
-        ee::s04::f_001d8c38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_reset_after_save_a,
         16
     );
     boundary_test!(
         mem_card_state_handle_input_boundary,
         0x001d_8c50,
-        ee::s04::f_001d8c50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_handle_input_a,
         96
     );
     boundary_test!(
         mem_card_state_show_status_boundary,
         0x001d_8d68,
-        ee::s04::f_001d8d68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_show_status_a,
         32
     );
     boundary_test!(
         mem_card_state_update_boundary,
         0x001d_8de0,
-        ee::s04::f_001d8de0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_update_a,
         256
     );
     boundary_test!(
         mem_card_state_sync_menu_selection_boundary,
         0x001d_9258,
-        ee::s04::f_001d9258__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_sync_menu_selection_a,
         96
     );
     boundary_test!(
         mem_card_state_set_use_save_title_boundary,
         0x001d_9308,
-        ee::s04::f_001d9308__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_set_use_save_title_a,
         48
     );
     boundary_test!(
         mem_card_state_set_mode_menu_boundary,
         0x001d_9368,
-        ee::s04::f_001d9368__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_set_mode_menu_a,
         32
     );
     boundary_test!(
         mem_card_state_v27_boundary,
         0x001d_93a8,
-        ee::s04::f_001d93a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v27_a,
         16
     );
     boundary_test!(
         mem_card_state_restart_boundary,
         0x001d_93b0,
-        ee::s04::f_001d93b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_restart_a,
         16
     );
     boundary_test!(
         mem_card_state_v28_boundary,
         0x001d_93c0,
-        ee::s04::f_001d93c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v28_a,
         16
     );
     boundary_test!(
         mem_card_state_v30_boundary,
         0x001d_93c8,
-        ee::s04::f_001d93c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v30_a,
         16
     );
     boundary_test!(
         mem_card_state_v29_boundary,
         0x001d_93d0,
-        ee::s04::f_001d93d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v29_a,
         16
     );
     boundary_test!(
         mem_card_state_transition_out_boundary,
         0x001d_93d8,
-        ee::s04::f_001d93d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_transition_out_a,
         24
     );
     boundary_test!(
         mem_card_state_play_widget_anim_boundary,
         0x001d_93e8,
-        ee::s04::f_001d93e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_play_widget_anim_a,
         64
     );
     boundary_test!(
         mem_card_state_set_mode_boundary,
         0x001d_9470,
-        ee::s04::f_001d9470__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_set_mode_a,
         192
     );
     boundary_test!(
         mem_card_state_step_slot_dir_boundary,
         0x001d_97e0,
-        ee::s04::f_001d97e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_step_slot_dir_a,
         128
     );
     boundary_test!(
         mem_card_state_on_activate_boundary,
         0x001d_9818,
-        ee::s04::f_001d9818__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_on_activate_a,
         32
     );
     boundary_test!(
         mem_card_state_on_deactivate_boundary,
         0x001d_9878,
-        ee::s04::f_001d9878__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_on_deactivate_a,
         16
     );
     boundary_test!(
         mem_card_state_is_card_ready_boundary,
         0x001d_9880,
-        ee::s04::f_001d9880__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_is_card_ready_a,
         96
     );
     boundary_test!(
         mem_card_state_alloc_read_buffer_boundary,
         0x001d_9948,
-        ee::s04::f_001d9948__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_alloc_read_buffer_a,
         48
     );
     boundary_test!(
         mem_card_state_init_boundary,
         0x001d_ddd8,
-        ee::s04::f_001dddd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_init_a,
         16
     );
     boundary_test!(
         mem_card_state_v13_boundary,
         0x001d_dde0,
-        ee::s04::f_001ddde0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v13_a,
         16
     );
     boundary_test!(
         mem_card_state_on_widget_action_boundary,
         0x001d_dde8,
-        ee::s04::f_001ddde8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_on_widget_action_a,
         16
     );
     boundary_test!(
         mem_card_state_v26_boundary,
         0x001d_ddf0,
-        ee::s04::f_001dddf0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v26_a,
         16
     );
     boundary_test!(
         mem_card_state_v33_boundary,
         0x001d_ddf8,
-        ee::s04::f_001dddf8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v33_a,
         16
     );
     boundary_test!(
         mem_card_state_v37_boundary,
         0x001d_de00,
-        ee::s04::f_001dde00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v37_a,
         16
     );
     boundary_test!(
         mem_card_state_v38_boundary,
         0x001d_de08,
-        ee::s04::f_001dde08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v38_a,
         16
     );
     boundary_test!(
         mem_card_state_v39_boundary,
         0x001d_de10,
-        ee::s04::f_001dde10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_v39_a,
         16
     );
     boundary_test!(
         mem_card_state_ctor_3_boundary,
         0x001d_de18,
-        ee::s04::f_001dde18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_card_state_ctor_3_a,
         16
     );
@@ -9407,161 +9389,161 @@ mod tests {
     boundary_test!(
         device_select_ctor_boundary,
         0x0018_d7f0,
-        ee::s02::f_0018d7f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         device_select_ctor_a,
         32
     );
     boundary_test!(
         device_select_init_boundary,
         0x0018_d868,
-        ee::s02::f_0018d868__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         device_select_init_a,
         96
     );
     boundary_test!(
         device_select_on_widget_notify_boundary,
         0x0018_ddd0,
-        ee::s02::f_0018ddd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         device_select_on_widget_notify_a,
         96
     );
     boundary_test!(
         device_select_on_widget_action_boundary,
         0x0018_dea0,
-        ee::s02::f_0018dea0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         device_select_on_widget_action_a,
         192
     );
     boundary_test!(
         device_select_v37_boundary,
         0x0018_e178,
-        ee::s02::f_0018e178__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         device_select_v37_a,
         64
     );
     boundary_test!(
         device_select_v38_boundary,
         0x0018_e2c0,
-        ee::s02::f_0018e2c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         device_select_v38_a,
         48
     );
     boundary_test!(
         device_select_v39_boundary,
         0x0018_e368,
-        ee::s02::f_0018e368__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         device_select_v39_a,
         48
     );
     boundary_test!(
         device_select_v33_boundary,
         0x0018_e478,
-        ee::s02::f_0018e478__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         device_select_v33_a,
         64
     );
     boundary_test!(
         select_profile_ctor_boundary,
         0x0018_ea98,
-        ee::s02::f_0018ea98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_profile_ctor_a,
         16
     );
     boundary_test!(
         popup_confirm_rebuild_boundary,
         0x001c_5dd8,
-        ee::s03::f_001c5dd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         popup_confirm_rebuild_a,
         48
     );
     boundary_test!(
         videos_ctor_boundary,
         0x001d_15f8,
-        ee::s04::f_001d15f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         videos_ctor_a,
         32
     );
     boundary_test!(
         videos_get_icon_path_boundary,
         0x001d_1660,
-        ee::s04::f_001d1660__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         videos_get_icon_path_a,
         16
     );
     boundary_test!(
         videos_v26_boundary,
         0x001d_1670,
-        ee::s04::f_001d1670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         videos_v26_a,
         32
     );
     boundary_test!(
         videos_init_buttons_boundary,
         0x001d_16c0,
-        ee::s04::f_001d16c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         videos_init_buttons_a,
         64
     );
     boundary_test!(
         videos_clear_item_flags_boundary,
         0x001d_1758,
-        ee::s04::f_001d1758__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         videos_clear_item_flags_a,
         16
     );
     boundary_test!(
         popup_confirm_ctor_boundary,
         0x001d_99c8,
-        ee::s04::f_001d99c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         popup_confirm_ctor_a,
         32
     );
     boundary_test!(
         popup_confirm_init_buttons_boundary,
         0x001d_9a80,
-        ee::s04::f_001d9a80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         popup_confirm_init_buttons_a,
         128
     );
     boundary_test!(
         popup_confirm_v26_boundary,
         0x001d_9bd0,
-        ee::s04::f_001d9bd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         popup_confirm_v26_a,
         96
     );
     boundary_test!(
         popup_confirm_v27_boundary,
         0x001d_9ca8,
-        ee::s04::f_001d9ca8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         popup_confirm_v27_a,
         64
     );
     boundary_test!(
         popup_confirm_v25_boundary,
         0x001d_9d18,
-        ee::s04::f_001d9d18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         popup_confirm_v25_a,
         32
     );
     boundary_test!(
         device_select_dtor_boundary,
         0x001d_e150,
-        ee::s04::f_001de150__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         device_select_dtor_a,
         16
     );
     boundary_test!(
         device_select_ctor_2_boundary,
         0x001d_e178,
-        ee::s04::f_001de178__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         device_select_ctor_2_a,
         16
     );
     boundary_test!(
         mc_manager_set_mode_boundary,
         0x0023_d570,
-        ee::s06::f_0023d570__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mc_manager_set_mode_a,
         48
     );
@@ -9791,6 +9773,10 @@ mod tests {
                     let busy = [1u32, 0, 0x20, 0x8000_0000, 7][s % 5];
                     c.bus.write32(THIS + 4, busy);
                     c.bus.write32(THIS + 8, fb(TIMERS[(s / 5) % TIMERS.len()]));
+                    // The frame step (`.lit4` at `gp - 0x555c`), own plausible values: on a hash
+                    // word (up to 1e38) the subtract-2.0 loop of both bodies never ends.
+                    let step = [1.0f32 / 30.0, 0.05, 0.5][(s / 3) % 3];
+                    c.bus.write32(gp_word(-0x555c), fb(step));
                 }
                 E_INIT => {
                     // The loading text is looked up through the engine's slot 0x20 (chain).
@@ -10081,98 +10067,98 @@ mod tests {
     boundary_test!(
         load_indicator_ctor_boundary,
         0x001f_30c0,
-        ee::s04::f_001f30c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_indicator_ctor_a,
         16
     );
     boundary_test!(
         load_indicator_init_boundary,
         0x001f_30d8,
-        ee::s04::f_001f30d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_indicator_init_a,
         40
     );
     boundary_test!(
         load_indicator_clear_boundary,
         0x001f_3170,
-        ee::s04::f_001f3170__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_indicator_clear_a,
         16
     );
     boundary_test!(
         load_indicator_update_boundary,
         0x001f_3188,
-        ee::s04::f_001f3188__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_indicator_update_a,
         96
     );
     boundary_test!(
         load_indicator_draw_boundary,
         0x001f_31e0,
-        ee::s04::f_001f31e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_indicator_draw_a,
         192
     );
     boundary_test!(
         load_indicator_set_busy_boundary,
         0x001f_36c0,
-        ee::s04::f_001f36c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_indicator_set_busy_a,
         48
     );
     boundary_test!(
         load_indicator_clear_busy_boundary,
         0x001f_36d8,
-        ee::s04::f_001f36d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_indicator_clear_busy_a,
         64
     );
     boundary_test!(
         replay_menu_on_widget_created_boundary,
         0x0020_de30,
-        ee::s05::f_0020de30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         replay_menu_on_widget_created_a,
         80
     );
     boundary_test!(
         replay_menu_handle_input_boundary,
         0x0020_df38,
-        ee::s05::f_0020df38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         replay_menu_handle_input_a,
         288
     );
     boundary_test!(
         replay_menu_update_boundary,
         0x0020_e530,
-        ee::s05::f_0020e530__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         replay_menu_update_a,
         120
     );
     boundary_test!(
         replay_menu_update_camera_text_boundary,
         0x0020_e6b0,
-        ee::s05::f_0020e6b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         replay_menu_update_camera_text_a,
         96
     );
     boundary_test!(
         replay_menu_update_progress_bar_boundary,
         0x0020_e818,
-        ee::s05::f_0020e818__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         replay_menu_update_progress_bar_a,
         80
     );
     boundary_test!(
         replay_menu_dtor_boundary,
         0x0021_c870,
-        ee::s05::f_0021c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         replay_menu_dtor_a,
         24
     );
     boundary_test!(
         replay_menu_ctor_boundary,
         0x0021_c898,
-        ee::s05::f_0021c898__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         replay_menu_ctor_a,
         24
     );
@@ -10202,8 +10188,6 @@ mod tests {
 mod display_status_tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x0159_0000;
     const GATE: u32 = DATA + 0xf000;
@@ -10252,7 +10236,7 @@ mod display_status_tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -10260,7 +10244,7 @@ mod display_status_tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -10472,14 +10456,10 @@ mod display_status_tests {
 
     #[test]
     fn device_select_display_status_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s02::f_0018e510__generated(c);
-            c.bus.write64(RESULT, 0);
-        }
         fn new(c: &mut Cpu) {
             device_select_display_status_a(c);
             c.bus.write64(RESULT, 0);
         }
-        fakes::boundary_mapped(old, new, 320, &|c, seed| setup(c, seed), keep, &[]);
+        fakes::boundary_mapped(new, 320, &|c, seed| setup(c, seed), keep, &[]);
     }
 }

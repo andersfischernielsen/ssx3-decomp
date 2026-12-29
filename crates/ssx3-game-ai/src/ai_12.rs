@@ -608,7 +608,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -619,7 +619,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -680,14 +680,8 @@ mod tests {
     /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed,
     /// the stack window zeroed (the old body reads stack words it never wrote), the scripts
     /// reset, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -714,83 +708,78 @@ mod tests {
     // that unwinds is not reached (the gated fakes always return).
     #[test]
     fn ai_update_boundary() {
-        run(
-            ssx3_ee::s00::f_00128af0__generated,
-            a_ai_update,
-            0x0012_8af0,
-            &|c, r, seed| {
-                fill(c, r, AI, 0x30);
-                let mut recs = Vec::new();
-                for i in 0..15u32 {
-                    let slot = AI + AI_PLAYERS + 4 * i;
-                    let rec = RECS + 0x20 * i;
-                    let rider = RIDERS + 0x1000 * i;
-                    match r.next_u32() % 6 {
-                        0 => put32(c, slot, 0),
-                        1 => {
-                            put32(c, slot, rec);
-                            put32(c, rec + REC_RIDER, 0);
-                            recs.push(rec);
-                        }
-                        _ => {
-                            put32(c, slot, rec);
-                            put32(c, rec + REC_RIDER, rider);
-                            recs.push(rec);
-                            let model = r.next_u32();
-                            put32(c, rider + RIDER_MODEL, model);
-                        }
+        run(a_ai_update, 0x0012_8af0, &|c, r, seed| {
+            fill(c, r, AI, 0x30);
+            let mut recs = Vec::new();
+            for i in 0..15u32 {
+                let slot = AI + AI_PLAYERS + 4 * i;
+                let rec = RECS + 0x20 * i;
+                let rider = RIDERS + 0x1000 * i;
+                match r.next_u32() % 6 {
+                    0 => put32(c, slot, 0),
+                    1 => {
+                        put32(c, slot, rec);
+                        put32(c, rec + REC_RIDER, 0);
+                        recs.push(rec);
+                    }
+                    _ => {
+                        put32(c, slot, rec);
+                        put32(c, rec + REC_RIDER, rider);
+                        recs.push(rec);
+                        let model = r.next_u32();
+                        put32(c, rider + RIDER_MODEL, model);
                     }
                 }
-                let count = |r: &mut Rng, max: u32| match r.next_u32() % 5 {
-                    0 => 0,
-                    1 => (-1i32 - (r.next_u32() % 3) as i32) as u32,
-                    _ => 1 + r.next_u32() % max,
-                };
-                let players = count(r, 2);
-                let computers = count(r, 3);
-                let others = count(r, 3);
-                put32(c, AI + AI_NUM_PLAYERS, players);
-                put32(c, AI + AI_NUM_COMPUTERS, computers);
-                put32(c, AI + AI_NUM_OTHERS, others);
-                let flag = |r: &mut Rng| {
-                    if r.next_u32() % 3 == 0 {
-                        0
-                    } else {
-                        r.next_u32() | 1
-                    }
-                };
-                let have_computers = flag(r);
-                let have_others = flag(r);
-                put32(c, AI + AI_HAVE_COMPUTERS, have_computers);
-                put32(c, AI + AI_HAVE_OTHERS, have_others);
-                let missions = match seed % 4 {
-                    0 | 1 => 0,
-                    2 => 1 + r.next_u32() % 2,
-                    _ => (-1i32) as u32,
-                };
-                put32(c, AI + AI_NUM_MISSIONS, missions);
-                put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
-                put32(c, WORLD + WORLD_SECTION, SECTION);
-                let mission = if r.next_u32() % 4 == 0 { 0 } else { MISSION };
-                put32(c, SECTION + SECTION_MISSION, mission);
-                let busy = if r.next_u32() % 2 == 0 {
+            }
+            let count = |r: &mut Rng, max: u32| match r.next_u32() % 5 {
+                0 => 0,
+                1 => (-1i32 - (r.next_u32() % 3) as i32) as u32,
+                _ => 1 + r.next_u32() % max,
+            };
+            let players = count(r, 2);
+            let computers = count(r, 3);
+            let others = count(r, 3);
+            put32(c, AI + AI_NUM_PLAYERS, players);
+            put32(c, AI + AI_NUM_COMPUTERS, computers);
+            put32(c, AI + AI_NUM_OTHERS, others);
+            let flag = |r: &mut Rng| {
+                if r.next_u32() % 3 == 0 {
                     0
                 } else {
                     r.next_u32() | 1
-                };
-                put32(c, MISSION + MISSION_BUSY, busy);
-                let flags = (r.next_u32() & !1) | (seed / 4 % 3 == 0) as u32;
-                put32(c, GAME_GP.wrapping_sub(0x6a0), flags);
-                c.g[A0][0] = sx(AI);
-                // Half the seeds: the records' `_vb$6cRider` words are live typed words with
-                // wrong bytes behind them, so a raw read fails the test.
-                if r.next_u32() % 2 == 1 {
-                    for rec in recs {
-                        adopt_stale::<VbPtr>(c, rec + REC_RIDER);
-                    }
                 }
-            },
-        );
+            };
+            let have_computers = flag(r);
+            let have_others = flag(r);
+            put32(c, AI + AI_HAVE_COMPUTERS, have_computers);
+            put32(c, AI + AI_HAVE_OTHERS, have_others);
+            let missions = match seed % 4 {
+                0 | 1 => 0,
+                2 => 1 + r.next_u32() % 2,
+                _ => (-1i32) as u32,
+            };
+            put32(c, AI + AI_NUM_MISSIONS, missions);
+            put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+            put32(c, WORLD + WORLD_SECTION, SECTION);
+            let mission = if r.next_u32() % 4 == 0 { 0 } else { MISSION };
+            put32(c, SECTION + SECTION_MISSION, mission);
+            let busy = if r.next_u32() % 2 == 0 {
+                0
+            } else {
+                r.next_u32() | 1
+            };
+            put32(c, MISSION + MISSION_BUSY, busy);
+            let flags = (r.next_u32() & !1) | (seed / 4 % 3 == 0) as u32;
+            put32(c, GAME_GP.wrapping_sub(0x6a0), flags);
+            c.g[A0][0] = sx(AI);
+            // Half the seeds: the records' `_vb$6cRider` words are live typed words with
+            // wrong bytes behind them, so a raw read fails the test.
+            if r.next_u32() % 2 == 1 {
+                for rec in recs {
+                    adopt_stale::<VbPtr>(c, rec + REC_RIDER);
+                }
+            }
+        });
     }
 
     // Branches: the camera index negative or not; the speed under 0 (negative scale), within
@@ -802,7 +791,6 @@ mod tests {
     #[test]
     fn rider_wipeout_sub_update_phase2_boundary() {
         run(
-            ssx3_ee::s00::f_0012d160__generated,
             a_rider_wipeout_sub_update_phase2,
             0x0012_d160,
             &|c, r, seed| {

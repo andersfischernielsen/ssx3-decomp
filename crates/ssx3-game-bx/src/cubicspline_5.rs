@@ -988,7 +988,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1054,7 +1053,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 if $c.bus.read32(CFG + CFG_UNWIND) == $target {
                     $c.g[V0][0] = 0;
@@ -1070,7 +1069,7 @@ mod tests {
     gated_fake!(
         fake_lock,
         0x003e_5700,
-        ssx3_ee::s14::f_003e5700__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_LOCK);
         }
@@ -1078,7 +1077,7 @@ mod tests {
     gated_fake!(
         fake_unlock,
         0x003e_5760,
-        ssx3_ee::s14::f_003e5760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_UNLOCK);
         }
@@ -1086,7 +1085,7 @@ mod tests {
     gated_fake!(
         fake_name,
         0x0025_2658,
-        ssx3_ee::s06::f_00252658__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_NAME);
         }
@@ -1094,7 +1093,7 @@ mod tests {
     gated_fake!(
         fake_overhead,
         0x0025_2960,
-        ssx3_ee::s06::f_00252960__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_OVERHEAD);
         }
@@ -1102,7 +1101,7 @@ mod tests {
     gated_fake!(
         fake_get_size,
         0x0031_9b98,
-        ssx3_ee::s10::f_00319b98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_GET_SIZE);
         }
@@ -1110,7 +1109,7 @@ mod tests {
     gated_fake!(
         fake_move,
         0x003e_6188,
-        ssx3_ee::s14::f_003e6188__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_MOVE);
         }
@@ -1118,7 +1117,7 @@ mod tests {
     gated_fake!(
         fake_init_block_header,
         0x0025_16d0,
-        ssx3_ee::s06::f_002516d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0] as u32;
             c.g[V0][0] = BLK_TAG_HEADER as u64;
@@ -1133,7 +1132,7 @@ mod tests {
     gated_fake!(
         fake_ceil_log2,
         0x0032_0b68,
-        ssx3_ee::s10::f_00320b68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_CEIL);
         }
@@ -1141,7 +1140,7 @@ mod tests {
     gated_fake!(
         fake_operator_new,
         0x0031_7e30,
-        ssx3_ee::s10::f_00317e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_NEW);
         }
@@ -1149,7 +1148,7 @@ mod tests {
     gated_fake!(
         fake_alloc_named,
         0x0025_2980,
-        ssx3_ee::s06::f_00252980__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.bus.write64(CFG + CFG_T0J, c.g[T0][0]);
             c.bus.write64(CFG + CFG_T1J, c.g[T1][0]);
@@ -1159,7 +1158,7 @@ mod tests {
     gated_fake!(
         fake_alloc_heap,
         0x0025_2a10,
-        ssx3_ee::s06::f_00252a10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.bus.write64(CFG + CFG_T0J, c.g[T0][0]);
             c.bus.write64(CFG + CFG_T1J, c.g[T1][0]);
@@ -1169,7 +1168,7 @@ mod tests {
     gated_fake!(
         fake_free_internal,
         0x0031_9b48,
-        ssx3_ee::s10::f_00319b48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_FREE_INTERNAL);
         }
@@ -1177,7 +1176,7 @@ mod tests {
     gated_fake!(
         fake_memcpy,
         0x0041_605c,
-        ssx3_ee::s15::f_0041605c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_MEMCPY);
         }
@@ -1185,7 +1184,7 @@ mod tests {
     gated_fake!(
         fake_ea_alloc,
         0x0031_7d70,
-        ssx3_ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_EA_ALLOC);
         }
@@ -1193,7 +1192,7 @@ mod tests {
     gated_fake!(
         fake_pool8_init,
         0x0032_00e8,
-        ssx3_ee::s10::f_003200e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL8);
         }
@@ -1201,7 +1200,7 @@ mod tests {
     gated_fake!(
         fake_pool16_init,
         0x0032_0120,
-        ssx3_ee::s10::f_00320120__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL16);
         }
@@ -1209,7 +1208,7 @@ mod tests {
     gated_fake!(
         fake_pool32_init,
         0x0032_0158,
-        ssx3_ee::s10::f_00320158__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL32);
         }
@@ -1217,7 +1216,7 @@ mod tests {
     gated_fake!(
         fake_pool64_init,
         0x0032_0190,
-        ssx3_ee::s10::f_00320190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL64);
         }
@@ -1225,7 +1224,7 @@ mod tests {
     gated_fake!(
         fake_pool128_init,
         0x0032_01d8,
-        ssx3_ee::s10::f_003201d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL128);
         }
@@ -1233,7 +1232,7 @@ mod tests {
     gated_fake!(
         fake_pool256_init,
         0x0032_0220,
-        ssx3_ee::s10::f_00320220__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL256);
         }
@@ -1241,7 +1240,7 @@ mod tests {
     gated_fake!(
         fake_pool512_init,
         0x0032_0270,
-        ssx3_ee::s10::f_00320270__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL512);
         }
@@ -1249,7 +1248,7 @@ mod tests {
     gated_fake!(
         fake_memalign,
         0x0031_f4e8,
-        ssx3_ee::s10::f_0031f4e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_MEMALIGN);
         }
@@ -1257,7 +1256,7 @@ mod tests {
     gated_fake!(
         fake_pool_alloc,
         0x0031_9e48,
-        ssx3_ee::s10::f_00319e48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.bus.write64(CFG + CFG_A1J, c.g[A1][0]);
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOLALLOC);
@@ -1267,132 +1266,42 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
+            hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
+            hook(0x0025_2658, fake_name, prev_cell(fake_name));
+            hook(0x0025_2960, fake_overhead, prev_cell(fake_overhead));
+            hook(0x0031_9b98, fake_get_size, prev_cell(fake_get_size));
+            hook(0x003e_6188, fake_move, prev_cell(fake_move));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-                fake_lock,
-                prev_cell(fake_lock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-                fake_unlock,
-                prev_cell(fake_unlock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252658),
-                fake_name,
-                prev_cell(fake_name),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252960),
-                fake_overhead,
-                prev_cell(fake_overhead),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319B98),
-                fake_get_size,
-                prev_cell(fake_get_size),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6188),
-                fake_move,
-                prev_cell(fake_move),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002516D0),
+                0x0025_16d0,
                 fake_init_block_header,
                 prev_cell(fake_init_block_header),
             );
+            hook(0x0032_0b68, fake_ceil_log2, prev_cell(fake_ceil_log2));
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+            hook(0x0025_2980, fake_alloc_named, prev_cell(fake_alloc_named));
+            hook(0x0025_2a10, fake_alloc_heap, prev_cell(fake_alloc_heap));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320B68),
-                fake_ceil_log2,
-                prev_cell(fake_ceil_log2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252980),
-                fake_alloc_named,
-                prev_cell(fake_alloc_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252A10),
-                fake_alloc_heap,
-                prev_cell(fake_alloc_heap),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319B48),
+                0x0031_9b48,
                 fake_free_internal,
                 prev_cell(fake_free_internal),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_ea_alloc,
-                prev_cell(fake_ea_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003200E8),
-                fake_pool8_init,
-                prev_cell(fake_pool8_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320120),
-                fake_pool16_init,
-                prev_cell(fake_pool16_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320158),
-                fake_pool32_init,
-                prev_cell(fake_pool32_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320190),
-                fake_pool64_init,
-                prev_cell(fake_pool64_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003201D8),
-                fake_pool128_init,
-                prev_cell(fake_pool128_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320220),
-                fake_pool256_init,
-                prev_cell(fake_pool256_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320270),
-                fake_pool512_init,
-                prev_cell(fake_pool512_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031F4E8),
-                fake_memalign,
-                prev_cell(fake_memalign),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319E48),
-                fake_pool_alloc,
-                prev_cell(fake_pool_alloc),
-            );
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0031_7d70, fake_ea_alloc, prev_cell(fake_ea_alloc));
+            hook(0x0032_00e8, fake_pool8_init, prev_cell(fake_pool8_init));
+            hook(0x0032_0120, fake_pool16_init, prev_cell(fake_pool16_init));
+            hook(0x0032_0158, fake_pool32_init, prev_cell(fake_pool32_init));
+            hook(0x0032_0190, fake_pool64_init, prev_cell(fake_pool64_init));
+            hook(0x0032_01d8, fake_pool128_init, prev_cell(fake_pool128_init));
+            hook(0x0032_0220, fake_pool256_init, prev_cell(fake_pool256_init));
+            hook(0x0032_0270, fake_pool512_init, prev_cell(fake_pool512_init));
+            hook(0x0031_f4e8, fake_memalign, prev_cell(fake_memalign));
+            hook(0x0031_9e48, fake_pool_alloc, prev_cell(fake_pool_alloc));
         });
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1451,17 +1360,12 @@ mod tests {
     // original node and moved to a new aligned candidate; free-list midpoint forward/backward
     // and both immediate and one-step walks; callee unwind at the overhead call.
 
-    pair!(
-        old_heap_free_block,
-        new_heap_free_block,
-        ssx3_ee::s06::f_002523d0__generated,
-        a_mem_heap_free_block
-    );
+    pair!(new_heap_free_block, a_mem_heap_free_block);
 
     #[test]
     fn mem_heap_free_block_boundary() {
         install();
-        fakes::boundary(old_heap_free_block, new_heap_free_block, 120, &|c, seed| {
+        fakes::boundary(new_heap_free_block, 120, &|c, seed| {
             base(c, seed, 0x2523d0);
             let shape = seed % 5;
             if shape == 0 {
@@ -1554,17 +1458,12 @@ mod tests {
     // Branches: straight-line lock / get-size / unlock; whole 64-bit memory pointer and size
     // result (including sign-extended and high-garbage words); unwind at the get-size call.
 
-    pair!(
-        old_get_size_locked,
-        new_get_size_locked,
-        ssx3_ee::s06::f_002525f8__generated,
-        a_mem_get_block_size_locked
-    );
+    pair!(new_get_size_locked, a_mem_get_block_size_locked);
 
     #[test]
     fn mem_get_block_size_locked_boundary() {
         install();
-        fakes::boundary(old_get_size_locked, new_get_size_locked, 16, &|c, seed| {
+        fakes::boundary(new_get_size_locked, 16, &|c, seed| {
             base(c, seed, 0x2525f8);
             c.bus.write64(CFG + CFG_LOCK, 0xaaaa_bbbb_cccc_ddddu64);
             c.bus.write64(CFG + CFG_UNLOCK, 0x1234_5678_9abc_def0u64);
@@ -1592,18 +1491,12 @@ mod tests {
     // --- MEM_GetBlockName. ---------------------------------------------------------------------
     // Leaf: returns zero for every input, ignores the data pointer.
 
-    pair!(
-        old_get_block_name,
-        new_get_block_name,
-        ssx3_ee::s06::f_00252658__generated,
-        a_mem_get_block_name
-    );
+    pair!(new_get_block_name, a_mem_get_block_name);
 
     #[test]
     fn mem_get_block_name_boundary() {
         install();
         fakes::boundary_mapped(
-            old_get_block_name,
             new_get_block_name,
             16,
             &|c, seed| {
@@ -1627,113 +1520,103 @@ mod tests {
     // larger (keep branch); tail <= 64 (no split) and > 64 (split into new block); all four
     // free-list midpoint/walk shapes; unwind at overhead and move calls.
 
-    pair!(
-        old_heap_shrink_block,
-        new_heap_shrink_block,
-        ssx3_ee::s06::f_00252718__generated,
-        a_mem_heap_shrink_block
-    );
+    pair!(new_heap_shrink_block, a_mem_heap_shrink_block);
 
     #[test]
     fn mem_heap_shrink_block_boundary() {
         install();
-        fakes::boundary(
-            old_heap_shrink_block,
-            new_heap_shrink_block,
-            80,
-            &|c, seed| {
-                base(c, seed, 0x252718);
-                let cat = seed % 5;
-                let next_free = (seed / 5) % 2 == 1;
-                let locked = (seed / 10) % 2 == 1;
-                let style = (seed / 20) % 4;
-                let id = (seed / 40) % 2;
-                c.bus.write64(CFG + CFG_LOCK, 0x1111_2222_3333_4444);
-                c.bus.write64(CFG + CFG_UNLOCK, 0x5555_6666_7777_8888);
-                c.bus.write64(CFG + CFG_OVERHEAD, 0x10);
-                c.bus.write64(CFG + CFG_MOVE, 0x33);
-                c.bus.write32(
-                    CFG + CFG_UNWIND,
-                    if seed % 19 == 0 {
-                        MEM_MOVE
-                    } else if seed % 19 == 1 {
-                        MEM_GET_HEAP_BLOCK_OVERHEAD
-                    } else {
-                        0
-                    },
-                );
-                c.bus.write32(heap_slot(id), CLS);
-                c.bus.write32(CLS + CLS_QUANTUM, 0x10);
-                c.bus.write32(CLS + CLS_LOCKED, locked as u32);
-                c.bus.write32(CLS + CLS_MUTEX, CLS + 0x100);
-                let blk = NODE;
-                let mem = blk.wrapping_add(0x10);
-                let blk_size = 0x30 + (seed % 3) * 0x10;
-                write_block(c, blk, 0x4246, id as u16, blk_size, FA, 0);
-                if next_free {
-                    write_block(c, FA, 0x424f, 0x4000 | id as u16, 0x40, F2, blk);
-                    c.bus.write32(FA + FREE_NEXT, XN);
-                    c.bus.write32(FA + FREE_PREV, YN);
-                    c.bus.write32(XN + FREE_PREV, 0);
-                    c.bus.write32(YN + FREE_NEXT, 0);
-                } else {
-                    write_block(c, FA, 0x4246, id as u16, 0x40, F2, blk);
-                }
-                write_block(c, F2, 0x4246, id as u16, 0x40, 0, FA);
-                let size = match cat {
-                    0 => {
-                        if (seed / 5) % 2 == 0 {
-                            0xffff_ffff_0000_0020u64
-                        } else {
-                            0x20u64
-                        }
-                    }
-                    1 => {
-                        if next_free {
-                            0x3a0u64
-                        } else {
-                            0x1a0u64
-                        }
-                    }
-                    2 => u64::MAX,
-                    3 => 4u64,
-                    _ => (-5i64) as u64,
-                };
-                let s2 = if next_free { F2 } else { FA };
-                let avail = s2.wrapping_sub(blk).wrapping_sub(0x10);
-                let overhead = 0x10u32;
-                let mut want = size;
-                if (want as i64) < 8 {
-                    if want != u64::MAX {
-                        if (want as i64) >= 0 {
-                            want = 8;
-                        }
-                    } else {
-                        want = 0x4000_0000;
-                    }
-                }
-                let total = (want as u32).wrapping_add(overhead);
-                let rounded = total.wrapping_add(0x10).wrapping_add(0xf) & 0xffff_fff0;
-                let mut s0 = rounded.wrapping_sub(0x10);
-                if (avail as i32 as i64) < (s0 as i32 as i64) {
-                    s0 = avail;
-                }
-                let tail = avail.wrapping_sub(s0);
-                let split = !((tail as i32 as i64) < 65);
-                let expected = mem.wrapping_add(s0.wrapping_add(0x10));
-                if split {
-                    setup_list(c, CLS, expected, style);
-                }
-                let hi = if seed % 7 == 0 {
-                    0xdead_beef_0000_0000u64
+        fakes::boundary(new_heap_shrink_block, 80, &|c, seed| {
+            base(c, seed, 0x252718);
+            let cat = seed % 5;
+            let next_free = (seed / 5) % 2 == 1;
+            let locked = (seed / 10) % 2 == 1;
+            let style = (seed / 20) % 4;
+            let id = (seed / 40) % 2;
+            c.bus.write64(CFG + CFG_LOCK, 0x1111_2222_3333_4444);
+            c.bus.write64(CFG + CFG_UNLOCK, 0x5555_6666_7777_8888);
+            c.bus.write64(CFG + CFG_OVERHEAD, 0x10);
+            c.bus.write64(CFG + CFG_MOVE, 0x33);
+            c.bus.write32(
+                CFG + CFG_UNWIND,
+                if seed % 19 == 0 {
+                    MEM_MOVE
+                } else if seed % 19 == 1 {
+                    MEM_GET_HEAP_BLOCK_OVERHEAD
                 } else {
                     0
-                };
-                c.g[A0][0] = hi | mem as u64;
-                c.g[A1][0] = size;
-                c.pc = 0x0025_2718;
-            },
-        );
+                },
+            );
+            c.bus.write32(heap_slot(id), CLS);
+            c.bus.write32(CLS + CLS_QUANTUM, 0x10);
+            c.bus.write32(CLS + CLS_LOCKED, locked as u32);
+            c.bus.write32(CLS + CLS_MUTEX, CLS + 0x100);
+            let blk = NODE;
+            let mem = blk.wrapping_add(0x10);
+            let blk_size = 0x30 + (seed % 3) * 0x10;
+            write_block(c, blk, 0x4246, id as u16, blk_size, FA, 0);
+            if next_free {
+                write_block(c, FA, 0x424f, 0x4000 | id as u16, 0x40, F2, blk);
+                c.bus.write32(FA + FREE_NEXT, XN);
+                c.bus.write32(FA + FREE_PREV, YN);
+                c.bus.write32(XN + FREE_PREV, 0);
+                c.bus.write32(YN + FREE_NEXT, 0);
+            } else {
+                write_block(c, FA, 0x4246, id as u16, 0x40, F2, blk);
+            }
+            write_block(c, F2, 0x4246, id as u16, 0x40, 0, FA);
+            let size = match cat {
+                0 => {
+                    if (seed / 5) % 2 == 0 {
+                        0xffff_ffff_0000_0020u64
+                    } else {
+                        0x20u64
+                    }
+                }
+                1 => {
+                    if next_free {
+                        0x3a0u64
+                    } else {
+                        0x1a0u64
+                    }
+                }
+                2 => u64::MAX,
+                3 => 4u64,
+                _ => (-5i64) as u64,
+            };
+            let s2 = if next_free { F2 } else { FA };
+            let avail = s2.wrapping_sub(blk).wrapping_sub(0x10);
+            let overhead = 0x10u32;
+            let mut want = size;
+            if (want as i64) < 8 {
+                if want != u64::MAX {
+                    if (want as i64) >= 0 {
+                        want = 8;
+                    }
+                } else {
+                    want = 0x4000_0000;
+                }
+            }
+            let total = (want as u32).wrapping_add(overhead);
+            let rounded = total.wrapping_add(0x10).wrapping_add(0xf) & 0xffff_fff0;
+            let mut s0 = rounded.wrapping_sub(0x10);
+            if (avail as i32 as i64) < (s0 as i32 as i64) {
+                s0 = avail;
+            }
+            let tail = avail.wrapping_sub(s0);
+            let split = !((tail as i32 as i64) < 65);
+            let expected = mem.wrapping_add(s0.wrapping_add(0x10));
+            if split {
+                setup_list(c, CLS, expected, style);
+            }
+            let hi = if seed % 7 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | mem as u64;
+            c.g[A1][0] = size;
+            c.pc = 0x0025_2718;
+        });
     }
 
     // --- MEM_AllocNamedAligned. ----------------------------------------------------------------
@@ -1741,230 +1624,180 @@ mod tests {
     // non-negative (second call); high bits of the tag and class byte; unwind at the first
     // Math_CeilLog2 call and at operator new.
 
-    pair!(
-        old_alloc_named_aligned,
-        new_alloc_named_aligned,
-        ssx3_ee::s06::f_00252980__generated,
-        a_mem_alloc_named_aligned
-    );
+    pair!(new_alloc_named_aligned, a_mem_alloc_named_aligned);
 
     #[test]
     fn mem_alloc_named_aligned_boundary() {
         install();
-        fakes::boundary(
-            old_alloc_named_aligned,
-            new_alloc_named_aligned,
-            36,
-            &|c, seed| {
-                base(c, seed, 0x252980);
-                let ceil = [0u64, 1, 2, 10, 0x8000_0000, 0xffff_ffff][(seed % 6) as usize];
-                let op = if seed % 2 == 0 {
-                    0xdead_beef_0000_1000u64
-                } else {
-                    0x2000u64
-                };
-                c.bus.write64(CFG + CFG_CEIL, ceil);
-                c.bus.write64(CFG + CFG_NEW, op);
-                c.bus.write32(
-                    CFG + CFG_UNWIND,
-                    match seed % 9 {
-                        7 => MATH_CEIL_LOG2,
-                        8 => OPERATOR_NEW_NAMED,
-                        _ => 0,
-                    },
-                );
-                let hi = if seed % 2 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | 0x100;
-                c.g[A1][0] = hi | 0x40;
-                c.g[A2][0] = hi | 0x80;
-                c.g[A3][0] = hi | 0x10;
-                c.g[T0][0] = hi | 0x0100_0000;
-                c.pc = 0x0025_2980;
-            },
-        );
+        fakes::boundary(new_alloc_named_aligned, 36, &|c, seed| {
+            base(c, seed, 0x252980);
+            let ceil = [0u64, 1, 2, 10, 0x8000_0000, 0xffff_ffff][(seed % 6) as usize];
+            let op = if seed % 2 == 0 {
+                0xdead_beef_0000_1000u64
+            } else {
+                0x2000u64
+            };
+            c.bus.write64(CFG + CFG_CEIL, ceil);
+            c.bus.write64(CFG + CFG_NEW, op);
+            c.bus.write32(
+                CFG + CFG_UNWIND,
+                match seed % 9 {
+                    7 => MATH_CEIL_LOG2,
+                    8 => OPERATOR_NEW_NAMED,
+                    _ => 0,
+                },
+            );
+            let hi = if seed % 2 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | 0x100;
+            c.g[A1][0] = hi | 0x40;
+            c.g[A2][0] = hi | 0x80;
+            c.g[A3][0] = hi | 0x10;
+            c.g[T0][0] = hi | 0x0100_0000;
+            c.pc = 0x0025_2980;
+        });
     }
 
     // --- MEM_AllocNamedAlignedHook. ------------------------------------------------------------
     // Branch: straight-line forwarding to MEM_AllocNamedAligned with t1 = 1; journaled t0/t1
     // and whole a0-a3; unwind at the callee.
 
-    pair!(
-        old_alloc_named_aligned_hook,
-        new_alloc_named_aligned_hook,
-        ssx3_ee::s06::f_00252f60__generated,
-        a_mem_alloc_named_aligned_hook
-    );
+    pair!(new_alloc_named_aligned_hook, a_mem_alloc_named_aligned_hook);
 
     #[test]
     fn mem_alloc_named_aligned_hook_boundary() {
         install();
-        fakes::boundary(
-            old_alloc_named_aligned_hook,
-            new_alloc_named_aligned_hook,
-            16,
-            &|c, seed| {
-                base(c, seed, 0x252f60);
-                c.bus.write64(CFG + CFG_ALLOC_NAMED, 0xdead_beef_0000_4000);
-                c.bus.write64(CFG + CFG_T0J, 0);
-                c.bus.write64(CFG + CFG_T1J, 0);
-                c.bus.write32(
-                    CFG + CFG_UNWIND,
-                    if seed % 7 == 6 {
-                        MEM_ALLOC_NAMED_ALIGNED
-                    } else {
-                        0
-                    },
-                );
-                let hi = if seed % 2 == 0 {
-                    0xfeed_face_0000_0000u64
+        fakes::boundary(new_alloc_named_aligned_hook, 16, &|c, seed| {
+            base(c, seed, 0x252f60);
+            c.bus.write64(CFG + CFG_ALLOC_NAMED, 0xdead_beef_0000_4000);
+            c.bus.write64(CFG + CFG_T0J, 0);
+            c.bus.write64(CFG + CFG_T1J, 0);
+            c.bus.write32(
+                CFG + CFG_UNWIND,
+                if seed % 7 == 6 {
+                    MEM_ALLOC_NAMED_ALIGNED
                 } else {
                     0
-                };
-                c.g[A0][0] = hi | 0x100;
-                c.g[A1][0] = hi | 0x200;
-                c.g[A2][0] = hi | 0x80;
-                c.g[A3][0] = hi | 0x20;
-                c.g[T0][0] = hi | 0x0100_0000;
-                c.pc = 0x0025_2f60;
-            },
-        );
+                },
+            );
+            let hi = if seed % 2 == 0 {
+                0xfeed_face_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | 0x100;
+            c.g[A1][0] = hi | 0x200;
+            c.g[A2][0] = hi | 0x80;
+            c.g[A3][0] = hi | 0x20;
+            c.g[T0][0] = hi | 0x0100_0000;
+            c.pc = 0x0025_2f60;
+        });
     }
 
     // --- MEM_HeapAllocAligned_Thunk. -----------------------------------------------------------
     // Branch: straight-line forwarding to MEM_HeapAllocAligned with t1 = 1; journaled t0/t1.
 
-    pair!(
-        old_heap_alloc_aligned_thunk,
-        new_heap_alloc_aligned_thunk,
-        ssx3_ee::s06::f_00252f80__generated,
-        a_mem_heap_alloc_aligned_thunk
-    );
+    pair!(new_heap_alloc_aligned_thunk, a_mem_heap_alloc_aligned_thunk);
 
     #[test]
     fn mem_heap_alloc_aligned_thunk_boundary() {
         install();
-        fakes::boundary(
-            old_heap_alloc_aligned_thunk,
-            new_heap_alloc_aligned_thunk,
-            16,
-            &|c, seed| {
-                base(c, seed, 0x252f80);
-                c.bus.write64(CFG + CFG_ALLOC_HEAP, 0xdead_beef_0000_5000);
-                c.bus.write64(CFG + CFG_T0J, 0);
-                c.bus.write64(CFG + CFG_T1J, 0);
-                c.bus.write32(
-                    CFG + CFG_UNWIND,
-                    if seed % 7 == 6 {
-                        MEM_HEAP_ALLOC_ALIGNED
-                    } else {
-                        0
-                    },
-                );
-                let hi = if seed % 2 == 0 {
-                    0xfeed_face_0000_0000u64
+        fakes::boundary(new_heap_alloc_aligned_thunk, 16, &|c, seed| {
+            base(c, seed, 0x252f80);
+            c.bus.write64(CFG + CFG_ALLOC_HEAP, 0xdead_beef_0000_5000);
+            c.bus.write64(CFG + CFG_T0J, 0);
+            c.bus.write64(CFG + CFG_T1J, 0);
+            c.bus.write32(
+                CFG + CFG_UNWIND,
+                if seed % 7 == 6 {
+                    MEM_HEAP_ALLOC_ALIGNED
                 } else {
                     0
-                };
-                c.g[A0][0] = hi | 0x100;
-                c.g[A1][0] = hi | 0x200;
-                c.g[A2][0] = hi | 0x80;
-                c.g[A3][0] = hi | 0x20;
-                c.g[T0][0] = hi | 0x40;
-                c.pc = 0x0025_2f80;
-            },
-        );
+                },
+            );
+            let hi = if seed % 2 == 0 {
+                0xfeed_face_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | 0x100;
+            c.g[A1][0] = hi | 0x200;
+            c.g[A2][0] = hi | 0x80;
+            c.g[A3][0] = hi | 0x20;
+            c.g[T0][0] = hi | 0x40;
+            c.pc = 0x0025_2f80;
+        });
     }
 
     // --- MEM_HeapAllocNamed128. ----------------------------------------------------------------
     // Branch: straight-line forwarding with a2 = 0x80, a3 = 0, t0 = heap, t1 = 1.
 
-    pair!(
-        old_heap_alloc_named128,
-        new_heap_alloc_named128,
-        ssx3_ee::s06::f_00252fc8__generated,
-        a_mem_heap_alloc_named128
-    );
+    pair!(new_heap_alloc_named128, a_mem_heap_alloc_named128);
 
     #[test]
     fn mem_heap_alloc_named128_boundary() {
         install();
-        fakes::boundary(
-            old_heap_alloc_named128,
-            new_heap_alloc_named128,
-            16,
-            &|c, seed| {
-                base(c, seed, 0x252fc8);
-                c.bus.write64(CFG + CFG_ALLOC_HEAP, 0x2000);
-                c.bus.write64(CFG + CFG_T0J, 0);
-                c.bus.write64(CFG + CFG_T1J, 0);
-                c.bus.write32(
-                    CFG + CFG_UNWIND,
-                    if seed % 7 == 6 {
-                        MEM_HEAP_ALLOC_ALIGNED
-                    } else {
-                        0
-                    },
-                );
-                let hi = if seed % 2 == 0 {
-                    0x1234_5678_0000_0000u64
+        fakes::boundary(new_heap_alloc_named128, 16, &|c, seed| {
+            base(c, seed, 0x252fc8);
+            c.bus.write64(CFG + CFG_ALLOC_HEAP, 0x2000);
+            c.bus.write64(CFG + CFG_T0J, 0);
+            c.bus.write64(CFG + CFG_T1J, 0);
+            c.bus.write32(
+                CFG + CFG_UNWIND,
+                if seed % 7 == 6 {
+                    MEM_HEAP_ALLOC_ALIGNED
                 } else {
                     0
-                };
-                c.g[A0][0] = hi | 0x100;
-                c.g[A1][0] = hi | 0x200;
-                c.g[A2][0] = hi | 0x30;
-                c.g[A3][0] = hi | 0x40;
-                c.pc = 0x0025_2fc8;
-            },
-        );
+                },
+            );
+            let hi = if seed % 2 == 0 {
+                0x1234_5678_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | 0x100;
+            c.g[A1][0] = hi | 0x200;
+            c.g[A2][0] = hi | 0x30;
+            c.g[A3][0] = hi | 0x40;
+            c.pc = 0x0025_2fc8;
+        });
     }
 
     // --- MEM_AllocNamedUnaligned. --------------------------------------------------------------
     // Branch: straight-line forwarding with a2 = 0, a3 = 0, t0 = heap, t1 = 0.
 
-    pair!(
-        old_alloc_named_unaligned,
-        new_alloc_named_unaligned,
-        ssx3_ee::s06::f_00252ff0__generated,
-        a_mem_alloc_named_unaligned
-    );
+    pair!(new_alloc_named_unaligned, a_mem_alloc_named_unaligned);
 
     #[test]
     fn mem_alloc_named_unaligned_boundary() {
         install();
-        fakes::boundary(
-            old_alloc_named_unaligned,
-            new_alloc_named_unaligned,
-            16,
-            &|c, seed| {
-                base(c, seed, 0x252ff0);
-                c.bus.write64(CFG + CFG_ALLOC_NAMED, 0x2000);
-                c.bus.write64(CFG + CFG_T0J, 0);
-                c.bus.write64(CFG + CFG_T1J, 0);
-                c.bus.write32(
-                    CFG + CFG_UNWIND,
-                    if seed % 7 == 6 {
-                        MEM_ALLOC_NAMED_ALIGNED
-                    } else {
-                        0
-                    },
-                );
-                let hi = if seed % 2 == 0 {
-                    0x1234_5678_0000_0000u64
+        fakes::boundary(new_alloc_named_unaligned, 16, &|c, seed| {
+            base(c, seed, 0x252ff0);
+            c.bus.write64(CFG + CFG_ALLOC_NAMED, 0x2000);
+            c.bus.write64(CFG + CFG_T0J, 0);
+            c.bus.write64(CFG + CFG_T1J, 0);
+            c.bus.write32(
+                CFG + CFG_UNWIND,
+                if seed % 7 == 6 {
+                    MEM_ALLOC_NAMED_ALIGNED
                 } else {
                     0
-                };
-                c.g[A0][0] = hi | 0x100;
-                c.g[A1][0] = hi | 0x200;
-                c.g[A2][0] = hi | 0x30;
-                c.g[A3][0] = hi | 0x40;
-                c.pc = 0x0025_2ff0;
-            },
-        );
+                },
+            );
+            let hi = if seed % 2 == 0 {
+                0x1234_5678_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | 0x100;
+            c.g[A1][0] = hi | 0x200;
+            c.g[A2][0] = hi | 0x30;
+            c.g[A3][0] = hi | 0x40;
+            c.pc = 0x0025_2ff0;
+        });
     }
 
     // --- MEM_HeapAllocNamedUnaligned. ----------------------------------------------------------
@@ -1972,74 +1805,47 @@ mod tests {
     // (the other resume entry points are handled by the generated wrapper before the override).
 
     pair!(
-        old_heap_alloc_named_unaligned,
         new_heap_alloc_named_unaligned,
-        ssx3_ee::s06::f_00253018__generated,
         a_mem_heap_alloc_named_unaligned
     );
 
     #[test]
     fn mem_heap_alloc_named_unaligned_boundary() {
         install();
-        fakes::boundary(
-            old_heap_alloc_named_unaligned,
-            new_heap_alloc_named_unaligned,
-            16,
-            &|c, seed| {
-                base(c, seed, 0x253018);
-                c.bus.write64(CFG + CFG_ALLOC_HEAP, 0x2000);
-                c.bus.write64(CFG + CFG_T0J, 0);
-                c.bus.write64(CFG + CFG_T1J, 0);
-                c.bus.write32(
-                    CFG + CFG_UNWIND,
-                    if seed % 7 == 6 {
-                        MEM_HEAP_ALLOC_ALIGNED
-                    } else {
-                        0
-                    },
-                );
-                let hi = if seed % 2 == 0 {
-                    0x1234_5678_0000_0000u64
+        fakes::boundary(new_heap_alloc_named_unaligned, 16, &|c, seed| {
+            base(c, seed, 0x253018);
+            c.bus.write64(CFG + CFG_ALLOC_HEAP, 0x2000);
+            c.bus.write64(CFG + CFG_T0J, 0);
+            c.bus.write64(CFG + CFG_T1J, 0);
+            c.bus.write32(
+                CFG + CFG_UNWIND,
+                if seed % 7 == 6 {
+                    MEM_HEAP_ALLOC_ALIGNED
                 } else {
                     0
-                };
-                c.g[A0][0] = hi | 0x100;
-                c.g[A1][0] = hi | 0x200;
-                c.g[A2][0] = hi | 0x30;
-                c.g[A3][0] = hi | 0x40;
-                c.pc = 0x0025_3018;
-            },
-        );
+                },
+            );
+            let hi = if seed % 2 == 0 {
+                0x1234_5678_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | 0x100;
+            c.g[A1][0] = hi | 0x200;
+            c.g[A2][0] = hi | 0x30;
+            c.g[A3][0] = hi | 0x40;
+            c.pc = 0x0025_3018;
+        });
     }
 
     // --- MEM_AllocAnon_2 / MEM_HeapAllocAnon_2 / MEM_AllocAnon / MEM_HeapAllocAnon. -------------
     // Straight-line wrappers: `(0, size, 0, 0, 0, t1)` with t1 = 1 for the `_2` variants and 0
     // for the plain variants; whole size forwarding and unwind at the callee.
 
-    pair!(
-        old_alloc_anon_2,
-        new_alloc_anon_2,
-        ssx3_ee::s06::f_00253040__generated,
-        a_mem_alloc_anon_2
-    );
-    pair!(
-        old_heap_alloc_anon_2,
-        new_heap_alloc_anon_2,
-        ssx3_ee::s06::f_00253070__generated,
-        a_mem_heap_alloc_anon_2
-    );
-    pair!(
-        old_alloc_anon,
-        new_alloc_anon,
-        ssx3_ee::s06::f_002530a0__generated,
-        a_mem_alloc_anon
-    );
-    pair!(
-        old_heap_alloc_anon,
-        new_heap_alloc_anon,
-        ssx3_ee::s06::f_002530d0__generated,
-        a_mem_heap_alloc_anon
-    );
+    pair!(new_alloc_anon_2, a_mem_alloc_anon_2);
+    pair!(new_heap_alloc_anon_2, a_mem_heap_alloc_anon_2);
+    pair!(new_alloc_anon, a_mem_alloc_anon);
+    pair!(new_heap_alloc_anon, a_mem_heap_alloc_anon);
 
     fn setup_anon(c: &mut Cpu, seed: u32, salt: u64, target: u32, pc: u32) {
         base(c, seed, salt);
@@ -2066,7 +1872,7 @@ mod tests {
     #[test]
     fn mem_alloc_anon_2_boundary() {
         install();
-        fakes::boundary(old_alloc_anon_2, new_alloc_anon_2, 16, &|c, seed| {
+        fakes::boundary(new_alloc_anon_2, 16, &|c, seed| {
             setup_anon(c, seed, 0x253040, MEM_ALLOC_NAMED_ALIGNED, 0x0025_3040);
         });
     }
@@ -2074,20 +1880,15 @@ mod tests {
     #[test]
     fn mem_heap_alloc_anon_2_boundary() {
         install();
-        fakes::boundary(
-            old_heap_alloc_anon_2,
-            new_heap_alloc_anon_2,
-            16,
-            &|c, seed| {
-                setup_anon(c, seed, 0x253070, MEM_HEAP_ALLOC_ALIGNED, 0x0025_3070);
-            },
-        );
+        fakes::boundary(new_heap_alloc_anon_2, 16, &|c, seed| {
+            setup_anon(c, seed, 0x253070, MEM_HEAP_ALLOC_ALIGNED, 0x0025_3070);
+        });
     }
 
     #[test]
     fn mem_alloc_anon_boundary() {
         install();
-        fakes::boundary(old_alloc_anon, new_alloc_anon, 16, &|c, seed| {
+        fakes::boundary(new_alloc_anon, 16, &|c, seed| {
             setup_anon(c, seed, 0x2530a0, MEM_ALLOC_NAMED_ALIGNED, 0x0025_30a0);
         });
     }
@@ -2095,7 +1896,7 @@ mod tests {
     #[test]
     fn mem_heap_alloc_anon_boundary() {
         install();
-        fakes::boundary(old_heap_alloc_anon, new_heap_alloc_anon, 16, &|c, seed| {
+        fakes::boundary(new_heap_alloc_anon, 16, &|c, seed| {
             setup_anon(c, seed, 0x2530d0, MEM_HEAP_ALLOC_ALIGNED, 0x0025_30d0);
         });
     }
@@ -2105,17 +1906,12 @@ mod tests {
     // (re-measure under the lock and copy the old usable size); whole 64-bit comparisons,
     // pointer and sizes; unwind at the allocation, block-size, memcpy and free calls.
 
-    pair!(
-        old_resize_block,
-        new_resize_block,
-        ssx3_ee::s10::f_00319bd8__generated,
-        a_mem_resize_block
-    );
+    pair!(new_resize_block, a_mem_resize_block);
 
     #[test]
     fn mem_resize_block_boundary() {
         install();
-        fakes::boundary(old_resize_block, new_resize_block, 48, &|c, seed| {
+        fakes::boundary(new_resize_block, 48, &|c, seed| {
             base(c, seed, 0x319bd8);
             let new_ptr = if seed % 2 == 0 {
                 0xdead_beef_0000_2000u64
@@ -2165,24 +1961,13 @@ mod tests {
     // --- Frame heap stubs. ---------------------------------------------------------------------
     // Leaves: the begin stub returns leaving v0 untouched, the check stub returns zero.
 
-    pair!(
-        old_frame_begin_stub,
-        new_frame_begin_stub,
-        ssx3_ee::s10::f_00319d10__generated,
-        a_mem_frame_begin_stub
-    );
-    pair!(
-        old_frame_check_stub,
-        new_frame_check_stub,
-        ssx3_ee::s10::f_00319d18__generated,
-        a_mem_frame_check_stub
-    );
+    pair!(new_frame_begin_stub, a_mem_frame_begin_stub);
+    pair!(new_frame_check_stub, a_mem_frame_check_stub);
 
     #[test]
     fn mem_frame_begin_stub_boundary() {
         install();
         fakes::boundary_mapped(
-            old_frame_begin_stub,
             new_frame_begin_stub,
             8,
             &|c, seed| {
@@ -2203,7 +1988,6 @@ mod tests {
     fn mem_frame_check_stub_boundary() {
         install();
         fakes::boundary_mapped(
-            old_frame_check_stub,
             new_frame_check_stub,
             8,
             &|c, seed| {
@@ -2224,132 +2008,77 @@ mod tests {
     // Branches: seven allocate/init pairs, per-pool gp slot publishes and the pools-ready flag;
     // distinct whole fake results truncated into the slots; last callee's whole v0 preserved.
 
-    pair!(
-        old_init_small_block_pools,
-        new_init_small_block_pools,
-        ssx3_ee::s10::f_00319d20__generated,
-        a_mem_init_small_block_pools
-    );
+    pair!(new_init_small_block_pools, a_mem_init_small_block_pools);
 
     #[test]
     fn mem_init_small_block_pools_boundary() {
         install();
-        fakes::boundary(
-            old_init_small_block_pools,
-            new_init_small_block_pools,
-            8,
-            &|c, seed| {
-                base(c, seed, 0x319d20);
-                c.bus.write64(CFG + CFG_EA_ALLOC, 0x0044_0000);
-                c.bus.write64(CFG + CFG_POOL8, 0xaaaa_0000_0000_0008);
-                c.bus.write64(CFG + CFG_POOL16, 0xbbbb_0000_0000_0010);
-                c.bus.write64(CFG + CFG_POOL32, 0xcccc_0000_0000_0018);
-                c.bus.write64(CFG + CFG_POOL64, 0xdddd_0000_0000_0020);
-                c.bus.write64(CFG + CFG_POOL128, 0xeeee_0000_0000_0028);
-                c.bus.write64(CFG + CFG_POOL256, 0xffff_0000_0000_0030);
-                c.bus.write64(CFG + CFG_POOL512, 0x1234_0000_0000_0038);
-                c.bus.write32(CFG + CFG_UNWIND, 0);
-                c.pc = 0x0031_9d20;
-            },
-        );
+        fakes::boundary(new_init_small_block_pools, 8, &|c, seed| {
+            base(c, seed, 0x319d20);
+            c.bus.write64(CFG + CFG_EA_ALLOC, 0x0044_0000);
+            c.bus.write64(CFG + CFG_POOL8, 0xaaaa_0000_0000_0008);
+            c.bus.write64(CFG + CFG_POOL16, 0xbbbb_0000_0000_0010);
+            c.bus.write64(CFG + CFG_POOL32, 0xcccc_0000_0000_0018);
+            c.bus.write64(CFG + CFG_POOL64, 0xdddd_0000_0000_0020);
+            c.bus.write64(CFG + CFG_POOL128, 0xeeee_0000_0000_0028);
+            c.bus.write64(CFG + CFG_POOL256, 0xffff_0000_0000_0030);
+            c.bus.write64(CFG + CFG_POOL512, 0x1234_0000_0000_0038);
+            c.bus.write32(CFG + CFG_UNWIND, 0);
+            c.pc = 0x0031_9d20;
+        });
     }
 
     // --- MEM_HeapMemalignOffset. ---------------------------------------------------------------
     // Branch: straight-line forwarding of whole a0-a3 to DLHeap_MemalignOffset; unwind at the
     // callee.
 
-    pair!(
-        old_heap_memalign_offset,
-        new_heap_memalign_offset,
-        ssx3_ee::s10::f_00320078__generated,
-        a_mem_heap_memalign_offset
-    );
+    pair!(new_heap_memalign_offset, a_mem_heap_memalign_offset);
 
     #[test]
     fn mem_heap_memalign_offset_boundary() {
         install();
-        fakes::boundary(
-            old_heap_memalign_offset,
-            new_heap_memalign_offset,
-            16,
-            &|c, seed| {
-                base(c, seed, 0x320078);
-                c.bus.write64(
-                    CFG + CFG_MEMALIGN,
-                    if seed % 2 == 0 {
-                        0xdead_beef_0000_4000
-                    } else {
-                        0x0000_0000_0000_5000
-                    },
-                );
-                c.bus.write32(
-                    CFG + CFG_UNWIND,
-                    if seed % 7 == 6 {
-                        MEM_HEAP_MEMALIGN_OFFSET
-                    } else {
-                        0
-                    },
-                );
-                let hi = if seed % 2 == 0 {
-                    0xdead_beef_0000_0000u64
+        fakes::boundary(new_heap_memalign_offset, 16, &|c, seed| {
+            base(c, seed, 0x320078);
+            c.bus.write64(
+                CFG + CFG_MEMALIGN,
+                if seed % 2 == 0 {
+                    0xdead_beef_0000_4000
+                } else {
+                    0x0000_0000_0000_5000
+                },
+            );
+            c.bus.write32(
+                CFG + CFG_UNWIND,
+                if seed % 7 == 6 {
+                    MEM_HEAP_MEMALIGN_OFFSET
                 } else {
                     0
-                };
-                c.g[A0][0] = hi | 0x2000;
-                c.g[A1][0] = hi | 0x10;
-                c.g[A2][0] = hi | 0x40;
-                c.g[A3][0] = hi | 0x8;
-                c.pc = 0x0032_0078;
-            },
-        );
+                },
+            );
+            let hi = if seed % 2 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | 0x2000;
+            c.g[A1][0] = hi | 0x10;
+            c.g[A2][0] = hi | 0x40;
+            c.g[A3][0] = hi | 0x8;
+            c.pc = 0x0032_0078;
+        });
     }
 
     // --- Small-block pool initialisers. --------------------------------------------------------
     // Leaves: each threads its arena's free list and head/terminator and returns the whole
     // arena pointer (including high garbage); seed-shifted arena bases.
 
-    pair!(
-        old_init_pool8,
-        new_init_pool8,
-        ssx3_ee::s10::f_003200e8__generated,
-        a_mem_init_pool8
-    );
-    pair!(
-        old_init_pool16,
-        new_init_pool16,
-        ssx3_ee::s10::f_00320120__generated,
-        a_mem_init_pool16
-    );
-    pair!(
-        old_init_pool32,
-        new_init_pool32,
-        ssx3_ee::s10::f_00320158__generated,
-        a_mem_init_pool32
-    );
-    pair!(
-        old_init_pool64,
-        new_init_pool64,
-        ssx3_ee::s10::f_00320190__generated,
-        a_mem_init_pool64
-    );
-    pair!(
-        old_init_pool128,
-        new_init_pool128,
-        ssx3_ee::s10::f_003201d8__generated,
-        a_mem_init_pool128
-    );
-    pair!(
-        old_init_pool256,
-        new_init_pool256,
-        ssx3_ee::s10::f_00320220__generated,
-        a_mem_init_pool256
-    );
-    pair!(
-        old_init_pool512,
-        new_init_pool512,
-        ssx3_ee::s10::f_00320270__generated,
-        a_mem_init_pool512
-    );
+    pair!(new_init_pool8, a_mem_init_pool8);
+    pair!(new_init_pool16, a_mem_init_pool16);
+    pair!(new_init_pool32, a_mem_init_pool32);
+    pair!(new_init_pool64, a_mem_init_pool64);
+    pair!(new_init_pool128, a_mem_init_pool128);
+    pair!(new_init_pool256, a_mem_init_pool256);
+    pair!(new_init_pool512, a_mem_init_pool512);
 
     fn setup_pool(c: &mut Cpu, seed: u32, salt: u64, pc: u32) {
         base(c, seed, salt);
@@ -2367,7 +2096,6 @@ mod tests {
     fn mem_init_pool8_boundary() {
         install();
         fakes::boundary_mapped(
-            old_init_pool8,
             new_init_pool8,
             8,
             &|c, seed| setup_pool(c, seed, 0x3200e8, 0x0032_00e8),
@@ -2380,7 +2108,6 @@ mod tests {
     fn mem_init_pool16_boundary() {
         install();
         fakes::boundary_mapped(
-            old_init_pool16,
             new_init_pool16,
             8,
             &|c, seed| setup_pool(c, seed, 0x320120, 0x0032_0120),
@@ -2393,7 +2120,6 @@ mod tests {
     fn mem_init_pool32_boundary() {
         install();
         fakes::boundary_mapped(
-            old_init_pool32,
             new_init_pool32,
             8,
             &|c, seed| setup_pool(c, seed, 0x320158, 0x0032_0158),
@@ -2406,7 +2132,6 @@ mod tests {
     fn mem_init_pool64_boundary() {
         install();
         fakes::boundary_mapped(
-            old_init_pool64,
             new_init_pool64,
             8,
             &|c, seed| setup_pool(c, seed, 0x320190, 0x0032_0190),
@@ -2419,7 +2144,6 @@ mod tests {
     fn mem_init_pool128_boundary() {
         install();
         fakes::boundary_mapped(
-            old_init_pool128,
             new_init_pool128,
             8,
             &|c, seed| setup_pool(c, seed, 0x3201d8, 0x0032_01d8),
@@ -2432,7 +2156,6 @@ mod tests {
     fn mem_init_pool256_boundary() {
         install();
         fakes::boundary_mapped(
-            old_init_pool256,
             new_init_pool256,
             8,
             &|c, seed| setup_pool(c, seed, 0x320220, 0x0032_0220),
@@ -2445,7 +2168,6 @@ mod tests {
     fn mem_init_pool512_boundary() {
         install();
         fakes::boundary_mapped(
-            old_init_pool512,
             new_init_pool512,
             8,
             &|c, seed| setup_pool(c, seed, 0x320270, 0x0032_0270),
@@ -2459,17 +2181,12 @@ mod tests {
     // and empty list (head is zero: MEM_PoolAlloc(0xc, a1) fallback with whole a1 forwarded;
     // journaled a1 and whole v0 returned).
 
-    pair!(
-        old_pool8_alloc,
-        new_pool8_alloc,
-        ssx3_ee::s10::f_003202c0__generated,
-        a_mem_pool8_alloc
-    );
+    pair!(new_pool8_alloc, a_mem_pool8_alloc);
 
     #[test]
     fn mem_pool8_alloc_boundary() {
         install();
-        fakes::boundary(old_pool8_alloc, new_pool8_alloc, 24, &|c, seed| {
+        fakes::boundary(new_pool8_alloc, 24, &|c, seed| {
             base(c, seed, 0x3202c0);
             let pool = F + 0x0001_0000 + (seed % 4) * 0x40;
             c.bus.write64(CFG + CFG_POOLALLOC, 0xbeef_0000_0000_3000);
@@ -2501,48 +2218,13 @@ mod tests {
     // --- MEM_ReportPoolStat0..6. ---------------------------------------------------------------
     // Leaves: no-ops that return leaving all registers untouched.
 
-    pair!(
-        old_report0,
-        new_report0,
-        ssx3_ee::s10::f_00320518__generated,
-        a_mem_report_pool_stat
-    );
-    pair!(
-        old_report1,
-        new_report1,
-        ssx3_ee::s10::f_00320520__generated,
-        a_mem_report_pool_stat
-    );
-    pair!(
-        old_report2,
-        new_report2,
-        ssx3_ee::s10::f_00320528__generated,
-        a_mem_report_pool_stat
-    );
-    pair!(
-        old_report3,
-        new_report3,
-        ssx3_ee::s10::f_00320530__generated,
-        a_mem_report_pool_stat
-    );
-    pair!(
-        old_report4,
-        new_report4,
-        ssx3_ee::s10::f_00320538__generated,
-        a_mem_report_pool_stat
-    );
-    pair!(
-        old_report5,
-        new_report5,
-        ssx3_ee::s10::f_00320540__generated,
-        a_mem_report_pool_stat
-    );
-    pair!(
-        old_report6,
-        new_report6,
-        ssx3_ee::s10::f_00320548__generated,
-        a_mem_report_pool_stat
-    );
+    pair!(new_report0, a_mem_report_pool_stat);
+    pair!(new_report1, a_mem_report_pool_stat);
+    pair!(new_report2, a_mem_report_pool_stat);
+    pair!(new_report3, a_mem_report_pool_stat);
+    pair!(new_report4, a_mem_report_pool_stat);
+    pair!(new_report5, a_mem_report_pool_stat);
+    pair!(new_report6, a_mem_report_pool_stat);
 
     fn setup_report(c: &mut Cpu, seed: u32, salt: u64, pc: u32) {
         base(c, seed, salt);
@@ -2556,7 +2238,6 @@ mod tests {
             fn $test() {
                 install();
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     8,
                     &|c, seed| setup_report(c, seed, $salt, $pc),
@@ -2623,12 +2304,7 @@ mod tests {
     // bins, 95 self-looped regular bins. Branches: the arena word (and so `uordblks`) varies with
     // the seed, the heap total is above and below it (positive and wrapped result).
 
-    pair!(
-        old_get_heap_info,
-        new_get_heap_info,
-        ssx3_ee::s10::f_003199d0__generated,
-        a_mem_get_heap_info
-    );
+    pair!(new_get_heap_info, a_mem_get_heap_info);
 
     fn heap_info_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         match r[0] as u32 {
@@ -2641,7 +2317,6 @@ mod tests {
     fn mem_get_heap_info_boundary() {
         install();
         fakes::boundary_mapped(
-            old_get_heap_info,
             new_get_heap_info,
             12,
             &|c, seed| {

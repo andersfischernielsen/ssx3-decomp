@@ -1188,11 +1188,7 @@ mod tests {
 
     fn fake_call_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_call_rpc),
-                ssx3_ee::s15::f_00426d18__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_call_rpc));
         }
         c.g[V0][0] = sx(c.bus.read32(CALL_RESULT));
         crate::abi::ret(c);
@@ -1202,11 +1198,7 @@ mod tests {
     /// says the server is not there yet).
     fn fake_bind_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_bind_rpc),
-                ssx3_ee::s15::f_00426b48__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_bind_rpc));
         }
         let r = c.bus.read32(BIND_RESULT);
         let late = c.bus.read32(BIND_LATE);
@@ -1222,11 +1214,7 @@ mod tests {
 
     fn fake_get_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_get_info),
-                ssx3_ee::s15::f_0040c2e8__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_get_info));
         }
         let out = c.g[A0][0] as u32;
         let n = c.bus.read32(INFO_COUNT);
@@ -1237,11 +1225,7 @@ mod tests {
 
     fn fake_sync(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_sync),
-                ssx3_ee::s15::f_0040c810__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_sync));
         }
         let out = c.g[A1][0] as u32;
         let v = c.bus.read32(SYNC_STORE);
@@ -1251,26 +1235,10 @@ mod tests {
     }
 
     fn hook_fakes() {
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426D18),
-            fake_call_rpc,
-            fakes::prev_cell(fake_call_rpc),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426B48),
-            fake_bind_rpc,
-            fakes::prev_cell(fake_bind_rpc),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040C2E8),
-            fake_get_info,
-            fakes::prev_cell(fake_get_info),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040C810),
-            fake_sync,
-            fakes::prev_cell(fake_sync),
-        );
+        fakes::hook(0x0042_6d18, fake_call_rpc, fakes::prev_cell(fake_call_rpc));
+        fakes::hook(0x0042_6b48, fake_bind_rpc, fakes::prev_cell(fake_bind_rpc));
+        fakes::hook(0x0040_c2e8, fake_get_info, fakes::prev_cell(fake_get_info));
+        fakes::hook(0x0040_c810, fake_sync, fakes::prev_cell(fake_sync));
     }
 
     /// The command fixtures: `sceSifCallRpc` fails (-1) or succeeds (0) by seed, so both the
@@ -1292,7 +1260,6 @@ mod tests {
         // Down (-1), RPC failure (-2); the answered arm (0 and the pending words) when the
         // server answers (not reached if the real `sceSifCallRpc` still fails).
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040c2e8__generated,
             a_get_info,
             96,
             &|c, seed| {
@@ -1309,7 +1276,6 @@ mod tests {
     fn read() {
         // Down, bad index (count 0 and the large/negative indexes), RPC failure, answered.
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040c390__generated,
             a_read,
             192,
             &|c, seed| {
@@ -1326,7 +1292,6 @@ mod tests {
     #[test]
     fn get_location() {
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040c470__generated,
             a_get_location,
             192,
             &|c, seed| {
@@ -1344,7 +1309,6 @@ mod tests {
     fn set_led_status() {
         // Also a status above 0xff (only the low byte is sent).
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040c550__generated,
             a_set_led_status,
             192,
             &|c, seed| {
@@ -1362,7 +1326,6 @@ mod tests {
     fn set_led_mode() {
         // Modes 0..=2, 3 and 0xffffffff (-12), with the index cases of the others.
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040c628__generated,
             a_set_led_mode,
             192,
             &|c, seed| {
@@ -1379,7 +1342,6 @@ mod tests {
     #[test]
     fn clear_rbuf() {
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040d4a0__generated,
             a_clear_rbuf,
             192,
             &|c, seed| {
@@ -1397,7 +1359,6 @@ mod tests {
         // Pending kinds 0..=7: no callback (0, 6, 7) and the callback path (1..=5, a real leaf
         // returning 0).
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040c8c0__generated,
             a_sync_result,
             64,
             &|c, seed| {
@@ -1418,7 +1379,6 @@ mod tests {
         // Down, mode 0, mode 1 (busy or not, as the real `sceSifCheckStatRpc` answers), other
         // modes (-11).
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040c810__generated,
             a_sync,
             192,
             &|c, seed| {
@@ -1437,7 +1397,6 @@ mod tests {
     #[test]
     fn rpc_end_callback() {
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040c8b0__generated,
             a_rpc_end_callback,
             8,
             &|c, seed| setup(c, seed, 0x0040_c8b0),
@@ -1450,7 +1409,6 @@ mod tests {
     fn end() {
         // Interrupts on or off, driver up or down, removal failed, last or shared.
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040c220__generated,
             a_end,
             64,
             &|c, seed| {
@@ -1474,7 +1432,6 @@ mod tests {
         // Sync error, the count arms (<=0, 1..=127, >=128) and, on a good count, the state
         // reset, add_handler and irq_enable. The add_handler failure arm is not reachable.
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040c028__generated,
             a_init,
             140,
             &|c, seed| {
@@ -1626,11 +1583,7 @@ mod tests {
 
     /// An old/typed pair of wrappers that keep the result.
     macro_rules! pair {
-        ($old:ident, $new:ident, $gen:path, $typed:ident) => {
-            fn $old(c: &mut Cpu) {
-                $gen(c);
-                keep(c);
-            }
+        ($new:ident, $typed:ident) => {
             fn $new(c: &mut Cpu) {
                 $typed(c);
                 keep(c);
@@ -1638,84 +1591,19 @@ mod tests {
         };
     }
 
-    pair!(
-        o_set_repeat,
-        n_set_repeat,
-        ssx3_ee::s15::f_0040c728__generated,
-        a_set_repeat
-    );
-    pair!(
-        o_set_code_type,
-        n_set_code_type,
-        ssx3_ee::s15::f_0040c770__generated,
-        a_set_code_type
-    );
-    pair!(
-        o_set_arrangement,
-        n_set_arrangement,
-        ssx3_ee::s15::f_0040c7c0__generated,
-        a_set_arrangement
-    );
-    pair!(
-        o_set_read_mode,
-        n_set_read_mode,
-        ssx3_ee::s15::f_0040d430__generated,
-        a_set_read_mode
-    );
-    pair!(
-        o_reset,
-        n_reset,
-        ssx3_ee::s15::f_0040d010__generated,
-        a_reset_key_buf
-    );
-    pair!(
-        o_push,
-        n_push,
-        ssx3_ee::s15::f_0040d040__generated,
-        a_key_buf_push
-    );
-    pair!(
-        o_pop,
-        n_pop,
-        ssx3_ee::s15::f_0040d0b0__generated,
-        a_key_buf_pop
-    );
-    pair!(
-        o_keypad,
-        n_keypad,
-        ssx3_ee::s15::f_0040d3c0__generated,
-        a_cnv_keypad_code
-    );
-    pair!(
-        o_raw,
-        n_raw,
-        ssx3_ee::s15::f_0040d268__generated,
-        a_cnv_raw_code
-    );
-    pair!(
-        o_convert,
-        n_convert,
-        ssx3_ee::s15::f_0040d118__generated,
-        a_convert_key_codes
-    );
-    pair!(
-        o_led_status,
-        n_led_status,
-        ssx3_ee::s15::f_0040cf48__generated,
-        a_led_callback
-    );
-    pair!(
-        o_led_mode,
-        n_led_mode,
-        ssx3_ee::s15::f_0040cf68__generated,
-        a_led_callback
-    );
-    pair!(
-        o_read_cb,
-        n_read_cb,
-        ssx3_ee::s15::f_0040c980__generated,
-        a_read_callback
-    );
+    pair!(n_set_repeat, a_set_repeat);
+    pair!(n_set_code_type, a_set_code_type);
+    pair!(n_set_arrangement, a_set_arrangement);
+    pair!(n_set_read_mode, a_set_read_mode);
+    pair!(n_reset, a_reset_key_buf);
+    pair!(n_push, a_key_buf_push);
+    pair!(n_pop, a_key_buf_pop);
+    pair!(n_keypad, a_cnv_keypad_code);
+    pair!(n_raw, a_cnv_raw_code);
+    pair!(n_convert, a_convert_key_codes);
+    pair!(n_led_status, a_led_callback);
+    pair!(n_led_mode, a_led_callback);
+    pair!(n_read_cb, a_read_callback);
 
     /// A value from `t`, chosen by the seed and a salt (the picks of one seed are independent).
     fn pick<T: Copy>(seed: u32, salt: u32, t: &[T]) -> T {
@@ -1824,7 +1712,6 @@ mod tests {
     fn set_repeat() {
         // Negative delay (-11), negative rate (-12), set; indexes in and out of range.
         fakes::boundary_mapped(
-            o_set_repeat,
             n_set_repeat,
             200,
             &|c, seed| {
@@ -1843,7 +1730,6 @@ mod tests {
     fn set_code_type() {
         // Bad index (-11, signed), bad type (-12, unsigned), set.
         fakes::boundary_mapped(
-            o_set_code_type,
             n_set_code_type,
             200,
             &|c, seed| {
@@ -1859,7 +1745,6 @@ mod tests {
     #[test]
     fn set_arrangement() {
         fakes::boundary_mapped(
-            o_set_arrangement,
             n_set_arrangement,
             200,
             &|c, seed| {
@@ -1876,7 +1761,6 @@ mod tests {
     fn set_read_mode() {
         // Bad index, bad mode, the mode unchanged (no clearing) and changed (clearing).
         fakes::boundary_mapped(
-            o_set_read_mode,
             n_set_read_mode,
             200,
             &|c, seed| {
@@ -1892,7 +1776,6 @@ mod tests {
     #[test]
     fn reset_key_buf() {
         fakes::boundary_mapped(
-            o_reset,
             n_reset,
             64,
             &|c, seed| {
@@ -1908,7 +1791,6 @@ mod tests {
     fn key_buf_push() {
         // Full (count >= 4, also out of range), room with the write position wrapping or not.
         fakes::boundary_mapped(
-            o_push,
             n_push,
             300,
             &|c, seed| {
@@ -1925,7 +1807,6 @@ mod tests {
     fn key_buf_pop() {
         // Empty (count <= 0), a key with the read position wrapping or not.
         fakes::boundary_mapped(
-            o_pop,
             n_pop,
             300,
             &|c, seed| {
@@ -1943,7 +1824,6 @@ mod tests {
         // Both rows; codes from the table (entry 0, a later entry, the last) and codes that
         // are not in it (the byte comes back).
         fakes::boundary_mapped(
-            o_keypad,
             n_keypad,
             300,
             &|c, seed| {
@@ -1969,7 +1849,6 @@ mod tests {
         // Arrangements 0..=2 and the message arm (3, negative); raw 0, from 0x100, table
         // codes (plain, keypad 0x4000, 0x8000, letters); shift and caps in every combination.
         fakes::boundary_mapped(
-            o_raw,
             n_raw,
             1200,
             &|c, seed| {
@@ -2002,7 +1881,6 @@ mod tests {
         // Code types 0 (copy), 1 (through CnvRawCode, arrangements 0..=3), 2/3 (nothing); counts
         // -1..=6; sources with a zero code at the start, in the middle or none; in place.
         fakes::boundary_mapped(
-            o_convert,
             n_convert,
             1200,
             &|c, seed| {
@@ -2031,7 +1909,6 @@ mod tests {
             c.bus.write8(RECV_BUF + 1, b);
         }
         fakes::boundary_mapped(
-            o_led_status,
             n_led_status,
             64,
             &|c, seed| fixture(c, seed, 0x0040_cf48),
@@ -2039,7 +1916,6 @@ mod tests {
             SKIP,
         );
         fakes::boundary_mapped(
-            o_led_mode,
             n_led_mode,
             64,
             &|c, seed| fixture(c, seed, 0x0040_cf68),
@@ -2057,7 +1933,6 @@ mod tests {
         // looked up); repeat start (delay and rate set) or not. Code types 0..=3 and
         // arrangements 0..=3 reach the real conversion (and its message arm).
         fakes::boundary_mapped(
-            o_read_cb,
             n_read_cb,
             3000,
             &|c, seed| rich(c, seed, 0x0040_c980),
@@ -2074,7 +1949,6 @@ mod tests {
         // field is the keyboard count itself, so the bound read again after the first keyboard
         // has grown and the loop goes on to the second.
         fakes::boundary_mapped(
-            ssx3_ee::s15::f_0040cf88__generated,
             a_on_vblank,
             288,
             &|c, seed| {

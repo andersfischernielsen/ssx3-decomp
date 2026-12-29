@@ -209,7 +209,6 @@ fn ai_slot(c: &mut ssx3_ee_rt::Cpu, i: usize, len: usize) -> Result<usize, Unwou
 
 #[cfg(test)]
 mod tests {
-    use std::ptr::addr_of_mut;
 
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -217,7 +216,6 @@ mod tests {
     use crate::difftest::fakes::FAKE;
     use crate::difftest::fakes::{self, machine};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use ssx3_ee as ee;
 
     // OC428 fixture, retained for this test from the deleted
     // `ssxscriptengine` test module (its only remaining user).
@@ -286,7 +284,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(OC428_CTRL) != OC428_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$shard::$gen);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     oc428_fake_call(c, $addr, ra);
@@ -296,7 +294,7 @@ mod tests {
             /// Hooks the gated fakes into the callees' override slots (once
             /// per process; with the gate off they run what the slots held).
             pub(crate) fn oc428_install_fakes() {
-                $( fakes::hook(addr_of_mut!(ee::$shard::$slot), $name, fakes::prev_cell($name)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, fakes::prev_cell($name)); )*
             }
         };
     }
@@ -372,6 +370,25 @@ mod tests {
         (oc428_fake_0011c298, 0x0011_c298, s00, OVERRIDE_0011C298, f_0011c298__generated),
     }
 
+    /// `Player_ctor` (0x125c70) as the slot table has it (the port, run for real), then, with the
+    /// gate on, the new player's own fields (`+0xdf0`) released to guest memory. The port adopts
+    /// them as a typed object held live; the old `AI_CreatePlayers` stores the player's input and
+    /// pad there with raw `sw`, which the live object's flush would overwrite (the old side then
+    /// ended with zeros where its stores were). The typed side writes them through
+    /// `with_player_fields`, which lands in guest memory either way.
+    fn player_ctor_released(c: &mut Cpu) {
+        let ra = c.g[RA][0] as u32;
+        let prev = fakes::prev_cell(player_ctor_released);
+        fakes::fall_back(c, prev);
+        if c.bus.read32(OC428_CTRL) != OC428_MAGIC || c.pc != ra {
+            return;
+        }
+        let this = c.g[V0][0] as u32;
+        if this != 0 {
+            c.release_object(this.wrapping_add(ssx3_game_base::race::rider_owner::OWN_FIELDS));
+        }
+    }
+
     pub(crate) fn oc428_force(c: &mut Cpu, addr: u32, v: u32) {
         let slot = OC428_FORCE + ((addr >> 2) % 0x7ff) * 8;
         c.bus.write32(slot, 1);
@@ -436,18 +453,26 @@ mod tests {
         c.g[A0][0] = sx(this);
     }
 
+    /// The typed job as a guest function: it returns to the caller (`ra`) when the job finished,
+    /// or stops where a fake unwound it (the job's `pc` at its error: the executor puts the
+    /// caller's registers back after each poll), as the old body does.
     fn ai_create_players_typed(c: &mut Cpu) {
         let this = c.g[A0][0] as u32;
+        let ra = c.g[RA][0] as u32;
         let prev = super::RIDER_LOAD_AS_CALL.with(|f| f.replace(true));
         let result = std::rc::Rc::new(std::cell::RefCell::new(None));
         let capture = result.clone();
         crate::difftest::run_job(c, move |mut cx| async move {
-            *capture.borrow_mut() = Some(super::ai_create_players(&mut cx, this).await);
+            let end = super::ai_create_players(&mut cx, this).await;
+            let end = end.map_err(|_| cx.cpu().pc);
+            *capture.borrow_mut() = Some(end);
         });
         super::RIDER_LOAD_AS_CALL.with(|f| f.set(prev));
-        let binding = result.borrow();
-        let result = binding.as_ref().expect("job did not run");
-        assert!(result.is_ok(), "typed job failed");
+        let end = result.borrow_mut().take().expect("job did not run");
+        c.pc = match end {
+            Ok(()) => ra,
+            Err(pc) => pc,
+        };
     }
 
     /// The generated `AI_CreatePlayers` against the typed async job
@@ -457,7 +482,8 @@ mod tests {
     /// are fakes; `Player_ctor`, `Rider_CreateRiderMetrix`,
     /// `AI_ApplyPlayerRiderSettings`, `Rider_Load` and the
     /// `InputSync_Add*Pad` calls run for real (the load step fake marks the
-    /// rider loaded). The guest-load seam (`RIDER_LOAD_AS_CALL`) makes the
+    /// rider loaded; the player's own fields are released after the constructor,
+    /// [`player_ctor_released`]). The guest-load seam (`RIDER_LOAD_AS_CALL`) makes the
     /// job call the guest `Rider_Load` the generated body calls, so the two
     /// see the same callee; the typed sleep loop is covered by the job's own
     /// runs, not here.
@@ -489,11 +515,11 @@ mod tests {
             return;
         }
         oc428_install_fakes();
-        fakes::boundary(
-            ee::s00::f_001298e0__generated,
-            ai_create_players_typed,
-            96,
-            &oc428_create_players_setup,
+        fakes::hook(
+            0x0012_5c70,
+            player_ctor_released,
+            fakes::prev_cell(player_ctor_released),
         );
+        fakes::boundary(ai_create_players_typed, 96, &oc428_create_players_setup);
     }
 }

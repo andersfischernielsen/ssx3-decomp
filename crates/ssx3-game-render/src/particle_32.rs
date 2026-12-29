@@ -240,8 +240,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_32`).
     const GATE: u32 = DATA + 0x3a90;
@@ -316,11 +314,7 @@ mod tests {
     /// Gated `PS2GraphicsMan_UpdateViewMatrices` fake.
     fn fake_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update));
         }
         let n = c.bus.read32(CTRL_UPDATE).wrapping_add(1);
         c.bus.write32(CTRL_UPDATE, n);
@@ -332,11 +326,7 @@ mod tests {
     /// marker bits in `v0` (the body keeps the low word only).
     fn fake_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin));
         }
         let n = c.bus.read32(CTRL_BEGIN).wrapping_add(1);
         c.bus.write32(CTRL_BEGIN, n);
@@ -348,7 +338,7 @@ mod tests {
     /// Gated `SprStream_EndBlockAligned` fake: returns `end + 0x20` with high marker bits.
     fn fake_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end), ssx3_ee::s12::f_0038f668__generated);
+            return fall_back(c, prev_cell(fake_end));
         }
         let n = c.bus.read32(CTRL_END).wrapping_add(1);
         c.bus.write32(CTRL_END, n);
@@ -360,21 +350,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
-                fake_update,
-                prev_cell(fake_update),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
-                fake_begin,
-                prev_cell(fake_begin),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
-                fake_end,
-                prev_cell(fake_end),
-            );
+            hook(0x0037_d968, fake_update, prev_cell(fake_update));
+            hook(0x0038_f460, fake_begin, prev_cell(fake_begin));
+            hook(0x0038_f668, fake_end, prev_cell(fake_end));
         });
     }
 
@@ -385,11 +363,6 @@ mod tests {
             0x0037_e120 | 0x0037_e040 | 0x0037_e098 => fakes::Map::Drop(0),
             _ => fakes::kernel_map(c, r),
         }
-    }
-
-    fn old_draw(c: &mut Cpu) {
-        ssx3_ee::s12::f_00385c10__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_draw(c: &mut Cpu) {
@@ -474,8 +447,8 @@ mod tests {
                 0
             };
         };
-        fakes::boundary_mapped(old_draw, new_draw, 192, &setup, draw_map, &[]);
+        fakes::boundary_mapped(new_draw, 192, &setup, draw_map, &[]);
         // And with each call in turn not coming back.
-        fakes::boundary_mapped_unwinding(old_draw, new_draw, 160, 5, &setup, draw_map, &[]);
+        fakes::boundary_mapped_unwinding(new_draw, 160, 5, &setup, draw_map, &[]);
     }
 }

@@ -860,7 +860,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::obj_node::adopt_mod_link;
@@ -964,7 +963,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                     fakes::may_unwind($c);
@@ -974,7 +973,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1046,12 +1045,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1061,10 +1055,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1076,52 +1067,39 @@ mod tests {
     // with the whole 64-bit stream and `self+0xd8`; qB0/qC0 copied from guest 0x4ff120; returns
     // the whole 64-bit self. The old stack frame is ignored.
 
-    pair!(
-        old_spline_modifier_ctor_2,
-        new_spline_modifier_ctor_2,
-        |c: &mut Cpu| {
-            c.release_object(SELF + SPLINE_CURSOR_AT);
-            ssx3_ee::s11::f_003595d8__generated(c);
-        },
-        a_spline_modifier_ctor_2
-    );
+    pair!(new_spline_modifier_ctor_2, a_spline_modifier_ctor_2);
 
     #[test]
     fn spline_modifier_ctor_2_boundary() {
         const ENTRY: u32 = 0x0035_95d8;
-        fakes::boundary(
-            old_spline_modifier_ctor_2,
-            new_spline_modifier_ctor_2,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, SELF, 0x100 / 4);
-                if r.next_u32() % 2 == 0 {
-                    make_cursor_live(c, SELF + SPLINE_CURSOR_AT);
-                }
-                fill(c, &mut r, STREAM, 0x40 / 4);
-                fill(c, &mut r, VT, 0x20 / 4);
-                let delta = match seed % 5 {
-                    0 => 0i16,
-                    1 => 4,
-                    2 => -4,
-                    3 => 0x7ffc,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(VT + 0x10, delta as u16);
-                c.bus.write32(VT + 0x14, fakes::FAKE);
-                c.bus.write32(STREAM, VT);
-                for i in 0..4u32 {
-                    let w = r.next_u32();
-                    c.bus.write32(0x004f_f120 + 4 * i, w);
-                }
-                put64(c, CFG + CFG_READ_FRAME_RET, full64(&mut r));
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_spline_modifier_ctor_2, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, SELF, 0x100 / 4);
+            if r.next_u32() % 2 == 0 {
+                make_cursor_live(c, SELF + SPLINE_CURSOR_AT);
+            }
+            fill(c, &mut r, STREAM, 0x40 / 4);
+            fill(c, &mut r, VT, 0x20 / 4);
+            let delta = match seed % 5 {
+                0 => 0i16,
+                1 => 4,
+                2 => -4,
+                3 => 0x7ffc,
+                _ => i16::MIN,
+            };
+            c.bus.write16(VT + 0x10, delta as u16);
+            c.bus.write32(VT + 0x14, fakes::FAKE);
+            c.bus.write32(STREAM, VT);
+            for i in 0..4u32 {
+                let w = r.next_u32();
+                c.bus.write32(0x004f_f120 + 4 * i, w);
+            }
+            put64(c, CFG + CFG_READ_FRAME_RET, full64(&mut r));
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- SplineModifier_v22. ------------------------------------------------------------------
@@ -1129,18 +1107,12 @@ mod tests {
     // clear with small tangent (`|dir.x| <= 1e-5`, a=b=0) and with the full curvature math
     // (`|dir.x| > 1e-5`, including negative dir.x); body vel/rot updated in both cases.
 
-    pair_void!(
-        old_spline_modifier_v22,
-        new_spline_modifier_v22,
-        ssx3_ee::s11::f_00359cf8__generated,
-        a_spline_modifier_v22
-    );
+    pair_void!(new_spline_modifier_v22, a_spline_modifier_v22);
 
     #[test]
     fn spline_modifier_v22_boundary() {
         const ENTRY: u32 = 0x0035_9cf8;
         fakes::boundary_mapped(
-            old_spline_modifier_v22,
             new_spline_modifier_v22,
             96,
             &|c, seed| {
@@ -1223,74 +1195,64 @@ mod tests {
     // 1..3 (instance-man free loop); insts null/non-null (free); delete flag bit 0 clear/set
     // (high flags bits ignored); self whole 64 bits forwarded to RemoveNodeInstances/delete.
 
-    pair_void!(
-        old_multisplinemodifier_v01,
-        new_multisplinemodifier_v01,
-        ssx3_ee::s11::f_0035a250__generated,
-        a_multisplinemodifier_v01
-    );
+    pair_void!(new_multisplinemodifier_v01, a_multisplinemodifier_v01);
 
     #[test]
     fn multisplinemodifier_v01_boundary() {
         const ENTRY: u32 = 0x0035_a250;
-        fakes::boundary(
-            old_multisplinemodifier_v01,
-            new_multisplinemodifier_v01,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, SELF, 0x80 / 4);
-                fill(c, &mut r, INSTS, 0x20 / 4);
-                for (n, a) in [INST_A, INST_B, INST_C].into_iter().enumerate() {
-                    put32(c, INSTS + 4 * n as u32, DATA + 0x46000 + 0x100 * n as u32);
-                    fill(c, &mut r, a, 0x20 / 4);
-                }
-                let count = match seed % 6 {
-                    0 => -1i32,
-                    1 => 0,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    _ => (r.next_u32() % 4) as i32,
-                };
-                put32(c, SELF + MS_COUNT, count as u32);
-                let nodes = match seed % 5 {
-                    0 => 0u32,
-                    1 => 0x8000_0000 | (NODES & 0x7fff_ffff),
-                    2 => r.next_u32() | 0x8000_0000,
-                    _ => NODES,
-                };
-                let data = match seed % 4 {
-                    0 => 0u32,
-                    1 => 0x8000_0000 | (DATA_BLOCK & 0x7fff_ffff),
-                    _ => DATA_BLOCK,
-                };
-                let insts = match seed % 5 {
-                    0 => 0u32,
-                    _ => INSTS,
-                };
-                put32(c, SELF + MS_NODES, nodes);
-                put32(c, SELF + MS_DATA, data);
-                put32(c, SELF + MS_INSTS, insts);
-                for n in 0..8u32 {
-                    let v = high_bits(&mut r, seed + n) | (DATA + 0x47000 + 8 * n) as u64;
-                    put64(c, CFG + CFG_INSTANCE_MAN_RES + 8 * n, v);
-                }
-                let flags = match seed % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0xffff_ffff_ffff_fffe,
-                    4 => 0xdead_beef_0000_0001,
-                    _ => full64(&mut r),
-                };
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                crate::difftest::adopt_stale::<MultiSplineModifier>(c, SELF);
-                c.g[A1][0] = flags;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_multisplinemodifier_v01, 72, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, SELF, 0x80 / 4);
+            fill(c, &mut r, INSTS, 0x20 / 4);
+            for (n, a) in [INST_A, INST_B, INST_C].into_iter().enumerate() {
+                put32(c, INSTS + 4 * n as u32, DATA + 0x46000 + 0x100 * n as u32);
+                fill(c, &mut r, a, 0x20 / 4);
+            }
+            let count = match seed % 6 {
+                0 => -1i32,
+                1 => 0,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                _ => (r.next_u32() % 4) as i32,
+            };
+            put32(c, SELF + MS_COUNT, count as u32);
+            let nodes = match seed % 5 {
+                0 => 0u32,
+                1 => 0x8000_0000 | (NODES & 0x7fff_ffff),
+                2 => r.next_u32() | 0x8000_0000,
+                _ => NODES,
+            };
+            let data = match seed % 4 {
+                0 => 0u32,
+                1 => 0x8000_0000 | (DATA_BLOCK & 0x7fff_ffff),
+                _ => DATA_BLOCK,
+            };
+            let insts = match seed % 5 {
+                0 => 0u32,
+                _ => INSTS,
+            };
+            put32(c, SELF + MS_NODES, nodes);
+            put32(c, SELF + MS_DATA, data);
+            put32(c, SELF + MS_INSTS, insts);
+            for n in 0..8u32 {
+                let v = high_bits(&mut r, seed + n) | (DATA + 0x47000 + 8 * n) as u64;
+                put64(c, CFG + CFG_INSTANCE_MAN_RES + 8 * n, v);
+            }
+            let flags = match seed % 6 {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                3 => 0xffff_ffff_ffff_fffe,
+                4 => 0xdead_beef_0000_0001,
+                _ => full64(&mut r),
+            };
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, SELF);
+            c.g[A1][0] = flags;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MultiSplineModifier_AllocNodeInstances. ----------------------------------------------
@@ -1299,9 +1261,7 @@ mod tests {
     // the allocator and its low 32 bits stored.
 
     pair_void!(
-        old_multi_spline_modifier_alloc_node_instances,
         new_multi_spline_modifier_alloc_node_instances,
-        ssx3_ee::s11::f_0035a3f0__generated,
         a_multi_spline_modifier_alloc_node_instances
     );
 
@@ -1309,7 +1269,6 @@ mod tests {
     fn multi_spline_modifier_alloc_node_instances_boundary() {
         const ENTRY: u32 = 0x0035_a3f0;
         fakes::boundary(
-            old_multi_spline_modifier_alloc_node_instances,
             new_multi_spline_modifier_alloc_node_instances,
             56,
             &|c, seed| {
@@ -1345,9 +1304,7 @@ mod tests {
     // Leaf: speed * gp-relative scale into +0x14, PS2 FPU mul.
 
     pair_void!(
-        old_multi_spline_modifier_set_speed,
         new_multi_spline_modifier_set_speed,
-        ssx3_ee::s11::f_0035a550__generated,
         a_multi_spline_modifier_set_speed
     );
 
@@ -1355,7 +1312,6 @@ mod tests {
     fn multi_spline_modifier_set_speed_boundary() {
         const ENTRY: u32 = 0x0035_a550;
         fakes::boundary_mapped(
-            old_multi_spline_modifier_set_speed,
             new_multi_spline_modifier_set_speed,
             64,
             &|c, seed| {
@@ -1413,58 +1369,48 @@ mod tests {
     // dirty (+0x30).
 
     pair!(
-        old_multi_spline_modifier_update,
         new_multi_spline_modifier_update,
-        |c: &mut Cpu| {
-            c.release_object(SELF + MULTI_CURSOR_AT);
-            ssx3_ee::s11::f_0035a560__generated(c);
-        },
         a_multi_spline_modifier_update
     );
 
     #[test]
     fn multi_spline_modifier_update_boundary() {
         const ENTRY: u32 = 0x0035_a560;
-        fakes::boundary(
-            old_multi_spline_modifier_update,
-            new_multi_spline_modifier_update,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, SELF, 0x80 / 4);
-                let (pos, rate, len, dt) = match seed % 8 {
-                    0 => (-5.0f32, 1.0f32, 10.0f32, 3.0f32),
-                    1 => (10.0f32, 1.0f32, 10.0f32, 3.0f32),
-                    2 => (2.0f32, 2.0f32, 10.0f32, 3.0f32),
-                    3 => (4.0f32, 2.0f32, 10.0f32, 3.0f32),
-                    4 => (0.0f32, 1.0f32, 10.0f32, 0.0f32),
-                    5 => (1.0f32, 1.0f32, -5.0f32, 2.0f32),
-                    6 => (
-                        f32::from_bits(r.edge_f32()),
-                        f32::from_bits(r.edge_f32()),
-                        f32::from_bits(r.edge_f32()),
-                        f32::from_bits(r.edge_f32()),
-                    ),
-                    _ => (0.0f32, 1.0f32, 10.0f32, f32::from_bits(r.edge_f32())),
-                };
-                put32(c, SELF + MS_POS, pos.to_bits());
-                put32(c, SELF + MS_RATE, rate.to_bits());
-                put32(c, SELF + MULTI_CURSOR_AT + 0xc, len.to_bits());
-                if r.next_u32() % 2 == 0 {
-                    make_cursor_live(c, SELF + MULTI_CURSOR_AT);
-                }
-                put32(c, SELF + MS_DIRTY, r.next_u32());
-                put32(c, CFG + CFG_TICK_VALS, dt.to_bits());
-                for n in 1..8u32 {
-                    put32(c, CFG + CFG_TICK_VALS + 4 * n, r.edge_f32());
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                crate::difftest::adopt_stale::<MultiSplineModifier>(c, SELF);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_multi_spline_modifier_update, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, SELF, 0x80 / 4);
+            let (pos, rate, len, dt) = match seed % 8 {
+                0 => (-5.0f32, 1.0f32, 10.0f32, 3.0f32),
+                1 => (10.0f32, 1.0f32, 10.0f32, 3.0f32),
+                2 => (2.0f32, 2.0f32, 10.0f32, 3.0f32),
+                3 => (4.0f32, 2.0f32, 10.0f32, 3.0f32),
+                4 => (0.0f32, 1.0f32, 10.0f32, 0.0f32),
+                5 => (1.0f32, 1.0f32, -5.0f32, 2.0f32),
+                6 => (
+                    f32::from_bits(r.edge_f32()),
+                    f32::from_bits(r.edge_f32()),
+                    f32::from_bits(r.edge_f32()),
+                    f32::from_bits(r.edge_f32()),
+                ),
+                _ => (0.0f32, 1.0f32, 10.0f32, f32::from_bits(r.edge_f32())),
+            };
+            put32(c, SELF + MS_POS, pos.to_bits());
+            put32(c, SELF + MS_RATE, rate.to_bits());
+            put32(c, SELF + MULTI_CURSOR_AT + 0xc, len.to_bits());
+            if r.next_u32() % 2 == 0 {
+                make_cursor_live(c, SELF + MULTI_CURSOR_AT);
+            }
+            put32(c, SELF + MS_DIRTY, r.next_u32());
+            put32(c, CFG + CFG_TICK_VALS, dt.to_bits());
+            for n in 1..8u32 {
+                put32(c, CFG + CFG_TICK_VALS + 4 * n, r.edge_f32());
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, SELF);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MultiSplineModifier_v24. -------------------------------------------------------------
@@ -1472,12 +1418,7 @@ mod tests {
     // passed to SpatialHash_Update (T0 journal) with new box pointer; instance min/max copy;
     // whole 64-bit World_GetNash return forwarded as a0.
 
-    pair_void!(
-        old_multi_spline_modifier_v24,
-        new_multi_spline_modifier_v24,
-        ssx3_ee::s11::f_0035a918__generated,
-        a_multi_spline_modifier_v24
-    );
+    pair_void!(new_multi_spline_modifier_v24, a_multi_spline_modifier_v24);
 
     #[test]
     fn multi_spline_modifier_v24_boundary() {
@@ -1541,15 +1482,9 @@ mod tests {
                 }
             }
         };
-        fakes::boundary(
-            old_multi_spline_modifier_v24,
-            new_multi_spline_modifier_v24,
-            64,
-            &setup,
-        );
+        fakes::boundary(new_multi_spline_modifier_v24, 64, &setup);
         // And with each call in turn not coming back.
         fakes::boundary_mapped_unwinding(
-            old_multi_spline_modifier_v24,
             new_multi_spline_modifier_v24,
             192,
             8,
@@ -1563,9 +1498,7 @@ mod tests {
     // Leaf: decrement +0x34 and return the sign-extended new value (0 -> -1, sign bit wraps).
 
     pair!(
-        old_multi_spline_modifier_release,
         new_multi_spline_modifier_release,
-        ssx3_ee::s11::f_0035aae0__generated,
         a_multi_spline_modifier_release
     );
 
@@ -1573,7 +1506,6 @@ mod tests {
     fn multi_spline_modifier_release_boundary() {
         const ENTRY: u32 = 0x0035_aae0;
         fakes::boundary_mapped(
-            old_multi_spline_modifier_release,
             new_multi_spline_modifier_release,
             64,
             &|c, seed| {
@@ -1605,9 +1537,7 @@ mod tests {
     // and 60..63 adopt the three links (every node/head pair once).
 
     pair_void!(
-        old_rail_modifier_list_push_front,
         new_rail_modifier_list_push_front,
-        ssx3_ee::s11::f_0035b670__generated,
         a_rail_modifier_list_push_front
     );
 
@@ -1615,7 +1545,6 @@ mod tests {
     fn rail_modifier_list_push_front_boundary() {
         const ENTRY: u32 = 0x0035_b670;
         fakes::boundary_mapped(
-            old_rail_modifier_list_push_front,
             new_rail_modifier_list_push_front,
             64,
             &|c, seed| {
@@ -1657,9 +1586,7 @@ mod tests {
     // chain and the item (every length once).
 
     pair_void!(
-        old_rail_modifier_list_push_back,
         new_rail_modifier_list_push_back,
-        ssx3_ee::s11::f_0035b690__generated,
         a_rail_modifier_list_push_back
     );
 
@@ -1667,7 +1594,6 @@ mod tests {
     fn rail_modifier_list_push_back_boundary() {
         const ENTRY: u32 = 0x0035_b690;
         fakes::boundary_mapped(
-            old_rail_modifier_list_push_back,
             new_rail_modifier_list_push_back,
             64,
             &|c, seed| {
@@ -1707,18 +1633,12 @@ mod tests {
     // next == prev and next/prev pointing at the link itself. Odd `seed / 8` adopts the three
     // links (every case once).
 
-    pair_void!(
-        old_rail_modifier_list_unlink,
-        new_rail_modifier_list_unlink,
-        ssx3_ee::s11::f_0035b6d0__generated,
-        a_rail_modifier_list_unlink
-    );
+    pair_void!(new_rail_modifier_list_unlink, a_rail_modifier_list_unlink);
 
     #[test]
     fn rail_modifier_list_unlink_boundary() {
         const ENTRY: u32 = 0x0035_b6d0;
         fakes::boundary_mapped(
-            old_rail_modifier_list_unlink,
             new_rail_modifier_list_unlink,
             72,
             &|c, seed| {
@@ -1772,12 +1692,7 @@ mod tests {
         fakes::kernel_map(c, r)
     }
 
-    pair_void!(
-        old_multi_spline_modifier_v11,
-        new_multi_spline_modifier_v11,
-        ssx3_ee::s11::f_0035b418__generated,
-        a_multi_spline_modifier_v11
-    );
+    pair_void!(new_multi_spline_modifier_v11, a_multi_spline_modifier_v11);
 
     /// `MultiSplineModifier_v11` against the generated body. Branches: dirty zero / non-zero (the
     /// slot-3 callback with a `this` delta of either sign); count -1, 0, 1 (no element), 2..4;
@@ -1789,7 +1704,6 @@ mod tests {
     fn multi_spline_modifier_v11_boundary() {
         const ENTRY: u32 = 0x0035_b418;
         fakes::boundary_mapped(
-            old_multi_spline_modifier_v11,
             new_multi_spline_modifier_v11,
             192,
             &|c, seed| {

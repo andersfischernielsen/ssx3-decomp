@@ -352,18 +352,14 @@ mod tests {
 
     fn fake_clear_flags(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_clear_flags),
-                ssx3_ee::s02::f_0016c678__generated,
-            );
+            return fall_back(c, prev_cell(fake_clear_flags));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_find), ssx3_ee::s02::f_0016c6b0__generated);
+            return fall_back(c, prev_cell(fake_find));
         }
         let n = next_call(c, N_FIND);
         let v = table_word(c, T_FIND, n, 64);
@@ -373,11 +369,7 @@ mod tests {
 
     fn fake_find_by_id(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_by_id),
-                ssx3_ee::s02::f_0016c6e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_by_id));
         }
         let n = next_call(c, N_FINDID);
         let v = table_word(c, T_FINDID, n, 16);
@@ -386,18 +378,14 @@ mod tests {
 
     fn fake_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_add), ssx3_ee::s02::f_0016c718__generated);
+            return fall_back(c, prev_cell(fake_add));
         }
         SCRIPT.end_call(c);
     }
 
     fn fake_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_remove),
-                ssx3_ee::s02::f_0016c778__generated,
-            );
+            return fall_back(c, prev_cell(fake_remove));
         }
         let n = next_call(c, N_REMOVE);
         let v = table_word(c, T_REMOVE, n, 16);
@@ -406,7 +394,7 @@ mod tests {
 
     fn fake_pop(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_pop), ssx3_ee::s02::f_0016d260__generated);
+            return fall_back(c, prev_cell(fake_pop));
         }
         let n = next_call(c, N_POP);
         let base = T_POP.wrapping_add((n % 16) * 12);
@@ -424,29 +412,21 @@ mod tests {
 
     fn fake_push(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_push), ssx3_ee::s02::f_0016d238__generated);
+            return fall_back(c, prev_cell(fake_push));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_apply_action(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_apply_action),
-                ssx3_ee::s02::f_0016e1d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_apply_action));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_position),
-                ssx3_ee::s02::f_00176808__generated,
-            );
+            return fall_back(c, prev_cell(fake_position));
         }
         let n = next_call(c, N_POSITION);
         if c.bus.read32(TYPED) != 0 {
@@ -458,11 +438,7 @@ mod tests {
 
     fn fake_contains(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_contains),
-                ssx3_ee::s02::f_0016c628__generated,
-            );
+            return fall_back(c, prev_cell(fake_contains));
         }
         let n = next_call(c, N_CONTAINS);
         let v = table_word(c, T_CONTAINS, n, 64);
@@ -471,56 +447,16 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C678),
-            fake_clear_flags,
-            prev_cell(fake_clear_flags),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C6B0),
-            fake_find,
-            prev_cell(fake_find),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C6E0),
-            fake_find_by_id,
-            prev_cell(fake_find_by_id),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C718),
-            fake_add,
-            prev_cell(fake_add),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C778),
-            fake_remove,
-            prev_cell(fake_remove),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016D260),
-            fake_pop,
-            prev_cell(fake_pop),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016D238),
-            fake_push,
-            prev_cell(fake_push),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016E1D8),
-            fake_apply_action,
-            prev_cell(fake_apply_action),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_00176808),
-            fake_position,
-            prev_cell(fake_position),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C628),
-            fake_contains,
-            prev_cell(fake_contains),
-        );
+        hook(0x0016_c678, fake_clear_flags, prev_cell(fake_clear_flags));
+        hook(0x0016_c6b0, fake_find, prev_cell(fake_find));
+        hook(0x0016_c6e0, fake_find_by_id, prev_cell(fake_find_by_id));
+        hook(0x0016_c718, fake_add, prev_cell(fake_add));
+        hook(0x0016_c778, fake_remove, prev_cell(fake_remove));
+        hook(0x0016_d260, fake_pop, prev_cell(fake_pop));
+        hook(0x0016_d238, fake_push, prev_cell(fake_push));
+        hook(0x0016_e1d8, fake_apply_action, prev_cell(fake_apply_action));
+        hook(0x0017_6808, fake_position, prev_cell(fake_position));
+        hook(0x0016_c628, fake_contains, prev_cell(fake_contains));
         c.bus.write32(GATE, MAGIC);
         for at in [
             N_POSITION, N_CONTAINS, N_FIND, N_FINDID, N_POP, N_REMOVE, TYPED,
@@ -692,7 +628,6 @@ mod tests {
     #[test]
     fn camera_trigger_man_update_for_rider_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_0016d320__generated,
             a_camera_trigger_man_update_for_rider,
             SEEDS,
             &setup,

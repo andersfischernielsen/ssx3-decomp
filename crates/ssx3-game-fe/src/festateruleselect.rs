@@ -876,9 +876,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use fakes::{Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x0110_0000;
     const GATE: u32 = DATA + 0xf000;
@@ -1002,7 +1000,7 @@ mod tests {
         ($name:ident, $old:path, $target:expr, $arity:expr, |$c:ident, $args:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $old);
+                    return fall_back($c, prev_cell($name));
                 }
                 let $args = record($c, $target, $arity);
                 $body
@@ -1018,7 +1016,7 @@ mod tests {
 
     fake!(
         next_state,
-        ee::s03::f_001a0830__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         NEXT_STATE,
         3,
         |c, _args| {
@@ -1027,7 +1025,7 @@ mod tests {
     );
     fake!(
         previous_state,
-        ee::s03::f_001a16c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         PREVIOUS_STATE,
         3,
         |c, _args| {
@@ -1036,7 +1034,7 @@ mod tests {
     );
     fake!(
         switch,
-        ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SWITCH_STATE,
         2,
         |c, args| {
@@ -1045,7 +1043,7 @@ mod tests {
     );
     fake!(
         switch_immediate,
-        ee::s13::f_0039f320__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SWITCH_IMMEDIATE,
         4,
         |c, args| {
@@ -1054,7 +1052,7 @@ mod tests {
     );
     fake!(
         memset,
-        ee::s14::f_003e6448__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         MEMSET,
         3,
         |c, args| {
@@ -1067,7 +1065,7 @@ mod tests {
     );
     fake!(
         allocate,
-        ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ALLOCATE,
         4,
         |c, _args| {
@@ -1077,7 +1075,7 @@ mod tests {
     );
     fake!(
         options_ctor,
-        ee::s02::f_001887a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         OPTIONS_CTOR,
         3,
         |c, _args| {
@@ -1087,7 +1085,7 @@ mod tests {
     );
     fake!(
         selected_value,
-        ee::s13::f_0039a738__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SELECTED_VALUE,
         1,
         |c, _args| {
@@ -1116,7 +1114,7 @@ mod tests {
     );
     fake!(
         set_rule,
-        ee::s02::f_00192088__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SET_RULE,
         3,
         |c, args| {
@@ -1129,7 +1127,7 @@ mod tests {
     );
     fake!(
         dependencies,
-        ee::s02::f_00192380__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         APPLY_DEPENDENCIES,
         2,
         |c, _args| {
@@ -1138,7 +1136,7 @@ mod tests {
     );
     fake!(
         fill_rules,
-        ee::s02::f_001913b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         FILL_RULES,
         2,
         |c, _args| {
@@ -1150,7 +1148,7 @@ mod tests {
     );
     fake!(
         visibility,
-        ee::s02::f_00192488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         UPDATE_VISIBILITY,
         1,
         |c, _args| {
@@ -1159,7 +1157,7 @@ mod tests {
     );
     fake!(
         base_ctor,
-        ee::s03::f_001a8500__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         BASE_CTOR,
         3,
         |c, args| {
@@ -1171,7 +1169,7 @@ mod tests {
     );
     fake!(
         init_rows,
-        ee::s02::f_001926f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         INIT_ROWS,
         1,
         |c, args| {
@@ -1180,7 +1178,7 @@ mod tests {
     );
     fake!(
         activate,
-        ee::s13::f_0039e4c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ACTIVATE,
         1,
         |c, _args| {
@@ -1189,7 +1187,7 @@ mod tests {
     );
     fake!(
         get_library,
-        ee::s01::f_0014dc80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_LIBRARY,
         0,
         |c, _args| {
@@ -1198,7 +1196,7 @@ mod tests {
     );
     fake!(
         get_interface,
-        ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_INTERFACE,
         2,
         |c, _args| {
@@ -1208,7 +1206,7 @@ mod tests {
     );
     fake!(
         create_screen,
-        ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CREATE_SCREEN,
         4,
         |c, _args| {
@@ -1218,7 +1216,7 @@ mod tests {
     );
     fake!(
         play_frame,
-        ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         PLAY_FRAME,
         3,
         |c, _args| {
@@ -1227,7 +1225,7 @@ mod tests {
     );
     fake!(
         lookup_frame,
-        ee::s13::f_0039c778__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         LOOKUP_FRAME,
         2,
         |c, _args| {
@@ -1237,7 +1235,7 @@ mod tests {
     );
     fake!(
         set_text,
-        ee::s13::f_003a1000__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SET_TEXT,
         2,
         |c, args| {
@@ -1251,7 +1249,7 @@ mod tests {
     );
     fake!(
         menu_count,
-        ee::s13::f_0039b760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         MENU_COUNT,
         2,
         |c, args| {
@@ -1260,7 +1258,7 @@ mod tests {
     );
     fake!(
         menu_select,
-        ee::s13::f_0039b960__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         MENU_SELECT,
         2,
         |c, args| {
@@ -1270,28 +1268,28 @@ mod tests {
 
     fake!(
         list_clear,
-        ee::s13::f_0039a670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         LIST_CLEAR,
         1,
         |_c, _args| {}
     );
     fake!(
         list_add_id,
-        ee::s13::f_0039a568__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         LIST_ADD_ID,
         3,
         |_c, _args| {}
     );
     fake!(
         list_add_ascii,
-        ee::s13::f_0039a3f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         LIST_ADD_ASCII,
         3,
         |_c, _args| {}
     );
     fake!(
         list_set_selection,
-        ee::s13::f_0039a7a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         LIST_SET_SELECTION,
         2,
         |_c, _args| {}
@@ -1301,9 +1299,9 @@ mod tests {
     /// runs the real producer, folded out of the comparison.
     fn find_value(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(find_value), ee::s13::f_0039a768__generated);
+            return fall_back(c, prev_cell(find_value));
         }
-        fakes::fold(c, ee::s13::f_0039a768__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn flag_effect(c: &mut Cpu, args: [u64; 4], offset: u32, bit: u32) {
@@ -1331,7 +1329,7 @@ mod tests {
 
     fake!(
         set_static,
-        ee::s13::f_003a4a68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SET_STATIC,
         2,
         |c, args| {
@@ -1340,7 +1338,7 @@ mod tests {
     );
     fake!(
         set_visible,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SET_VISIBLE,
         2,
         |c, args| {
@@ -1349,7 +1347,7 @@ mod tests {
     );
     fake!(
         list_style,
-        ee::s13::f_003a5708__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         LIST_STYLE,
         2,
         |c, args| {
@@ -1358,7 +1356,7 @@ mod tests {
     );
     fake!(
         text_style,
-        ee::s13::f_003a5ea8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         TEXT_STYLE,
         2,
         |c, args| {
@@ -1425,7 +1423,7 @@ mod tests {
 
     fake!(
         find_object,
-        ee::s13::f_0039d860__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         FIND_OBJECT,
         2,
         |c, args| {
@@ -1447,7 +1445,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! install {
             ($module:ident, $slot:ident, $fake:ident) => {
-                hook(addr_of_mut!(ee::$module::$slot), $fake, prev_cell($fake));
+                hook(
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)),
+                    $fake,
+                    prev_cell($fake),
+                );
             };
         }
         install!(s03, OVERRIDE_001A0830, next_state);
@@ -1596,17 +1598,41 @@ mod tests {
         }
     }
 
+    /// The name templates the old bodies copy to their stack and number there (row lists and
+    /// texts, the hidden-row decorations, the play label's frames): hashed up to their zero
+    /// byte, which the synthetic image does not have where the fixed-size copies end. Also the
+    /// `SetVisible` slots of the game's widget tables those names lead to.
+    fn templates(c: &mut Cpu) {
+        for (at, text) in [
+            (0x004a_16a8, "0b"),
+            (0x004a_16b0, "0t"),
+            (0x004a_13a0, "0"),
+            (0x0045_fad8, "greyedout"),
+            (0x004a_1708, "normal"),
+            (0x0045_fc88, "0arrw_left"),
+            (0x0045_fc98, "0arrw_right"),
+            (0x0045_fca8, "0arrw_left1"),
+            (0x0045_fcb8, "0arrw_right1"),
+            (0x004a_1740, "w11"),
+            (0x004a_1748, "w21"),
+            (0x004a_14f8, "1"),
+            (0x004a_1750, "box1"),
+        ] {
+            difftest::put_c_str(c, at, text);
+        }
+        // The numbered names resolve to list and text rows too (hidden rows, hidden decorations):
+        // the game's UIText, UIListBox and menu tables hold the shared `SetVisible` in that slot
+        // as the vector table does.
+        for table in [LIST_TABLE, TEXT_TABLE, MENU_TABLE] {
+            crate::slot(c, table, SET_VISIBLE_SLOT, SET_VISIBLE, 0);
+        }
+    }
+
     macro_rules! boundary {
         ($test:ident, $old:path, $typed:ident, $entry:expr, $returns:expr, $seeds:expr,
          |$c:ident, $seed:ident| $setup:block) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    if $returns {
-                        c.bus.write64(RESULT, c.g[V0][0]);
-                    }
-                }
                 fn typed(c: &mut Cpu) {
                     $typed(c);
                     if $returns {
@@ -1614,7 +1640,6 @@ mod tests {
                     }
                 }
                 fakes::boundary_mapped(
-                    old,
                     typed,
                     $seeds,
                     &|$c, $seed| {
@@ -1632,7 +1657,7 @@ mod tests {
     // options and changed-value paths, unknown and high-word action ids.
     boundary!(
         on_widget_action_boundary,
-        ee::s02::f_00191c68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         on_widget_action_a,
         0x0019_1c68,
         false,
@@ -1653,7 +1678,7 @@ mod tests {
     // full width. Widget/self high halves must not change addressing.
     boundary!(
         widget_response_boundary,
-        ee::s02::f_00191e08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         widget_response_a,
         0x0019_1e08,
         true,
@@ -1669,7 +1694,7 @@ mod tests {
 
     boundary!(
         init_player_rows_boundary,
-        ee::s02::f_001926f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         init_player_rows_a,
         0x0019_26f0,
         true,
@@ -1685,7 +1710,7 @@ mod tests {
     // later slot by the first callback.
     boundary!(
         set_rows_visible_boundary,
-        ee::s02::f_00192740__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         set_rows_visible_a,
         0x0019_2740,
         false,
@@ -1711,7 +1736,7 @@ mod tests {
     // hardware's low-five-bit shift wrapping.
     boundary!(
         is_row_enabled_boundary,
-        ee::s02::f_00192948__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         is_row_enabled_a,
         0x0019_2948,
         true,
@@ -1727,7 +1752,7 @@ mod tests {
 
     boundary!(
         bragging_rights_ctor_boundary,
-        ee::s02::f_00192d00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         bragging_rights_ctor_a,
         0x0019_2d00,
         true,
@@ -1741,12 +1766,13 @@ mod tests {
     // screen/menu/help, callback-repointed rules, and all eleven row names.
     boundary!(
         init_boundary,
-        ee::s02::f_00191938__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         init_a,
         0x0019_1938,
         false,
         96,
         |c, seed| {
+            templates(c);
             c.bus
                 .write8(EVENT_TYPE, [0, 1, 2, 3, 4, 5, 6, 255][seed as usize % 8]);
         }
@@ -1754,7 +1780,7 @@ mod tests {
 
     boundary!(
         get_rule_value_boundary,
-        ee::s02::f_00192240__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         get_rule_value_a,
         0x0019_2240,
         true,
@@ -1776,12 +1802,13 @@ mod tests {
     // style branches and lookup mutation of the list id before it is read.
     boundary!(
         update_row_visibility_boundary,
-        ee::s02::f_00192488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         update_row_visibility_a,
         0x0019_2488,
         false,
         72,
         |c, seed| {
+            templates(c);
             c.bus.write8(
                 SELF + STATE_ROW_COUNT,
                 [0, 1, 8, 11, 12, 127, 128, 255][seed as usize % 8],
@@ -1796,12 +1823,13 @@ mod tests {
     // zero and nonzero (missing menu: 0xff), arrows present or missing, frame found or not.
     boundary!(
         fill_rule_list_boundary,
-        ee::s02::f_001913b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         fill_rule_list_a,
         0x0019_13b8,
         false,
         96,
         |c, seed| {
+            templates(c);
             c.g[A1][0] = [
                 0,
                 1,
@@ -1843,12 +1871,13 @@ mod tests {
     // missing frame, and a wide answer whose low word alone equals 0xffff.
     boundary!(
         on_widget_notify_boundary,
-        ee::s02::f_00191e48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         on_widget_notify_a,
         0x0019_1e48,
         true,
         192,
         |c, seed| {
+            templates(c);
             c.g[A2][0] = [1, 1, 4, 9, 0, 2, 5, 0x1_0000_0001][seed as usize % 8];
             let row = if seed % 8 == 2 {
                 [0, 1, 7, 0x7f, 0x80, 0xff, 0x1234_5678, 0x8000_0004][seed as usize / 8 % 8]
@@ -1861,7 +1890,7 @@ mod tests {
 
     boundary!(
         set_rule_value_boundary,
-        ee::s02::f_00192088__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         set_rule_value_a,
         0x0019_2088,
         false,
@@ -1880,7 +1909,7 @@ mod tests {
     // setter callback changing a future dependency counter.
     boundary!(
         apply_rule_dependencies_boundary,
-        ee::s02::f_00192380__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         apply_rule_dependencies_a,
         0x0019_2380,
         false,
@@ -1894,7 +1923,7 @@ mod tests {
     // extension does not match an arbitrary high-word query).
     boundary!(
         find_row_index_boundary,
-        ee::s02::f_00192918__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         find_row_index_a,
         0x0019_2918,
         true,
@@ -1920,7 +1949,7 @@ mod tests {
 
     boundary!(
         set_row_mask_boundary,
-        ee::s02::f_00192968__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         set_row_mask_a,
         0x0019_2968,
         false,
@@ -1934,12 +1963,13 @@ mod tests {
     // eight-template order; callbacks replace a row and change a later mask.
     boundary!(
         hide_unused_rows_boundary,
-        ee::s02::f_00192970__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         hide_unused_rows_a,
         0x0019_2970,
         false,
         48,
         |c, seed| {
+            templates(c);
             c.g[A1][0] = wide(seed / 4, SCREEN);
             c.bus
                 .write32(SELF + ROW_MASK, [0, 0xff, 0x55, 0xaa][seed as usize % 4]);

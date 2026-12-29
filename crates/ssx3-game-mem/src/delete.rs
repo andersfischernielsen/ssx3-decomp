@@ -95,7 +95,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, RA as FIXTURE_RA, fresh};
     use ssx3_ee_rt::cpu::reg::{S0, S1, SP as SP_REG};
-    use std::ptr::addr_of_mut;
 
     /// The gate word of the fakes (the real callees run while it is off) and its magic.
     const GATE: u32 = DATA + 0x8290;
@@ -120,7 +119,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(CALLS);
                 c.bus.write32(CALLS, n + 1);
@@ -133,34 +132,26 @@ mod tests {
         };
     }
 
-    fake_callee!(fake_lock, MUTEX_LOCK, ssx3_ee::s14::f_003e5700__generated);
+    fake_callee!(
+        fake_lock,
+        MUTEX_LOCK,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_free,
         MEM_FREE_INTERNAL,
-        ssx3_ee::s10::f_00319b48__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_unlock,
         MUTEX_UNLOCK,
-        ssx3_ee::s14::f_003e5760__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu, unwind_at: u32) {
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-            fake_lock,
-            prev_cell(fake_lock),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319B48),
-            fake_free,
-            prev_cell(fake_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-            fake_unlock,
-            prev_cell(fake_unlock),
-        );
+        hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
+        hook(0x0031_9b48, fake_free, prev_cell(fake_free));
+        hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, unwind_at);
@@ -185,18 +176,8 @@ mod tests {
         }
     }
 
-    fn old_delete(c: &mut Cpu) {
-        ssx3_ee::s10::f_00317e50__generated(c);
-        record_exit(c);
-    }
-
     fn new_delete(c: &mut Cpu) {
         builtin_delete_a(c);
-        record_exit(c);
-    }
-
-    fn old_mem_free(c: &mut Cpu) {
-        ssx3_ee::s10::f_00317e98__generated(c);
         record_exit(c);
     }
 
@@ -249,7 +230,6 @@ mod tests {
     #[test]
     fn builtin_delete_boundary() {
         fakes::boundary_mapped(
-            old_delete,
             new_delete,
             SEEDS,
             &|c, seed| setup(c, seed, 0x0031_7e50),
@@ -262,7 +242,6 @@ mod tests {
     #[test]
     fn ea_mem_free_boundary() {
         fakes::boundary_mapped(
-            old_mem_free,
             new_mem_free,
             SEEDS,
             &|c, seed| setup(c, seed, 0x0031_7e98),

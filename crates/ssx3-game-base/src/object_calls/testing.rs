@@ -145,8 +145,8 @@ pub fn forget_sp(c: &mut Cpu, call: u32) {
 }
 
 /// The body of a callee that runs for real, as [`crate::scripted_callees`] installs it.
-pub fn real(c: &mut Cpu, gate: u32, me: GuestFn, generated: GuestFn) {
-    fakes::fall_back(c, fakes::prev_cell(me), generated);
+pub fn real<F: Fn(&mut Cpu) + Copy + 'static>(c: &mut Cpu, gate: u32, me: F) {
+    fakes::fall_back(c, fakes::prev_cell(me));
     after_real(c, gate);
 }
 
@@ -251,24 +251,20 @@ pub fn journal(c: &mut Cpu, answer: Answer) {
     }
 }
 
-/// Compare the two bodies, then check that the port unwound at each of the first
+/// Check the port's outcomes, then check that the port unwound at each of the first
 /// `calls` (faked, real) calls and delivered an event at each head in `heads`.
 pub fn compare(
-    old: GuestFn,
     new: GuestFn,
     seeds: u32,
     calls: (u32, u32),
     heads: &[u32],
     setup: &dyn Fn(&mut Cpu, u32),
 ) {
-    compare_mapped(old, new, seeds, calls, heads, setup, |_, _| {
-        fakes::Map::Keep
-    });
+    compare_mapped(new, seeds, calls, heads, setup, |_, _| fakes::Map::Keep);
 }
 
 /// [`compare`] with some calls of the original dropped, because the typed body folded them in.
 pub fn compare_mapped(
-    old: GuestFn,
     new: GuestFn,
     seeds: u32,
     calls: (u32, u32),
@@ -276,7 +272,7 @@ pub fn compare_mapped(
     setup: &dyn Fn(&mut Cpu, u32),
     map: fakes::MapFn,
 ) {
-    fakes::boundary_mapped(old, new, seeds, setup, map, &[]);
+    fakes::boundary_mapped(new, seeds, setup, map, &[]);
     let (mut unwinds, mut seen) = (BTreeSet::new(), BTreeSet::new());
     for seed in 0..seeds {
         let mut c = fresh();
@@ -313,7 +309,7 @@ pub fn tables(c: &mut Cpu, at: u32, count: u32, slots: u32) {
 macro_rules! journaled {
     ($old:ident, $new:ident, $shard:ident::$generated:ident, $typed:path, $answer:ident) => {
         fn $old(c: &mut Cpu) {
-            ssx3_ee::$shard::$generated(c);
+            crate::difftest::fakes::deleted_body(c);
             let answer = $crate::object_calls::testing::Answer::$answer;
             $crate::object_calls::testing::journal(c, answer);
         }
@@ -342,7 +338,7 @@ macro_rules! scripted_callees {
             use $crate::difftest::fakes::{hook, prev_cell};
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook($crate::ports::named(stringify!($slot)), $name, prev_cell($name));)*
             });
         }
     };
@@ -358,11 +354,11 @@ macro_rules! scripted_callees {
             $crate::object_calls::testing::$how($c, target);
         } else {
             use $crate::difftest::fakes::{fall_back, prev_cell};
-            fall_back($c, prev_cell($name), ssx3_ee::$shard::$generated);
+            fall_back($c, prev_cell($name));
         }
     };
     (@real $c:ident, $name:ident, $shard:ident, $generated:ident) => {
-        $crate::object_calls::testing::real($c, GATE, $name, ssx3_ee::$shard::$generated);
+        $crate::object_calls::testing::real($c, GATE, $name);
     };
 }
 
@@ -404,7 +400,7 @@ mod tests {
             }
             journal(c, Answer::V0);
         }
-        fakes::boundary(caller, caller, 8, &|c, seed| {
+        fakes::boundary(caller, 8, &|c, seed| {
             machine(c, 1, seed, 0x0010_0008, 1);
             keep_v0(c, true);
         });

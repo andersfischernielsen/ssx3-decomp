@@ -650,9 +650,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_5`).
     const GATE: u32 = DATA + 0x38e0;
@@ -671,11 +669,7 @@ mod tests {
 
     fn fake_line_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_line_close),
-                ssx3_ee::s12::f_00384dc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_line_close));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LINE_STRIP_CLOSE, ra);
@@ -686,11 +680,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_DELETE, ra);
@@ -701,11 +691,7 @@ mod tests {
 
     fn fake_pack_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pack_position),
-                ssx3_ee::s12::f_00385a38__generated,
-            );
+            return fall_back(c, prev_cell(fake_pack_position));
         }
         let ra = c.g[RA][0] as u32;
         let n = c.bus.read32(CTRL_COUNT);
@@ -719,11 +705,7 @@ mod tests {
 
     fn fake_emit_shadow_strips(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emit_shadow_strips),
-                ssx3_ee::s12::f_00387ec0__generated,
-            );
+            return fall_back(c, prev_cell(fake_emit_shadow_strips));
         }
         let ra = c.g[RA][0] as u32;
         // Journal the t-register arguments (not in the boundary log) whole 64-bit.
@@ -741,11 +723,7 @@ mod tests {
 
     fn fake_empty_hook(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_empty_hook),
-                ssx3_ee::s12::f_00369ff0__generated,
-            );
+            return fall_back(c, prev_cell(fake_empty_hook));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GRAPHICS_MAN_EMPTY_HOOK, ra);
@@ -757,31 +735,23 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0038_4dc0, fake_line_close, prev_cell(fake_line_close));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00384DC0),
-                fake_line_close,
-                prev_cell(fake_line_close),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385A38),
+                0x0038_5a38,
                 fake_pack_position,
                 prev_cell(fake_pack_position),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00387EC0),
+                0x0038_7ec0,
                 fake_emit_shadow_strips,
                 prev_cell(fake_emit_shadow_strips),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00369FF0),
-                fake_empty_hook,
-                prev_cell(fake_empty_hook),
-            );
+            hook(0x0036_9ff0, fake_empty_hook, prev_cell(fake_empty_hook));
         });
     }
 
@@ -821,7 +791,6 @@ mod tests {
     fn line_strip_finish_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00384e50__generated,
             a_line_strip_finish,
             64,
             &|c, seed| {
@@ -908,7 +877,6 @@ mod tests {
     fn line_strip_add_vertex_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00384fd0__generated,
             a_line_strip_add_vertex,
             48,
             &|c, seed| {
@@ -960,7 +928,6 @@ mod tests {
     fn c_ps2_grid_mesh_v03_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_003852e8__generated,
             a_c_ps2_grid_mesh_v03,
             48,
             &|c, seed| {
@@ -1038,7 +1005,6 @@ mod tests {
     fn cps2_grid_mesh_pack_position_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00385a38__generated,
             a_cps2_grid_mesh_pack_position,
             48,
             &|c, seed| {
@@ -1076,7 +1042,6 @@ mod tests {
     fn cps2_grid_mesh_pack_color_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00385aa0__generated,
             a_cps2_grid_mesh_pack_color,
             64,
             &|c, seed| {
@@ -1130,7 +1095,6 @@ mod tests {
     fn cps2_grid_mesh_pack_uv_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00385ba0__generated,
             a_cps2_grid_mesh_pack_uv,
             48,
             &|c, seed| {
@@ -1168,7 +1132,6 @@ mod tests {
     fn c_ps2_grid_mesh_v07_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00385be0__generated,
             a_c_ps2_grid_mesh_v07,
             48,
             &|c, seed| {
@@ -1215,7 +1178,6 @@ mod tests {
     fn ps2_graphics_man_add_view_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00386688__generated,
             a_ps2_graphics_man_add_view,
             48,
             &|c, seed| {
@@ -1243,7 +1205,6 @@ mod tests {
     fn ps2_graphics_man_v118_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00386cf0__generated,
             a_ps2_graphics_man_v118,
             32,
             &|c, seed| {
@@ -1271,7 +1232,6 @@ mod tests {
     fn ps2_graphics_man_draw_shadow_edge_pass_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00386dd0__generated,
             a_ps2_graphics_man_draw_shadow_edge_pass,
             48,
             &|c, seed| {

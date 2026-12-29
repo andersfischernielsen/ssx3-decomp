@@ -703,7 +703,6 @@ mod tests {
     const AI_SECOND_PLAYER: u32 = 0x44;
     const AI_COMPUTERS_ALLOCATED: u32 = 0x80;
     const AI_ACTORS_ACTIVE: u32 = 0x8c;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
@@ -764,12 +763,12 @@ mod tests {
         FnEntry {
             start: 0x0022_9180,
             end: 0x0022_9278,
-            f: ssx3_ee::s05::f_00229180,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0022_9180)),
         },
         FnEntry {
             start: 0x0022_e3b8,
             end: 0x0022_e54c,
-            f: ssx3_ee::s05::f_0022e3b8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0022_e3b8)),
         },
     ];
 
@@ -801,11 +800,7 @@ mod tests {
     /// when this test's gate is armed; otherwise the generated body runs.
     fn fake_crowd_man_2d_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_crowd_man_2d_ctor),
-                ssx3_ee::s05::f_00229180__generated,
-            );
+            return fall_back(c, prev_cell(fake_crowd_man_2d_ctor));
         }
         c.g[V0][0] = sx(CROWD_OBJ);
         c.pc = c.g[RA][0] as u32;
@@ -814,11 +809,7 @@ mod tests {
 
     fn fake_game_view_man_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_view_man_ctor),
-                ssx3_ee::s05::f_0022e3b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_view_man_ctor));
         }
         c.g[V0][0] = sx(VIEW_OBJ);
         c.pc = c.g[RA][0] as u32;
@@ -828,14 +819,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229180),
+                0x0022_9180,
                 fake_crowd_man_2d_ctor,
                 prev_cell(fake_crowd_man_2d_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022E3B8),
+                0x0022_e3b8,
                 fake_game_view_man_ctor,
                 prev_cell(fake_game_view_man_ctor),
             );
@@ -1032,10 +1022,6 @@ mod tests {
         maybe_stale::<VbPtr>(c, &mut r, SECOND_PLAYER + PLAYER_RIDER);
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022ebc8__generated(c);
-    }
-
     fn typed(c: &mut Cpu) {
         let this = abi::arg(c, 0);
         let stop = std::rc::Rc::new(std::cell::Cell::new(None));
@@ -1062,18 +1048,10 @@ mod tests {
     fn game_module_load_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_4_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
-            fakes::boundary_mapped(
-                old,
-                typed,
-                128,
-                &|c, seed| setup(c, seed),
-                boundary_map,
-                &[],
-            );
+            fakes::boundary_mapped(typed, 128, &|c, seed| setup(c, seed), boundary_map, &[]);
             // And with each call in turn not coming back, in sixteen of the fixtures: every mode
             // pair twice, with other actors, players and files.
             fakes::boundary_mapped_unwinding(
-                old,
                 typed,
                 16 * 127,
                 127,

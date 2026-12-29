@@ -835,8 +835,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_3`).
     const GATE: u32 = DATA + 0x4930;
@@ -856,7 +854,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -867,7 +865,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1111,10 +1109,6 @@ mod tests {
         };
     }
 
-    fn old_lens(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f4a08__generated(c);
-    }
-
     fn new_lens(c: &mut Cpu) {
         a_lens_fx_draw_sun(c);
     }
@@ -1131,7 +1125,7 @@ mod tests {
     /// buffers (journalled into fixture RAM), the flare-set call, state pop and both pop calls.
     #[test]
     fn lens_fx_draw_sun_boundary() {
-        fakes::boundary(old_lens, new_lens, 160, &|c, seed| {
+        fakes::boundary(new_lens, 160, &|c, seed| {
             lens_setup(c, seed);
         });
     }
@@ -1142,7 +1136,7 @@ mod tests {
             adopt_stale::<FlareSet>(c, FX);
             new_lens(c);
         };
-        fakes::boundary(old_lens, live, 160, &|c, seed| {
+        fakes::boundary(live, 160, &|c, seed| {
             lens_setup(c, seed);
         });
     }
@@ -1292,10 +1286,6 @@ mod tests {
         }
     }
 
-    fn old_path(c: &mut Cpu) {
-        ssx3_ee::s14::f_003d4f10__generated(c);
-    }
-
     fn new_path(c: &mut Cpu) {
         a_path_update_tracks(c);
     }
@@ -1312,7 +1302,7 @@ mod tests {
     /// 60 Hz fixtures (no cycles are charged natively, so no event is due).
     #[test]
     fn path_update_tracks_boundary() {
-        fakes::boundary(old_path, new_path, 160, &|c, seed| {
+        fakes::boundary(new_path, 160, &|c, seed| {
             path_setup(c, seed);
         });
     }
@@ -1320,12 +1310,6 @@ mod tests {
     // DIntr test.
     const D_INTR_ENTRY: u32 = 0x0042_c078;
     const D_INTR_RESULT: u32 = F + 0x7000;
-
-    fn old_d_intr(c: &mut Cpu) {
-        ssx3_ee::s15::f_0042c078__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(D_INTR_RESULT, v);
-    }
 
     fn new_d_intr(c: &mut Cpu) {
         a_d_intr(c);
@@ -1339,7 +1323,6 @@ mod tests {
     #[test]
     fn d_intr_boundary() {
         fakes::boundary_mapped(
-            old_d_intr,
             new_d_intr,
             64,
             &|c, seed| {
@@ -1381,7 +1364,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(SPD_GATE) != SPD_MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1392,7 +1375,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1427,24 +1410,24 @@ mod tests {
         spd_be_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |c| fakes::fake_call(c, 0x0014_dd58);
         spd_draw_text s12 OVERRIDE_00391CB0 f_00391cb0__generated |c| fakes::fake_call(c, 0x0039_1cb0);
         spd_draw_centered s12 OVERRIDE_00392908 f_00392908__generated |c| fakes::fake_call(c, 0x0039_2908);
-        spd_get_colour s04 OVERRIDE_001E91A8 f_001e91a8__generated |c| fakes::fold(c, ssx3_ee::s04::f_001e91a8__generated);
-        spd_get_pos s04 OVERRIDE_001E91F8 f_001e91f8__generated |c| fakes::fold(c, ssx3_ee::s04::f_001e91f8__generated);
-        spd_get_scale s04 OVERRIDE_001E9290 f_001e9290__generated |c| fakes::fold(c, ssx3_ee::s04::f_001e9290__generated);
-        spd_measure s12 OVERRIDE_00391FB0 f_00391fb0__generated |c| fakes::fold(c, ssx3_ee::s12::f_00391fb0__generated);
-        spd_align s04 OVERRIDE_001F10F8 f_001f10f8__generated |c| ssx3_ee::s04::f_001f10f8__generated(c);
+        spd_get_colour s04 OVERRIDE_001E91A8 f_001e91a8__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        spd_get_pos s04 OVERRIDE_001E91F8 f_001e91f8__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        spd_get_scale s04 OVERRIDE_001E9290 f_001e9290__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        spd_measure s12 OVERRIDE_00391FB0 f_00391fb0__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        spd_align s04 OVERRIDE_001F10F8 f_001f10f8__generated |c| ssx3_game_base::difftest::fakes::deleted_body(c);
         spd_align_x s05 OVERRIDE_0021E750 f_0021e750__generated |c| align_answer(c, 0x0021_e750);
         spd_align_y s05 OVERRIDE_0021E7A8 f_0021e7a8__generated |c| align_answer(c, 0x0021_e7a8);
         spd_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
             // `sprintf` calls `strlen` inside: that one runs plain, inside this fold.
             c.bus.write32(SPD_GATE + 4, 1);
-            fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             c.bus.write32(SPD_GATE + 4, 0);
         };
         spd_strlen s15 OVERRIDE_00416810 f_00416810__generated |c| {
             if c.bus.read32(SPD_GATE + 4) != 0 {
-                ssx3_ee::s15::f_00416810__generated(c)
+                ssx3_game_base::difftest::fakes::deleted_body(c)
             } else {
-                fakes::fold(c, ssx3_ee::s15::f_00416810__generated)
+                fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
             }
         };
     }
@@ -1458,6 +1441,29 @@ mod tests {
         crate::difftest::elf_image(c);
         arm_speedo(c);
         c.pc = SPD_ENTRY;
+        // The image's strings and constants: on hash words the folded `sprintf` (with the C
+        // library state it reads) writes past the old body's 8-byte buffer, over its saved `ra`.
+        // The number format is the one the typed code documents; the labels and the `gp`
+        // constants are this fixture's own (a speed scale that gives 0 to about 250 for the
+        // magnitudes below, a units factor, the short and long number scales and the offset).
+        crate::difftest::c_library(c);
+        for (at, text) in [
+            (SPD_NUMBER_FORMAT, "%d"),
+            (SPD_LABEL_A, "KPH"),
+            (SPD_LABEL_B, "MPH"),
+        ] {
+            crate::difftest::put_c_str(c, at, text);
+        }
+        crate::difftest::put_floats(
+            c,
+            &[
+                (GAME_GP.wrapping_sub(SPD_GP_SPEED_SCALE), 0.036),
+                (GAME_GP.wrapping_sub(SPD_GP_UNITS_FACTOR), 0.621_371),
+                (GAME_GP.wrapping_sub(SPD_GP_SCALE_SHORT), 1.0),
+                (GAME_GP.wrapping_sub(SPD_GP_SCALE_LONG), 0.8),
+                (GAME_GP.wrapping_sub(SPD_GP_LABEL_OFFSET), 6.0),
+            ],
+        );
         // The HUD, its font (glyphs for 0x20..=0x7e in order, no shadow) and the elements.
         c.bus.write32(SPD_HUD + SPD_HUD_TEXT, SPD_FONT);
         for (field, v) in [
@@ -1543,10 +1549,6 @@ mod tests {
         }
     }
 
-    fn old_speedo(c: &mut Cpu) {
-        ssx3_ee::s05::f_002200c0__generated(c);
-    }
-
     fn new_speedo(c: &mut Cpu) {
         a_hud_draw_speedometer(c);
     }
@@ -1562,7 +1564,7 @@ mod tests {
     /// speeds (a length is never negative) and the NaN/inf paths (the PS2 has none).
     #[test]
     fn hud_draw_speedometer_boundary() {
-        fakes::boundary_mapped(old_speedo, new_speedo, 160, &speedo_setup, speedo_map, &[]);
+        fakes::boundary_mapped(new_speedo, 160, &speedo_setup, speedo_map, &[]);
     }
 
     // --- StreamFile_GetChunk. ------------------------------------------------------------------
@@ -1581,7 +1583,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(SF_GATE) != SF_MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1592,7 +1594,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1605,7 +1607,7 @@ mod tests {
 
     sf_fakes! {
         // The old side's validation runs for real, unrecorded (the typed side owns the core).
-        sf_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
+        sf_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         sf_mutex_lock s14 OVERRIDE_003E5700 f_003e5700__generated |c| fakes::fake_call(c, 0x003e_5700);
         sf_mutex_unlock s14 OVERRIDE_003E5760 f_003e5760__generated |c| fakes::fake_call(c, 0x003e_5760);
     }
@@ -1680,12 +1682,6 @@ mod tests {
         c.g[A0][0] = handle;
     }
 
-    fn old_get_chunk(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e12e0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(F + 0x7008, v);
-    }
-
     fn new_get_chunk(c: &mut Cpu) {
         a_stream_file_get_chunk(c);
         let v = c.g[V0][0];
@@ -1702,7 +1698,7 @@ mod tests {
     /// The stale tag byte of the taken chunk is cleared in all valid cases.
     #[test]
     fn stream_file_get_chunk_boundary() {
-        fakes::boundary(old_get_chunk, new_get_chunk, 220, &sf_setup);
+        fakes::boundary(new_get_chunk, 220, &sf_setup);
     }
 
     /// An event in the ring walk is delivered at the loop head. It makes the chunk the walk
@@ -1724,7 +1720,7 @@ mod tests {
             assert_eq!(c.bus.read32(EVENTS), 1);
             assert_eq!(c.bus.read32(SF_CHANNEL + CH_NEXT), SF_RING_BASE + 0x80);
         }
-        fakes::boundary(old_get_chunk, new, 1, &|c, _| {
+        fakes::boundary(new, 1, &|c, _| {
             sf_setup(c, 4);
             // The channel's chunk, two of others, then two of the channel's, 0x20 bytes each.
             for (i, tag) in [1u32, 2, 3, 1, 1].into_iter().enumerate() {

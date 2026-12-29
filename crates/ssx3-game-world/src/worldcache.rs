@@ -1259,7 +1259,6 @@ mod tests {
     const WC_EXPIRY: u32 = 0x1bf0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1365,11 +1364,7 @@ mod tests {
 
     fn fake_operator_new_named(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new_named),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new_named));
         }
         let p = bump(c);
         c.g[V0][0] = sx(p);
@@ -1378,11 +1373,7 @@ mod tests {
 
     fn fake_ea_mem_alloc_named(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_alloc_named),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_alloc_named));
         }
         let p = bump(c);
         c.g[V0][0] = sx(p);
@@ -1391,33 +1382,21 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         ret_cfg(c, CFG_DELETE);
     }
 
     fn fake_ea_mem_free(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_free));
         }
         ret_cfg(c, CFG_EA_MEM_FREE);
     }
 
     fn fake_memset(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let dst = c.g[A0][0] as u32;
         let len = c.g[A2][0] as u32;
@@ -1434,7 +1413,7 @@ mod tests {
         ($name:ident, $cfg:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if !armed(c) {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 ret_cfg(c, $cfg);
             }
@@ -1444,187 +1423,175 @@ mod tests {
     fake_simple!(
         fake_world_block_pool_init,
         CFG_WORLD_BLOCK_POOL_INIT,
-        ssx3_ee::s13::f_003a7598__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_block_pool_dtor,
         CFG_WORLD_BLOCK_POOL_DTOR,
-        ssx3_ee::s13::f_003a76c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_section_allocator_ctor,
         CFG_SECTION_ALLOCATOR_CTOR,
-        ssx3_ee::s13::f_003a77b0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_section_allocator_dtor,
         CFG_SECTION_ALLOCATOR_DTOR,
-        ssx3_ee::s13::f_003a77d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_section_allocator_free_all,
         CFG_SECTION_ALLOCATOR_FREE_ALL,
-        ssx3_ee::s13::f_003a7818__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_memman_create_section_allocator,
         CFG_WORLD_MEMMAN_CREATE,
-        ssx3_ee::s13::f_003a7b18__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_hull_page_dtor,
         CFG_HULL_PAGE_DTOR,
-        ssx3_ee::s13::f_003a7c30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_section_table_ctor,
         CFG_SECTION_TABLE_CTOR,
-        ssx3_ee::s13::f_003a7c88__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_free,
         CFG_WORLD_CACHE_FREE,
-        ssx3_ee::s13::f_003a7e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_stream_man_dtor,
         CFG_STREAM_MAN_DTOR,
-        ssx3_ee::s13::f_003a6e20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_release_resource,
         CFG_RELEASE_RESOURCE,
-        ssx3_ee::s13::f_003a8e20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_streamer_dtor,
         CFG_STREAMER_DTOR,
-        ssx3_ee::s13::f_003a8fb8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_streamer_get_hull_count,
         CFG_GET_HULL_COUNT,
-        ssx3_ee::s13::f_003a9ab0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_streamer_set_view,
         CFG_SET_VIEW,
-        ssx3_ee::s13::f_003a9658__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_expire_hull,
         CFG_EXPIRE_HULL,
-        ssx3_ee::s13::f_003a84c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_streamer_release_node_hulls,
         CFG_RELEASE_NODE_HULLS,
-        ssx3_ee::s13::f_003a9558__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            0x0031_7e30,
             fake_operator_new_named,
             prev_cell(fake_operator_new_named),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+            0x0031_7d70,
             fake_ea_mem_alloc_named,
             prev_cell(fake_ea_mem_alloc_named),
         );
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7598),
+            0x003a_7598,
             fake_world_block_pool_init,
             prev_cell(fake_world_block_pool_init),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A76C0),
+            0x003a_76c0,
             fake_world_block_pool_dtor,
             prev_cell(fake_world_block_pool_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A77B0),
+            0x003a_77b0,
             fake_section_allocator_ctor,
             prev_cell(fake_section_allocator_ctor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A77D0),
+            0x003a_77d0,
             fake_section_allocator_dtor,
             prev_cell(fake_section_allocator_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7818),
+            0x003a_7818,
             fake_section_allocator_free_all,
             prev_cell(fake_section_allocator_free_all),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7B18),
+            0x003a_7b18,
             fake_world_memman_create_section_allocator,
             prev_cell(fake_world_memman_create_section_allocator),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7C30),
+            0x003a_7c30,
             fake_hull_page_dtor,
             prev_cell(fake_hull_page_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7C88),
+            0x003a_7c88,
             fake_section_table_ctor,
             prev_cell(fake_section_table_ctor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7E98),
+            0x003a_7e98,
             fake_world_cache_free,
             prev_cell(fake_world_cache_free),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6E20),
+            0x003a_6e20,
             fake_stream_man_dtor,
             prev_cell(fake_stream_man_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8E20),
+            0x003a_8e20,
             fake_world_cache_release_resource,
             prev_cell(fake_world_cache_release_resource),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8FB8),
+            0x003a_8fb8,
             fake_world_cache_streamer_dtor,
             prev_cell(fake_world_cache_streamer_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9AB0),
+            0x003a_9ab0,
             fake_world_cache_streamer_get_hull_count,
             prev_cell(fake_world_cache_streamer_get_hull_count),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9658),
+            0x003a_9658,
             fake_world_cache_streamer_set_view,
             prev_cell(fake_world_cache_streamer_set_view),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A84C8),
+            0x003a_84c8,
             fake_world_cache_expire_hull,
             prev_cell(fake_world_cache_expire_hull),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9558),
+            0x003a_9558,
             fake_world_cache_streamer_release_node_hulls,
             prev_cell(fake_world_cache_streamer_release_node_hulls),
         );
@@ -1645,12 +1612,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1664,16 +1626,11 @@ mod tests {
     // loop with intermediate next links and final null link); the block size field is distinct
     // from the fixed 0x18 array stride. All branches reached.
 
-    pair!(
-        old_init,
-        new_init,
-        ssx3_ee::s13::f_003a7598__generated,
-        a_world_block_pool_init
-    );
+    pair!(new_init, a_world_block_pool_init);
 
     #[test]
     fn world_block_pool_init_boundary() {
-        fakes::boundary(old_init, new_init, 16, &|c, seed| {
+        fakes::boundary(new_init, 16, &|c, seed| {
             let _r = prepare(c, seed, ENTRY_INIT);
             let count = (seed % 4) as u32;
             let size = 0x20 + (seed % 3) * 8;
@@ -1687,16 +1644,11 @@ mod tests {
     // Branches: count 0 (empty loop), count 1..3, array null vs present, block data null vs
     // nonnull, flags bit 0 set vs clear. All branches reached.
 
-    pair!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s13::f_003a76c0__generated,
-        a_world_block_pool_dtor
-    );
+    pair!(new_dtor, a_world_block_pool_dtor);
 
     #[test]
     fn world_block_pool_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 24, &|c, seed| {
+        fakes::boundary(new_dtor, 24, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_DTOR);
             put32(c, CFG + CFG_EA_MEM_FREE, 0x1111);
             put32(c, CFG + CFG_DELETE, 0x2222);
@@ -1728,17 +1680,11 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: none; exercises
     // free-list pop, next head update, count decrement and used flag. All paths reached.
 
-    pair!(
-        old_alloc_block,
-        new_alloc_block,
-        ssx3_ee::s13::f_003a7768__generated,
-        a_world_block_pool_alloc_block
-    );
+    pair!(new_alloc_block, a_world_block_pool_alloc_block);
 
     #[test]
     fn world_block_pool_alloc_block_boundary() {
         fakes::boundary_mapped(
-            old_alloc_block,
             new_alloc_block,
             16,
             &|c, seed| {
@@ -1763,17 +1709,11 @@ mod tests {
     // push onto the free list, count increment and the store-before-read order (including aliased
     // pool/block seeds where the block clear zeroes the pool head first). All paths reached.
 
-    pair!(
-        old_free_block,
-        new_free_block,
-        ssx3_ee::s13::f_003a7790__generated,
-        a_world_block_pool_free_block
-    );
+    pair!(new_free_block, a_world_block_pool_free_block);
 
     #[test]
     fn world_block_pool_free_block_boundary() {
         fakes::boundary_mapped(
-            old_free_block,
             new_free_block,
             16,
             &|c, seed| {
@@ -1799,17 +1739,11 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: none; whole
     // incoming self is returned unchanged (high-word seeds included), begin/end are stored low.
 
-    pair!(
-        old_alloc_ctor,
-        new_alloc_ctor,
-        ssx3_ee::s13::f_003a77b0__generated,
-        a_section_allocator_ctor
-    );
+    pair!(new_alloc_ctor, a_section_allocator_ctor);
 
     #[test]
     fn section_allocator_ctor_boundary() {
         fakes::boundary_mapped(
-            old_alloc_ctor,
             new_alloc_ctor,
             16,
             &|c, seed| {
@@ -1828,16 +1762,11 @@ mod tests {
     // Branches: flags bit 0 clear (only FreeAll, returned v0 kept) and set (also delete, returned
     // v0 is delete's); flags forwarded to FreeAll. All branches reached.
 
-    pair!(
-        old_alloc_dtor,
-        new_alloc_dtor,
-        ssx3_ee::s13::f_003a77d0__generated,
-        a_section_allocator_dtor
-    );
+    pair!(new_alloc_dtor, a_section_allocator_dtor);
 
     #[test]
     fn section_allocator_dtor_boundary() {
-        fakes::boundary(old_alloc_dtor, new_alloc_dtor, 16, &|c, seed| {
+        fakes::boundary(new_alloc_dtor, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_ALLOC_DTOR);
             put32(c, CFG + CFG_SECTION_ALLOCATOR_FREE_ALL, 0x3333);
             put32(c, CFG + CFG_DELETE, 0x4444);
@@ -1850,16 +1779,11 @@ mod tests {
     // Branches: the three block-pool initialiser calls with the table's size/count pairs and the
     // fixed 64-word clear; all seeds take every path. Whole incoming self returned.
 
-    pair!(
-        old_memman_ctor,
-        new_memman_ctor,
-        ssx3_ee::s13::f_003a7a20__generated,
-        a_world_memman_ctor
-    );
+    pair!(new_memman_ctor, a_world_memman_ctor);
 
     #[test]
     fn world_memman_ctor_boundary() {
-        fakes::boundary(old_memman_ctor, new_memman_ctor, 16, &|c, seed| {
+        fakes::boundary(new_memman_ctor, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_MEMMAN_CTOR);
             for i in 0..3u32 {
                 put32(
@@ -1883,16 +1807,11 @@ mod tests {
     // clear vs set (delete). The single-pool wrap branch `self == self+0x3c` is unreachable for
     // 32-bit addresses; all reached branches listed above.
 
-    pair!(
-        old_memman_dtor,
-        new_memman_dtor,
-        ssx3_ee::s13::f_003a7aa8__generated,
-        a_world_memman_dtor
-    );
+    pair!(new_memman_dtor, a_world_memman_dtor);
 
     #[test]
     fn world_memman_dtor_boundary() {
-        fakes::boundary(old_memman_dtor, new_memman_dtor, 16, &|c, seed| {
+        fakes::boundary(new_memman_dtor, 16, &|c, seed| {
             let _r = prepare(c, seed, ENTRY_MEMMAN_DTOR);
             put32(c, CFG + CFG_WORLD_BLOCK_POOL_DTOR, 0x6666);
             put32(c, CFG + CFG_DELETE, 0x5555);
@@ -1906,16 +1825,11 @@ mod tests {
     // Branches: none; allocation, ctor call with (ptr, self+section*0x14, index), slot store and
     // returned ctor value. All paths reached.
 
-    pair!(
-        old_create_alloc,
-        new_create_alloc,
-        ssx3_ee::s13::f_003a7b18__generated,
-        a_worldmemman_create_section_allocator
-    );
+    pair!(new_create_alloc, a_worldmemman_create_section_allocator);
 
     #[test]
     fn worldmemman_create_section_allocator_boundary() {
-        fakes::boundary(old_create_alloc, new_create_alloc, 12, &|c, seed| {
+        fakes::boundary(new_create_alloc, 12, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CREATE_ALLOC);
             put32(c, CFG + CFG_SECTION_ALLOCATOR_CTOR, 0x1122_3344);
             fill(c, &mut r, OBJ, 0x100 / 4);
@@ -1931,16 +1845,11 @@ mod tests {
     // Branches: target slot null (writes 0, no call, v0 untouched) and nonnull (dtor with a1=3,
     // then clears slot). Both branches reached.
 
-    pair!(
-        old_free_alloc,
-        new_free_alloc,
-        ssx3_ee::s13::f_003a7b98__generated,
-        a_world_memman_free_section_allocator
-    );
+    pair!(new_free_alloc, a_world_memman_free_section_allocator);
 
     #[test]
     fn world_memman_free_section_allocator_boundary() {
-        fakes::boundary(old_free_alloc, new_free_alloc, 24, &|c, seed| {
+        fakes::boundary(new_free_alloc, 24, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FREE_ALLOC);
             put32(c, CFG + CFG_SECTION_ALLOCATOR_DTOR, 0x2222);
             fill(c, &mut r, OBJ, 0x100 / 4);
@@ -1993,16 +1902,11 @@ mod tests {
     // Branches: none; count values 0, 1, 0x81 and random, allocation size count*4, whole incoming
     // self returned. All paths reached.
 
-    pair!(
-        old_hull_ctor,
-        new_hull_ctor,
-        ssx3_ee::s13::f_003a7bd8__generated,
-        a_c_hull_page_ctor
-    );
+    pair!(new_hull_ctor, a_c_hull_page_ctor);
 
     #[test]
     fn c_hull_page_ctor_boundary() {
-        fakes::boundary(old_hull_ctor, new_hull_ctor, 16, &|c, seed| {
+        fakes::boundary(new_hull_ctor, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_HULL_CTOR);
             fill(c, &mut r, OBJ, 0x20 / 4);
             let n = match seed % 4 {
@@ -2021,16 +1925,11 @@ mod tests {
     // Branches: buffer null vs nonnull (free call), flags bit 0 clear vs set (delete). All
     // branches reached.
 
-    pair!(
-        old_hull_dtor,
-        new_hull_dtor,
-        ssx3_ee::s13::f_003a7c30__generated,
-        a_c_hull_page_dtor
-    );
+    pair!(new_hull_dtor, a_c_hull_page_dtor);
 
     #[test]
     fn c_hull_page_dtor_boundary() {
-        fakes::boundary(old_hull_dtor, new_hull_dtor, 16, &|c, seed| {
+        fakes::boundary(new_hull_dtor, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_HULL_DTOR);
             put32(c, CFG + CFG_EA_MEM_FREE, 0x1111);
             put32(c, CFG + CFG_DELETE, 0x2222);
@@ -2046,16 +1945,11 @@ mod tests {
     // left by memset) and non-empty classes, plus an all-zero count table (size 0). All branches
     // reached.
 
-    pair!(
-        old_table_ctor,
-        new_table_ctor,
-        ssx3_ee::s13::f_003a7c88__generated,
-        a_section_table_ctor
-    );
+    pair!(new_table_ctor, a_section_table_ctor);
 
     #[test]
     fn section_table_ctor_boundary() {
-        fakes::boundary(old_table_ctor, new_table_ctor, 16, &|c, seed| {
+        fakes::boundary(new_table_ctor, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_TABLE_CTOR);
             fill(c, &mut r, OBJ, 0x100 / 4);
             fill(c, &mut r, BUF, 0x200 / 4);
@@ -2077,16 +1971,11 @@ mod tests {
     // Branches: pool null vs present (free call), flags bit 0 clear vs set (delete). All branches
     // reached.
 
-    pair!(
-        old_table_dtor,
-        new_table_dtor,
-        ssx3_ee::s13::f_003a7d80__generated,
-        a_section_table_dtor
-    );
+    pair!(new_table_dtor, a_section_table_dtor);
 
     #[test]
     fn section_table_dtor_boundary() {
-        fakes::boundary(old_table_dtor, new_table_dtor, 16, &|c, seed| {
+        fakes::boundary(new_table_dtor, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_TABLE_DTOR);
             put32(c, CFG + CFG_EA_MEM_FREE, 0x1111);
             put32(c, CFG + CFG_DELETE, 0x2222);
@@ -2105,16 +1994,11 @@ mod tests {
     // Branches: flags bit 0 clear (keeps streamer dtor's v0) vs set (delete's v0), with the
     // three sub-destructor calls made with their adjusted pointers. Both branches reached.
 
-    pair!(
-        old_cache_dtor,
-        new_cache_dtor,
-        ssx3_ee::s13::f_003a7e38__generated,
-        a_world_cache_dtor
-    );
+    pair!(new_cache_dtor, a_world_cache_dtor);
 
     #[test]
     fn world_cache_dtor_boundary() {
-        fakes::boundary(old_cache_dtor, new_cache_dtor, 16, &|c, seed| {
+        fakes::boundary(new_cache_dtor, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CACHE_DTOR);
             put32(c, CFG + CFG_WORLD_CACHE_FREE, 0x3333);
             put32(c, CFG + CFG_STREAM_MAN_DTOR, 0x4444);
@@ -2131,16 +2015,11 @@ mod tests {
     // Branches: none; calls Free, then clears the page pointer, world pointer and slot count.
     // All paths reached.
 
-    pair!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s13::f_003a7f90__generated,
-        a_c_world_cache_reset
-    );
+    pair!(new_reset, a_c_world_cache_reset);
 
     #[test]
     fn c_world_cache_reset_boundary() {
-        fakes::boundary(old_reset, new_reset, 8, &|c, seed| {
+        fakes::boundary(new_reset, 8, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_RESET);
             put32(c, CFG + CFG_WORLD_CACHE_FREE, 0x1234);
             fill(c, &mut r, OBJ, 0x400 / 4);
@@ -2153,16 +2032,11 @@ mod tests {
     // Branches: none; forwards (memman, index, section), stores the section table at
     // sections[index], and returns the constructor's value. All paths reached.
 
-    pair!(
-        old_create_table,
-        new_create_table,
-        ssx3_ee::s13::f_003a81a8__generated,
-        a_c_world_cache_create_section_table
-    );
+    pair!(new_create_table, a_c_world_cache_create_section_table);
 
     #[test]
     fn c_world_cache_create_section_table_boundary() {
-        fakes::boundary(old_create_table, new_create_table, 12, &|c, seed| {
+        fakes::boundary(new_create_table, 12, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CREATE_TABLE);
             put32(c, CFG + CFG_WORLD_MEMMAN_CREATE, 0x7777);
             put32(c, CFG + CFG_SECTION_TABLE_CTOR, 0x1234_5678);
@@ -2190,16 +2064,11 @@ mod tests {
     // Branches: hull count 0 (skips the slot loop) and 1..3 (clears that many slots). Both
     // branches reached.
 
-    pair!(
-        old_init_slots,
-        new_init_slots,
-        ssx3_ee::s13::f_003a82c8__generated,
-        a_c_world_cache_init_hull_slots
-    );
+    pair!(new_init_slots, a_c_world_cache_init_hull_slots);
 
     #[test]
     fn c_world_cache_init_hull_slots_boundary() {
-        fakes::boundary(old_init_slots, new_init_slots, 16, &|c, seed| {
+        fakes::boundary(new_init_slots, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_INIT_SLOTS);
             put32(c, CFG + CFG_GET_HULL_COUNT, (seed % 4) as u32);
             fill(c, &mut r, OBJ, 0x480 / 4);
@@ -2213,17 +2082,11 @@ mod tests {
     // >0 (1, 3), ==0 (store 1), <0 (no store); state >= 4 with ==4 (store 3) and >4 (no store).
     // All branches reached.
 
-    pair!(
-        old_request_hull,
-        new_request_hull,
-        ssx3_ee::s13::f_003a8448__generated,
-        a_c_world_cache_request_hull
-    );
+    pair!(new_request_hull, a_c_world_cache_request_hull);
 
     #[test]
     fn c_world_cache_request_hull_boundary() {
         fakes::boundary_mapped(
-            old_request_hull,
             new_request_hull,
             16,
             &|c, seed| {
@@ -2253,17 +2116,11 @@ mod tests {
     // aliased clock/expiry word seeds so the lock-clear store is observed before the frame read.
     // All paths reached.
 
-    pair!(
-        old_expire_hull,
-        new_expire_hull,
-        ssx3_ee::s13::f_003a84c8__generated,
-        a_c_world_cache_expire_hull
-    );
+    pair!(new_expire_hull, a_c_world_cache_expire_hull);
 
     #[test]
     fn c_world_cache_expire_hull_boundary() {
         fakes::boundary_mapped(
-            old_expire_hull,
             new_expire_hull,
             16,
             &|c, seed| {
@@ -2293,17 +2150,11 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: none; stores
     // the low word at slot+4 and returns 0x18. All paths reached.
 
-    pair!(
-        old_set_pinned,
-        new_set_pinned,
-        ssx3_ee::s13::f_003a84f8__generated,
-        a_c_world_cache_set_hull_pinned
-    );
+    pair!(new_set_pinned, a_c_world_cache_set_hull_pinned);
 
     #[test]
     fn c_world_cache_set_hull_pinned_boundary() {
         fakes::boundary_mapped(
-            old_set_pinned,
             new_set_pinned,
             16,
             &|c, seed| {
@@ -2325,16 +2176,11 @@ mod tests {
     // count 0 (skips loop, runs dtor), count 1..3 (release loop descending); all combinations of
     // slot index and count reached (seed%3 * mode).
 
-    pair!(
-        old_free_page,
-        new_free_page,
-        ssx3_ee::s13::f_003a8528__generated,
-        a_cworldcache_free_hull_page
-    );
+    pair!(new_free_page, a_cworldcache_free_hull_page);
 
     #[test]
     fn cworldcache_free_hull_page_boundary() {
-        fakes::boundary(old_free_page, new_free_page, 24, &|c, seed| {
+        fakes::boundary(new_free_page, 24, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FREE_PAGE);
             put32(c, CFG + CFG_RELEASE_RESOURCE, 0);
             put32(c, CFG + CFG_HULL_PAGE_DTOR, 0);
@@ -2368,17 +2214,11 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: state == 3 vs
     // all other states (zero, positive, negative, high-bit values). Both outcomes reached.
 
-    pair!(
-        old_is_resident,
-        new_is_resident,
-        ssx3_ee::s13::f_003a8618__generated,
-        a_c_world_cache_is_hull_resident
-    );
+    pair!(new_is_resident, a_c_world_cache_is_hull_resident);
 
     #[test]
     fn c_world_cache_is_hull_resident_boundary() {
         fakes::boundary_mapped(
-            old_is_resident,
             new_is_resident,
             22,
             &|c, seed| {
@@ -2412,17 +2252,11 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: state == 0 vs
     // non-zero (including negative/high-bit values). Both outcomes reached.
 
-    pair!(
-        old_is_free,
-        new_is_free,
-        ssx3_ee::s13::f_003a8638__generated,
-        a_c_world_cache_is_hull_free
-    );
+    pair!(new_is_free, a_c_world_cache_is_hull_free);
 
     #[test]
     fn c_world_cache_is_hull_free_boundary() {
         fakes::boundary_mapped(
-            old_is_free,
             new_is_free,
             22,
             &|c, seed| {
@@ -2445,17 +2279,11 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skip). Branches: none; writes 3
     // to the slot state and returns 0x18. All paths reached.
 
-    pair!(
-        old_set_resident,
-        new_set_resident,
-        ssx3_ee::s13::f_003a8650__generated,
-        a_c_world_cache_set_hull_resident
-    );
+    pair!(new_set_resident, a_c_world_cache_set_hull_resident);
 
     #[test]
     fn c_world_cache_set_hull_resident_boundary() {
         fakes::boundary_mapped(
-            old_set_resident,
             new_set_resident,
             16,
             &|c, seed| {
@@ -2476,17 +2304,11 @@ mod tests {
     // (returns the table entry address) vs >0; entry with zero target (A0 forced 0) vs nonzero
     // target; multi-entry loops with the 0x40 flag OR'd into +0xa. All branches reached.
 
-    pair!(
-        old_flag_section,
-        new_flag_section,
-        ssx3_ee::s13::f_003a8f10__generated,
-        a_c_world_cache_flag_section_objects
-    );
+    pair!(new_flag_section, a_c_world_cache_flag_section_objects);
 
     #[test]
     fn c_world_cache_flag_section_objects_boundary() {
         fakes::boundary_mapped(
-            old_flag_section,
             new_flag_section,
             16,
             &|c, seed| {
@@ -2530,16 +2352,11 @@ mod tests {
     // Branches: flags bit 0 clear (stub call only, v0 untouched) vs set (also delete). Both
     // branches reached; the stub is the real no-op body.
 
-    pair!(
-        old_streamer_dtor,
-        new_streamer_dtor,
-        ssx3_ee::s13::f_003a8fb8__generated,
-        a_c_world_cache_streamer_dtor
-    );
+    pair!(new_streamer_dtor, a_c_world_cache_streamer_dtor);
 
     #[test]
     fn c_world_cache_streamer_dtor_boundary() {
-        fakes::boundary(old_streamer_dtor, new_streamer_dtor, 16, &|c, seed| {
+        fakes::boundary(new_streamer_dtor, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_STREAMER_DTOR);
             put32(c, CFG + CFG_DELETE, 0x2222);
             fill(c, &mut r, OBJ, 0x20 / 4);
@@ -2554,16 +2371,11 @@ mod tests {
     // +0x220 and +0x230, clears +0x240/+0x290 and calls SetView twice with f12=0, then clears
     // +0x2e4/+0x2e0. All paths reached.
 
-    pair!(
-        old_streamer_reset,
-        new_streamer_reset,
-        ssx3_ee::s13::f_003a9188__generated,
-        a_cworldcache_streamer_reset
-    );
+    pair!(new_streamer_reset, a_cworldcache_streamer_reset);
 
     #[test]
     fn cworldcache_streamer_reset_boundary() {
-        fakes::boundary(old_streamer_reset, new_streamer_reset, 8, &|c, seed| {
+        fakes::boundary(new_streamer_reset, 8, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_STREAMER_RESET);
             put32(c, CFG + CFG_SET_VIEW, 0x4444);
             fill(c, &mut r, OBJ, 0x300 / 4);
@@ -2581,15 +2393,13 @@ mod tests {
     // for both sides so the log compares each subtree call's arguments.
 
     pair!(
-        old_release_node,
         new_release_node,
-        ssx3_ee::s13::f_003a9558__generated,
         a_c_world_cache_streamer_release_node_hulls
     );
 
     #[test]
     fn c_world_cache_streamer_release_node_hulls_boundary() {
-        fakes::boundary(old_release_node, new_release_node, 16, &|c, seed| {
+        fakes::boundary(new_release_node, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_RELEASE_NODE);
             put32(c, CFG + CFG_EXPIRE_HULL, 0x1111);
             put32(c, CFG + CFG_RELEASE_NODE_HULLS, 0x2222);

@@ -158,7 +158,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use crate::ssx3_ee::s12;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, SP};
 
     const BASE: u32 = DATA + 0x6f_1000;
@@ -230,7 +229,6 @@ mod tests {
     #[test]
     fn tex_man_build_upload_packet_boundary() {
         fakes::boundary_mapped(
-            |c| observe(c, s12::f_00367db8__generated, A2),
             |c| observe(c, a_upload, A2),
             SEEDS,
             &|c, seed| setup(c, seed, 0x0036_7db8, A2),
@@ -242,7 +240,6 @@ mod tests {
     #[test]
     fn tex_man_build_sprite_packet_boundary() {
         fakes::boundary_mapped(
-            |c| observe(c, s12::f_00367f18__generated, A3),
             |c| observe(c, a_sprite, A3),
             SEEDS,
             &|c, seed| {

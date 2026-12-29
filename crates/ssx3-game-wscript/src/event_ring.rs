@@ -71,7 +71,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
     use crate::difftest::{DATA, fill, maybe_stale};
-    use ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, V0};
 
     const MAGIC: u64 = 0x5e0a_4c0a;
@@ -96,9 +95,8 @@ mod tests {
     /// Queues that are empty, hold one event, wrap round or are full; read positions outside the
     /// ring, negative ones included. Half of the seeds adopt the queue (stale guest bytes under
     /// it).
-    fn compare(entry: u32, original: GuestFn, typed: GuestFn) {
+    fn compare(entry: u32, typed: GuestFn) {
         fakes::boundary_mapped(
-            original,
             typed,
             400,
             &|c, seed| {
@@ -133,19 +131,11 @@ mod tests {
 
     #[test]
     fn event_queue_pop_boundary() {
-        compare(
-            0x0030_c820,
-            |c| drain(c, s10::f_0030c820__generated),
-            |c| drain(c, a_event_queue_pop),
-        );
+        compare(0x0030_c820, |c| drain(c, a_event_queue_pop));
     }
 
     #[test]
     fn event_queue_peek_boundary() {
-        compare(
-            0x0030_c870,
-            |c| drain(c, s10::f_0030c870__generated),
-            |c| drain(c, a_event_queue_peek),
-        );
+        compare(0x0030_c870, |c| drain(c, a_event_queue_peek));
     }
 }

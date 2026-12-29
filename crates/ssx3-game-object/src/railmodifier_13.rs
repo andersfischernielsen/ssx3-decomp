@@ -859,7 +859,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -935,7 +934,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -944,7 +943,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1059,12 +1058,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1074,10 +1068,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1092,100 +1083,90 @@ mod tests {
     // high halves and are forwarded; the pose scratch (position and quaternion) takes identity,
     // fixed, and edge-float values; the tree info carries edge COM and inverse-inertia words.
 
-    pair!(
-        old_roller_modifier_ctor_2,
-        new_roller_modifier_ctor_2,
-        ssx3_ee::s11::f_0035df70__generated,
-        a_roller_modifier_ctor_2
-    );
+    pair!(new_roller_modifier_ctor_2, a_roller_modifier_ctor_2);
 
     #[test]
     fn roller_modifier_ctor_2_boundary() {
         const ENTRY: u32 = 0x0035_df70;
-        fakes::boundary(
-            old_roller_modifier_ctor_2,
-            new_roller_modifier_ctor_2,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, THIS, 0x2c0 / 4);
-                fill(c, &mut r, BODY, 0x80 / 4);
-                fill(c, &mut r, STREAM, 0x40 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                put32(c, THIS + ROLLER_TREE_INFO, BODY);
-                for i in 0..3u32 {
-                    put32(c, BODY + INFO_COM + 4 * i, r.edge_f32());
-                }
-                for i in 0..INFO_INV_MOI_WORDS {
-                    put32(c, BODY + INFO_INV_MOI + 4 * i, r.edge_f32());
-                }
-                put32(c, STREAM, VT);
-                let d1 = match seed % 5 {
-                    0 => 0i16,
-                    1 => 4,
-                    2 => -4,
-                    3 => 0x7ffc,
-                    _ => i16::MIN,
-                };
-                let d2 = match (seed / 5) % 4 {
-                    0 => 0i16,
-                    1 => -8,
-                    2 => 0x7ffc,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(VT + 0x10, d1 as u16);
-                c.bus.write32(VT + 0x14, fakes::FAKE);
-                c.bus.write16(VT + 0x18, d2 as u16);
-                c.bus.write32(VT + 0x1c, fakes::FAKE);
-                put64(
-                    c,
-                    CFG + CFG_WORLD,
-                    high_bits(&mut r, seed) | (FIX + 0x8000) as u64,
-                );
-                put64(
-                    c,
-                    CFG + CFG_SECTION,
-                    high_bits(&mut r, seed + 1) | (FIX + 0x8100) as u64,
-                );
-                put64(
-                    c,
-                    CFG + CFG_MESH,
-                    high_bits(&mut r, seed + 2) | (FIX + 0x8200) as u64,
-                );
-                match seed % 4 {
-                    0 => {
-                        let pose = [0u32, 0, 0, 0, 0, 0, 0, 0x3f80_0000];
-                        for (i, v) in pose.into_iter().enumerate() {
-                            put32(c, CFG + CFG_POSE + 4 * i as u32, v);
-                        }
-                    }
-                    1 => {
-                        let pose = [
-                            0u32,
-                            0x3f80_0000,
-                            0xbf80_0000,
-                            0,
-                            0x3f00_0000,
-                            0x3f00_0000,
-                            0x3f00_0000,
-                            0x3f00_0000,
-                        ];
-                        for (i, v) in pose.into_iter().enumerate() {
-                            put32(c, CFG + CFG_POSE + 4 * i as u32, v);
-                        }
-                    }
-                    _ => {
-                        for i in 0..8u32 {
-                            put32(c, CFG + CFG_POSE + 4 * i, r.edge_f32());
-                        }
+        fakes::boundary(new_roller_modifier_ctor_2, 72, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, THIS, 0x2c0 / 4);
+            fill(c, &mut r, BODY, 0x80 / 4);
+            fill(c, &mut r, STREAM, 0x40 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            put32(c, THIS + ROLLER_TREE_INFO, BODY);
+            for i in 0..3u32 {
+                put32(c, BODY + INFO_COM + 4 * i, r.edge_f32());
+            }
+            for i in 0..INFO_INV_MOI_WORDS {
+                put32(c, BODY + INFO_INV_MOI + 4 * i, r.edge_f32());
+            }
+            put32(c, STREAM, VT);
+            let d1 = match seed % 5 {
+                0 => 0i16,
+                1 => 4,
+                2 => -4,
+                3 => 0x7ffc,
+                _ => i16::MIN,
+            };
+            let d2 = match (seed / 5) % 4 {
+                0 => 0i16,
+                1 => -8,
+                2 => 0x7ffc,
+                _ => i16::MIN,
+            };
+            c.bus.write16(VT + 0x10, d1 as u16);
+            c.bus.write32(VT + 0x14, fakes::FAKE);
+            c.bus.write16(VT + 0x18, d2 as u16);
+            c.bus.write32(VT + 0x1c, fakes::FAKE);
+            put64(
+                c,
+                CFG + CFG_WORLD,
+                high_bits(&mut r, seed) | (FIX + 0x8000) as u64,
+            );
+            put64(
+                c,
+                CFG + CFG_SECTION,
+                high_bits(&mut r, seed + 1) | (FIX + 0x8100) as u64,
+            );
+            put64(
+                c,
+                CFG + CFG_MESH,
+                high_bits(&mut r, seed + 2) | (FIX + 0x8200) as u64,
+            );
+            match seed % 4 {
+                0 => {
+                    let pose = [0u32, 0, 0, 0, 0, 0, 0, 0x3f80_0000];
+                    for (i, v) in pose.into_iter().enumerate() {
+                        put32(c, CFG + CFG_POSE + 4 * i as u32, v);
                     }
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                1 => {
+                    let pose = [
+                        0u32,
+                        0x3f80_0000,
+                        0xbf80_0000,
+                        0,
+                        0x3f00_0000,
+                        0x3f00_0000,
+                        0x3f00_0000,
+                        0x3f00_0000,
+                    ];
+                    for (i, v) in pose.into_iter().enumerate() {
+                        put32(c, CFG + CFG_POSE + 4 * i as u32, v);
+                    }
+                }
+                _ => {
+                    for i in 0..8u32 {
+                        put32(c, CFG + CFG_POSE + 4 * i, r.edge_f32());
+                    }
+                }
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- RollerModifier_ctor. ------------------------------------------------------------------
@@ -1195,12 +1176,7 @@ mod tests {
     // instance flags word and the gp default constants are random; the whole 64-bit `self`,
     // `rdata`, `ii` and `ci` lanes (noncanonical high halves) are forwarded to the member callees.
 
-    pair!(
-        old_roller_modifier_ctor,
-        new_roller_modifier_ctor,
-        ssx3_ee::s11::f_0035da70__generated,
-        a_roller_modifier_ctor
-    );
+    pair!(new_roller_modifier_ctor, a_roller_modifier_ctor);
 
     fn put_pose(c: &mut Cpu, r: &mut Rng, at: u32, seed: u32) {
         let pose: [u32; 8] = match seed % 4 {
@@ -1225,41 +1201,36 @@ mod tests {
     #[test]
     fn roller_modifier_ctor_boundary() {
         const ENTRY: u32 = 0x0035_da70;
-        fakes::boundary(
-            old_roller_modifier_ctor,
-            new_roller_modifier_ctor,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, THIS, 0x2c0 / 4);
-                fill(c, &mut r, BODY, 0x80 / 4);
-                fill(c, &mut r, II, 0x80 / 4);
-                fill(c, &mut r, RDATA, 0x20 / 4);
-                fill(c, &mut r, CI, 0x20 / 4);
-                fill(c, &mut r, INST, 0x80 / 4);
-                put32(c, THIS + ROLLER_TREE_INFO, BODY);
-                put32(c, II + II_INSTANCE, INST);
-                put32(c, II + II_SPHERE_TREE, FIX + 0x8300);
-                for i in 0..3u32 {
-                    put32(c, BODY + INFO_COM + 4 * i, r.edge_f32());
-                }
-                for i in 0..INFO_INV_MOI_WORDS {
-                    put32(c, BODY + INFO_INV_MOI + 4 * i, r.edge_f32());
-                }
-                put32(c, RDATA + RDATA_MASS, r.edge_f32());
-                put32(c, RDATA + RDATA_ELAST, r.edge_f32());
-                put_pose(c, &mut r, CFG + CFG_POSE_A, seed);
-                put_pose(c, &mut r, CFG + CFG_POSE, seed / 4);
-                let gp = c.g[GP][0] as u32;
-                put32(c, gp - GP_DEFAULT_CONTACT_ELASTIC, r.f32(2.0));
-                put32(c, gp - GP_DEFAULT_CONTACT_FRICTION, r.f32(2.0));
-                put32(c, gp - GP_DEFAULT_STOP_SPEED, r.f32(300.0));
-                c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | RDATA as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | II as u64;
-                c.g[A3][0] = high_bits(&mut r, seed / 5) | CI as u64;
-            },
-        );
+        fakes::boundary(new_roller_modifier_ctor, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, THIS, 0x2c0 / 4);
+            fill(c, &mut r, BODY, 0x80 / 4);
+            fill(c, &mut r, II, 0x80 / 4);
+            fill(c, &mut r, RDATA, 0x20 / 4);
+            fill(c, &mut r, CI, 0x20 / 4);
+            fill(c, &mut r, INST, 0x80 / 4);
+            put32(c, THIS + ROLLER_TREE_INFO, BODY);
+            put32(c, II + II_INSTANCE, INST);
+            put32(c, II + II_SPHERE_TREE, FIX + 0x8300);
+            for i in 0..3u32 {
+                put32(c, BODY + INFO_COM + 4 * i, r.edge_f32());
+            }
+            for i in 0..INFO_INV_MOI_WORDS {
+                put32(c, BODY + INFO_INV_MOI + 4 * i, r.edge_f32());
+            }
+            put32(c, RDATA + RDATA_MASS, r.edge_f32());
+            put32(c, RDATA + RDATA_ELAST, r.edge_f32());
+            put_pose(c, &mut r, CFG + CFG_POSE_A, seed);
+            put_pose(c, &mut r, CFG + CFG_POSE, seed / 4);
+            let gp = c.g[GP][0] as u32;
+            put32(c, gp - GP_DEFAULT_CONTACT_ELASTIC, r.f32(2.0));
+            put32(c, gp - GP_DEFAULT_CONTACT_FRICTION, r.f32(2.0));
+            put32(c, gp - GP_DEFAULT_STOP_SPEED, r.f32(300.0));
+            c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | RDATA as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | II as u64;
+            c.g[A3][0] = high_bits(&mut r, seed / 5) | CI as u64;
+        });
     }
 
     // --- RollerModifier_CollideWorld. ----------------------------------------------------------
@@ -1274,70 +1245,60 @@ mod tests {
         }
     }
 
-    pair_void!(
-        old_roller_modifier_collide,
-        new_roller_modifier_collide,
-        ssx3_ee::s11::f_0035edc8__generated,
-        a_roller_modifier_collide
-    );
+    pair_void!(new_roller_modifier_collide, a_roller_modifier_collide);
 
     #[test]
     fn roller_modifier_collide_boundary() {
         const ENTRY: u32 = 0x0035_edc8;
-        fakes::boundary(
-            old_roller_modifier_collide,
-            new_roller_modifier_collide,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, THIS, 0x2c0 / 4);
-                // Body words: position, momenta, world inverse inertia, velocity, angular velocity.
-                put_floats(c, &mut r, THIS + 0x14, 3, 2.0);
-                put_floats(c, &mut r, THIS + 0x30, 0x80 / 4 + 0x20, 8.0);
-                put32(c, THIS + ROLLER_INV_M, r.f32(2.0).max(0x3f00_0000));
-                put32(
-                    c,
-                    THIS + ROLLER_STOP_SPEED,
-                    if seed % 3 == 0 {
-                        0
-                    } else {
-                        1000.0f32.to_bits()
-                    },
-                );
-                put32(
-                    c,
-                    THIS + ROLLER_LIFE,
-                    [0.0f32, 3.0, 7.0][(seed / 3) as usize % 3].to_bits(),
-                );
-                let depth = match seed % 4 {
-                    0 => (-1.0f32).to_bits(),
-                    _ => (0.5 + (seed % 7) as f32).to_bits(),
-                };
-                put32(c, CFG + CFG_DEPTH, depth);
-                put32(
-                    c,
-                    CFG + CFG_RADIUS,
-                    if seed % 5 == 0 {
-                        0x3f80_0000
-                    } else {
-                        0x3e80_0000
-                    },
-                );
-                put_floats(c, &mut r, CFG + CFG_HIT, 8, 6.0);
-                put64(
-                    c,
-                    CFG + CFG_NASH,
-                    high_bits(&mut r, seed + 1) | (FIX + 0x8400) as u64,
-                );
-                let gp = c.g[GP][0] as u32;
-                put32(c, gp - GP_COLLIDE_DAMPING, 0x3f79_999a);
-                put32(c, gp - GP_COLLIDE_TICK, 0x3c88_8889);
-                c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_roller_modifier_collide, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, THIS, 0x2c0 / 4);
+            // Body words: position, momenta, world inverse inertia, velocity, angular velocity.
+            put_floats(c, &mut r, THIS + 0x14, 3, 2.0);
+            put_floats(c, &mut r, THIS + 0x30, 0x80 / 4 + 0x20, 8.0);
+            put32(c, THIS + ROLLER_INV_M, r.f32(2.0).max(0x3f00_0000));
+            put32(
+                c,
+                THIS + ROLLER_STOP_SPEED,
+                if seed % 3 == 0 {
+                    0
+                } else {
+                    1000.0f32.to_bits()
+                },
+            );
+            put32(
+                c,
+                THIS + ROLLER_LIFE,
+                [0.0f32, 3.0, 7.0][(seed / 3) as usize % 3].to_bits(),
+            );
+            let depth = match seed % 4 {
+                0 => (-1.0f32).to_bits(),
+                _ => (0.5 + (seed % 7) as f32).to_bits(),
+            };
+            put32(c, CFG + CFG_DEPTH, depth);
+            put32(
+                c,
+                CFG + CFG_RADIUS,
+                if seed % 5 == 0 {
+                    0x3f80_0000
+                } else {
+                    0x3e80_0000
+                },
+            );
+            put_floats(c, &mut r, CFG + CFG_HIT, 8, 6.0);
+            put64(
+                c,
+                CFG + CFG_NASH,
+                high_bits(&mut r, seed + 1) | (FIX + 0x8400) as u64,
+            );
+            let gp = c.g[GP][0] as u32;
+            put32(c, gp - GP_COLLIDE_DAMPING, 0x3f79_999a);
+            put32(c, gp - GP_COLLIDE_TICK, 0x3c88_8889);
+            c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- VramHeap_FreeTextureBlocks. -----------------------------------------------------------
@@ -1358,36 +1319,29 @@ mod tests {
     }
 
     pair_void!(
-        old_vram_heap_free_texture_blocks,
         new_vram_heap_free_texture_blocks,
-        ssx3_ee::s12::f_00366e30__generated,
         a_vram_heap_free_texture_blocks
     );
 
     #[test]
     fn vram_heap_free_texture_blocks_boundary() {
         const ENTRY: u32 = 0x0036_6e30;
-        fakes::boundary(
-            old_vram_heap_free_texture_blocks,
-            new_vram_heap_free_texture_blocks,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, HEAP, 0x2400 / 4);
-                fill(c, &mut r, TABLE, 0x40 / 4);
-                fill(c, &mut r, BLOCKS, (8 * 0x100) / 4);
-                let idx = seed % 8;
-                let blk = BLOCKS + 0x100 * idx;
-                put32(c, TABLE + 4 * idx, blk);
-                let id0 = pick_id(&mut r, (seed / 2) % 6);
-                let id1 = pick_id(&mut r, (seed / 12) % 6);
-                put32(c, blk + TEXTURE_BLOCK_ID0, id0);
-                put32(c, blk + TEXTURE_BLOCK_ID1, id1);
-                c.g[A0][0] = high_bits(&mut r, seed) | HEAP as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | idx as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_vram_heap_free_texture_blocks, 72, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, HEAP, 0x2400 / 4);
+            fill(c, &mut r, TABLE, 0x40 / 4);
+            fill(c, &mut r, BLOCKS, (8 * 0x100) / 4);
+            let idx = seed % 8;
+            let blk = BLOCKS + 0x100 * idx;
+            put32(c, TABLE + 4 * idx, blk);
+            let id0 = pick_id(&mut r, (seed / 2) % 6);
+            let id1 = pick_id(&mut r, (seed / 12) % 6);
+            put32(c, blk + TEXTURE_BLOCK_ID0, id0);
+            put32(c, blk + TEXTURE_BLOCK_ID1, id1);
+            c.g[A0][0] = high_bits(&mut r, seed) | HEAP as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | idx as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

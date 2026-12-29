@@ -642,7 +642,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{adopt_stale, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::WScriptMan;
@@ -769,11 +768,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         if !begin_fake(c) {
             return;
@@ -792,11 +787,7 @@ mod tests {
 
     fn fake_attach(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_attach),
-                ssx3_ee::s10::f_002fae38__generated,
-            );
+            return fall_back(c, prev_cell(fake_attach));
         }
         if !begin_fake(c) {
             return;
@@ -817,11 +808,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         if !begin_fake(c) {
             return;
@@ -832,11 +819,7 @@ mod tests {
 
     fn fake_deadfade_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_deadfade_ctor),
-                ssx3_ee::s11::f_00350750__generated,
-            );
+            return fall_back(c, prev_cell(fake_deadfade_ctor));
         }
         if !begin_fake(c) {
             return;
@@ -848,11 +831,7 @@ mod tests {
 
     fn fake_flex_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_flex_ctor),
-                ssx3_ee::s11::f_00346350__generated,
-            );
+            return fall_back(c, prev_cell(fake_flex_ctor));
         }
         if !begin_fake(c) {
             return;
@@ -864,11 +843,7 @@ mod tests {
 
     fn fake_move_node(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_move_node),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_move_node));
         }
         if !begin_fake(c) {
             return;
@@ -879,11 +854,7 @@ mod tests {
 
     fn fake_add_roller(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_add_roller),
-                ssx3_ee::s11::f_00355db8__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_roller));
         }
         if !begin_fake(c) {
             return;
@@ -895,11 +866,7 @@ mod tests {
 
     fn fake_add_spline(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_add_spline),
-                ssx3_ee::s11::f_00355b30__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_spline));
         }
         if !begin_fake(c) {
             return;
@@ -911,11 +878,7 @@ mod tests {
 
     fn fake_can_open(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_can_open),
-                ssx3_ee::s04::f_001e3570__generated,
-            );
+            return fall_back(c, prev_cell(fake_can_open));
         }
         if !begin_fake(c) {
             return;
@@ -926,11 +889,7 @@ mod tests {
 
     fn fake_register_int(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_register_int),
-                ssx3_ee::s05::f_00226610__generated,
-            );
+            return fall_back(c, prev_cell(fake_register_int));
         }
         if !begin_fake(c) {
             return;
@@ -942,68 +901,26 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_6574, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x001e_3570, fake_can_open, prev_cell(fake_can_open));
+            hook(0x0022_6610, fake_register_int, prev_cell(fake_register_int));
+            hook(0x002f_ae38, fake_attach, prev_cell(fake_attach));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E3570),
-                fake_can_open,
-                prev_cell(fake_can_open),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00226610),
-                fake_register_int,
-                prev_cell(fake_register_int),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FAE38),
-                fake_attach,
-                prev_cell(fake_attach),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00350750),
+                0x0035_0750,
                 fake_deadfade_ctor,
                 prev_cell(fake_deadfade_ctor),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00346350),
-                fake_flex_ctor,
-                prev_cell(fake_flex_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_move_node,
-                prev_cell(fake_move_node),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355DB8),
-                fake_add_roller,
-                prev_cell(fake_add_roller),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355B30),
-                fake_add_spline,
-                prev_cell(fake_add_spline),
-            );
+            hook(0x0034_6350, fake_flex_ctor, prev_cell(fake_flex_ctor));
+            hook(0x0014_06c0, fake_move_node, prev_cell(fake_move_node));
+            hook(0x0035_5db8, fake_add_roller, prev_cell(fake_add_roller));
+            hook(0x0035_5b30, fake_add_spline, prev_cell(fake_add_spline));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-                c.bus.write64(RESULT_PC, c.pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1226,16 +1143,11 @@ mod tests {
     // call; registered slot pointer high bits; unwinds at MEM_copy, canOpen and the registration
     // call; whole 64-bit out pointer.
 
-    pair!(
-        old_career_check,
-        new_career_check,
-        ssx3_ee::s10::f_00307020__generated,
-        a_wscript_fn_career_check
-    );
+    pair!(new_career_check, a_wscript_fn_career_check);
 
     #[test]
     fn wscript_fn_career_check_boundary() {
-        fakes::boundary(old_career_check, new_career_check, 256, &|c, seed| {
+        fakes::boundary(new_career_check, 256, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CAREER);
             seed_common(c, &mut r);
             let initialized = seed % 2 == 1;
@@ -1299,16 +1211,11 @@ mod tests {
     // 0/nonzero/high-only; allocation whole lane and constructor buffer journal; unwinds at
     // MEM_copy, attach, alloc and constructor; nil copy and whole 64-bit out.
 
-    pair!(
-        old_dead_fade,
-        new_dead_fade,
-        ssx3_ee::s10::f_002fc5d8__generated,
-        a_world_obj_factory_dead_fade
-    );
+    pair!(new_dead_fade, a_world_obj_factory_dead_fade);
 
     #[test]
     fn world_obj_factory_dead_fade_boundary() {
-        fakes::boundary(old_dead_fade, new_dead_fade, 256, &|c, seed| {
+        fakes::boundary(new_dead_fade, 256, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_DEAD_FADE);
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;
@@ -1356,16 +1263,11 @@ mod tests {
     // 0/nonzero/high-only; allocation whole lane and constructor 10-word buffer journal; unwinds
     // at MEM_copy, attach, alloc and constructor; nil copy and whole 64-bit out.
 
-    pair!(
-        old_flex_bridge,
-        new_flex_bridge,
-        ssx3_ee::s10::f_002fcdc8__generated,
-        a_world_obj_factory_flex_bridge
-    );
+    pair!(new_flex_bridge, a_world_obj_factory_flex_bridge);
 
     #[test]
     fn world_obj_factory_flex_bridge_boundary() {
-        fakes::boundary(old_flex_bridge, new_flex_bridge, 256, &|c, seed| {
+        fakes::boundary(new_flex_bridge, 256, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FLEX_BRIDGE);
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;
@@ -1427,16 +1329,11 @@ mod tests {
     // 5-word buffer journal; unwinds at MEM_copy, query and addRoller; nil copy and whole 64-bit
     // out.
 
-    pair!(
-        old_roller,
-        new_roller,
-        ssx3_ee::s10::f_002fd250__generated,
-        a_wscript_fn_add_roller_modifier
-    );
+    pair!(new_roller, a_wscript_fn_add_roller_modifier);
 
     #[test]
     fn wscript_fn_add_roller_modifier_boundary() {
-        fakes::boundary(old_roller, new_roller, 256, &|c, seed| {
+        fakes::boundary(new_roller, 256, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_ROLLER);
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;
@@ -1478,16 +1375,11 @@ mod tests {
     // 13-word buffer journal; unwinds at MEM_copy, query and addSpline; nil copy and whole 64-bit
     // out.
 
-    pair!(
-        old_multi,
-        new_multi,
-        ssx3_ee::s10::f_002fe0c0__generated,
-        a_wscript_add_multi_spline_modifier
-    );
+    pair!(new_multi, a_wscript_add_multi_spline_modifier);
 
     #[test]
     fn wscript_add_multi_spline_modifier_boundary() {
-        fakes::boundary(old_multi, new_multi, 256, &|c, seed| {
+        fakes::boundary(new_multi, 256, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_MULTI);
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;

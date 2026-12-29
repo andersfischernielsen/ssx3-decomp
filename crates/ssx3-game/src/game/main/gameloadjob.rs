@@ -5,7 +5,6 @@
 //! `EAThread_Yield`.
 
 use crate::call::{Callee, Flow, JOB_RA, Unwound, call_ptr};
-use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::exec::Ctx;
@@ -17,15 +16,9 @@ pub(crate) const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
 /// The `cCrowdMan2d` and `cGameViewMan` constructors: the two
 /// direct (same-shard) calls of `cGame_load`.
-pub(crate) const CROWD_MAN_2D_CTOR: Callee = Callee {
-    addr: 0x0022_9180,
-    f: ee::s05::CrowdMan2d_ctor,
-};
+pub(crate) const CROWD_MAN_2D_CTOR: Callee = Callee { addr: 0x0022_9180 };
 
-pub(crate) const GAME_VIEW_MAN_CTOR: Callee = Callee {
-    addr: 0x0022_e3b8,
-    f: ee::s05::GameViewMan_ctor,
-};
+pub(crate) const GAME_VIEW_MAN_CTOR: Callee = Callee { addr: 0x0022_e3b8 };
 
 pub(crate) const LOAD_PROGRESS_BEGIN: u32 = 0x0031_7530;
 
@@ -731,49 +724,18 @@ mod tests {
         let mut total = 0;
         for seed in 0..seeds {
             let (b, calls_b, skip) = run(typed, seed);
-            if vectors::replay() {
-                total += calls_b.len();
-                let mut outcome = vectors::Digest::default();
-                calls_b.iter().flatten().for_each(|v| outcome.u64(*v));
-                outcome.ram(&b, &[skip]);
-                vectors::check_outcome(seed, &outcome);
-                continue;
-            }
-            let (a, calls_a, _) = run(ssx3_ee::s05::f_0022ebc8__generated, seed);
-            total += calls_a.len();
-            assert_eq!(calls_a.len(), calls_b.len(), "seed {seed}: number of calls");
-            for (i, (x, y)) in calls_a.iter().zip(&calls_b).enumerate() {
-                assert!(
-                    crate::difftest::same_call(x, y),
-                    "seed {seed}: call {i}: {x:x?} vs {y:x?}"
-                );
-            }
-            let mut diffs = Vec::new();
-            for page in (0..a.bus.ram.len().min(b.bus.ram.len()) / 4096).filter(|p| {
-                a.bus.dirty[p / 64] >> (p % 64) & 1 != 0 || b.bus.dirty[p / 64] >> (p % 64) & 1 != 0
-            }) {
-                for i in (page * 4096..page * 4096 + 4096).step_by(4) {
-                    if !skip.contains(&(i as u32)) && a.bus.ram[i..i + 4] != b.bus.ram[i..i + 4] {
-                        diffs.push(format!(
-                            "ram {i:#x}: {:02x?} vs {:02x?}",
-                            &a.bus.ram[i..i + 4],
-                            &b.bus.ram[i..i + 4]
-                        ));
-                    }
-                }
-            }
-            assert!(
-                diffs.is_empty(),
-                "seed {seed}: {:#?}",
-                &diffs[..diffs.len().min(8)]
-            );
+            total += calls_b.len();
+            let mut outcome = vectors::Digest::default();
+            calls_b.iter().flatten().for_each(|v| outcome.u64(*v));
+            outcome.ram(&b, &[skip]);
+            vectors::check_outcome(seed, &outcome);
         }
         assert!(total > 0, "no calls recorded");
     }
 
-    /// The typed `cGame_load` against the generated body over the machines of [`setup`]: the same
-    /// guest calls with the same arguments (a0..a3, f12, f13) in the same order and the same RAM
-    /// outside the stack window. Runs in a child process: the function table is empty so every
+    /// The typed `cGame_load` over the machines of [`setup`] against the recorded outcome: its
+    /// guest calls with their arguments (a0..a3, f12, f13) in order and the RAM outside the stack
+    /// window. Runs in a child process: the function table is empty so every
     /// callee lands in the recorder (the yield calls are not recorded: the typed code sleeps).
     #[test]
     fn game_module_load_typed_matches() {

@@ -916,7 +916,6 @@ mod tests {
     const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -981,7 +980,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -990,7 +989,7 @@ mod tests {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
                     $(hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );)*
@@ -1143,7 +1142,6 @@ mod tests {
         const VT_IS_COMPUTER_FN: u32 = 0x0014_0bc8;
         const VT_GET_POSITION_FN: u32 = 0x0014_08f0;
         fakes::boundary(
-            ssx3_ee::s08::f_002a0a30__generated,
             a_ssx_audio_system_speech_rider_collision,
             280,
             &|c, seed| {
@@ -1373,7 +1371,6 @@ mod tests {
     fn ssx_audio_system_calc_surface_loop_group2_boundary() {
         const AI_INDEX_FN: u32 = 0x0014_0b80;
         fakes::boundary(
-            ssx3_ee::s07::f_00293948__generated,
             a_ssx_audio_system_calc_surface_loop_group2,
             240,
             &|c, seed| {
@@ -1530,7 +1527,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_trick_points_tick_boundary() {
         fakes::boundary(
-            ssx3_ee::s08::f_0029a7d8__generated,
             a_ssx_audio_system_play_trick_points_tick,
             320,
             &|c, seed| {
@@ -1636,23 +1632,18 @@ mod tests {
     fn ini_parser_skip_whitespace_boundary() {
         const PARSER: u32 = DATA + 0x20000;
         const TEXT: u32 = DATA + 0x21000;
-        fakes::boundary(
-            ssx3_ee::s08::f_002a78f8__generated,
-            a_ini_parser_skip_whitespace,
-            300,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x002a_78f8, 0x002a_78f8);
-                put32(c, PARSER + INI_PARSER_CURSOR, TEXT);
-                let len = seed % 24;
-                let set = b" \t\n\r\t ;/#[a=";
-                for i in 0..len {
-                    let k = r.next_u32() as usize % if seed % 3 == 0 { 6 } else { set.len() };
-                    c.bus.write8(TEXT + i, set[k]);
-                }
-                c.bus.write8(TEXT + len, 0);
-                c.g[A0][0] = sx(PARSER);
-            },
-        );
+        fakes::boundary(a_ini_parser_skip_whitespace, 300, &|c, seed| {
+            let mut r = base(c, seed, 0x002a_78f8, 0x002a_78f8);
+            put32(c, PARSER + INI_PARSER_CURSOR, TEXT);
+            let len = seed % 24;
+            let set = b" \t\n\r\t ;/#[a=";
+            for i in 0..len {
+                let k = r.next_u32() as usize % if seed % 3 == 0 { 6 } else { set.len() };
+                c.bus.write8(TEXT + i, set[k]);
+            }
+            c.bus.write8(TEXT + len, 0);
+            c.g[A0][0] = sx(PARSER);
+        });
     }
     /// The bank-manager words [`MgrWord`] picks by offset sit where the typed audio system names
     /// them.

@@ -774,10 +774,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_23`).
     const GATE: u32 = DATA + 0x3a00;
@@ -813,33 +811,21 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view_matrices),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view_matrices));
         }
         fakes::fake_call(c, UPDATE_VIEW_MATRICES);
     }
 
     fn fake_spr_stream_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_stream_begin_block),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_stream_begin_block));
         }
         fakes::fake_call(c, SPR_STREAM_BEGIN_BLOCK);
     }
 
     fn fake_spr_stream_end_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_stream_end_block),
-                ssx3_ee::s12::f_0038f668__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_stream_end_block));
         }
         fakes::fake_call(c, SPR_STREAM_END_BLOCK);
     }
@@ -848,17 +834,17 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
+                0x0037_d968,
                 fake_update_view_matrices,
                 prev_cell(fake_update_view_matrices),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
+                0x0038_f460,
                 fake_spr_stream_begin_block,
                 prev_cell(fake_spr_stream_begin_block),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
+                0x0038_f668,
                 fake_spr_stream_end_block,
                 prev_cell(fake_spr_stream_end_block),
             );
@@ -866,12 +852,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -905,7 +886,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_v72_boundary() {
         install_fakes();
-        fakes::boundary(old_v72, new_v72, 80, &|c, seed| {
+        fakes::boundary(new_v72, 80, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_V72);
             let n = (seed % 5) as u32;
             let tex_neg = ((seed / 5) % 2) == 1;
@@ -1016,7 +997,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_begin_tri_strip_boundary() {
         install_fakes();
-        fakes::boundary(old_begin, new_begin, 40, &|c, seed| {
+        fakes::boundary(new_begin, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_BEGIN);
             let flag_zero = seed % 2 == 0;
             let tex_neg = (seed / 2) % 2 == 1;
@@ -1071,7 +1052,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_end_tri_strip_boundary() {
         install_fakes();
-        fakes::boundary(old_end, new_end, 40, &|c, seed| {
+        fakes::boundary(new_end, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_END);
             let ring_full = seed % 2 == 1;
             let count = if ring_full {
@@ -1105,22 +1086,7 @@ mod tests {
         });
     }
 
-    pair!(
-        old_v72,
-        new_v72,
-        ssx3_ee::s12::f_00379bd0__generated,
-        a_ps2_graphics_man_v72
-    );
-    pair!(
-        old_begin,
-        new_begin,
-        ssx3_ee::s12::f_0037a260__generated,
-        a_ps2_graphics_man_begin_tri_strip
-    );
-    pair!(
-        old_end,
-        new_end,
-        ssx3_ee::s12::f_0037a430__generated,
-        a_ps2_graphics_man_end_tri_strip
-    );
+    pair!(new_v72, a_ps2_graphics_man_v72);
+    pair!(new_begin, a_ps2_graphics_man_begin_tri_strip);
+    pair!(new_end, a_ps2_graphics_man_end_tri_strip);
 }

@@ -521,7 +521,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_game_base::vbase::adopt_vbase;
 
@@ -593,11 +592,7 @@ mod tests {
 
     fn fake_game_process_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_process_ctor),
-                ssx3_ee::s11::f_00354648__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_process_ctor));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_BASE_RET);
         c.pc = if c.bus.read32(CFG + CFG_BASE_UNWIND) != 0 {
@@ -609,11 +604,7 @@ mod tests {
 
     fn fake_save_viewport(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_save_viewport),
-                ssx3_ee::s09::f_002eaa28__generated,
-            );
+            return fall_back(c, prev_cell(fake_save_viewport));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_SAVE_RET);
         c.pc = if c.bus.read32(CFG + CFG_SAVE_UNWIND) != 0 {
@@ -625,11 +616,7 @@ mod tests {
 
     fn fake_fx_trail_set_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fx_trail_set_flag),
-                ssx3_ee::s13::f_00392de8__generated,
-            );
+            return fall_back(c, prev_cell(fake_fx_trail_set_flag));
         }
         c.g[V0][0] = 0;
         c.pc = if c.bus.read32(CFG + CFG_FLAG_UNWIND) != 0 {
@@ -641,11 +628,7 @@ mod tests {
 
     fn fake_fx_trail_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fx_trail_add),
-                ssx3_ee::s13::f_00392d90__generated,
-            );
+            return fall_back(c, prev_cell(fake_fx_trail_add));
         }
         let color = c.g[A1][0] as u32;
         let size = c.g[A2][0] as u32;
@@ -667,11 +650,7 @@ mod tests {
 
     fn fake_rider_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_main_state),
-                ssx3_ee::s00::f_0011fe98__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_main_state));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_STATE);
         c.pc = if c.bus.read32(CFG + CFG_STATE_UNWIND) != 0 {
@@ -685,27 +664,23 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354648),
+                0x0035_4648,
                 fake_game_process_ctor,
                 prev_cell(fake_game_process_ctor),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EAA28),
+                0x002e_aa28,
                 fake_save_viewport,
                 prev_cell(fake_save_viewport),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392DE8),
+                0x0039_2de8,
                 fake_fx_trail_set_flag,
                 prev_cell(fake_fx_trail_set_flag),
             );
+            hook(0x0039_2d90, fake_fx_trail_add, prev_cell(fake_fx_trail_add));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392D90),
-                fake_fx_trail_add,
-                prev_cell(fake_fx_trail_add),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+                0x0011_fe98,
                 fake_rider_main_state,
                 prev_cell(fake_rider_main_state),
             );
@@ -727,75 +702,42 @@ mod tests {
         r
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ea670__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_ctor(c: &mut Cpu) {
         a_c_cut_scene_transition_man_ctor(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_start_in(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ea6b8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_start_in(c: &mut Cpu) {
         a_c_cut_scene_transition_man_start_in(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_start_out(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ea780__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_start_out(c: &mut Cpu) {
         a_c_cut_scene_transition_man_start_out(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_force_on(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ea860__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_force_on(c: &mut Cpu) {
         a_c_cut_scene_transition_man_force_on(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_set_paused(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ea8b8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_set_paused(c: &mut Cpu) {
         a_c_cut_scene_transition_man_set_paused(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_reset(c: &mut Cpu) {
-        ssx3_ee::s09::f_002eadc0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_reset(c: &mut Cpu) {
         a_rider_base_reset_power_up_trail(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s09::f_002eadd0__generated(c);
-    }
     fn new_update(c: &mut Cpu) {
         a_rider_base_update_power_up_trail(c);
     }
@@ -806,7 +748,7 @@ mod tests {
 
     #[test]
     fn c_cut_scene_transition_man_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 36, &|c, seed| {
+        fakes::boundary(new_ctor, 36, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CTOR);
             fill(c, &mut r, THIS, 0x40 / 4);
             put64(c, CFG + CFG_BASE_RET, full64(&mut r));
@@ -829,7 +771,7 @@ mod tests {
 
     #[test]
     fn c_cut_scene_transition_man_start_in_boundary() {
-        fakes::boundary(old_start_in, new_start_in, 36, &|c, seed| {
+        fakes::boundary(new_start_in, 36, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_START_IN);
             fill(c, &mut r, THIS, 0x40 / 4);
             let state = [
@@ -877,7 +819,6 @@ mod tests {
     #[test]
     fn c_cut_scene_transition_man_start_out_boundary() {
         fakes::boundary_mapped(
-            old_start_out,
             new_start_out,
             36,
             &|c, seed| {
@@ -913,7 +854,7 @@ mod tests {
 
     #[test]
     fn c_cut_scene_transition_man_force_on_boundary() {
-        fakes::boundary(old_force_on, new_force_on, 40, &|c, seed| {
+        fakes::boundary(new_force_on, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FORCE_ON);
             fill(c, &mut r, THIS, 0x80 / 4);
             fill(c, &mut r, APP, 0x1200 / 4);
@@ -956,7 +897,6 @@ mod tests {
     #[test]
     fn c_cut_scene_transition_man_set_paused_boundary() {
         fakes::boundary_mapped(
-            old_set_paused,
             new_set_paused,
             36,
             &|c, seed| {
@@ -999,7 +939,6 @@ mod tests {
     #[test]
     fn rider_base_reset_power_up_trail_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             16,
             &|c, seed| {
@@ -1026,7 +965,7 @@ mod tests {
 
     #[test]
     fn rider_base_update_power_up_trail_boundary() {
-        fakes::boundary(old_update, new_update, 48, &|c, seed| {
+        fakes::boundary(new_update, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_UPDATE);
             fill(c, &mut r, THIS, 0x180 / 4);
             fill(c, &mut r, RIDER, 0x900 / 4);

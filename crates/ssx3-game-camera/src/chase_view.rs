@@ -621,12 +621,10 @@ pub(crate) mod tests {
         DATA, GAME_GP, RA as CALLER, SP as STACK, adopt_stale, elf_image, fakes, fill, fresh,
         put_vec,
     };
-    use crate::ssx3_ee::{s00, s01, s02, s10};
     use ssx3_ee_rt::cpu::reg::{A3, RA, SP, T0, T1, T2, T3};
     use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
     use ssx3_game_base::camera_target::RiderCameraTarget;
     use std::cell::Cell;
-    use std::ptr::addr_of_mut;
 
     const TARGET_PTR: u32 = 0x30;
     const LOOK: u32 = 0x20;
@@ -747,12 +745,12 @@ pub(crate) mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $pc:expr;)*)=>{
             $(fn $name(c:&mut Cpu) {
                 if c.bus.read32(GATE)!=MAGIC {
-                    return fakes::fall_back(c,fakes::prev_cell($name),$shard::$body);
+                    return fakes::fall_back(c,fakes::prev_cell($name));
                 }
                 callee(c,$pc);
             })*
             fn hook() {
-                $(fakes::hook(addr_of_mut!($shard::$slot),$name,fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)),$name,fakes::prev_cell($name));)*
             }
         };
     }
@@ -800,6 +798,13 @@ pub(crate) mod tests {
         put_vec(c, WORLD_UP.0, [0, 0, ONE.0, 0]);
     }
 
+    /// The target's vtable entry at `slot` as the game has it (`0x45b7a8`: every delta 0),
+    /// over the synthetic image.
+    pub(crate) fn target_slot(c: &mut Cpu, slot: u32, method: u32) {
+        c.bus.write16(0x45b7a8 + slot, 0);
+        c.bus.write32(0x45b7a8 + slot + 4, method);
+    }
+
     fn folded(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         match r[0] {
             0x15f568 | 0x11ff48 | 0x15f5f8 | 0x15f5b0 => fakes::Map::Drop(0),
@@ -833,14 +838,18 @@ pub(crate) mod tests {
         macro_rules! getter {
             ($name:ident,$shard:ident,$slot:ident,$generated:ident) => {
                 fn $name(c: &mut Cpu) {
-                    let body = $shard::$generated;
+                    let body = ssx3_game_base::difftest::fakes::deleted_body;
                     if c.bus.read32(GATE) == MAGIC {
                         body(c)
                     } else {
-                        fakes::fall_back(c, fakes::prev_cell($name), body)
+                        fakes::fall_back(c, fakes::prev_cell($name))
                     }
                 }
-                fakes::hook(addr_of_mut!($shard::$slot), $name, fakes::prev_cell($name));
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!($shard::$slot)),
+                    $name,
+                    fakes::prev_cell($name),
+                );
             };
         }
         getter!(position, s01, OVERRIDE_0015F568, f_0015f568__generated);
@@ -864,7 +873,6 @@ pub(crate) mod tests {
             .collect();
         ENTRIES.with(|pair| pair.set(Some([old, typed])));
         fakes::boundary_mapped(
-            |c| run(c, 0),
             |c| run(c, 1),
             cases.len() as u32,
             &|c, seed| {
@@ -1090,21 +1098,27 @@ pub(crate) mod tests {
         }
     }
 
+    /// The typed read's position and its `a1`/`a2` are the outcome.
     #[test]
     fn hips_matches_rider_get_hips_position() {
-        for index in [0, 1, 7, 19] {
+        use crate::difftest::vectors::{self, Digest};
+        for (n, index) in [0, 1, 7, 19].into_iter().enumerate() {
             let mut c = fresh();
             apply_machine(&mut c, 0x11ff48, index);
             skeleton(&mut c, index);
             abi::set_reg(&mut c, A0, 0xaecd_abed_0000_0000 | u64::from(STATE));
             abi::set_word(&mut c, A1, RIDER);
-            s00::f_0011ff48__generated(&mut c);
-            let expected = c.bus.read128(STATE);
-            let leftover = [abi::reg(&c, A1), abi::reg(&c, A2)];
             abi::set_word(&mut c, A1, RIDER);
             abi::set_word(&mut c, A2, 0x1234);
-            assert_eq!(hips(&mut c, Addr(RIDER)).to_bits(), expected);
-            assert_eq!([abi::reg(&c, A1), abi::reg(&c, A2)], leftover);
+            let hip = hips(&mut c, Addr(RIDER)).to_bits();
+            let regs = [abi::reg(&c, A1), abi::reg(&c, A2)];
+            let mut d = Digest::default();
+            d.u64(hip as u64);
+            d.u64((hip >> 64) as u64);
+            for r in regs {
+                d.u64(r);
+            }
+            vectors::check_outcome(n as u32, &d);
         }
     }
 
@@ -1138,7 +1152,7 @@ pub(crate) mod tests {
     fn check_distance_inclusive_limits_and_snap() {
         boundary(
             CHECK_DISTANCE,
-            s02::f_00168150__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_check_distance,
             8,
             |_| 0,
@@ -1168,7 +1182,7 @@ pub(crate) mod tests {
     fn init_heading_and_zero_length() {
         boundary(
             0x166550,
-            s02::f_00166550__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_init_from_rider,
             5,
             |_| 0,
@@ -1191,7 +1205,7 @@ pub(crate) mod tests {
     fn pitch_axis_and_asin() {
         boundary(
             0x15d880,
-            s01::f_0015d880__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_get_pitch,
             4,
             |_| 1,
@@ -1211,7 +1225,7 @@ pub(crate) mod tests {
     fn reset_embedded_algorithm() {
         boundary(
             0x15e030,
-            s01::f_0015e030__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_reset_default_chase,
             1,
             |_| 1,
@@ -1223,7 +1237,7 @@ pub(crate) mod tests {
     fn angles_vertical_epsilon_and_both_half_circles() {
         boundary(
             0x166640,
-            s02::f_00166640__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_compute_angles,
             13,
             |shape| if shape < 3 { 1 } else { 2 },
@@ -1266,7 +1280,7 @@ pub(crate) mod tests {
     fn shake_thresholds_and_request_reloads() {
         boundary(
             0x15e460,
-            s01::f_0015e460__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_update_shake,
             10,
             |shape| match shape {
@@ -1276,6 +1290,12 @@ pub(crate) mod tests {
                 _ => 5,
             },
             |c, shape| {
+                // The target's boost and velocity getters, and the rider interface's velocity
+                // getter behind the latter (`0x459c18 + 0x10`), as the game has them.
+                target_slot(c, 0x88, 0x15f700);
+                target_slot(c, 0x18, 0x15f5b0);
+                c.bus.write16(0x459c18 + 0x10, -0x6c0i16 as u16);
+                c.bus.write32(0x459c18 + 0x14, 0x140910);
                 c.bus.write32(ALGO + 0xa8, STATE);
                 c.bus.write32(STATE + 0x20, TARGET);
                 c.bus.write32(GAME_GP - 0x6a0, 2 + u32::from(shape == 0));

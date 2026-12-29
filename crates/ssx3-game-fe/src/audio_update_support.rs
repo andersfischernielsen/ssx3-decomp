@@ -214,9 +214,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f080;
@@ -297,7 +295,7 @@ mod tests {
 
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $old);
+                    return fakes::fall_back(c, &$previous);
                 }
                 let (arguments, index) = record(c, $target);
                 ($body)(c, arguments, index);
@@ -309,7 +307,7 @@ mod tests {
         fake_post_event,
         PREV_POST_EVENT,
         SONG_POST_EVENT,
-        ee::s08::f_002b20c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], sx(SONG));
             assert_eq!(arguments[2], 0);
@@ -324,7 +322,7 @@ mod tests {
         fake_get_track_stream,
         PREV_GET_TRACK_STREAM,
         PATH_GET_TRACK_STREAM,
-        ee::s14::f_003d3030__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], MUSIC_TRACK);
             c.g[V0][0] = c.bus.read64(STREAM_RESULT);
@@ -335,7 +333,7 @@ mod tests {
         fake_get_track_data,
         PREV_GET_TRACK_DATA,
         PATH_GET_TRACK_DATA,
-        ee::s08::f_002adfb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], c.bus.read64(STREAM_RESULT));
             let data = c.bus.read64(DATA_RESULT);
@@ -349,7 +347,7 @@ mod tests {
         fake_song_update,
         PREV_SONG_UPDATE,
         SONG_UPDATE,
-        ee::s08::f_002b21e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], sx(SONG));
             assert_eq!(arguments[1], 0);
@@ -365,7 +363,7 @@ mod tests {
         fake_attach_loop_bank,
         PREV_ATTACH_LOOP_BANK,
         ATTACH_LOOP_BANK,
-        ee::s08::f_002b4620__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, _arguments: [u64; 8], _index: u32| {
             c.bus.write32(PLAYER + PLAYER_SONG, 0);
             c.bus.write32(SONG + SONG_PENDING_LOOP_BANK, 0);
@@ -377,7 +375,7 @@ mod tests {
         fake_load_queue,
         PREV_LOAD_QUEUE,
         LOAD_QUEUE_UPDATE,
-        ee::s07::f_0028aaf8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 0);
             assert_eq!(arguments[0], sx(SOUND_ONE));
@@ -392,7 +390,7 @@ mod tests {
         fake_crowd_update,
         PREV_CROWD_UPDATE,
         CROWD_UPDATE,
-        ee::s08::f_002a6d18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 1);
             assert_eq!(arguments[0] as u32, AUDIO);
@@ -407,7 +405,7 @@ mod tests {
         fake_monitor_update,
         PREV_MONITOR_UPDATE,
         BANK_MONITOR_TICK,
-        ee::s08::f_002adc10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 2);
             assert_eq!(arguments[1], sx(BANK_MONITOR_TICK));
@@ -424,7 +422,7 @@ mod tests {
         fake_music_update,
         PREV_MUSIC_UPDATE,
         MUSIC_UPDATE,
-        ee::s08::f_002b4388__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 3);
             assert_eq!(arguments[0], sx(AUDIO + AUDIO_ROOT));
@@ -439,7 +437,7 @@ mod tests {
         fake_speech_update,
         PREV_SPEECH_UPDATE,
         SPEECH_UPDATE,
-        ee::s08::f_002b0c78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 4);
             assert_eq!(arguments[0], sx(AUDIO + AUDIO_SPEECH));
@@ -455,7 +453,7 @@ mod tests {
         fake_streams_update,
         PREV_STREAMS_UPDATE,
         STREAMS_UPDATE,
-        ee::s08::f_002aac28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 5);
             let root = if c.bus.read32(MUTATE) == 2 {
@@ -480,61 +478,17 @@ mod tests {
         c.bus.write64(RESULT, 0);
         c.bus.write32(UNWIND_PC, 0);
         c.bus.write32(UPDATE_MODE, 0);
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B20C8),
-            fake_post_event,
-            &PREV_POST_EVENT,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B21E0),
-            fake_song_update,
-            &PREV_SONG_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B4620),
-            fake_attach_loop_bank,
-            &PREV_ATTACH_LOOP_BANK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003D3030),
-            fake_get_track_stream,
-            &PREV_GET_TRACK_STREAM,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002ADFB0),
-            fake_get_track_data,
-            &PREV_GET_TRACK_DATA,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s07::OVERRIDE_0028AAF8),
-            fake_load_queue,
-            &PREV_LOAD_QUEUE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002A6D18),
-            fake_crowd_update,
-            &PREV_CROWD_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002ADC10),
-            fake_monitor_update,
-            &PREV_MONITOR_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B4388),
-            fake_music_update,
-            &PREV_MUSIC_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B0C78),
-            fake_speech_update,
-            &PREV_SPEECH_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002AAC28),
-            fake_streams_update,
-            &PREV_STREAMS_UPDATE,
-        );
+        fakes::hook(0x002b_20c8, fake_post_event, &PREV_POST_EVENT);
+        fakes::hook(0x002b_21e0, fake_song_update, &PREV_SONG_UPDATE);
+        fakes::hook(0x002b_4620, fake_attach_loop_bank, &PREV_ATTACH_LOOP_BANK);
+        fakes::hook(0x003d_3030, fake_get_track_stream, &PREV_GET_TRACK_STREAM);
+        fakes::hook(0x002a_dfb0, fake_get_track_data, &PREV_GET_TRACK_DATA);
+        fakes::hook(0x0028_aaf8, fake_load_queue, &PREV_LOAD_QUEUE);
+        fakes::hook(0x002a_6d18, fake_crowd_update, &PREV_CROWD_UPDATE);
+        fakes::hook(0x002a_dc10, fake_monitor_update, &PREV_MONITOR_UPDATE);
+        fakes::hook(0x002b_4388, fake_music_update, &PREV_MUSIC_UPDATE);
+        fakes::hook(0x002b_0c78, fake_speech_update, &PREV_SPEECH_UPDATE);
+        fakes::hook(0x002a_ac28, fake_streams_update, &PREV_STREAMS_UPDATE);
         c.g[A0][0] = wide(seed, PLAYER);
     }
 
@@ -550,12 +504,6 @@ mod tests {
         }
     }
 
-    fn old_post_event(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s08::f_002b3b88__generated(c);
-        finish(c, return_address, false);
-    }
-
     fn new_post_event(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         post_event_adapter(c);
@@ -566,7 +514,7 @@ mod tests {
     fn post_event_boundary() {
         // Missing sequence/song, wide event ids, a2 killed only on forwarding,
         // every opaque lane, callback mutations and callback unwind.
-        fakes::boundary(old_post_event, new_post_event, 36, &|c, seed| {
+        fakes::boundary(new_post_event, 36, &|c, seed| {
             setup(c, seed, 0x002b_3b88);
             c.g[A1][0] = wide(seed / 3, 0x8000_0042 ^ seed);
             c.bus
@@ -580,12 +528,6 @@ mod tests {
         });
     }
 
-    fn old_update_music(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s08::f_002b4388__generated(c);
-        finish(c, return_address, false);
-    }
-
     fn new_update_music(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         update_music_adapter(c);
@@ -596,7 +538,7 @@ mod tests {
     fn update_music_boundary() {
         // No song, pending clear/set, replacement with the opposite pending
         // flag, replacement with null, both unwinds and float-lane forwarding.
-        fakes::boundary(old_update_music, new_update_music, 48, &|c, seed| {
+        fakes::boundary(new_update_music, 48, &|c, seed| {
             setup(c, seed, 0x002b_4388);
             let case = seed % 8;
             c.bus
@@ -638,12 +580,6 @@ mod tests {
         });
     }
 
-    fn old_stream_handle(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s08::f_002b2488__generated(c);
-        finish(c, return_address, true);
-    }
-
     fn new_stream_handle(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         stream_handle_adapter(c);
@@ -654,7 +590,7 @@ mod tests {
     fn stream_handle_boundary() {
         // Full signed-64 stream tests (including positive low-word negatives),
         // wide forwarding/data pointers, signed data loads and both unwinds.
-        fakes::boundary(old_stream_handle, new_stream_handle, 60, &|c, seed| {
+        fakes::boundary(new_stream_handle, 60, &|c, seed| {
             setup(c, seed, 0x002b_2488);
             let streams = [
                 u64::MAX,
@@ -681,12 +617,6 @@ mod tests {
         });
     }
 
-    fn old_banks_and_streams(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s08::f_002ab958__generated(c);
-        finish(c, return_address, false);
-    }
-
     fn new_banks_and_streams(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         banks_and_streams_adapter(c);
@@ -698,53 +628,48 @@ mod tests {
         // All six unwind sites, whole audio pointers, signed this adjustments,
         // live root/sound/vtable links, a null final root, and dt restored only
         // at the monitor (including zero, negative zero and exceptional bits).
-        fakes::boundary(
-            old_banks_and_streams,
-            new_banks_and_streams,
-            84,
-            &|c, seed| {
-                setup(c, seed, 0x002a_b958);
-                assert_eq!(
-                    c.bus.read32(MONITOR_TABLE + MONITOR_UPDATE_SLOT + 4),
-                    BANK_MONITOR_TICK
-                );
-                c.g[A0][0] = wide(seed / 7, AUDIO);
-                c.f[12] = [
-                    0,
-                    0x8000_0000,
-                    (1.0f32 / 60.0).to_bits(),
-                    (1.0f32 / 120.0).to_bits(),
-                    (-0.25f32).to_bits(),
-                    1,
-                    0x7fc0_1234,
-                    0x7f80_0000,
-                ][((seed / 7) % 8) as usize];
-                c.bus.write32(MUTATE, (seed / 7) % 3);
-                c.bus.write32(AUDIO + AUDIO_ROOT, ROOT_ONE);
-                c.bus.write32(ROOT_ONE, SOUND_ONE);
-                c.bus.write32(ROOT_TWO, SOUND_TWO);
-                c.bus.write32(ROOT_THREE, SOUND_ONE);
-                c.bus.write32(SOUND_ONE + SOUND_MONITOR_VTABLE, TABLE_ONE);
-                c.bus.write32(SOUND_TWO + SOUND_MONITOR_VTABLE, TABLE_ONE);
-                c.bus.write32(SOUND_THREE + SOUND_MONITOR_VTABLE, TABLE_ONE);
-                let delta = [0i16, -16, 20][((seed / 7) % 3) as usize];
-                for (table, adjustment) in [(TABLE_ONE, delta), (TABLE_TWO, -delta)] {
-                    c.bus
-                        .write16(table + MONITOR_UPDATE_SLOT, adjustment as u16);
-                    c.bus
-                        .write32(table + MONITOR_UPDATE_SLOT + 4, BANK_MONITOR_TICK);
+        fakes::boundary(new_banks_and_streams, 84, &|c, seed| {
+            setup(c, seed, 0x002a_b958);
+            // The real monitor vtable's update slot, written here: the synthetic image has a
+            // hash word there.
+            c.bus
+                .write32(MONITOR_TABLE + MONITOR_UPDATE_SLOT + 4, BANK_MONITOR_TICK);
+            c.g[A0][0] = wide(seed / 7, AUDIO);
+            c.f[12] = [
+                0,
+                0x8000_0000,
+                (1.0f32 / 60.0).to_bits(),
+                (1.0f32 / 120.0).to_bits(),
+                (-0.25f32).to_bits(),
+                1,
+                0x7fc0_1234,
+                0x7f80_0000,
+            ][((seed / 7) % 8) as usize];
+            c.bus.write32(MUTATE, (seed / 7) % 3);
+            c.bus.write32(AUDIO + AUDIO_ROOT, ROOT_ONE);
+            c.bus.write32(ROOT_ONE, SOUND_ONE);
+            c.bus.write32(ROOT_TWO, SOUND_TWO);
+            c.bus.write32(ROOT_THREE, SOUND_ONE);
+            c.bus.write32(SOUND_ONE + SOUND_MONITOR_VTABLE, TABLE_ONE);
+            c.bus.write32(SOUND_TWO + SOUND_MONITOR_VTABLE, TABLE_ONE);
+            c.bus.write32(SOUND_THREE + SOUND_MONITOR_VTABLE, TABLE_ONE);
+            let delta = [0i16, -16, 20][((seed / 7) % 3) as usize];
+            for (table, adjustment) in [(TABLE_ONE, delta), (TABLE_TWO, -delta)] {
+                c.bus
+                    .write16(table + MONITOR_UPDATE_SLOT, adjustment as u16);
+                c.bus
+                    .write32(table + MONITOR_UPDATE_SLOT + 4, BANK_MONITOR_TICK);
+            }
+            if seed % 7 != 0 {
+                c.bus.write32(UNWIND_AT, seed % 7 - 1);
+            }
+            // Odd seeds: the virtual-base words typed, their blocks wrong (the fakes'
+            // root swaps store through them).
+            if seed % 2 == 1 {
+                for at in [AUDIO + AUDIO_ROOT, ROOT_ONE, ROOT_TWO, ROOT_THREE] {
+                    difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
                 }
-                if seed % 7 != 0 {
-                    c.bus.write32(UNWIND_AT, seed % 7 - 1);
-                }
-                // Odd seeds: the virtual-base words typed, their blocks wrong (the fakes'
-                // root swaps store through them).
-                if seed % 2 == 1 {
-                    for at in [AUDIO + AUDIO_ROOT, ROOT_ONE, ROOT_TWO, ROOT_THREE] {
-                        difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 }

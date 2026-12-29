@@ -911,7 +911,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -988,7 +987,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1249,83 +1248,43 @@ mod tests {
 
     /// Hook the gated fakes (once per process) and open this machine's gate.
     fn arm(c: &mut Cpu) {
+        hook(0x0020_2768, fake_vmeth, prev_cell(fake_vmeth));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_00202768),
-            fake_vmeth,
-            prev_cell(fake_vmeth),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022CD40),
+            0x0022_cd40,
             fake_section_man_init,
             prev_cell(fake_section_man_init),
         );
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0022_d278, fake_event_loaded, prev_cell(fake_event_loaded));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D278),
-            fake_event_loaded,
-            prev_cell(fake_event_loaded),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D478),
+            0x0022_d478,
             fake_request_activate,
             prev_cell(fake_request_activate),
         );
+        hook(0x0022_e288, fake_push_free, prev_cell(fake_push_free));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022E288),
-            fake_push_free,
-            prev_cell(fake_push_free),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231250),
+            0x0023_1250,
             fake_request_state,
             prev_cell(fake_request_state),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231278),
+            0x0023_1278,
             fake_request_overlay,
             prev_cell(fake_request_overlay),
         );
+        hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
+        hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
+        hook(0x0014_4bc0, fake_track, prev_cell(fake_track));
+        hook(0x0022_e180, fake_select_peak, prev_cell(fake_select_peak));
+        hook(0x002d_bf98, fake_fog_finish, prev_cell(fake_fog_finish));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-            fake_be_instance,
-            prev_cell(fake_be_instance),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-            fake_be_interface,
-            prev_cell(fake_be_interface),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BC0),
-            fake_track,
-            prev_cell(fake_track),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022E180),
-            fake_select_peak,
-            prev_cell(fake_select_peak),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DBF98),
-            fake_fog_finish,
-            prev_cell(fake_fog_finish),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2F98),
+            0x002e_2f98,
             fake_clear_sources,
             prev_cell(fake_clear_sources),
         );
+        hook(0x002e_2ff8, fake_add_sources, prev_cell(fake_add_sources));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2FF8),
-            fake_add_sources,
-            prev_cell(fake_add_sources),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E30D0),
+            0x002e_30d0,
             fake_render_flares,
             prev_cell(fake_render_flares),
         );
@@ -1371,7 +1330,6 @@ mod tests {
     #[test]
     fn game_module_draw_bezier_patch_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s05::f_0022c410__generated,
             a_game_module_draw_bezier_patch,
             128,
             &|c, seed| {
@@ -1472,13 +1430,11 @@ mod tests {
     // game in a1 (both whole 64-bit, high garbage exercised), the returned self whole 64-bit,
     // and an unwinding init (seed % 7 == 0) that leaves the callee's v0.
 
-    wrapped_u64!(old_ctor, ssx3_ee::s05::f_0022cce8__generated);
     wrapped_u64!(new_ctor, a_section_man_ctor);
 
     #[test]
     fn section_man_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             64,
             &|c, seed| {
@@ -1515,7 +1471,6 @@ mod tests {
     #[test]
     fn section_man_dtor_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s05::f_0022cd18__generated,
             a_section_man_dtor,
             64,
             &|c, seed| {
@@ -1553,13 +1508,11 @@ mod tests {
     // +0x1c0: zero -> 0, nonzero including 0x80000000/0xffffffff -> 1), high garbage on self and
     // the forwarded event id, and an unwinding load (seed % 7 == 0).
 
-    wrapped_u64!(old_event_ready, ssx3_ee::s05::f_0022d390__generated);
     wrapped_u64!(new_event_ready, a_section_man_is_event_ready);
 
     #[test]
     fn section_man_is_event_ready_boundary() {
         fakes::boundary_mapped(
-            old_event_ready,
             new_event_ready,
             64,
             &|c, seed| {
@@ -1596,13 +1549,11 @@ mod tests {
     // untouched), event nonzero with pending zero (stores event +0x1b8 and 1 at +0x1b4), event
     // nonzero with pending nonzero (no stores, v0 = 1).
 
-    wrapped_u64!(old_start_switch, ssx3_ee::s05::f_0022d640__generated);
     wrapped_u64!(new_start_switch, a_section_man_start_event_switch);
 
     #[test]
     fn section_man_start_event_switch_boundary() {
         fakes::boundary_mapped(
-            old_start_switch,
             new_start_switch,
             64,
             &|c, seed| {
@@ -1640,13 +1591,11 @@ mod tests {
     // calls request-activate with self/sky whole, sets +0x1a8 = 1, returns 1), and an unwinding
     // activate (seed % 7 == 0; +0x1a8 not written).
 
-    wrapped_u64!(old_request_sky, ssx3_ee::s05::f_0022de58__generated);
     wrapped_u64!(new_request_sky, a_section_man_request_sky);
 
     #[test]
     fn section_man_request_sky_boundary() {
         fakes::boundary_mapped(
-            old_request_sky,
             new_request_sky,
             64,
             &|c, seed| {
@@ -1691,7 +1640,6 @@ mod tests {
     #[test]
     fn section_man_begin_event_switch_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s05::f_0022df50__generated,
             a_section_man_begin_event_switch,
             64,
             &|c, seed| {
@@ -1728,7 +1676,6 @@ mod tests {
     #[test]
     fn section_man_finish_event_switch_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s05::f_0022dff0__generated,
             a_section_man_finish_event_switch,
             64,
             &|c, seed| {
@@ -1768,13 +1715,11 @@ mod tests {
     // Branches: state word 1 or 2 -> 1; state 0, 3, 0xffffffff, 0x80000000 and random -> 0;
     // high garbage in the index word ignored by the old shift.
 
-    wrapped_u64!(old_is_loaded, ssx3_ee::s05::f_0022e078__generated);
     wrapped_u64!(new_is_loaded, a_section_man_is_section_loaded);
 
     #[test]
     fn section_man_is_section_loaded_boundary() {
         fakes::boundary_mapped(
-            old_is_loaded,
             new_is_loaded,
             64,
             &|c, seed| {
@@ -1821,13 +1766,11 @@ mod tests {
     // section record +4; small and wrapping event ids, fields pointing at section 1/2/3/negative,
     // and the full sign-extended answer.
 
-    wrapped_u64!(old_event_section, ssx3_ee::s05::f_0022e098__generated);
     wrapped_u64!(new_event_section, a_section_man_get_event_world_section);
 
     #[test]
     fn section_man_get_event_world_section_boundary() {
         fakes::boundary_mapped(
-            old_event_section,
             new_event_section,
             64,
             &|c, seed| {
@@ -1883,13 +1826,11 @@ mod tests {
     // Branches: straight-line section record +4; small and wrapping indexes, high-word garbage
     // ignored, full sign-extended answer.
 
-    wrapped_u64!(old_world_index, ssx3_ee::s05::f_0022e0c8__generated);
     wrapped_u64!(new_world_index, a_section_man_get_world_section_index);
 
     #[test]
     fn section_man_get_world_section_index_boundary() {
         fakes::boundary_mapped(
-            old_world_index,
             new_world_index,
             64,
             &|c, seed| {
@@ -1936,13 +1877,11 @@ mod tests {
     // 0x80000000, 0xffffffff), the sign-extended returned count, and an unwinding push-free
     // (seed % 7 == 0; count not decremented).
 
-    wrapped_u64!(old_dequeue, ssx3_ee::s05::f_0022e360__generated);
     wrapped_u64!(new_dequeue, a_section_man_dequeue_section);
 
     #[test]
     fn section_man_dequeue_section_boundary() {
         fakes::boundary_mapped(
-            old_dequeue,
             new_dequeue,
             64,
             &|c, seed| {
@@ -1995,13 +1934,11 @@ mod tests {
     // and far floats for the next two; the fakes' f12/f13 are set where the old body sets them
     // (1.0 after the second matrix call, ew*m15 after the near store).
 
-    wrapped_u64!(old_begin_bezier, ssx3_ee::s05::f_0022c1b0__generated);
     wrapped_u64!(new_begin_bezier, a_game_module_begin_bezier_pass);
 
     #[test]
     fn game_module_begin_bezier_pass_boundary() {
         fakes::boundary_mapped(
-            old_begin_bezier,
             new_begin_bezier,
             64,
             &|c, seed| {
@@ -2059,7 +1996,6 @@ mod tests {
     #[test]
     fn game_module_render_fog_particles_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s05::f_0022c708__generated,
             a_game_module_render_fog_particles,
             64,
             &|c, seed| {
@@ -2107,13 +2043,11 @@ mod tests {
     // call position ((seed / 2) % 5 = 0..3; 4 = no unwind/after the last call); an unwind leaves
     // the flag set.
 
-    wrapped_u64!(old_lens_flares, ssx3_ee::s05::f_0022c790__generated);
     wrapped_u64!(new_lens_flares, a_game_module_render_lens_flares);
 
     #[test]
     fn game_module_render_lens_flares_boundary() {
         fakes::boundary_mapped(
-            old_lens_flares,
             new_lens_flares,
             64,
             &|c, seed| {

@@ -793,10 +793,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fresh};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintplayer`).
     const GATE: u32 = DATA + 0x3130;
@@ -888,11 +886,7 @@ mod tests {
 
     fn fake_get_rider_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_rider_profile),
-                ssx3_ee::s01::f_0014a0e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_rider_profile));
         }
         let __v = c.bus.read64(CFG_PROFILE);
         answer(c, __v);
@@ -900,11 +894,7 @@ mod tests {
 
     fn fake_get_rider_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_rider_character),
-                ssx3_ee::s01::f_0014a080__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_rider_character));
         }
         let __v = c.bus.read64(CFG_CHAR);
         answer(c, __v);
@@ -912,11 +902,7 @@ mod tests {
 
     fn fake_get_player_slot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_player_slot),
-                ssx3_ee::s01::f_00147798__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_player_slot));
         }
         let n = c.bus.read32(CFG_SLOT_CALLS);
         c.bus.write32(CFG_SLOT_CALLS, n.wrapping_add(1));
@@ -926,11 +912,7 @@ mod tests {
 
     fn fake_get_char_state_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_char_state_flag),
-                ssx3_ee::s01::f_00145f90__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_char_state_flag));
         }
         let __v = c.bus.read64(CFG_STATE);
         answer(c, __v);
@@ -938,11 +920,7 @@ mod tests {
 
     fn fake_get_char_profile_event_record(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_char_profile_event_record),
-                ssx3_ee::s01::f_00152398__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_char_profile_event_record));
         }
         let __v = c.bus.read64(CFG_EVENT_PTR);
         answer(c, __v);
@@ -950,11 +928,7 @@ mod tests {
 
     fn fake_set_char_profile_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_char_profile_flag),
-                ssx3_ee::s01::f_00152430__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_char_profile_flag));
         }
         let __v = c.bus.read64(CFG_RET);
         answer(c, __v);
@@ -962,11 +936,7 @@ mod tests {
 
     fn fake_strncpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strncpy),
-                ssx3_ee::s15::f_00416ce0__generated,
-            );
+            return fall_back(c, prev_cell(fake_strncpy));
         }
         let __v = c.bus.read64(CFG_RET);
         answer(c, __v);
@@ -976,40 +946,36 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
+                0x0014_a0e0,
                 fake_get_rider_profile,
                 prev_cell(fake_get_rider_profile),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_rider_character,
                 prev_cell(fake_get_rider_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147798),
+                0x0014_7798,
                 fake_get_player_slot,
                 prev_cell(fake_get_player_slot),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145F90),
+                0x0014_5f90,
                 fake_get_char_state_flag,
                 prev_cell(fake_get_char_state_flag),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00152398),
+                0x0015_2398,
                 fake_get_char_profile_event_record,
                 prev_cell(fake_get_char_profile_event_record),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00152430),
+                0x0015_2430,
                 fake_set_char_profile_flag,
                 prev_cell(fake_set_char_profile_flag),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416CE0),
-                fake_strncpy,
-                prev_cell(fake_strncpy),
-            );
+            hook(0x0041_6ce0, fake_strncpy, prev_cell(fake_strncpy));
         });
     }
 
@@ -1024,12 +990,7 @@ mod tests {
     }
 
     /// Keep the full 64-bit return even for entries without an inferred result in the boundary.
-    fn same_result(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        setup: &dyn Fn(&mut Cpu, u32),
-        seeds: u32,
-    ) {
+    fn same_result(typed: fn(&mut Cpu), setup: &dyn Fn(&mut Cpu, u32), seeds: u32) {
         use crate::difftest::vectors;
         let result = |body: fn(&mut Cpu), seed| {
             let mut c = fresh();
@@ -1038,12 +999,10 @@ mod tests {
             c.g[V0][0]
         };
         for seed in 0..seeds {
-            if vectors::replay() {
+            {
                 let mut digest = vectors::Digest::default();
                 digest.u64(result(typed, seed));
                 vectors::check_outcome(seed, &digest);
-            } else {
-                assert_eq!(result(old, seed), result(typed, seed), "seed {seed}: v0");
             }
         }
     }
@@ -1077,12 +1036,7 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00145bd8__generated,
-            a_be_new_player_int_restore_defaults,
-            12,
-            &setup,
-        );
+        fakes::boundary(a_be_new_player_int_restore_defaults, 12, &setup);
     }
 
     // --- BENewPlayerInt_GetFirstTimeWCFlag (0x145c38). ------------------------------------------
@@ -1116,18 +1070,8 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00145c38__generated,
-            a_be_new_player_int_get_first_time_wc_flag,
-            18,
-            &setup,
-        );
-        same_result(
-            ssx3_ee::s01::f_00145c38__generated,
-            a_be_new_player_int_get_first_time_wc_flag,
-            &setup,
-            18,
-        );
+        fakes::boundary(a_be_new_player_int_get_first_time_wc_flag, 18, &setup);
+        same_result(a_be_new_player_int_get_first_time_wc_flag, &setup, 18);
     }
 
     // --- BENewPlayerInt_SetFirstTimeWCFlag (0x145cb0). ------------------------------------------
@@ -1160,12 +1104,7 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00145cb0__generated,
-            a_be_new_player_int_set_first_time_wc_flag,
-            18,
-            &setup,
-        );
+        fakes::boundary(a_be_new_player_int_set_first_time_wc_flag, 18, &setup);
     }
 
     // --- BENewPlayerInt_IsCharProfileFlagClear (0x145d38). --------------------------------------
@@ -1205,18 +1144,8 @@ mod tests {
             c.g[A2][0] = high_bits(&mut r, seed.wrapping_add(3)) | bit as u64;
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00145d38__generated,
-            a_benew_player_int_is_char_profile_flag_clear,
-            16,
-            &setup,
-        );
-        same_result(
-            ssx3_ee::s01::f_00145d38__generated,
-            a_benew_player_int_is_char_profile_flag_clear,
-            &setup,
-            16,
-        );
+        fakes::boundary(a_benew_player_int_is_char_profile_flag_clear, 16, &setup);
+        same_result(a_benew_player_int_is_char_profile_flag_clear, &setup, 16);
     }
 
     // --- BENewPlayerInt_SetCharProfileFlag (0x145dd0). -----------------------------------------
@@ -1256,12 +1185,7 @@ mod tests {
             c.g[A2][0] = (seed % 6) as u64 | high_bits(&mut r, seed.wrapping_add(2));
             c.g[A3][0] = bit | high_bits(&mut r, seed.wrapping_add(3));
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00145dd0__generated,
-            a_be_new_player_int_set_char_profile_flag,
-            16,
-            &setup,
-        );
+        fakes::boundary(a_be_new_player_int_set_char_profile_flag, 16, &setup);
     }
 
     // --- BENewPlayerInt_HasEventRecord (0x145ef0). ---------------------------------------------
@@ -1304,18 +1228,8 @@ mod tests {
             c.g[A2][0] = full64(&mut r) | 1;
             c.g[A3][0] = full64(&mut r) | 1;
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00145ef0__generated,
-            a_be_new_player_int_has_event_record,
-            16,
-            &setup,
-        );
-        same_result(
-            ssx3_ee::s01::f_00145ef0__generated,
-            a_be_new_player_int_has_event_record,
-            &setup,
-            16,
-        );
+        fakes::boundary(a_be_new_player_int_has_event_record, 16, &setup);
+        same_result(a_be_new_player_int_has_event_record, &setup, 16);
     }
 
     // --- BENewPlayerInt_GetCharStateFlag (0x145f90). -------------------------------------------
@@ -1349,19 +1263,13 @@ mod tests {
             c.g[A3][0] = peak;
         };
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00145f90__generated,
             a_be_new_player_int_get_char_state_flag,
             24,
             &setup,
             fakes::kernel_map,
             &[],
         );
-        same_result(
-            ssx3_ee::s01::f_00145f90__generated,
-            a_be_new_player_int_get_char_state_flag,
-            &setup,
-            24,
-        );
+        same_result(a_be_new_player_int_get_char_state_flag, &setup, 24);
     }
 
     // --- BENewPlayerInt_GetRiderStateFlag (0x146008). ------------------------------------------
@@ -1389,18 +1297,8 @@ mod tests {
             c.g[A2][0] = peak;
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00146008__generated,
-            a_be_new_player_int_get_rider_state_flag,
-            12,
-            &setup,
-        );
-        same_result(
-            ssx3_ee::s01::f_00146008__generated,
-            a_be_new_player_int_get_rider_state_flag,
-            &setup,
-            12,
-        );
+        fakes::boundary(a_be_new_player_int_get_rider_state_flag, 12, &setup);
+        same_result(a_be_new_player_int_get_rider_state_flag, &setup, 12);
     }
 
     // --- BENewPlayerInt_GetPeakFlagB (0x1464d0). -----------------------------------------------
@@ -1443,18 +1341,8 @@ mod tests {
             c.g[A3][0] = kind;
             c.g[T0][0] = flag;
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_001464d0__generated,
-            a_be_new_player_int_get_peak_flag_b,
-            36,
-            &setup,
-        );
-        same_result(
-            ssx3_ee::s01::f_001464d0__generated,
-            a_be_new_player_int_get_peak_flag_b,
-            &setup,
-            36,
-        );
+        fakes::boundary(a_be_new_player_int_get_peak_flag_b, 36, &setup);
+        same_result(a_be_new_player_int_get_peak_flag_b, &setup, 36);
     }
 
     // --- BENewPlayerInt_GetCharRecordField27C (0x146d98). --------------------------------------
@@ -1485,18 +1373,8 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00146d98__generated,
-            a_be_new_player_int_get_char_record_field_27c,
-            12,
-            &setup,
-        );
-        same_result(
-            ssx3_ee::s01::f_00146d98__generated,
-            a_be_new_player_int_get_char_record_field_27c,
-            &setup,
-            12,
-        );
+        fakes::boundary(a_be_new_player_int_get_char_record_field_27c, 12, &setup);
+        same_result(a_be_new_player_int_get_char_record_field_27c, &setup, 12);
     }
 
     // --- BENewPlayerInt_SetCharRecordField27C (0x146e10). --------------------------------------
@@ -1527,12 +1405,7 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00146e10__generated,
-            a_benewplayerint_set_char_record_field27c,
-            12,
-            &setup,
-        );
+        fakes::boundary(a_benewplayerint_set_char_record_field27c, 12, &setup);
     }
 
     // --- BENewPlayerInt_SetName (0x146f40). ----------------------------------------------------
@@ -1552,12 +1425,7 @@ mod tests {
             c.g[A2][0] = high_bits(&mut r, seed.wrapping_add(2)) | NAME as u64;
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00146f40__generated,
-            a_be_new_player_int_set_name,
-            12,
-            &setup,
-        );
+        fakes::boundary(a_be_new_player_int_set_name, 12, &setup);
     }
 
     // --- BENewPlayerInt_SetPadIndex (0x147220). ------------------------------------------------
@@ -1593,12 +1461,7 @@ mod tests {
             c.g[A2][0] = pad;
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00147220__generated,
-            a_be_new_player_int_set_pad_index,
-            16,
-            &setup,
-        );
+        fakes::boundary(a_be_new_player_int_set_pad_index, 16, &setup);
     }
 
     // --- BENewPlayerInt_SetPadIndexBySlot (0x1472c8). ------------------------------------------
@@ -1626,7 +1489,6 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
         };
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_001472c8__generated,
             a_be_new_player_int_set_pad_index_by_slot,
             20,
             &setup,
@@ -1649,19 +1511,13 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
         };
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00147318__generated,
             a_be_new_player_int_get_pad_index_by_slot,
             12,
             &setup,
             fakes::kernel_map,
             &[],
         );
-        same_result(
-            ssx3_ee::s01::f_00147318__generated,
-            a_be_new_player_int_get_pad_index_by_slot,
-            &setup,
-            12,
-        );
+        same_result(a_be_new_player_int_get_pad_index_by_slot, &setup, 12);
     }
 
     // --- BENewPlayerInt_SetCharacter (0x147338). -----------------------------------------------
@@ -1691,12 +1547,7 @@ mod tests {
             c.g[A2][0] = high_bits(&mut r, seed.wrapping_add(2)) | (0x40 + seed % 60) as u64;
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00147338__generated,
-            a_be_new_player_int_set_character,
-            16,
-            &setup,
-        );
+        fakes::boundary(a_be_new_player_int_set_character, 16, &setup);
     }
 
     // --- BENewPlayerInt_SetAltCharacter (0x1473d0). --------------------------------------------
@@ -1714,12 +1565,7 @@ mod tests {
             c.g[A2][0] = full64(&mut r) | 0x81;
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_001473d0__generated,
-            a_benew_player_int_set_alt_character,
-            12,
-            &setup,
-        );
+        fakes::boundary(a_benew_player_int_set_alt_character, 12, &setup);
     }
 
     // --- BENewPlayerInt_SetCharacterBySlot (0x147448). ----------------------------------------
@@ -1748,7 +1594,6 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
         };
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00147448__generated,
             a_be_new_player_int_set_character_by_slot,
             16,
             &setup,
@@ -1780,19 +1625,13 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
         };
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_001474c8__generated,
             a_benewplayerint_get_alt_character_by_slot,
             12,
             &setup,
             fakes::kernel_map,
             &[],
         );
-        same_result(
-            ssx3_ee::s01::f_001474c8__generated,
-            a_benewplayerint_get_alt_character_by_slot,
-            &setup,
-            12,
-        );
+        same_result(a_benewplayerint_get_alt_character_by_slot, &setup, 12);
     }
 
     // --- BENewPlayerInt_GetVibration (0x1474e8). ----------------------------------------------
@@ -1815,18 +1654,8 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_001474e8__generated,
-            a_be_new_player_int_get_vibration,
-            12,
-            &setup,
-        );
-        same_result(
-            ssx3_ee::s01::f_001474e8__generated,
-            a_be_new_player_int_get_vibration,
-            &setup,
-            12,
-        );
+        fakes::boundary(a_be_new_player_int_get_vibration, 12, &setup);
+        same_result(a_be_new_player_int_get_vibration, &setup, 12);
     }
 
     // --- BENewPlayerInt_SetVibration (0x147528). ----------------------------------------------
@@ -1853,12 +1682,7 @@ mod tests {
             c.g[A2][0] = on;
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00147528__generated,
-            a_be_new_player_int_set_vibration,
-            16,
-            &setup,
-        );
+        fakes::boundary(a_be_new_player_int_set_vibration, 16, &setup);
     }
 
     // --- BENewPlayerInt_GetSlotFlag3 (0x147580). ---------------------------------------------
@@ -1881,18 +1705,8 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00147580__generated,
-            a_be_new_player_int_get_slot_flag3,
-            12,
-            &setup,
-        );
-        same_result(
-            ssx3_ee::s01::f_00147580__generated,
-            a_be_new_player_int_get_slot_flag3,
-            &setup,
-            12,
-        );
+        fakes::boundary(a_be_new_player_int_get_slot_flag3, 12, &setup);
+        same_result(a_be_new_player_int_get_slot_flag3, &setup, 12);
     }
 
     // --- BENewPlayerInt_SetSlotFlag3 (0x1475c0). ----------------------------------------------
@@ -1919,12 +1733,7 @@ mod tests {
             c.g[A2][0] = on;
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_001475c0__generated,
-            a_be_new_player_int_set_slot_flag3,
-            16,
-            &setup,
-        );
+        fakes::boundary(a_be_new_player_int_set_slot_flag3, 16, &setup);
     }
 
     // --- BENewPlayerInt_GetControlMap (0x147618). ---------------------------------------------
@@ -1952,18 +1761,8 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00147618__generated,
-            a_be_new_player_int_get_control_map,
-            12,
-            &setup,
-        );
-        same_result(
-            ssx3_ee::s01::f_00147618__generated,
-            a_be_new_player_int_get_control_map,
-            &setup,
-            12,
-        );
+        fakes::boundary(a_be_new_player_int_get_control_map, 12, &setup);
+        same_result(a_be_new_player_int_get_control_map, &setup, 12);
     }
 
     // --- BENewPlayerInt_SetControlMap (0x147658). ---------------------------------------------
@@ -1982,12 +1781,7 @@ mod tests {
             c.g[A2][0] = full64(&mut r) | 0x81;
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00147658__generated,
-            a_be_new_player_int_set_control_map,
-            12,
-            &setup,
-        );
+        fakes::boundary(a_be_new_player_int_set_control_map, 12, &setup);
     }
 
     // --- BENewPlayerInt_ShareSlot0CharRecord (0x147828). -------------------------------------
@@ -2026,12 +1820,7 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00147828__generated,
-            a_be_new_player_int_share_slot0_char_record,
-            24,
-            &setup,
-        );
+        fakes::boundary(a_be_new_player_int_share_slot0_char_record, 24, &setup);
     }
 
     // --- BENewPlayerInt_ClearSharedCharRecord (0x147898). ------------------------------------
@@ -2069,11 +1858,6 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(
-            ssx3_ee::s01::f_00147898__generated,
-            a_benew_player_int_clear_shared_char_record,
-            24,
-            &setup,
-        );
+        fakes::boundary(a_benew_player_int_clear_shared_char_record, 24, &setup);
     }
 }

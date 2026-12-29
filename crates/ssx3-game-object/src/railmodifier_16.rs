@@ -495,7 +495,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_16`).
     const GATE: u32 = DATA + 0x2e20;
@@ -525,7 +524,7 @@ mod tests {
         ($name:ident, $shard:ident, $generated:ident, $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -588,11 +587,10 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         macro_rules! install {
             ($shard:ident, $slot:ident, $fake:ident) => {
                 hook(
-                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $fake,
                     prev_cell($fake),
                 );
@@ -614,9 +612,6 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn old_render_frame(c: &mut Cpu) {
-        ssx3_ee::s12::f_00363490__generated(c);
-    }
     fn new_render_frame(c: &mut Cpu) {
         a_ps2_graphics_man_render_frame(c);
     }
@@ -632,7 +627,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_render_frame_boundary() {
         fakes::boundary_mapped(
-            old_render_frame,
             new_render_frame,
             240,
             &|c, seed| {

@@ -659,7 +659,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_4`).
@@ -735,11 +734,7 @@ mod tests {
 
     fn fake_free_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_block),
-                ssx3_ee::s12::f_003663d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_block));
         }
         if c.bus.read32(CFG + CFG_UNWIND_FREE_BLOCK) != 0 {
             c.pc = 0xdead_0000;
@@ -750,11 +745,7 @@ mod tests {
 
     fn fake_free_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_all),
-                ssx3_ee::s12::f_00366618__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_all));
         }
         let mode = c.bus.read32(CFG + CFG_UNWIND_FREE_ALL);
         let a0 = c.g[A0][0] as u32;
@@ -773,11 +764,7 @@ mod tests {
 
     fn fake_init_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_init_table),
-                ssx3_ee::s12::f_003670e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_table));
         }
         if c.bus.read32(CFG + CFG_UNWIND_INIT_TABLE) != 0 {
             c.pc = 0xdead_0000;
@@ -788,11 +775,7 @@ mod tests {
 
     fn fake_heap_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_heap_init),
-                ssx3_ee::s12::f_00365e40__generated,
-            );
+            return fall_back(c, prev_cell(fake_heap_init));
         }
         let a0 = c.g[A0][0] as u32;
         let second = a0 == TEX.wrapping_add(TEX_MAN_HEAP_LARGE);
@@ -810,11 +793,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         if c.bus.read32(CFG + CFG_UNWIND_MEMSET) != 0 {
             c.pc = 0xdead_0000;
@@ -824,31 +803,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003663D8),
-            fake_free_block,
-            prev_cell(fake_free_block),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366618),
-            fake_free_all,
-            prev_cell(fake_free_all),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003670E0),
-            fake_init_table,
-            prev_cell(fake_init_table),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00365E40),
-            fake_heap_init,
-            prev_cell(fake_heap_init),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
+        hook(0x0036_63d8, fake_free_block, prev_cell(fake_free_block));
+        hook(0x0036_6618, fake_free_all, prev_cell(fake_free_all));
+        hook(0x0036_70e0, fake_init_table, prev_cell(fake_init_table));
+        hook(0x0036_5e40, fake_heap_init, prev_cell(fake_heap_init));
+        hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -870,10 +829,6 @@ mod tests {
     // each comparison position/group, and no-match append at records[count] with piecewise copy
     // of all 0x180 bytes; +0/-0 key equality and random edge float patterns.
 
-    fn old_intern(c: &mut Cpu) {
-        ssx3_ee::s12::f_003645b8__generated(c);
-    }
-
     fn new_intern(c: &mut Cpu) {
         a_defer_man_intern_matrix_record(c);
     }
@@ -881,7 +836,6 @@ mod tests {
     #[test]
     fn defer_man_intern_matrix_record_boundary() {
         fakes::boundary_mapped(
-            old_intern,
             new_intern,
             96,
             &|c, seed| {
@@ -958,10 +912,6 @@ mod tests {
     // with early compare exit, a full search miss that appends at count, and a key pointer that
     // aliases the table/count while the halfwords are re-read and appended in order.
 
-    fn old_scissor(c: &mut Cpu) {
-        ssx3_ee::s12::f_00364b88__generated(c);
-    }
-
     fn new_scissor(c: &mut Cpu) {
         a_defer_man_set_scissor(c);
     }
@@ -969,7 +919,6 @@ mod tests {
     #[test]
     fn defer_man_set_scissor_boundary() {
         fakes::boundary_mapped(
-            old_scissor,
             new_scissor,
             96,
             &|c, seed| {
@@ -1063,17 +1012,13 @@ mod tests {
         put32(c, heap.wrapping_add(HEAP_NODES), nodes);
     }
 
-    fn old_free_unlocked(c: &mut Cpu) {
-        ssx3_ee::s12::f_00366548__generated(c);
-    }
-
     fn new_free_unlocked(c: &mut Cpu) {
         a_vram_heap_free_unlocked(c);
     }
 
     #[test]
     fn vram_heap_free_unlocked_boundary() {
-        fakes::boundary(old_free_unlocked, new_free_unlocked, 96, &|c, seed| {
+        fakes::boundary(new_free_unlocked, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FREE_UNLOCKED);
             put32(c, CFG + CFG_UNWIND_FREE_BLOCK, (seed % 11 == 0) as u32);
             build_links(c, &mut r, seed, HEAP, NODES);
@@ -1084,17 +1029,13 @@ mod tests {
         });
     }
 
-    fn old_free_all(c: &mut Cpu) {
-        ssx3_ee::s12::f_00366618__generated(c);
-    }
-
     fn new_free_all(c: &mut Cpu) {
         a_vramheap_free_all(c);
     }
 
     #[test]
     fn vramheap_free_all_boundary() {
-        fakes::boundary(old_free_all, new_free_all, 96, &|c, seed| {
+        fakes::boundary(new_free_all, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FREE_ALL);
             put32(c, CFG + CFG_UNWIND_FREE_BLOCK, (seed % 13 == 0) as u32);
             build_links(c, &mut r, seed, HEAP, NODES);
@@ -1112,17 +1053,13 @@ mod tests {
     // second heap init. High garbage in the incoming self is forwarded whole to InitTable and
     // discarded by the sign-extended address lanes after it.
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s12::f_00366fe8__generated(c);
-    }
-
     fn new_ctor(c: &mut Cpu) {
         a_tex_man_ctor(c);
     }
 
     #[test]
     fn tex_man_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
+        fakes::boundary(new_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_TEX_CTOR);
             put32(c, CFG + CFG_UNWIND_INIT_TABLE, (seed % 13 == 0) as u32);
             put32(c, CFG + CFG_UNWIND_HEAP_FIRST, (seed % 11 == 1) as u32);
@@ -1140,17 +1077,13 @@ mod tests {
     // at +0x1f60 second) with sign-extended a0 lanes, the three -1 stores, and unwind at the
     // first or second call in the gated FreeAll fake.
 
-    fn old_reset_vram(c: &mut Cpu) {
-        ssx3_ee::s12::f_00367078__generated(c);
-    }
-
     fn new_reset_vram(c: &mut Cpu) {
         a_texman_reset_vram(c);
     }
 
     #[test]
     fn texman_reset_vram_boundary() {
-        fakes::boundary(old_reset_vram, new_reset_vram, 64, &|c, seed| {
+        fakes::boundary(new_reset_vram, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_RESET_VRAM);
             let mode = match seed % 11 {
                 0 => 1,
@@ -1172,17 +1105,13 @@ mod tests {
     // including unwind on some seeds, the free-list head store and every linked entry with the
     // list pointer re-read each iteration. High garbage in incoming a0 is ignored.
 
-    fn old_init_table(c: &mut Cpu) {
-        ssx3_ee::s12::f_003670e0__generated(c);
-    }
-
     fn new_init_table(c: &mut Cpu) {
         a_tex_man_init_table(c);
     }
 
     #[test]
     fn tex_man_init_table_boundary() {
-        fakes::boundary(old_init_table, new_init_table, 32, &|c, seed| {
+        fakes::boundary(new_init_table, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_INIT_TABLE);
             put32(c, CFG + CFG_UNWIND_MEMSET, (seed % 9 == 0) as u32);
             fill(c, &mut r, TEX, 0x1f60 / 4);
@@ -1199,13 +1128,6 @@ mod tests {
     // edge-case axis, translation and matrix values; a live modifier whose block holds other
     // words; whole-pointer return including high garbage. The old generated Math_SinCos reads its `.lit4` constants from
     // GP-relative RAM, written here to the real values.
-
-    fn old_get_matrix(c: &mut Cpu) {
-        c.release_object(UV_SELF);
-        ssx3_ee::s12::f_0035fc20__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_get_matrix(c: &mut Cpu) {
         a_uv_scroll_modifier_get_matrix(c);
@@ -1224,7 +1146,6 @@ mod tests {
     #[test]
     fn uv_scroll_modifier_get_matrix_boundary() {
         fakes::boundary_mapped(
-            old_get_matrix,
             new_get_matrix,
             128,
             &|c, seed| {

@@ -542,7 +542,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     /// The game's own table of the ten slots' arms.
@@ -596,15 +595,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -692,7 +684,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -700,32 +692,32 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gate_fakes! {
-        (fk_list_first, PV_LIST_FIRST, UI_LIST_FIRST, ssx3_ee::s13::OVERRIDE_00397840, ssx3_ee::s13::f_00397840__generated),
-        (fk_sprintf, PV_SPRINTF, SPRINTF, ssx3_ee::s15::OVERRIDE_00417828, ssx3_ee::s15::f_00417828__generated),
-        (fk_str_hash, PV_STR_HASH, STR_HASH, ssx3_ee::s10::OVERRIDE_00317670, ssx3_ee::s10::f_00317670__generated),
-        (fk_find_object, PV_FIND_OBJECT, UI_SCREEN_FIND_OBJECT, ssx3_ee::s13::OVERRIDE_0039D860, ssx3_ee::s13::f_0039d860__generated),
-        (fk_instance, PV_INSTANCE, BELIBRARY_GET_INSTANCE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_ee::s01::f_0014dc80__generated),
-        (fk_interface, PV_INTERFACE, BELIBRARY_GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_ee::s01::f_0014dd58__generated),
-        (fk_trick_table, PV_TRICK_TABLE, GET_TRICK_TABLE_ENTRY, ssx3_ee::s01::OVERRIDE_0014FF90, ssx3_ee::s01::f_0014ff90__generated),
-        (fk_slot_value, PV_SLOT_VALUE, GET_UBER_TRICK_SLOT_VALUE, ssx3_ee::s01::OVERRIDE_0014FEA8, ssx3_ee::s01::f_0014fea8__generated),
-        (fk_bit_b, PV_BIT_B, TEST_UBER_TRICK_BIT_B, ssx3_ee::s01::OVERRIDE_00150048, ssx3_ee::s01::f_00150048__generated),
-        (fk_bit_a, PV_BIT_A, TEST_UBER_TRICK_BIT_A, ssx3_ee::s01::OVERRIDE_0014FFB8, ssx3_ee::s01::f_0014ffb8__generated),
-        (fk_grab_name, PV_GRAB_NAME, TRICK_GET_GRAB_NAME, ssx3_ee::s00::OVERRIDE_00116938, ssx3_ee::s00::f_00116938__generated),
-        (fk_set_string, PV_SET_STRING, UI_TEXT_SET_STRING, ssx3_ee::s13::OVERRIDE_003A0C50, ssx3_ee::s13::f_003a0c50__generated),
-        (fk_texture_find, PV_TEXTURE_FIND, UI_TEXTURE_SET_FIND, ssx3_ee::s13::OVERRIDE_00398380, ssx3_ee::s13::f_00398380__generated),
-        (fk_button_icon, PV_BUTTON_ICON, SET_BUTTON_ICON, ssx3_ee::s02::OVERRIDE_00183D08, ssx3_ee::s02::f_00183d08__generated),
-        (fk_text_size, PV_TEXT_SIZE, UI_TEXT_GET_TEXT_SIZE, ssx3_ee::s13::OVERRIDE_003A1030, ssx3_ee::s13::f_003a1030__generated),
-        (fk_world_pos, PV_WORLD_POS, UI_OBJECT_GET_WORLD_POSITION, ssx3_ee::s13::OVERRIDE_003A0290, ssx3_ee::s13::f_003a0290__generated),
-        (fk_format_money, PV_FORMAT_MONEY, FE_FORMAT_MONEY, ssx3_ee::s03::OVERRIDE_00198AF0, ssx3_ee::s03::f_00198af0__generated),
-        (fk_char_by_slot, PV_CHAR_BY_SLOT, GET_CHARACTER_BY_SLOT, ssx3_ee::s01::OVERRIDE_00147488, ssx3_ee::s01::f_00147488__generated),
-        (fk_money, PV_MONEY, GET_MONEY, ssx3_ee::s01::OVERRIDE_00150928, ssx3_ee::s01::f_00150928__generated),
+        (fk_list_first, PV_LIST_FIRST, UI_LIST_FIRST, ssx3_ee::s13::OVERRIDE_00397840, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_sprintf, PV_SPRINTF, SPRINTF, ssx3_ee::s15::OVERRIDE_00417828, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_str_hash, PV_STR_HASH, STR_HASH, ssx3_ee::s10::OVERRIDE_00317670, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_find_object, PV_FIND_OBJECT, UI_SCREEN_FIND_OBJECT, ssx3_ee::s13::OVERRIDE_0039D860, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_instance, PV_INSTANCE, BELIBRARY_GET_INSTANCE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_interface, PV_INTERFACE, BELIBRARY_GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_trick_table, PV_TRICK_TABLE, GET_TRICK_TABLE_ENTRY, ssx3_ee::s01::OVERRIDE_0014FF90, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_slot_value, PV_SLOT_VALUE, GET_UBER_TRICK_SLOT_VALUE, ssx3_ee::s01::OVERRIDE_0014FEA8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_bit_b, PV_BIT_B, TEST_UBER_TRICK_BIT_B, ssx3_ee::s01::OVERRIDE_00150048, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_bit_a, PV_BIT_A, TEST_UBER_TRICK_BIT_A, ssx3_ee::s01::OVERRIDE_0014FFB8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_grab_name, PV_GRAB_NAME, TRICK_GET_GRAB_NAME, ssx3_ee::s00::OVERRIDE_00116938, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_string, PV_SET_STRING, UI_TEXT_SET_STRING, ssx3_ee::s13::OVERRIDE_003A0C50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_texture_find, PV_TEXTURE_FIND, UI_TEXTURE_SET_FIND, ssx3_ee::s13::OVERRIDE_00398380, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_button_icon, PV_BUTTON_ICON, SET_BUTTON_ICON, ssx3_ee::s02::OVERRIDE_00183D08, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_text_size, PV_TEXT_SIZE, UI_TEXT_GET_TEXT_SIZE, ssx3_ee::s13::OVERRIDE_003A1030, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_world_pos, PV_WORLD_POS, UI_OBJECT_GET_WORLD_POSITION, ssx3_ee::s13::OVERRIDE_003A0290, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_format_money, PV_FORMAT_MONEY, FE_FORMAT_MONEY, ssx3_ee::s03::OVERRIDE_00198AF0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_char_by_slot, PV_CHAR_BY_SLOT, GET_CHARACTER_BY_SLOT, ssx3_ee::s01::OVERRIDE_00147488, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_money, PV_MONEY, GET_MONEY, ssx3_ee::s01::OVERRIDE_00150928, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------
@@ -809,37 +801,25 @@ mod tests {
     /// data), a count above 9 (the old body reads its own uninitialised frame there).
     #[test]
     fn refresh_trick_list_boundary() {
-        run(
-            ssx3_ee::s02::f_00183de0__generated,
-            a_refresh_trick_list,
-            0x0018_3de0,
-            SEEDS,
-            &|c, r, seed| {
-                let slot = pick(r, &[0, 1, 2, 3, 4, 5, 6, 9, 9, 4, 10, 12, 0xff, 0x80, 3, 1]);
-                world(c, r, slot, 0, seed % 11 != 0);
-                put32(c, COUNT, seed % 10);
-                put32(c, NAMED_NULLABLE, 0);
-            },
-        );
+        run(a_refresh_trick_list, 0x0018_3de0, SEEDS, &|c, r, seed| {
+            let slot = pick(r, &[0, 1, 2, 3, 4, 5, 6, 9, 9, 4, 10, 12, 0xff, 0x80, 3, 1]);
+            world(c, r, slot, 0, seed % 11 != 0);
+            put32(c, COUNT, seed % 10);
+            put32(c, NAMED_NULLABLE, 0);
+        });
     }
 
     /// The category and trick slots (the trick negative too), a table of random entries, and
     /// each of the two texts present or missing.
     #[test]
     fn update_cost_boundary() {
-        run(
-            ssx3_ee::s02::f_00184520__generated,
-            a_update_cost,
-            0x0018_4520,
-            SEEDS,
-            &|c, r, _| {
-                let category = r.next_u32() % 16;
-                let trick = (r.next_u32() % 81).wrapping_sub(40);
-                world(c, r, category, trick, true);
-                put32(c, COUNT, 3);
-                put32(c, NAMED_NULLABLE, 1);
-            },
-        );
+        run(a_update_cost, 0x0018_4520, SEEDS, &|c, r, _| {
+            let category = r.next_u32() % 16;
+            let trick = (r.next_u32() % 81).wrapping_sub(40);
+            world(c, r, category, trick, true);
+            put32(c, COUNT, 3);
+            put32(c, NAMED_NULLABLE, 1);
+        });
     }
 
     // --- Unwinding callees: a second set of answers, by call number (child process). ------------
@@ -922,60 +902,55 @@ mod tests {
     #[test]
     fn refresh_trick_list_unwinds() {
         fakes::in_child(module_path!(), "refresh_trick_list_unwinds", || {
-            fakes::boundary_unwinding(
-                ssx3_ee::s02::f_00183de0__generated,
-                a_refresh_trick_list,
-                240,
-                &|c, seed| {
-                    let mut r = fakes::machine(c, seed, 0x18_3de0, 100);
-                    trick_callees();
-                    c.pc = 0x0018_3de0;
-                    let (this, menu, rider) = (DATA + 0x8_6000, DATA + 0x8_6400, DATA + 0x8_6800);
-                    c.g[A0][0] = this as u64;
-                    fill(c, &mut r, this, 0x40);
-                    c.bus.write8(this + THIS_PLAYER, (seed % 4) as u8);
-                    put32(c, this + THIS_MAIN_MENU, menu);
-                    put32(c, menu + MENU_RIDER, if seed % 5 != 0 { rider } else { 0 });
-                    let slots: [u8; 13] = [0xff, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
-                    c.bus
-                        .write8(rider + RIDER_SLOT, slots[(seed % 13) as usize]);
-                    const ARMS: [u32; 7] = [
-                        ARM_C1, ARM_C3, ARM_C0, ARM_C0_C1, ARM_C3_C2, ARM_C2, ARM_NONE,
-                    ];
-                    let table = if seed < 120 {
-                        std::array::from_fn(|slot| ARMS[slot % 7])
-                    } else {
-                        GAME_ARMS
-                    };
-                    for (slot, arm) in table.into_iter().enumerate() {
-                        put32(c, SLOT_JUMP_TABLE + 4 * slot as u32, arm);
-                    }
-                    for i in 0..24u32 {
-                        let widget = WIDGET_OBJECTS + 0x200 * i;
-                        fill(c, &mut r, widget, 0x80);
-                        put32(c, widget + OBJ_VTABLE, WIDGET_VTABLE);
-                    }
-                    for (i, off) in [0x40u32, 0x48, 0xa0, 0xa8].into_iter().enumerate() {
-                        c.bus.write16(WIDGET_VTABLE + off, 0);
-                        put32(c, WIDGET_VTABLE + off + 4, fakes::FAKE + 0x10 * i as u32);
-                    }
-                    fill(c, &mut r, TRICKS, 0x40);
-                    let pick = |r: &mut Rng, s: u32| match s % 3 {
-                        0 => u32::MAX,
-                        1 => 0,
-                        _ => r.next_u32(),
-                    };
-                    for calls in [WIDGET_CALLS, SHOWN_CALLS, OWNED_CALLS] {
-                        put32(c, calls, 0);
-                    }
-                    for (bits, round) in [(WIDGETS, 2), (SHOWN_BITS, 3), (OWNED_BITS, 5)] {
-                        let v = pick(&mut r, seed / round);
-                        put32(c, bits, v);
-                    }
-                    put32(c, TRICK_COUNT, r.next_u32() % 10);
-                    put32(c, CURRENT_TRICK, r.next_u32());
-                },
-            );
+            fakes::boundary_unwinding(a_refresh_trick_list, 240, &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x18_3de0, 100);
+                trick_callees();
+                c.pc = 0x0018_3de0;
+                let (this, menu, rider) = (DATA + 0x8_6000, DATA + 0x8_6400, DATA + 0x8_6800);
+                c.g[A0][0] = this as u64;
+                fill(c, &mut r, this, 0x40);
+                c.bus.write8(this + THIS_PLAYER, (seed % 4) as u8);
+                put32(c, this + THIS_MAIN_MENU, menu);
+                put32(c, menu + MENU_RIDER, if seed % 5 != 0 { rider } else { 0 });
+                let slots: [u8; 13] = [0xff, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
+                c.bus
+                    .write8(rider + RIDER_SLOT, slots[(seed % 13) as usize]);
+                const ARMS: [u32; 7] = [
+                    ARM_C1, ARM_C3, ARM_C0, ARM_C0_C1, ARM_C3_C2, ARM_C2, ARM_NONE,
+                ];
+                let table = if seed < 120 {
+                    std::array::from_fn(|slot| ARMS[slot % 7])
+                } else {
+                    GAME_ARMS
+                };
+                for (slot, arm) in table.into_iter().enumerate() {
+                    put32(c, SLOT_JUMP_TABLE + 4 * slot as u32, arm);
+                }
+                for i in 0..24u32 {
+                    let widget = WIDGET_OBJECTS + 0x200 * i;
+                    fill(c, &mut r, widget, 0x80);
+                    put32(c, widget + OBJ_VTABLE, WIDGET_VTABLE);
+                }
+                for (i, off) in [0x40u32, 0x48, 0xa0, 0xa8].into_iter().enumerate() {
+                    c.bus.write16(WIDGET_VTABLE + off, 0);
+                    put32(c, WIDGET_VTABLE + off + 4, fakes::FAKE + 0x10 * i as u32);
+                }
+                fill(c, &mut r, TRICKS, 0x40);
+                let pick = |r: &mut Rng, s: u32| match s % 3 {
+                    0 => u32::MAX,
+                    1 => 0,
+                    _ => r.next_u32(),
+                };
+                for calls in [WIDGET_CALLS, SHOWN_CALLS, OWNED_CALLS] {
+                    put32(c, calls, 0);
+                }
+                for (bits, round) in [(WIDGETS, 2), (SHOWN_BITS, 3), (OWNED_BITS, 5)] {
+                    let v = pick(&mut r, seed / round);
+                    put32(c, bits, v);
+                }
+                put32(c, TRICK_COUNT, r.next_u32() % 10);
+                put32(c, CURRENT_TRICK, r.next_u32());
+            });
         });
     }
 }

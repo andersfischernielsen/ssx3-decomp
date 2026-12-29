@@ -748,7 +748,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{adopt_stale, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::script_engine::ScriptEngine;
@@ -906,11 +905,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         let size = c.g[A0][0] as u32;
         let ptr = if size == 0xe0 {
@@ -925,11 +920,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -937,11 +928,7 @@ mod tests {
 
     fn fake_add_particle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_particle),
-                ssx3_ee::s11::f_00355cb0__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_particle));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -949,11 +936,7 @@ mod tests {
 
     fn fake_particle_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_particle_ctor),
-                ssx3_ee::s11::f_003578a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_particle_ctor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -961,11 +944,7 @@ mod tests {
 
     fn fake_collect_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_collect_item),
-                ssx3_ee::s10::f_0030b9a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_collect_item));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -973,11 +952,7 @@ mod tests {
 
     fn fake_deactivate_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_deactivate_all),
-                ssx3_ee::s10::f_0030b7f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_deactivate_all));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -985,65 +960,35 @@ mod tests {
 
     fn fake_event_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_event_begin),
-                ssx3_ee::s05::f_0022d6c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_event_begin));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0035_5cb0, fake_add_particle, prev_cell(fake_add_particle));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355CB0),
-                fake_add_particle,
-                prev_cell(fake_add_particle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003578A8),
+                0x0035_78a8,
                 fake_particle_ctor,
                 prev_cell(fake_particle_ctor),
             );
+            hook(0x0030_b9a0, fake_collect_item, prev_cell(fake_collect_item));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B9A0),
-                fake_collect_item,
-                prev_cell(fake_collect_item),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B7F8),
+                0x0030_b7f8,
                 fake_deactivate_all,
                 prev_cell(fake_deactivate_all),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D6C8),
-                fake_event_begin,
-                prev_cell(fake_event_begin),
-            );
+            hook(0x0022_d6c8, fake_event_begin, prev_cell(fake_event_begin));
         });
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1065,17 +1010,11 @@ mod tests {
     // paths; nil result copy and whole-64-bit return. Not reached: event delivery at loop back
     // edges (60 Hz fixtures charge too few old cycles for an event to be due).
 
-    pair!(
-        old_add_particle,
-        new_add_particle,
-        ssx3_ee::s10::f_002fe840__generated,
-        a_wof_add_particle_data
-    );
+    pair!(new_add_particle, a_wof_add_particle_data);
 
     #[test]
     fn wof_add_particle_data_boundary() {
         fakes::boundary_mapped(
-            old_add_particle,
             new_add_particle,
             240,
             &|c, seed| {
@@ -1320,17 +1259,11 @@ mod tests {
     // whole-64-bit self returned. Not reached: event delivery at loop back edges (60 Hz fixtures
     // charge too few old cycles for an event to be due).
 
-    pair!(
-        old_collect_item,
-        new_collect_item,
-        ssx3_ee::s10::f_00301120__generated,
-        a_wscript_fn_collect_item
-    );
+    pair!(new_collect_item, a_wscript_fn_collect_item);
 
     #[test]
     fn wscript_fn_collect_item_boundary() {
         fakes::boundary_mapped(
-            old_collect_item,
             new_collect_item,
             240,
             &|c, seed| {
@@ -1425,17 +1358,11 @@ mod tests {
     // whole-64-bit return. Not reached: event delivery at loop back edges (60 Hz fixtures charge
     // too few old cycles for an event to be due).
 
-    pair!(
-        old_start_event,
-        new_start_event,
-        ssx3_ee::s10::f_00302048__generated,
-        a_wscript_fn_start_event
-    );
+    pair!(new_start_event, a_wscript_fn_start_event);
 
     #[test]
     fn wscript_fn_start_event_boundary() {
         fakes::boundary_mapped(
-            old_start_event,
             new_start_event,
             240,
             &|c, seed| {

@@ -639,7 +639,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -680,7 +679,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -692,66 +691,62 @@ mod tests {
         fake_rider_ctor,
         0x0011_b698,
         ssx3_ee::s00::OVERRIDE_0011B698,
-        ssx3_ee::s00::f_0011b698__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_player_pulse_reset,
         0x002e_3930,
         ssx3_ee::s09::OVERRIDE_002E3930,
-        ssx3_ee::s09::f_002e3930__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_transition_stop,
         0x002e_4578,
         ssx3_ee::s09::OVERRIDE_002E4578,
-        ssx3_ee::s09::f_002e4578__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_snow_box_ctor,
         0x002e_4d88,
         ssx3_ee::s09::OVERRIDE_002E4D88,
-        ssx3_ee::s09::f_002e4d88__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_speed_boost_reset,
         0x002e_6640,
         ssx3_ee::s09::OVERRIDE_002E6640,
-        ssx3_ee::s09::f_002e6640__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_mem_alloc_named,
         0x0031_7d70,
         ssx3_ee::s10::OVERRIDE_00317D70,
-        ssx3_ee::s10::f_00317d70__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_operator_new_named,
         0x0031_7e30,
         ssx3_ee::s10::OVERRIDE_00317E30,
-        ssx3_ee::s10::f_00317e30__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_mem_report_stats,
         0x0031_9cc8,
         ssx3_ee::s10::OVERRIDE_00319CC8,
-        ssx3_ee::s10::f_00319cc8__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_game_process_ctor,
         0x0035_4648,
         ssx3_ee::s11::OVERRIDE_00354648,
-        ssx3_ee::s11::f_00354648__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
 
     /// Screen-grab virtual method stand-in at the `LensFX_FlareCtorStub` slot: writes a valid
     /// texture id into `ref + 4` (`self + 0x6c` passed as `a1`), then logs the call.
     fn fake_screen_grab(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_screen_grab),
-                ssx3_ee::s09::f_002e2860__generated,
-            );
+            return fall_back(c, prev_cell(fake_screen_grab));
         }
         let reference = c.g[A1][0] as u32;
         c.bus.write32(reference.wrapping_add(4), 0x1234_5678);
@@ -762,54 +757,45 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_rider_ctor,
-                prev_cell(fake_rider_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E3930),
+                0x002e_3930,
                 fake_player_pulse_reset,
                 prev_cell(fake_player_pulse_reset),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4578),
+                0x002e_4578,
                 fake_transition_stop,
                 prev_cell(fake_transition_stop),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4D88),
+                0x002e_4d88,
                 fake_snow_box_ctor,
                 prev_cell(fake_snow_box_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E6640),
+                0x002e_6640,
                 fake_speed_boost_reset,
                 prev_cell(fake_speed_boost_reset),
             );
+            hook(0x002e_2860, fake_screen_grab, prev_cell(fake_screen_grab));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2860),
-                fake_screen_grab,
-                prev_cell(fake_screen_grab),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                0x0031_7d70,
                 fake_mem_alloc_named,
                 prev_cell(fake_mem_alloc_named),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_named,
                 prev_cell(fake_operator_new_named),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319CC8),
+                0x0031_9cc8,
                 fake_mem_report_stats,
                 prev_cell(fake_mem_report_stats),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354648),
+                0x0035_4648,
                 fake_game_process_ctor,
                 prev_cell(fake_game_process_ctor),
             );
@@ -818,12 +804,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -844,17 +825,11 @@ mod tests {
     // whole `this` returned. Not reached: event delivery at the copy-loop back edges (60 Hz
     // fixtures have no due event) and callee unwinds.
 
-    pair_u64!(
-        old_player_pulse_ctor,
-        new_player_pulse_ctor,
-        ssx3_ee::s09::f_002e3680__generated,
-        a_player_pulse_fx_ctor
-    );
+    pair_u64!(new_player_pulse_ctor, a_player_pulse_fx_ctor);
 
     #[test]
     fn player_pulse_fx_ctor_boundary() {
         fakes::boundary_mapped(
-            old_player_pulse_ctor,
             new_player_pulse_ctor,
             32,
             &|c, seed| {
@@ -905,17 +880,11 @@ mod tests {
     // their slot-1 virtual methods (all four present/absent combinations, high garbage in the
     // whole-64-bit object and useScreenGrab lanes), returning 0. Not reached: callee unwinds.
 
-    pair_u64!(
-        old_transition_start,
-        new_transition_start,
-        ssx3_ee::s09::f_002e4370__generated,
-        a_c_transition_man_start
-    );
+    pair_u64!(new_transition_start, a_c_transition_man_start);
 
     #[test]
     fn c_transition_man_start_boundary() {
         fakes::boundary_mapped(
-            old_transition_start,
             new_transition_start,
             128,
             &|c, seed| {
@@ -1046,20 +1015,11 @@ mod tests {
     // reached: callee unwinds, event delivery at loop back edges (no cycles charged) and the
     // stack temporary used for the two unit vectors.
 
-    pair_u64!(
-        old_snow_fall_ctor,
-        new_snow_fall_ctor,
-        |c: &mut Cpu| {
-            c.release_object(F + 0x1000);
-            ssx3_ee::s09::f_002e5920__generated(c)
-        },
-        a_snow_fall_ctor
-    );
+    pair_u64!(new_snow_fall_ctor, a_snow_fall_ctor);
 
     #[test]
     fn snow_fall_ctor_boundary() {
         fakes::boundary_mapped(
-            old_snow_fall_ctor,
             new_snow_fall_ctor,
             32,
             &|c, seed| {
@@ -1111,17 +1071,11 @@ mod tests {
     // `this`; noncanonical whole `this` returned. Not reached: callee unwinds, event delivery at
     // copy-loop back edges and the constructor's no-op 30-turn loop.
 
-    pair_u64!(
-        old_speed_boost_ctor,
-        new_speed_boost_ctor,
-        ssx3_ee::s09::f_002e6320__generated,
-        a_c_speed_boost_streamer_fx_ctor
-    );
+    pair_u64!(new_speed_boost_ctor, a_c_speed_boost_streamer_fx_ctor);
 
     #[test]
     fn c_speed_boost_streamer_fx_ctor_boundary() {
         fakes::boundary_mapped(
-            old_speed_boost_ctor,
             new_speed_boost_ctor,
             32,
             &|c, seed| {

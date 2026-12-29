@@ -392,9 +392,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's own gate word and magic.
     const GATE: u32 = DATA + 0x3820;
@@ -420,7 +418,7 @@ mod tests {
         ($name:ident, $gen:path, $addr:expr, $tcount:expr, $slots:expr, $ret:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(COUNT);
                 c.bus.write32(COUNT, n.wrapping_add(1));
@@ -445,7 +443,7 @@ mod tests {
 
     bloom_fake!(
         fake_blur_downsample,
-        ssx3_ee::s12::f_0036b9d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0036_b9d8,
         4,
         5,
@@ -453,7 +451,7 @@ mod tests {
     );
     bloom_fake!(
         fake_blended_fill,
-        ssx3_ee::s12::f_0036c188__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0036_c188,
         3,
         0,
@@ -461,7 +459,7 @@ mod tests {
     );
     bloom_fake!(
         fake_bloom_composite,
-        ssx3_ee::s12::f_0036c398__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0036_c398,
         4,
         4,
@@ -469,7 +467,7 @@ mod tests {
     );
     bloom_fake!(
         fake_path3_window,
-        ssx3_ee::s12::f_00368138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0036_8138,
         0,
         0,
@@ -480,25 +478,17 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036B9D8),
+                0x0036_b9d8,
                 fake_blur_downsample,
                 prev_cell(fake_blur_downsample),
             );
+            hook(0x0036_c188, fake_blended_fill, prev_cell(fake_blended_fill));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036C188),
-                fake_blended_fill,
-                prev_cell(fake_blended_fill),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036C398),
+                0x0036_c398,
                 fake_bloom_composite,
                 prev_cell(fake_bloom_composite),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00368138),
-                fake_path3_window,
-                prev_cell(fake_path3_window),
-            );
+            hook(0x0036_8138, fake_path3_window, prev_cell(fake_path3_window));
         });
     }
 
@@ -692,12 +682,6 @@ mod tests {
         c.g[A3][0] = high_bits(&mut r, seed / 5) | HANDLE as u64;
     }
 
-    fn old_render_bloom(c: &mut Cpu) {
-        ssx3_ee::s12::f_0036c790__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_render_bloom(c: &mut Cpu) {
         a_ps2gfx_render_bloom(c);
         let v = c.g[V0][0];
@@ -715,7 +699,6 @@ mod tests {
     #[test]
     fn ps2gfx_render_bloom_boundary() {
         fakes::boundary_mapped(
-            old_render_bloom,
             new_render_bloom,
             256,
             &|c, seed| setup(c, seed),

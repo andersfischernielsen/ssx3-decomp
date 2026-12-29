@@ -431,10 +431,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, SP as STACK_TOP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `font_3`).
     const GATE: u32 = DATA + 0x3770;
@@ -465,11 +463,7 @@ mod tests {
     /// `memset(dest, value, len)` gated by this module.
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let idx = next_index(c);
         let dest = c.g[A0][0] as u32;
@@ -484,7 +478,7 @@ mod tests {
     /// `Rand_GetDefaultState(state)` gated by this module.
     fn fake_rand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_rand), ssx3_ee::s10::f_00317930__generated);
+            return fall_back(c, prev_cell(fake_rand));
         }
         let idx = next_index(c);
         let ptr = c.g[A0][0] as u32;
@@ -502,11 +496,7 @@ mod tests {
     /// `SprStream_SetMode(stream, mode)` gated by this module.
     fn fake_spr_stream_set_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_stream_set_mode),
-                ssx3_ee::s12::f_0038f300__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_stream_set_mode));
         }
         let idx = next_index(c);
         let stream = c.g[A0][0] as u32;
@@ -518,11 +508,7 @@ mod tests {
     /// `Renderer_BuildSineTable(table)` gated by this module.
     fn fake_build_sine_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_build_sine_table),
-                ssx3_ee::s13::f_00392df0__generated,
-            );
+            return fall_back(c, prev_cell(fake_build_sine_table));
         }
         let idx = next_index(c);
         let table = c.g[A0][0] as u32;
@@ -535,23 +521,15 @@ mod tests {
     }
 
     fn install_fakes() {
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+        hook(0x0031_7930, fake_rand, prev_cell(fake_rand));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317930),
-            fake_rand,
-            prev_cell(fake_rand),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F300),
+            0x0038_f300,
             fake_spr_stream_set_mode,
             prev_cell(fake_spr_stream_set_mode),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392DF0),
+            0x0039_2df0,
             fake_build_sine_table,
             prev_cell(fake_build_sine_table),
         );
@@ -559,13 +537,6 @@ mod tests {
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
-    }
-
-    /// Boundary pair: run the generated twin or the typed adapter, then publish `v0` so the RAM
-    /// comparison includes the function's live return value.
-    fn old_entry(c: &mut Cpu) {
-        ssx3_ee::s13::f_00393048__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_entry(c: &mut Cpu) {
@@ -580,7 +551,7 @@ mod tests {
     #[test]
     fn renderer_static_init_destroy_boundary() {
         install_fakes();
-        fakes::boundary(old_entry, new_entry, 128, &|c, seed| {
+        fakes::boundary(new_entry, 128, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
             c.pc = ENTRY;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

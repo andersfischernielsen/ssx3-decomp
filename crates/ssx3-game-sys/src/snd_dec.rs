@@ -2720,7 +2720,7 @@ mod tests {
         ($name:ident, $addr:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 fakes::fake_call(c, $addr);
             }
@@ -2729,47 +2729,43 @@ mod tests {
     gated!(
         fake_mem_alloc,
         0x003b_5c60,
-        ssx3_ee::s13::f_003b5c60__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mem_free,
         0x003b_5e98,
-        ssx3_ee::s13::f_003b5e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_release,
         0x003c_7010,
-        ssx3_ee::s13::f_003c7010__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_utk_set_state,
         0x003c_e0b8,
-        ssx3_ee::s14::f_003ce0b8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_utk_set_input,
         0x003c_dde8,
-        ssx3_ee::s14::f_003cdde8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_eaxa_set_history,
         0x003c_d190,
-        ssx3_ee::s14::f_003cd190__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_eaxa_set_input,
         0x003c_cf60,
-        ssx3_ee::s14::f_003ccf60__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `SND_UtkDecode`: answers the scripted counts in turn.
     fn fake_utk_decode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_utk_decode),
-                ssx3_ee::s14::f_003cde68__generated,
-            );
+            return fall_back(c, prev_cell(fake_utk_decode));
         }
         fakes::fake_call(c, 0x003c_de68);
         let n = c.bus.read32(CALLS_DECODE);
@@ -2781,11 +2777,7 @@ mod tests {
     /// `SND_EaxaDecode`: answers the scripted counts in turn.
     fn fake_eaxa_decode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_eaxa_decode),
-                ssx3_ee::s14::f_003ccf90__generated,
-            );
+            return fall_back(c, prev_cell(fake_eaxa_decode));
         }
         fakes::fake_call(c, 0x003c_cf90);
         let n = c.bus.read32(CALLS_DECODE);
@@ -2798,11 +2790,7 @@ mod tests {
     /// sample count where the caller asked for it.
     fn fake_pop_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pop_block),
-                ssx3_ee::s13::f_003c6de0__generated,
-            );
+            return fall_back(c, prev_cell(fake_pop_block));
         }
         let samples_at = c.g[A2][0] as u32;
         fakes::fake_call(c, 0x003c_6de0);
@@ -2817,11 +2805,7 @@ mod tests {
     /// `SND_UtkDecodeFrame`: leaves the bit reader at the scripted header.
     fn fake_utk_decode_frame(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_utk_decode_frame),
-                ssx3_ee::s14::f_003cd878__generated,
-            );
+            return fall_back(c, prev_cell(fake_utk_decode_frame));
         }
         let u = c.g[A0][0] as u32;
         fakes::fake_call(c, 0x003c_d878);
@@ -2833,7 +2817,7 @@ mod tests {
         macro_rules! h {
             ($shard:ident, $slot:ident, $fake:ident) => {
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $fake,
                     prev_cell($fake),
                 );
@@ -2870,12 +2854,7 @@ mod tests {
 
     /// Wrap a body (old or typed) so that its `v0` lands in RAM.
     macro_rules! with_v0 {
-        ($old:ident, $oldf:expr, $typed:ident, $typedf:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RET_AT, v);
-            }
+        ($typed:ident, $typedf:expr) => {
             fn $typed(c: &mut Cpu) {
                 ($typedf)(c);
                 let v = c.g[V0][0];
@@ -2886,16 +2865,9 @@ mod tests {
 
     /// Boundary run: a scrambled machine with the game image at `entry` (the generated twin
     /// needs `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         install();
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -2978,148 +2950,94 @@ mod tests {
 
     #[test]
     fn eaxa_set_history_boundary() {
-        run(
-            ssx3_ee::s14::f_003cd190__generated,
-            a_eaxa_set_history,
-            0x003c_d190,
-            SEEDS,
-            &|c, r, _| {
-                edge_floats(c, r, ARR, 2);
-                args(c, &[OBJ, ARR]);
-            },
-        );
+        run(a_eaxa_set_history, 0x003c_d190, SEEDS, &|c, r, _| {
+            edge_floats(c, r, ARR, 2);
+            args(c, &[OBJ, ARR]);
+        });
     }
 
     #[test]
     fn utk_set_mode_boundary() {
-        run(
-            ssx3_ee::s14::f_003ce0d8__generated,
-            a_utk_set_mode,
-            0x003c_e0d8,
-            SEEDS,
-            &|c, r, _| {
-                let v = r.next_u32();
-                args(c, &[OBJ, v]);
-            },
-        );
+        run(a_utk_set_mode, 0x003c_e0d8, SEEDS, &|c, r, _| {
+            let v = r.next_u32();
+            args(c, &[OBJ, v]);
+        });
     }
 
     #[test]
     fn utk_set_state_boundary() {
-        run(
-            ssx3_ee::s14::f_003ce0b8__generated,
-            a_utk_set_state,
-            0x003c_e0b8,
-            SEEDS,
-            &|c, r, _| {
-                for i in 0..3 {
-                    let v = r.next_u32();
-                    word(c, ARR + 4 * i, v);
-                }
-                args(c, &[OBJ, ARR]);
-            },
-        );
+        run(a_utk_set_state, 0x003c_e0b8, SEEDS, &|c, r, _| {
+            for i in 0..3 {
+                let v = r.next_u32();
+                word(c, ARR + 4 * i, v);
+            }
+            args(c, &[OBJ, ARR]);
+        });
     }
 
     /// Both outcomes of the no-data and busy checks, and the attach.
     #[test]
     fn eaxa_set_input_boundary() {
-        run(
-            ssx3_ee::s14::f_003ccf60__generated,
-            a_eaxa_set_input,
-            0x003c_cf60,
-            SEEDS,
-            &|c, r, seed| {
-                let busy = if seed % 3 == 0 { r.next_u32() | 1 } else { 0 };
-                word(c, OBJ + eaxa::REMAINING, busy);
-                let data = if seed % 5 == 0 { 0 } else { IN };
-                let (size, count) = (r.next_u32(), r.next_u32());
-                args(c, &[OBJ, data, size, count]);
-            },
-        );
+        run(a_eaxa_set_input, 0x003c_cf60, SEEDS, &|c, r, seed| {
+            let busy = if seed % 3 == 0 { r.next_u32() | 1 } else { 0 };
+            word(c, OBJ + eaxa::REMAINING, busy);
+            let data = if seed % 5 == 0 { 0 } else { IN };
+            let (size, count) = (r.next_u32(), r.next_u32());
+            args(c, &[OBJ, data, size, count]);
+        });
     }
 
     /// The decoder library's allocator and deallocator pointers are faked; arguments pass
     /// through.
     #[test]
     fn utk_alloc_boundary() {
-        run(
-            ssx3_ee::s14::f_003cd1a8__generated,
-            a_utk_alloc,
-            0x003c_d1a8,
-            SEEDS,
-            &|c, r, seed| {
-                word(c, CODA_NEW, NOWHERE + 0x10 * (seed % 5));
-                let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-                args(c, &a);
-            },
-        );
+        run(a_utk_alloc, 0x003c_d1a8, SEEDS, &|c, r, seed| {
+            word(c, CODA_NEW, NOWHERE + 0x10 * (seed % 5));
+            let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
+            args(c, &a);
+        });
     }
 
     #[test]
     fn utk_free_boundary() {
-        run(
-            ssx3_ee::s14::f_003cd1d0__generated,
-            a_utk_free,
-            0x003c_d1d0,
-            SEEDS,
-            &|c, r, seed| {
-                word(c, CODA_DELETE, NOWHERE + 0x10 * (seed % 5));
-                let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-                args(c, &a);
-            },
-        );
+        run(a_utk_free, 0x003c_d1d0, SEEDS, &|c, r, seed| {
+            word(c, CODA_DELETE, NOWHERE + 0x10 * (seed % 5));
+            let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
+            args(c, &a);
+        });
     }
 
     /// No decoder (nothing called) and a decoder (`SND_UtkFree` then the faked deallocator).
     #[test]
     fn dec_utk_free_boundary() {
-        run(
-            ssx3_ee::s14::f_003c93f8__generated,
-            a_dec_utk_free,
-            0x003c_93f8,
-            SEEDS,
-            &|c, r, seed| {
-                word(c, CODA_DELETE, NOWHERE);
-                let decoder = if seed % 3 == 0 {
-                    0
-                } else {
-                    r.next_u32() | 0x10
-                };
-                word(c, OBJ + 0x28, decoder);
-                args(c, &[OBJ, r.next_u32()]);
-            },
-        );
+        run(a_dec_utk_free, 0x003c_93f8, SEEDS, &|c, r, seed| {
+            word(c, CODA_DELETE, NOWHERE);
+            let decoder = if seed % 3 == 0 {
+                0
+            } else {
+                r.next_u32() | 0x10
+            };
+            word(c, OBJ + 0x28, decoder);
+            args(c, &[OBJ, r.next_u32()]);
+        });
     }
 
     #[test]
     fn dec_alloc_thunk_boundary() {
-        run(
-            ssx3_ee::s14::f_003c7cc0__generated,
-            a_dec_alloc_thunk,
-            0x003c_7cc0,
-            SEEDS,
-            &|c, r, _| {
-                word(c, GATE, MAGIC);
-                let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-                args(c, &a);
-            },
-        );
+        run(a_dec_alloc_thunk, 0x003c_7cc0, SEEDS, &|c, r, _| {
+            word(c, GATE, MAGIC);
+            let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
+            args(c, &a);
+        });
     }
 
     #[test]
     fn dec_free_thunk_boundary() {
-        run(
-            ssx3_ee::s14::f_003c7ce0__generated,
-            a_dec_free_thunk,
-            0x003c_7ce0,
-            SEEDS,
-            &|c, r, _| {
-                word(c, GATE, MAGIC);
-                let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-                args(c, &a);
-            },
-        );
+        run(a_dec_free_thunk, 0x003c_7ce0, SEEDS, &|c, r, _| {
+            word(c, GATE, MAGIC);
+            let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
+            args(c, &a);
+        });
     }
 
     // --- UTK: header and input. ----------------------------------------------------------
@@ -3127,42 +3045,30 @@ mod tests {
     /// With and without the whole-init header (the gain table, the three clears).
     #[test]
     fn utk_parse_header_boundary() {
-        run(
-            ssx3_ee::s14::f_003cd6f0__generated,
-            a_utk_parse_header,
-            0x003c_d6f0,
-            SEEDS,
-            &|c, r, seed| {
-                utk_obj(c, r, U, IN);
-                let whole = (seed % 3 != 0) as u32;
-                let junk = r.next_u32();
-                args(c, &[junk, IN + 0x40 * (seed % 8), U, whole]);
-            },
-        );
+        run(a_utk_parse_header, 0x003c_d6f0, SEEDS, &|c, r, seed| {
+            utk_obj(c, r, U, IN);
+            let whole = (seed % 3 != 0) as u32;
+            let junk = r.next_u32();
+            args(c, &[junk, IN + 0x40 * (seed % 8), U, whole]);
+        });
     }
 
     /// No data, busy, codec 1 with and without the 0xee marker, codec 0; the whole-init flag
     /// on and off.
     #[test]
     fn utk_set_input_boundary() {
-        run(
-            ssx3_ee::s14::f_003cdde8__generated,
-            a_utk_set_input,
-            0x003c_dde8,
-            SEEDS,
-            &|c, r, seed| {
-                utk_obj(c, r, U, IN);
-                word(c, U + utk::REMAINING, if seed % 4 == 0 { 7 } else { 0 });
-                word(c, U + utk::CODEC_VERSION, pick(r, &[0, 1, 1, 2]));
-                word(c, U + utk::DO_WHOLE_INIT, r.next_u32() & 1);
-                if seed % 2 == 0 {
-                    c.bus.write8(IN, 0xee);
-                }
-                let data = if seed % 9 == 0 { 0 } else { IN };
-                let (size, count) = (r.next_u32() % 4000, r.next_u32() % 400);
-                args(c, &[U, data, size, count]);
-            },
-        );
+        run(a_utk_set_input, 0x003c_dde8, SEEDS, &|c, r, seed| {
+            utk_obj(c, r, U, IN);
+            word(c, U + utk::REMAINING, if seed % 4 == 0 { 7 } else { 0 });
+            word(c, U + utk::CODEC_VERSION, pick(r, &[0, 1, 1, 2]));
+            word(c, U + utk::DO_WHOLE_INIT, r.next_u32() & 1);
+            if seed % 2 == 0 {
+                c.bus.write8(IN, 0xee);
+            }
+            let data = if seed % 9 == 0 { 0 } else { IN };
+            let (size, count) = (r.next_u32() % 4000, r.next_u32() % 400);
+            args(c, &[U, data, size, count]);
+        });
     }
 
     /// The decoder object and its configuration; the real allocator pointer answers a block
@@ -3170,20 +3076,14 @@ mod tests {
     /// version 3).
     #[test]
     fn dec_utk_init_mem_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9420__generated,
-            a_dec_utk_init_mem,
-            0x003c_9420,
-            HEAVY,
-            &|c, r, seed| {
-                bytes(c, r, INIT_IN, 0x400);
-                word(c, CODA_NEW, NOWHERE);
-                word(c, INIT_CFG, INIT_IN);
-                word(c, INIT_CFG + 0xc, pick(r, &[0, 1, 5, 100]));
-                word(c, INIT_CFG + 0x24, seed % 5);
-                args(c, &[INIT_THIS, INIT_CFG]);
-            },
-        );
+        run(a_dec_utk_init_mem, 0x003c_9420, HEAVY, &|c, r, seed| {
+            bytes(c, r, INIT_IN, 0x400);
+            word(c, CODA_NEW, NOWHERE);
+            word(c, INIT_CFG, INIT_IN);
+            word(c, INIT_CFG + 0xc, pick(r, &[0, 1, 5, 100]));
+            word(c, INIT_CFG + 0x24, seed % 5);
+            args(c, &[INIT_THIS, INIT_CFG]);
+        });
     }
 
     // --- UTK: filter, excitation, frame. -------------------------------------------------
@@ -3202,77 +3102,53 @@ mod tests {
     /// `SND_UtkReadBits` / `SND_UtkSkipBits` over [`reader`]'s states.
     #[test]
     fn utk_read_bits_boundary() {
-        with_v0!(o, ssx3_ee::s14::f_003cd1f8__generated, t, a_utk_read_bits);
-        run(o, t, 0x003c_d1f8, SEEDS * 3, &reader);
+        with_v0!(t, a_utk_read_bits);
+        run(t, 0x003c_d1f8, SEEDS * 3, &reader);
     }
 
     #[test]
     fn utk_skip_bits_boundary() {
-        run(
-            ssx3_ee::s14::f_003cd260__generated,
-            a_utk_skip_bits,
-            0x003c_d260,
-            SEEDS * 3,
-            &reader,
-        );
+        run(a_utk_skip_bits, 0x003c_d260, SEEDS * 3, &reader);
     }
 
     /// `SND_UtkInterpolate`: sample-range floats, and edge patterns (zeros, denormals, the
     /// largest values, NaN/inf bit patterns).
     #[test]
     fn utk_interpolate_boundary() {
-        run(
-            ssx3_ee::s14::f_003cd518__generated,
-            a_utk_interpolate,
-            0x003c_d518,
-            SEEDS,
-            &|c, r, seed| {
-                let p = ARR + 0x40;
-                if seed % 2 == 0 {
-                    floats(c, r, p - 0x20, 0x100, 30000.0);
-                } else {
-                    edge_floats(c, r, p - 0x20, 0x100);
-                }
-                args(c, &[p]);
-            },
-        );
+        run(a_utk_interpolate, 0x003c_d518, SEEDS, &|c, r, seed| {
+            let p = ARR + 0x40;
+            if seed % 2 == 0 {
+                floats(c, r, p - 0x20, 0x100, 30000.0);
+            } else {
+                edge_floats(c, r, p - 0x20, 0x100);
+            }
+            args(c, &[p]);
+        });
     }
 
     /// `SND_UtkRcToLpc`: coefficients in the quantiser's range (below 1 in magnitude), and edge
     /// patterns; the output starts as garbage (the recursion reads back what it wrote).
     #[test]
     fn utk_rc_to_lpc_boundary() {
-        run(
-            ssx3_ee::s14::f_003cd590__generated,
-            a_utk_rc_to_lpc,
-            0x003c_d590,
-            SEEDS * 2,
-            &|c, r, seed| {
-                if seed % 2 == 0 {
-                    floats(c, r, ARR, 12, 0.99);
-                } else {
-                    edge_floats(c, r, ARR, 12);
-                }
-                edge_floats(c, r, ARR + 0x100, 12);
-                args(c, &[ARR, ARR + 0x100]);
-            },
-        );
+        run(a_utk_rc_to_lpc, 0x003c_d590, SEEDS * 2, &|c, r, seed| {
+            if seed % 2 == 0 {
+                floats(c, r, ARR, 12, 0.99);
+            } else {
+                edge_floats(c, r, ARR, 12);
+            }
+            edge_floats(c, r, ARR + 0x100, 12);
+            args(c, &[ARR, ARR + 0x100]);
+        });
     }
 
     /// `SND_UtkSynthesize`: the real `SND_UtkRcToLpc` and `SND_UtkLpcFilter` run; every
     /// subframe offset the decoder uses and past it, 0..4 blocks.
     #[test]
     fn utk_synthesize_boundary() {
-        run(
-            ssx3_ee::s14::f_003cd690__generated,
-            a_utk_synthesize,
-            0x003c_d690,
-            HEAVY,
-            &|c, r, seed| {
-                utk_obj(c, r, U, IN);
-                args(c, &[U, (seed * 7) % 64, seed % 5]);
-            },
-        );
+        run(a_utk_synthesize, 0x003c_d690, HEAVY, &|c, r, seed| {
+            utk_obj(c, r, U, IN);
+            args(c, &[U, (seed * 7) % 64, seed % 5]);
+        });
     }
 
     /// `SND_DecUtk_DecodeMem`: already at the end (-1), a full decode, a short one (the rest
@@ -3280,13 +3156,8 @@ mod tests {
     /// requests 0..255.
     #[test]
     fn dec_utk_decode_mem_boundary() {
-        with_v0!(
-            o,
-            ssx3_ee::s14::f_003c9360__generated,
-            t,
-            a_dec_utk_decode_mem
-        );
-        run(o, t, 0x003c_9360, SEEDS * 2, &|c, r, seed| {
+        with_v0!(t, a_dec_utk_decode_mem);
+        run(t, 0x003c_9360, SEEDS * 2, &|c, r, seed| {
             word(c, GATE, MAGIC);
             word(c, CALLS_DECODE, 0);
             bytes(c, r, OBJ, 0x40);
@@ -3339,10 +3210,6 @@ mod tests {
         const FPU_LEFT: u32 = OUT + 0x1000;
         run(
             |c| {
-                ssx3_ee::s14::f_003ce410__generated(c);
-                record(c);
-            },
-            |c| {
                 a_utk_lpc_filter(c);
                 record(c);
             },
@@ -3379,7 +3246,6 @@ mod tests {
     #[test]
     fn utk_decode_excitation_boundary() {
         run(
-            ssx3_ee::s14::f_003cd2b0__generated,
             a_utk_decode_excitation,
             0x003c_d2b0,
             SEEDS,
@@ -3403,34 +3269,28 @@ mod tests {
     /// interpolation and synthesis.
     #[test]
     fn utk_decode_frame_boundary() {
-        run(
-            ssx3_ee::s14::f_003cd878__generated,
-            a_utk_decode_frame,
-            0x003c_d878,
-            HEAVY,
-            &|c, r, _| {
-                // Use a uniform quantizer and a two-state, three-bit alphabet.
-                // Both states include escapes, zero runs and signed samples.
-                for n in 0..10 {
-                    word(c, UTK_BIT_MASKS + 4 * n, (1 << n) - 1);
-                }
-                for i in 0..64 {
-                    word(c, RC_TABLE + 4 * i, ((i as f32 - 31.5) / 64.0).to_bits());
-                }
-                for i in 0..512 {
-                    let symbol = (i & 7) ^ (i >> 8);
-                    c.bus.write8(UTK_SYMBOLS + i, symbol as u8);
-                }
-                for sym in 0..8 {
-                    let at = UTK_CODES + 12 * sym;
-                    word(c, at, sym & 1);
-                    word(c, at + 4, 3);
-                    word(c, at + 8, (sym as f32 - 5.5).to_bits());
-                }
-                utk_obj(c, r, U, IN);
-                args(c, &[U]);
-            },
-        );
+        run(a_utk_decode_frame, 0x003c_d878, HEAVY, &|c, r, _| {
+            // Use a uniform quantizer and a two-state, three-bit alphabet.
+            // Both states include escapes, zero runs and signed samples.
+            for n in 0..10 {
+                word(c, UTK_BIT_MASKS + 4 * n, (1 << n) - 1);
+            }
+            for i in 0..64 {
+                word(c, RC_TABLE + 4 * i, ((i as f32 - 31.5) / 64.0).to_bits());
+            }
+            for i in 0..512 {
+                let symbol = (i & 7) ^ (i >> 8);
+                c.bus.write8(UTK_SYMBOLS + i, symbol as u8);
+            }
+            for sym in 0..8 {
+                let at = UTK_CODES + 12 * sym;
+                word(c, at, sym & 1);
+                word(c, at + 4, 3);
+                word(c, at + 8, (sym as f32 - 5.5).to_bits());
+            }
+            utk_obj(c, r, U, IN);
+            args(c, &[U]);
+        });
     }
 
     /// The frame decoder is faked: its answer is the header the bit reader is left at. The
@@ -3438,38 +3298,32 @@ mod tests {
     /// pending, followed by an 0xee tag or not.
     #[test]
     fn utk_decode_boundary() {
-        run(
-            ssx3_ee::s14::f_003cde68__generated,
-            a_utk_decode,
-            0x003c_de68,
-            SEEDS,
-            &|c, r, seed| {
-                utk_obj(c, r, U, IN);
-                word(c, GATE, MAGIC);
-                word(c, U + utk::REMAINING, pick(r, &[0, 5, 100, 432, 500, 1000]));
-                word(c, U + utk::BUFFRAMES, pick(r, &[0, 1, 100, 432]));
-                word(c, U + utk::CODEC_VERSION, pick(r, &[0, 1, 1]));
-                let pending = seed % 3 == 0;
-                word(c, U + utk::HAS_PCM, pending as u32);
-                // The header: start (BE) 0..200, count (BE) 0..100, the samples, then a tag.
-                let hdr = IN + 0x1000;
-                word(c, FRAME_PTR, hdr);
-                let (start, count) = (r.next_u32() % 200, r.next_u32() % 100);
-                c.bus.write8(hdr - 1, 0);
-                c.bus.write8(hdr, start as u8);
-                c.bus.write8(hdr + 1, 0);
-                c.bus.write8(hdr + 2, count as u8);
-                bytes(c, r, hdr + 3, 2 * count);
-                let tag = if r.next_u32() % 2 == 0 { 0xee } else { 0x11 };
-                c.bus.write8(hdr + 3 + 2 * count, tag);
-                if !pending && r.next_u32() % 2 == 0 {
-                    c.bus.write8(hdr - 1, 0xee);
-                }
-                word(c, CUR, OUT);
-                let n = pick(r, &[0, 1, 50, 432, 433, 900, 0xffff_fff0]);
-                args(c, &[U, CUR, n]);
-            },
-        );
+        run(a_utk_decode, 0x003c_de68, SEEDS, &|c, r, seed| {
+            utk_obj(c, r, U, IN);
+            word(c, GATE, MAGIC);
+            word(c, U + utk::REMAINING, pick(r, &[0, 5, 100, 432, 500, 1000]));
+            word(c, U + utk::BUFFRAMES, pick(r, &[0, 1, 100, 432]));
+            word(c, U + utk::CODEC_VERSION, pick(r, &[0, 1, 1]));
+            let pending = seed % 3 == 0;
+            word(c, U + utk::HAS_PCM, pending as u32);
+            // The header: start (BE) 0..200, count (BE) 0..100, the samples, then a tag.
+            let hdr = IN + 0x1000;
+            word(c, FRAME_PTR, hdr);
+            let (start, count) = (r.next_u32() % 200, r.next_u32() % 100);
+            c.bus.write8(hdr - 1, 0);
+            c.bus.write8(hdr, start as u8);
+            c.bus.write8(hdr + 1, 0);
+            c.bus.write8(hdr + 2, count as u8);
+            bytes(c, r, hdr + 3, 2 * count);
+            let tag = if r.next_u32() % 2 == 0 { 0xee } else { 0x11 };
+            c.bus.write8(hdr + 3 + 2 * count, tag);
+            if !pending && r.next_u32() % 2 == 0 {
+                c.bus.write8(hdr - 1, 0xee);
+            }
+            word(c, CUR, OUT);
+            let n = pick(r, &[0, 1, 50, 432, 433, 900, 0xffff_fff0]);
+            args(c, &[U, CUR, n]);
+        });
     }
 
     // --- The UTK stream decoder. ---------------------------------------------------------
@@ -3478,29 +3332,23 @@ mod tests {
     /// script that ends the request): the loop restarts any number of times.
     #[test]
     fn dec_utk_decode_loop_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9520__generated,
-            a_dec_utk_decode_loop,
-            0x003c_9520,
-            SEEDS,
-            &|c, r, _| {
-                word(c, GATE, MAGIC);
-                let n = pick(r, &[0, 1, 5, 100, 0xffff_ffff]);
-                for i in 0..8 {
-                    let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
-                    word(c, SCRIPT + 4 * i, k);
-                }
-                word(c, SCRIPT + 28, n.wrapping_add(1));
-                word(c, OBJ + DU_DECODER, U);
-                word(c, OBJ + DU_POS, r.next_u32() % 1000);
-                let start = r.next_u32() % 100;
-                word(c, OBJ + DU_LOOP_START, start);
-                word(c, OBJ + DU_LOOP_END, start + r.next_u32() % 300);
-                word(c, OBJ + DU_DATA, IN);
-                let junk = r.next_u32();
-                args(c, &[OBJ, n, junk, OUT]);
-            },
-        );
+        run(a_dec_utk_decode_loop, 0x003c_9520, SEEDS, &|c, r, _| {
+            word(c, GATE, MAGIC);
+            let n = pick(r, &[0, 1, 5, 100, 0xffff_ffff]);
+            for i in 0..8 {
+                let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
+                word(c, SCRIPT + 4 * i, k);
+            }
+            word(c, SCRIPT + 28, n.wrapping_add(1));
+            word(c, OBJ + DU_DECODER, U);
+            word(c, OBJ + DU_POS, r.next_u32() % 1000);
+            let start = r.next_u32() % 100;
+            word(c, OBJ + DU_LOOP_START, start);
+            word(c, OBJ + DU_LOOP_END, start + r.next_u32() % 300);
+            word(c, OBJ + DU_DATA, IN);
+            let junk = r.next_u32();
+            args(c, &[OBJ, n, junk, OUT]);
+        });
     }
 
     // --- EA-XA. --------------------------------------------------------------------------
@@ -3509,49 +3357,37 @@ mod tests {
     /// mid-block, zero and negative counts, all predictors and shifts.
     #[test]
     fn eaxa_decode_blocks_boundary() {
-        run(
-            ssx3_ee::s14::f_003cca08__generated,
-            a_eaxa_decode_blocks,
-            0x003c_ca08,
-            SEEDS,
-            &|c, r, _| {
-                eaxa_stream(c, r, IN);
-                word(
-                    c,
-                    ST + eaxa::ST_LEFT,
-                    pick(r, &[0, 1, 28, 29, 56, 57, 100, 0xffff_fff0]),
-                );
-                edge_floats(c, r, ST + eaxa::ST_HIST1, 2);
-                word(c, ST + eaxa::ST_INPUT, IN);
-                word(c, ST + eaxa::ST_OUTPUT, OUT);
-                args(c, &[ST]);
-            },
-        );
+        run(a_eaxa_decode_blocks, 0x003c_ca08, SEEDS, &|c, r, _| {
+            eaxa_stream(c, r, IN);
+            word(
+                c,
+                ST + eaxa::ST_LEFT,
+                pick(r, &[0, 1, 28, 29, 56, 57, 100, 0xffff_fff0]),
+            );
+            edge_floats(c, r, ST + eaxa::ST_HIST1, 2);
+            word(c, ST + eaxa::ST_INPUT, IN);
+            word(c, ST + eaxa::ST_OUTPUT, OUT);
+            args(c, &[ST]);
+        });
     }
 
     /// Nothing left; pending samples copied out (all or part of them); whole blocks; a
     /// remainder decoded into the block buffer and left pending; the stream running out.
     #[test]
     fn eaxa_decode_boundary() {
-        run(
-            ssx3_ee::s14::f_003ccf90__generated,
-            a_eaxa_decode,
-            0x003c_cf90,
-            SEEDS,
-            &|c, r, _| {
-                eaxa_stream(c, r, IN);
-                floats(c, r, RDB, 40, 1000.0);
-                floats(c, r, OBJ + eaxa::BUF, 28, 1000.0);
-                word(c, OBJ + eaxa::REMAINING, pick(r, &[0, 9, 28, 57, 100, 300]));
-                word(c, OBJ + eaxa::PENDING, pick(r, &[0, 5, 12, 40]));
-                word(c, OBJ + eaxa::READ, RDB);
-                edge_floats(c, r, OBJ + eaxa::HIST1, 2);
-                word(c, OBJ + eaxa::INPUT, IN);
-                word(c, CUR, OUT);
-                let n = pick(r, &[0, 1, 5, 27, 28, 29, 56, 60, 100, 400]);
-                args(c, &[OBJ, CUR, n]);
-            },
-        );
+        run(a_eaxa_decode, 0x003c_cf90, SEEDS, &|c, r, _| {
+            eaxa_stream(c, r, IN);
+            floats(c, r, RDB, 40, 1000.0);
+            floats(c, r, OBJ + eaxa::BUF, 28, 1000.0);
+            word(c, OBJ + eaxa::REMAINING, pick(r, &[0, 9, 28, 57, 100, 300]));
+            word(c, OBJ + eaxa::PENDING, pick(r, &[0, 5, 12, 40]));
+            word(c, OBJ + eaxa::READ, RDB);
+            edge_floats(c, r, OBJ + eaxa::HIST1, 2);
+            word(c, OBJ + eaxa::INPUT, IN);
+            word(c, CUR, OUT);
+            let n = pick(r, &[0, 1, 5, 27, 28, 29, 56, 60, 100, 400]);
+            args(c, &[OBJ, CUR, n]);
+        });
     }
 
     /// The decoder, the stream calls and the history and input setters are faked (the decoder
@@ -3560,39 +3396,33 @@ mod tests {
     /// (cleared remainder only when samples were decoded since the last release).
     #[test]
     fn dec_eaxa_decode_stream_boundary() {
-        run(
-            ssx3_ee::s14::f_003ca460__generated,
-            a_dec_eaxa_decode_stream,
-            0x003c_a460,
-            SEEDS,
-            &|c, r, _| {
-                word(c, GATE, MAGIC);
-                let n = pick(r, &[0, 1, 5, 40, 100, 0xffff_ffff]);
-                for i in 0..8 {
-                    let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
-                    word(c, SCRIPT + 4 * i, k);
-                }
-                word(c, SCRIPT + 28, n.wrapping_add(1));
-                for i in 0..4 {
-                    let block = if r.next_u32() % 3 == 0 {
-                        0
-                    } else {
-                        IN + 0x40 * i
-                    };
-                    word(c, SCRIPT_POP + 8 * i, block);
-                    word(c, SCRIPT_POP + 8 * i + 4, pick(r, &[28, 56, 100]));
-                }
-                bytes(c, r, IN, 0x400);
-                word(c, OBJ2 + DX_DECODER, OBJ);
-                word(c, OBJ2 + DX_VERSION, pick(r, &[1, 2, 3, 4]));
-                word(c, OBJ2 + DX_STREAM, r.next_u32() | 0x10);
-                word(c, OBJ2 + DX_UNRELEASED, pick(r, &[0, 0, 17]));
-                word(c, OBJ2 + DX_BLOCK_POS, r.next_u32() % 100);
-                c.bus.write8(OBJ2 + DX_CHANNEL, r.next_u32() as u8);
-                let junk = r.next_u32();
-                args(c, &[OBJ2, n, junk, OUT]);
-            },
-        );
+        run(a_dec_eaxa_decode_stream, 0x003c_a460, SEEDS, &|c, r, _| {
+            word(c, GATE, MAGIC);
+            let n = pick(r, &[0, 1, 5, 40, 100, 0xffff_ffff]);
+            for i in 0..8 {
+                let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
+                word(c, SCRIPT + 4 * i, k);
+            }
+            word(c, SCRIPT + 28, n.wrapping_add(1));
+            for i in 0..4 {
+                let block = if r.next_u32() % 3 == 0 {
+                    0
+                } else {
+                    IN + 0x40 * i
+                };
+                word(c, SCRIPT_POP + 8 * i, block);
+                word(c, SCRIPT_POP + 8 * i + 4, pick(r, &[28, 56, 100]));
+            }
+            bytes(c, r, IN, 0x400);
+            word(c, OBJ2 + DX_DECODER, OBJ);
+            word(c, OBJ2 + DX_VERSION, pick(r, &[1, 2, 3, 4]));
+            word(c, OBJ2 + DX_STREAM, r.next_u32() | 0x10);
+            word(c, OBJ2 + DX_UNRELEASED, pick(r, &[0, 0, 17]));
+            word(c, OBJ2 + DX_BLOCK_POS, r.next_u32() % 100);
+            c.bus.write8(OBJ2 + DX_CHANNEL, r.next_u32() as u8);
+            let junk = r.next_u32();
+            args(c, &[OBJ2, n, junk, OUT]);
+        });
     }
 
     // --- Second list: decoder objects, allocator hooks, PCM16. ----------------------------
@@ -3604,65 +3434,21 @@ mod tests {
     const MAGIC2: u32 = 0x5dec_0d02;
     const SCRIPT_LAST: u32 = GATE + 0xc0;
 
-    with_v0!(
-        old_utk_reset,
-        ssx3_ee::s14::f_003cddb8__generated,
-        new_utk_reset,
-        a_utk_reset
-    );
-    with_v0!(
-        old_utk_get_state,
-        ssx3_ee::s14::f_003ce078__generated,
-        new_utk_get_state,
-        a_utk_get_state
-    );
-    with_v0!(
-        old_eaxa_reset,
-        ssx3_ee::s14::f_003ccf40__generated,
-        new_eaxa_reset,
-        a_eaxa_reset
-    );
-    with_v0!(
-        old_eaxa_get_history,
-        ssx3_ee::s14::f_003cd138__generated,
-        new_eaxa_get_history,
-        a_eaxa_get_history
-    );
-    with_v0!(
-        old_eaxa_alloc,
-        ssx3_ee::s14::f_003ccef0__generated,
-        new_eaxa_alloc,
-        a_eaxa_alloc
-    );
-    with_v0!(
-        old_eaxa_free,
-        ssx3_ee::s14::f_003ccf18__generated,
-        new_eaxa_free,
-        a_eaxa_free
-    );
-    with_v0!(
-        old_dec_utk_decode_stream,
-        ssx3_ee::s14::f_003c96f0__generated,
-        new_dec_utk_decode_stream,
-        a_dec_utk_decode_stream
-    );
-    with_v0!(
-        old_dec_pcm16_decode_mem,
-        ssx3_ee::s14::f_003c9a00__generated,
-        new_dec_pcm16_decode_mem,
-        a_dec_pcm16_decode_mem
-    );
+    with_v0!(new_utk_reset, a_utk_reset);
+    with_v0!(new_utk_get_state, a_utk_get_state);
+    with_v0!(new_eaxa_reset, a_eaxa_reset);
+    with_v0!(new_eaxa_get_history, a_eaxa_get_history);
+    with_v0!(new_eaxa_alloc, a_eaxa_alloc);
+    with_v0!(new_eaxa_free, a_eaxa_free);
+    with_v0!(new_dec_utk_decode_stream, a_dec_utk_decode_stream);
+    with_v0!(new_dec_pcm16_decode_mem, a_dec_pcm16_decode_mem);
 
     /// `SND_UtkDecode`, `SNDSTRM_ReleaseBytes` and `SNDSTRM_PopBlock` for the stream test, behind
     /// the second gate (with it off they fall through to what is hooked below them). The pop
     /// also answers the scripted "last block" word.
     fn fake_utk_decode_s(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(
-                c,
-                prev_cell(fake_utk_decode_s),
-                ssx3_ee::s14::f_003cde68__generated,
-            );
+            return fall_back(c, prev_cell(fake_utk_decode_s));
         }
         fakes::fake_call(c, 0x003c_de68);
         let n = c.bus.read32(CALLS_DECODE);
@@ -3673,22 +3459,14 @@ mod tests {
 
     fn fake_release_s(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(
-                c,
-                prev_cell(fake_release_s),
-                ssx3_ee::s13::f_003c7010__generated,
-            );
+            return fall_back(c, prev_cell(fake_release_s));
         }
         fakes::fake_call(c, 0x003c_7010);
     }
 
     fn fake_pop_block_s(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(
-                c,
-                prev_cell(fake_pop_block_s),
-                ssx3_ee::s13::f_003c6de0__generated,
-            );
+            return fall_back(c, prev_cell(fake_pop_block_s));
         }
         let samples_at = c.g[A2][0] as u32;
         let last_at = c.g[A3][0] as u32;
@@ -3705,21 +3483,9 @@ mod tests {
 
     fn install_stream() {
         install();
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C7010),
-            fake_release_s,
-            prev_cell(fake_release_s),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C6DE0),
-            fake_pop_block_s,
-            prev_cell(fake_pop_block_s),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003CDE68),
-            fake_utk_decode_s,
-            prev_cell(fake_utk_decode_s),
-        );
+        hook(0x003c_7010, fake_release_s, prev_cell(fake_release_s));
+        hook(0x003c_6de0, fake_pop_block_s, prev_cell(fake_pop_block_s));
+        hook(0x003c_de68, fake_utk_decode_s, prev_cell(fake_utk_decode_s));
     }
 
     /// The decoder state of a fresh object: random words over the fields the functions touch.
@@ -3732,129 +3498,81 @@ mod tests {
 
     #[test]
     fn utk_reset_boundary() {
-        run(
-            old_utk_reset,
-            new_utk_reset,
-            0x003c_ddb8,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, OBJ + 0xd40, 12);
-                args(c, &[OBJ]);
-            },
-        );
+        run(new_utk_reset, 0x003c_ddb8, SEEDS, &|c, r, _| {
+            noise(c, r, OBJ + 0xd40, 12);
+            args(c, &[OBJ]);
+        });
     }
 
     #[test]
     fn utk_get_state_boundary() {
-        run(
-            old_utk_get_state,
-            new_utk_get_state,
-            0x003c_e078,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, OBJ, 0x40);
-                noise(c, r, OBJ + 0xd40, 12);
-                noise(c, r, ARR, 4);
-                args(c, &[ARR, OBJ]);
-            },
-        );
+        run(new_utk_get_state, 0x003c_e078, SEEDS, &|c, r, _| {
+            noise(c, r, OBJ, 0x40);
+            noise(c, r, OBJ + 0xd40, 12);
+            noise(c, r, ARR, 4);
+            args(c, &[ARR, OBJ]);
+        });
     }
 
     #[test]
     fn eaxa_reset_boundary() {
-        run(
-            old_eaxa_reset,
-            new_eaxa_reset,
-            0x003c_cf40,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, OBJ, 0x2c);
-                args(c, &[OBJ]);
-            },
-        );
+        run(new_eaxa_reset, 0x003c_cf40, SEEDS, &|c, r, _| {
+            noise(c, r, OBJ, 0x2c);
+            args(c, &[OBJ]);
+        });
     }
 
     /// Finite and edge floats as the two history samples; the result pair goes through RAM.
     #[test]
     fn eaxa_get_history_boundary() {
-        run(
-            old_eaxa_get_history,
-            new_eaxa_get_history,
-            0x003c_d138,
-            SEEDS,
-            &|c, r, seed| {
-                if seed % 2 == 0 {
-                    edge_floats(c, r, OBJ + eaxa::HIST1, 2);
-                } else {
-                    floats(c, r, OBJ + eaxa::HIST1, 2, 1000.0);
-                }
-                args(c, &[OBJ]);
-            },
-        );
+        run(new_eaxa_get_history, 0x003c_d138, SEEDS, &|c, r, seed| {
+            if seed % 2 == 0 {
+                edge_floats(c, r, OBJ + eaxa::HIST1, 2);
+            } else {
+                floats(c, r, OBJ + eaxa::HIST1, 2, 1000.0);
+            }
+            args(c, &[OBJ]);
+        });
     }
 
     /// The allocator and deallocator hooks are faked targets; arguments pass through and so
     /// does the result.
     #[test]
     fn eaxa_alloc_boundary() {
-        run(
-            old_eaxa_alloc,
-            new_eaxa_alloc,
-            0x003c_cef0,
-            SEEDS,
-            &|c, r, seed| {
-                word(c, CODA_NEW, NOWHERE + 0x10 * (seed % 5));
-                let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-                args(c, &a);
-            },
-        );
+        run(new_eaxa_alloc, 0x003c_cef0, SEEDS, &|c, r, seed| {
+            word(c, CODA_NEW, NOWHERE + 0x10 * (seed % 5));
+            let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
+            args(c, &a);
+        });
     }
 
     #[test]
     fn eaxa_free_boundary() {
-        run(
-            old_eaxa_free,
-            new_eaxa_free,
-            0x003c_cf18,
-            SEEDS,
-            &|c, r, seed| {
-                word(c, CODA_DELETE, NOWHERE + 0x10 * (seed % 5));
-                let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
-                args(c, &a);
-            },
-        );
+        run(new_eaxa_free, 0x003c_cf18, SEEDS, &|c, r, seed| {
+            word(c, CODA_DELETE, NOWHERE + 0x10 * (seed % 5));
+            let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
+            args(c, &a);
+        });
     }
 
     #[test]
     fn dec_set_alloc_func_boundary() {
-        run(
-            ssx3_ee::s14::f_003cc918__generated,
-            a_dec_set_alloc_func,
-            0x003c_c918,
-            SEEDS,
-            &|c, r, _| {
-                let f = r.next_u32();
-                word(c, CODA_NEW, r.next_u32());
-                word(c, CODA_DELETE, r.next_u32());
-                args(c, &[f]);
-            },
-        );
+        run(a_dec_set_alloc_func, 0x003c_c918, SEEDS, &|c, r, _| {
+            let f = r.next_u32();
+            word(c, CODA_NEW, r.next_u32());
+            word(c, CODA_DELETE, r.next_u32());
+            args(c, &[f]);
+        });
     }
 
     #[test]
     fn dec_set_free_func_boundary() {
-        run(
-            ssx3_ee::s14::f_003cc928__generated,
-            a_dec_set_free_func,
-            0x003c_c928,
-            SEEDS,
-            &|c, r, _| {
-                let f = r.next_u32();
-                word(c, CODA_NEW, r.next_u32());
-                word(c, CODA_DELETE, r.next_u32());
-                args(c, &[f]);
-            },
-        );
+        run(a_dec_set_free_func, 0x003c_c928, SEEDS, &|c, r, _| {
+            let f = r.next_u32();
+            word(c, CODA_NEW, r.next_u32());
+            word(c, CODA_DELETE, r.next_u32());
+            args(c, &[f]);
+        });
     }
 
     /// Free functions: no decoder (nothing called) and a decoder (the library's free, then the
@@ -3872,46 +3590,30 @@ mod tests {
 
     #[test]
     fn dec_utk_free_loop_boundary() {
-        run(
-            ssx3_ee::s14::f_003c95f0__generated,
-            a_dec_utk_free_loop,
-            0x003c_95f0,
-            SEEDS,
-            &|c, r, seed| free_fixture(c, r, seed, DU_DECODER),
-        );
+        run(a_dec_utk_free_loop, 0x003c_95f0, SEEDS, &|c, r, seed| {
+            free_fixture(c, r, seed, DU_DECODER)
+        });
     }
 
     #[test]
     fn dec_utk_free_stream_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9938__generated,
-            a_dec_utk_free_stream,
-            0x003c_9938,
-            SEEDS,
-            &|c, r, seed| free_fixture(c, r, seed, DS_DECODER),
-        );
+        run(a_dec_utk_free_stream, 0x003c_9938, SEEDS, &|c, r, seed| {
+            free_fixture(c, r, seed, DS_DECODER)
+        });
     }
 
     #[test]
     fn dec_eaxa_free_stream_boundary() {
-        run(
-            ssx3_ee::s14::f_003ca5e8__generated,
-            a_dec_eaxa_free_stream,
-            0x003c_a5e8,
-            SEEDS,
-            &|c, r, seed| free_fixture(c, r, seed, DX_DECODER),
-        );
+        run(a_dec_eaxa_free_stream, 0x003c_a5e8, SEEDS, &|c, r, seed| {
+            free_fixture(c, r, seed, DX_DECODER)
+        });
     }
 
     #[test]
     fn dec_eaxa_free_loop_boundary() {
-        run(
-            ssx3_ee::s14::f_003ca360__generated,
-            a_dec_eaxa_free_loop,
-            0x003c_a360,
-            SEEDS,
-            &|c, r, seed| free_fixture(c, r, seed, DX_DECODER),
-        );
+        run(a_dec_eaxa_free_loop, 0x003c_a360, SEEDS, &|c, r, seed| {
+            free_fixture(c, r, seed, DX_DECODER)
+        });
     }
 
     /// The configuration, the real allocator hook answering a block the real reset, state and
@@ -3919,22 +3621,16 @@ mod tests {
     /// and non-zero).
     #[test]
     fn dec_utk_init_loop_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9618__generated,
-            a_dec_utk_init_loop,
-            0x003c_9618,
-            HEAVY,
-            &|c, r, _| {
-                bytes(c, r, INIT_IN, 0x400);
-                word(c, CODA_NEW, NOWHERE);
-                word(c, INIT_CFG + CFG_INPUT, INIT_IN);
-                word(c, INIT_CFG + CFG_DATA, INIT_IN + 0x10);
-                let start = pick(r, &[0, 1, 5, 40, 100]);
-                word(c, INIT_CFG + CFG_LOOP_START, start);
-                word(c, INIT_CFG + CFG_LOOP_END, start + r.next_u32() % 300);
-                args(c, &[INIT_THIS, INIT_CFG]);
-            },
-        );
+        run(a_dec_utk_init_loop, 0x003c_9618, HEAVY, &|c, r, _| {
+            bytes(c, r, INIT_IN, 0x400);
+            word(c, CODA_NEW, NOWHERE);
+            word(c, INIT_CFG + CFG_INPUT, INIT_IN);
+            word(c, INIT_CFG + CFG_DATA, INIT_IN + 0x10);
+            let start = pick(r, &[0, 1, 5, 40, 100]);
+            word(c, INIT_CFG + CFG_LOOP_START, start);
+            word(c, INIT_CFG + CFG_LOOP_END, start + r.next_u32() % 300);
+            args(c, &[INIT_THIS, INIT_CFG]);
+        });
     }
 
     /// Both codec generations: below version 3 the cfg's data, frames and sample range are kept
@@ -3942,24 +3638,18 @@ mod tests {
     /// count.
     #[test]
     fn dec_eaxa_init_loop_boundary() {
-        run(
-            ssx3_ee::s14::f_003ca388__generated,
-            a_dec_eaxa_init_loop,
-            0x003c_a388,
-            HEAVY,
-            &|c, r, seed| {
-                bytes(c, r, INIT_IN, 0x400);
-                word(c, CODA_NEW, NOWHERE);
-                word(c, INIT_CFG + CFG_INPUT, INIT_IN);
-                word(c, INIT_CFG + CFG_DATA, INIT_IN + 0x10);
-                word(c, INIT_CFG + CFG_FRAMES, pick(r, &[0, 1, 5, 100]));
-                word(c, INIT_CFG + CFG_VERSION, seed % 5);
-                let start = pick(r, &[0, 1, 5, 40, 100]);
-                word(c, INIT_CFG + CFG_LOOP_START, start);
-                word(c, INIT_CFG + CFG_LOOP_END, start + r.next_u32() % 300);
-                args(c, &[INIT_THIS, INIT_CFG]);
-            },
-        );
+        run(a_dec_eaxa_init_loop, 0x003c_a388, HEAVY, &|c, r, seed| {
+            bytes(c, r, INIT_IN, 0x400);
+            word(c, CODA_NEW, NOWHERE);
+            word(c, INIT_CFG + CFG_INPUT, INIT_IN);
+            word(c, INIT_CFG + CFG_DATA, INIT_IN + 0x10);
+            word(c, INIT_CFG + CFG_FRAMES, pick(r, &[0, 1, 5, 100]));
+            word(c, INIT_CFG + CFG_VERSION, seed % 5);
+            let start = pick(r, &[0, 1, 5, 40, 100]);
+            word(c, INIT_CFG + CFG_LOOP_START, start);
+            word(c, INIT_CFG + CFG_LOOP_END, start + r.next_u32() % 300);
+            args(c, &[INIT_THIS, INIT_CFG]);
+        });
     }
 
     /// A voice description for the two stream initialisers: a small voice number (the real
@@ -3974,32 +3664,20 @@ mod tests {
 
     #[test]
     fn dec_eaxa_init_stream_boundary() {
-        run(
-            ssx3_ee::s14::f_003ca610__generated,
-            a_dec_eaxa_init_stream,
-            0x003c_a610,
-            HEAVY,
-            &|c, r, _| {
-                word(c, CODA_NEW, NOWHERE);
-                stream_desc(c, r);
-                args(c, &[INIT_THIS, INIT_CFG]);
-            },
-        );
+        run(a_dec_eaxa_init_stream, 0x003c_a610, HEAVY, &|c, r, _| {
+            word(c, CODA_NEW, NOWHERE);
+            stream_desc(c, r);
+            args(c, &[INIT_THIS, INIT_CFG]);
+        });
     }
 
     #[test]
     fn dec_utk_init_stream_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9960__generated,
-            a_dec_utk_init_stream,
-            0x003c_9960,
-            HEAVY,
-            &|c, r, _| {
-                word(c, CODA_NEW, NOWHERE);
-                stream_desc(c, r);
-                args(c, &[INIT_THIS, INIT_CFG]);
-            },
-        );
+        run(a_dec_utk_init_stream, 0x003c_9960, HEAVY, &|c, r, _| {
+            word(c, CODA_NEW, NOWHERE);
+            stream_desc(c, r);
+            args(c, &[INIT_THIS, INIT_CFG]);
+        });
     }
 
     /// The decode, pop and release calls are faked (the decoder answers a script that ends the
@@ -4012,45 +3690,39 @@ mod tests {
     #[test]
     fn dec_utk_decode_stream_boundary() {
         install_stream();
-        run(
-            old_dec_utk_decode_stream,
-            new_dec_utk_decode_stream,
-            0x003c_96f0,
-            HEAVY,
-            &|c, r, _| {
-                utk_obj(c, r, U, IN);
-                word(c, GATE2, MAGIC2);
-                word(c, U + utk::REMAINING, pick(r, &[0, 0, 5]));
-                word(c, U + utk::CODEC_VERSION, pick(r, &[0, 1]));
-                word(c, U + utk::DO_WHOLE_INIT, r.next_u32() & 1);
-                word(c, U + utk::BUFFRAMES, pick(r, &[0, 1, 100]));
-                let n = pick(r, &[0, 1, 5, 40, 100, 0xffff_ffff]);
-                for i in 0..8 {
-                    let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
-                    word(c, SCRIPT + 4 * i, k);
-                }
-                word(c, SCRIPT + 28, n.wrapping_add(1));
-                for i in 0..4 {
-                    let block = if r.next_u32() % 3 == 0 {
-                        0
-                    } else {
-                        IN + 0x100 * (i + 1)
-                    };
-                    word(c, SCRIPT_POP + 8 * i, block);
-                    word(c, SCRIPT_POP + 8 * i + 4, pick(r, &[5, 28, 100]));
-                    word(c, SCRIPT_LAST + 4 * i, r.next_u32() % 2);
-                }
-                word(c, OBJ2 + DS_DECODER, U);
-                word(c, OBJ2 + DS_VERSION, pick(r, &[1, 2, 3, 4]));
-                word(c, OBJ2 + DS_HANDLE, r.next_u32() | 0x10);
-                word(c, OBJ2 + DS_PREV, pick(r, &[0, 0, 17]));
-                word(c, OBJ2 + DS_TOTAL, r.next_u32());
-                c.bus.write16(OBJ2 + DS_CURRENT, r.next_u32() as u16);
-                c.bus.write8(OBJ2 + DS_CHANNEL, r.next_u32() as u8);
-                let junk = r.next_u32();
-                args(c, &[OBJ2, n, junk, OUT]);
-            },
-        );
+        run(new_dec_utk_decode_stream, 0x003c_96f0, HEAVY, &|c, r, _| {
+            utk_obj(c, r, U, IN);
+            word(c, GATE2, MAGIC2);
+            word(c, U + utk::REMAINING, pick(r, &[0, 0, 5]));
+            word(c, U + utk::CODEC_VERSION, pick(r, &[0, 1]));
+            word(c, U + utk::DO_WHOLE_INIT, r.next_u32() & 1);
+            word(c, U + utk::BUFFRAMES, pick(r, &[0, 1, 100]));
+            let n = pick(r, &[0, 1, 5, 40, 100, 0xffff_ffff]);
+            for i in 0..8 {
+                let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
+                word(c, SCRIPT + 4 * i, k);
+            }
+            word(c, SCRIPT + 28, n.wrapping_add(1));
+            for i in 0..4 {
+                let block = if r.next_u32() % 3 == 0 {
+                    0
+                } else {
+                    IN + 0x100 * (i + 1)
+                };
+                word(c, SCRIPT_POP + 8 * i, block);
+                word(c, SCRIPT_POP + 8 * i + 4, pick(r, &[5, 28, 100]));
+                word(c, SCRIPT_LAST + 4 * i, r.next_u32() % 2);
+            }
+            word(c, OBJ2 + DS_DECODER, U);
+            word(c, OBJ2 + DS_VERSION, pick(r, &[1, 2, 3, 4]));
+            word(c, OBJ2 + DS_HANDLE, r.next_u32() | 0x10);
+            word(c, OBJ2 + DS_PREV, pick(r, &[0, 0, 17]));
+            word(c, OBJ2 + DS_TOTAL, r.next_u32());
+            c.bus.write16(OBJ2 + DS_CURRENT, r.next_u32() as u16);
+            c.bus.write8(OBJ2 + DS_CHANNEL, r.next_u32() as u8);
+            let junk = r.next_u32();
+            args(c, &[OBJ2, n, junk, OUT]);
+        });
     }
 
     /// Whole-sample runs through the scalar routine (the lengths below four, the `n & 3`
@@ -4058,40 +3730,34 @@ mod tests {
     /// negative counts included (head only).
     #[test]
     fn pcm16_to_float_scalar_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9da0__generated,
-            a_pcm16_to_float_scalar,
-            0x003c_9da0,
-            SEEDS,
-            &|c, r, _| {
-                bytes(c, r, IN, 0x400);
-                for i in 0..0x100 {
-                    word(c, OUT + 4 * i, 0x7e7e_7e7e);
-                }
-                let n = pick(
-                    r,
-                    &[
-                        0,
-                        1,
-                        2,
-                        3,
-                        4,
-                        5,
-                        7,
-                        8,
-                        9,
-                        12,
-                        13,
-                        100,
-                        0xffff_ffff,
-                        0xffff_fffc,
-                    ],
-                );
-                let src = IN + pick(r, &[0, 2, 4, 6]);
-                let dst = OUT + pick(r, &[0, 4, 8, 16]);
-                args(c, &[n, src, dst]);
-            },
-        );
+        run(a_pcm16_to_float_scalar, 0x003c_9da0, SEEDS, &|c, r, _| {
+            bytes(c, r, IN, 0x400);
+            for i in 0..0x100 {
+                word(c, OUT + 4 * i, 0x7e7e_7e7e);
+            }
+            let n = pick(
+                r,
+                &[
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7,
+                    8,
+                    9,
+                    12,
+                    13,
+                    100,
+                    0xffff_ffff,
+                    0xffff_fffc,
+                ],
+            );
+            let src = IN + pick(r, &[0, 2, 4, 6]);
+            let dst = OUT + pick(r, &[0, 4, 8, 16]);
+            args(c, &[n, src, dst]);
+        });
     }
 
     /// Misaligned source or destination (the whole block through the scalar routine); aligned
@@ -4099,23 +3765,17 @@ mod tests {
     /// zero count (one block still runs) and one large count (the `0x7ff0` mask).
     #[test]
     fn pcm16_to_float_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9e50__generated,
-            a_pcm16_to_float,
-            0x003c_9e50,
-            HEAVY,
-            &|c, r, seed| {
-                bytes(c, r, IN, 0x8100);
-                let n = if seed % 20 == 5 {
-                    0x4013
-                } else {
-                    pick(r, &[0, 1, 3, 4, 8, 15, 16, 17, 31, 32, 33, 48, 50, 64, 100])
-                };
-                let src = IN + 8 * (r.next_u32() % 4) + pick(r, &[0, 0, 0, 0, 2]);
-                let dst = OUT + pick(r, &[0, 0, 0, 16, 4, 8]);
-                args(c, &[n, src, dst]);
-            },
-        );
+        run(a_pcm16_to_float, 0x003c_9e50, HEAVY, &|c, r, seed| {
+            bytes(c, r, IN, 0x8100);
+            let n = if seed % 20 == 5 {
+                0x4013
+            } else {
+                pick(r, &[0, 1, 3, 4, 8, 15, 16, 17, 31, 32, 33, 48, 50, 64, 100])
+            };
+            let src = IN + 8 * (r.next_u32() % 4) + pick(r, &[0, 0, 0, 0, 2]);
+            let dst = OUT + pick(r, &[0, 0, 0, 16, 4, 8]);
+            args(c, &[n, src, dst]);
+        });
     }
 
     /// Past the end (-1); a run that stays inside the sample (with and without the 16-bit
@@ -4123,82 +3783,31 @@ mod tests {
     /// clear). The real converter and `memset` run.
     #[test]
     fn dec_pcm16_decode_mem_boundary() {
-        run(
-            old_dec_pcm16_decode_mem,
-            new_dec_pcm16_decode_mem,
-            0x003c_9a00,
-            HEAVY,
-            &|c, r, _| {
-                bytes(c, r, IN, 0x2000);
-                let pos = r.next_u32() % 150;
-                word(c, OBJ + DP_SAMPLES, IN);
-                word(c, OBJ + DP_POS, pos);
-                word(c, OBJ + DP_TOTAL, r.next_u32() % 300);
-                word(c, OBJ + DP_BITS16, pick(r, &[0, 1, 1]));
-                let n = pick(r, &[0, 1, 3, 4, 5, 16, 17, 31, 33, 60, 100]);
-                let junk = r.next_u32();
-                let buf = OUT + pick(r, &[0, 0, 16, 4]);
-                args(c, &[OBJ, n, junk, buf]);
-            },
-        );
+        run(new_dec_pcm16_decode_mem, 0x003c_9a00, HEAVY, &|c, r, _| {
+            bytes(c, r, IN, 0x2000);
+            let pos = r.next_u32() % 150;
+            word(c, OBJ + DP_SAMPLES, IN);
+            word(c, OBJ + DP_POS, pos);
+            word(c, OBJ + DP_TOTAL, r.next_u32() % 300);
+            word(c, OBJ + DP_BITS16, pick(r, &[0, 1, 1]));
+            let n = pick(r, &[0, 1, 3, 4, 5, 16, 17, 31, 33, 60, 100]);
+            let junk = r.next_u32();
+            let buf = OUT + pick(r, &[0, 0, 16, 4]);
+            args(c, &[OBJ, n, junk, buf]);
+        });
     }
 
     // --- Third list: PCM16, EA-XA memory and loop decoders, raw blocks, getters. ----------------
 
-    with_v0!(
-        old_dec_utk_get_pos_mem,
-        ssx3_ee::s14::f_003c9358__generated,
-        new_dec_utk_get_pos_mem,
-        a_dec_utk_get_pos_mem
-    );
-    with_v0!(
-        old_dec_utk_get_pos_loop,
-        ssx3_ee::s14::f_003c9518__generated,
-        new_dec_utk_get_pos_loop,
-        a_dec_utk_get_pos_loop
-    );
-    with_v0!(
-        old_dec_eaxa_get_pos_mem,
-        ssx3_ee::s14::f_003c9ff8__generated,
-        new_dec_eaxa_get_pos_mem,
-        a_dec_eaxa_get_pos_mem
-    );
-    with_v0!(
-        old_dec_eaxa_get_pos_loop,
-        ssx3_ee::s14::f_003ca358__generated,
-        new_dec_eaxa_get_pos_loop,
-        a_dec_eaxa_get_pos_loop
-    );
-    with_v0!(
-        old_dec_pcm16_decode_loop,
-        ssx3_ee::s14::f_003c9b10__generated,
-        new_dec_pcm16_decode_loop,
-        a_dec_pcm16_decode_loop
-    );
-    with_v0!(
-        old_dec_pcm16_decode_stream,
-        ssx3_ee::s14::f_003c9c08__generated,
-        new_dec_pcm16_decode_stream,
-        a_dec_pcm16_decode_stream
-    );
-    with_v0!(
-        old_dec_eaxa_decode_mem,
-        ssx3_ee::s14::f_003c9f58__generated,
-        new_dec_eaxa_decode_mem,
-        a_dec_eaxa_decode_mem
-    );
-    with_v0!(
-        old_dec_eaxa_init_mem,
-        ssx3_ee::s14::f_003ca028__generated,
-        new_dec_eaxa_init_mem,
-        a_dec_eaxa_init_mem
-    );
-    with_v0!(
-        old_dec_eaxa_decode_loop,
-        ssx3_ee::s14::f_003ca0b8__generated,
-        new_dec_eaxa_decode_loop,
-        a_dec_eaxa_decode_loop
-    );
+    with_v0!(new_dec_utk_get_pos_mem, a_dec_utk_get_pos_mem);
+    with_v0!(new_dec_utk_get_pos_loop, a_dec_utk_get_pos_loop);
+    with_v0!(new_dec_eaxa_get_pos_mem, a_dec_eaxa_get_pos_mem);
+    with_v0!(new_dec_eaxa_get_pos_loop, a_dec_eaxa_get_pos_loop);
+    with_v0!(new_dec_pcm16_decode_loop, a_dec_pcm16_decode_loop);
+    with_v0!(new_dec_pcm16_decode_stream, a_dec_pcm16_decode_stream);
+    with_v0!(new_dec_eaxa_decode_mem, a_dec_eaxa_decode_mem);
+    with_v0!(new_dec_eaxa_init_mem, a_dec_eaxa_init_mem);
+    with_v0!(new_dec_eaxa_decode_loop, a_dec_eaxa_decode_loop);
 
     /// The third gate (the capped `SND_EaxaDecode` of the looping decoder's test), its call
     /// counter and the scripted counts.
@@ -4212,11 +3821,7 @@ mod tests {
     /// of it), never below zero.
     fn fake_eaxa_decode_capped(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC3 {
-            return fall_back(
-                c,
-                prev_cell(fake_eaxa_decode_capped),
-                ssx3_ee::s14::f_003ccf90__generated,
-            );
+            return fall_back(c, prev_cell(fake_eaxa_decode_capped));
         }
         let want = c.g[A2][0] as u32 as i32;
         fakes::fake_call(c, 0x003c_cf90);
@@ -4234,95 +3839,61 @@ mod tests {
 
     #[test]
     fn dec_utk_get_pos_mem_boundary() {
-        run(
-            old_dec_utk_get_pos_mem,
-            new_dec_utk_get_pos_mem,
-            0x003c_9358,
-            SEEDS,
-            &|c, r, _| pos_fixture(c, r),
-        );
+        run(new_dec_utk_get_pos_mem, 0x003c_9358, SEEDS, &|c, r, _| {
+            pos_fixture(c, r)
+        });
     }
 
     #[test]
     fn dec_utk_get_pos_loop_boundary() {
-        run(
-            old_dec_utk_get_pos_loop,
-            new_dec_utk_get_pos_loop,
-            0x003c_9518,
-            SEEDS,
-            &|c, r, _| pos_fixture(c, r),
-        );
+        run(new_dec_utk_get_pos_loop, 0x003c_9518, SEEDS, &|c, r, _| {
+            pos_fixture(c, r)
+        });
     }
 
     #[test]
     fn dec_eaxa_get_pos_mem_boundary() {
-        run(
-            old_dec_eaxa_get_pos_mem,
-            new_dec_eaxa_get_pos_mem,
-            0x003c_9ff8,
-            SEEDS,
-            &|c, r, _| pos_fixture(c, r),
-        );
+        run(new_dec_eaxa_get_pos_mem, 0x003c_9ff8, SEEDS, &|c, r, _| {
+            pos_fixture(c, r)
+        });
     }
 
     #[test]
     fn dec_eaxa_get_pos_loop_boundary() {
-        run(
-            old_dec_eaxa_get_pos_loop,
-            new_dec_eaxa_get_pos_loop,
-            0x003c_a358,
-            SEEDS,
-            &|c, r, _| pos_fixture(c, r),
-        );
+        run(new_dec_eaxa_get_pos_loop, 0x003c_a358, SEEDS, &|c, r, _| {
+            pos_fixture(c, r)
+        });
     }
 
     /// Straight-line initialisers: random object and configuration words (every field the
     /// body reads or writes gets a fresh value each seed).
     #[test]
     fn dec_pcm16_init_mem_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9ac8__generated,
-            a_dec_pcm16_init_mem,
-            0x003c_9ac8,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, INIT_THIS, 0x20);
-                noise(c, r, INIT_CFG, 0x20);
-                args(c, &[INIT_THIS, INIT_CFG]);
-            },
-        );
+        run(a_dec_pcm16_init_mem, 0x003c_9ac8, SEEDS, &|c, r, _| {
+            noise(c, r, INIT_THIS, 0x20);
+            noise(c, r, INIT_CFG, 0x20);
+            args(c, &[INIT_THIS, INIT_CFG]);
+        });
     }
 
     #[test]
     fn dec_pcm16_init_loop_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9bc8__generated,
-            a_dec_pcm16_init_loop,
-            0x003c_9bc8,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, INIT_THIS, 0x20);
-                noise(c, r, INIT_CFG, 0x20);
-                args(c, &[INIT_THIS, INIT_CFG]);
-            },
-        );
+        run(a_dec_pcm16_init_loop, 0x003c_9bc8, SEEDS, &|c, r, _| {
+            noise(c, r, INIT_THIS, 0x20);
+            noise(c, r, INIT_CFG, 0x20);
+            args(c, &[INIT_THIS, INIT_CFG]);
+        });
     }
 
     /// The real voice lookups (the library state is clear here) as for the other two stream
     /// initialisers; the 16-bit flag byte is random.
     #[test]
     fn dec_pcm16_init_stream_boundary() {
-        run(
-            ssx3_ee::s14::f_003c9d28__generated,
-            a_dec_pcm16_init_stream,
-            0x003c_9d28,
-            HEAVY,
-            &|c, r, _| {
-                stream_desc(c, r);
-                word(c, INIT_CFG + 0x18, r.next_u32());
-                args(c, &[INIT_THIS, INIT_CFG]);
-            },
-        );
+        run(a_dec_pcm16_init_stream, 0x003c_9d28, HEAVY, &|c, r, _| {
+            stream_desc(c, r);
+            word(c, INIT_CFG + 0x18, r.next_u32());
+            args(c, &[INIT_THIS, INIT_CFG]);
+        });
     }
 
     /// Runs that stay inside the loop, runs that reach its last frame and wrap (one or more
@@ -4331,25 +3902,19 @@ mod tests {
     /// (the old body would loop on a non-positive run).
     #[test]
     fn dec_pcm16_decode_loop_boundary() {
-        run(
-            old_dec_pcm16_decode_loop,
-            new_dec_pcm16_decode_loop,
-            0x003c_9b10,
-            HEAVY,
-            &|c, r, _| {
-                bytes(c, r, IN, 0x2000);
-                let end = pick(r, &[0, 3, 10, 40, 150]);
-                word(c, OBJ + DP_SAMPLES, IN);
-                word(c, OBJ + DP_POS, r.next_u32() % (end + 1));
-                word(c, OBJ + PL_START, r.next_u32() % (end + 1));
-                word(c, OBJ + PL_END, end);
-                word(c, OBJ + PL_BITS16, pick(r, &[0, 1, 1]));
-                let n = pick(r, &[0, 1, 3, 5, 16, 17, 40, 100, 0xffff_ffff]);
-                let junk = r.next_u32();
-                let buf = OUT + pick(r, &[0, 0, 16, 4]);
-                args(c, &[OBJ, n, junk, buf]);
-            },
-        );
+        run(new_dec_pcm16_decode_loop, 0x003c_9b10, HEAVY, &|c, r, _| {
+            bytes(c, r, IN, 0x2000);
+            let end = pick(r, &[0, 3, 10, 40, 150]);
+            word(c, OBJ + DP_SAMPLES, IN);
+            word(c, OBJ + DP_POS, r.next_u32() % (end + 1));
+            word(c, OBJ + PL_START, r.next_u32() % (end + 1));
+            word(c, OBJ + PL_END, end);
+            word(c, OBJ + PL_BITS16, pick(r, &[0, 1, 1]));
+            let n = pick(r, &[0, 1, 3, 5, 16, 17, 40, 100, 0xffff_ffff]);
+            let junk = r.next_u32();
+            let buf = OUT + pick(r, &[0, 0, 16, 4]);
+            args(c, &[OBJ, n, junk, buf]);
+        });
     }
 
     /// The pop, release and conversion calls: the pop and release are faked (the pop answers
@@ -4362,7 +3927,6 @@ mod tests {
     fn dec_pcm16_decode_stream_boundary() {
         install_stream();
         run(
-            old_dec_pcm16_decode_stream,
             new_dec_pcm16_decode_stream,
             0x003c_9c08,
             HEAVY,
@@ -4403,60 +3967,44 @@ mod tests {
     /// negative. `SND_EaxaDecode` is faked.
     #[test]
     fn dec_eaxa_decode_mem_boundary() {
-        run(
-            old_dec_eaxa_decode_mem,
-            new_dec_eaxa_decode_mem,
-            0x003c_9f58,
-            SEEDS,
-            &|c, r, _| {
-                word(c, GATE, MAGIC);
-                let n = pick(r, &[0, 1, 5, 40, 100, 0xffff_ffff]);
-                for i in 0..8 {
-                    let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
-                    word(c, SCRIPT + 4 * i, k);
-                }
-                let total = pick(r, &[0, 10, 100]);
-                word(c, OBJ + EM_DECODER, ST);
-                word(c, OBJ + EM_TOTAL, total);
-                word(c, OBJ + EM_POS, r.next_u32() % 130);
-                word(c, OBJ + EM_SAMPLES, IN);
-                let junk = r.next_u32();
-                let buf = OUT + pick(r, &[0, 0, 16, 4]);
-                args(c, &[OBJ, n, junk, buf]);
-            },
-        );
+        run(new_dec_eaxa_decode_mem, 0x003c_9f58, SEEDS, &|c, r, _| {
+            word(c, GATE, MAGIC);
+            let n = pick(r, &[0, 1, 5, 40, 100, 0xffff_ffff]);
+            for i in 0..8 {
+                let k = pick(r, &[0, 0, 1, 7, n, n.wrapping_add(3)]);
+                word(c, SCRIPT + 4 * i, k);
+            }
+            let total = pick(r, &[0, 10, 100]);
+            word(c, OBJ + EM_DECODER, ST);
+            word(c, OBJ + EM_TOTAL, total);
+            word(c, OBJ + EM_POS, r.next_u32() % 130);
+            word(c, OBJ + EM_SAMPLES, IN);
+            let junk = r.next_u32();
+            let buf = OUT + pick(r, &[0, 0, 16, 4]);
+            args(c, &[OBJ, n, junk, buf]);
+        });
     }
 
     /// No decoder (nothing called) and a decoder (`SND_EaxaFree`, then the faked deallocator).
     #[test]
     fn dec_eaxa_free_mem_boundary() {
-        run(
-            ssx3_ee::s14::f_003ca000__generated,
-            a_dec_eaxa_free_mem,
-            0x003c_a000,
-            SEEDS,
-            &|c, r, seed| free_fixture(c, r, seed, EM_DECODER),
-        );
+        run(a_dec_eaxa_free_mem, 0x003c_a000, SEEDS, &|c, r, seed| {
+            free_fixture(c, r, seed, EM_DECODER)
+        });
     }
 
     /// The real allocator hook answering a block the real reset and input functions work on; a
     /// zero and a non-zero frame count.
     #[test]
     fn dec_eaxa_init_mem_boundary() {
-        run(
-            old_dec_eaxa_init_mem,
-            new_dec_eaxa_init_mem,
-            0x003c_a028,
-            HEAVY,
-            &|c, r, _| {
-                bytes(c, r, INIT_IN, 0x400);
-                word(c, CODA_NEW, NOWHERE);
-                word(c, INIT_CFG, INIT_IN);
-                word(c, INIT_CFG + 0xc, pick(r, &[0, 1, 5, 100]));
-                noise(c, r, INIT_THIS, 0x20);
-                args(c, &[INIT_THIS, INIT_CFG]);
-            },
-        );
+        run(new_dec_eaxa_init_mem, 0x003c_a028, HEAVY, &|c, r, _| {
+            bytes(c, r, INIT_IN, 0x400);
+            word(c, CODA_NEW, NOWHERE);
+            word(c, INIT_CFG, INIT_IN);
+            word(c, INIT_CFG + 0xc, pick(r, &[0, 1, 5, 100]));
+            noise(c, r, INIT_THIS, 0x20);
+            args(c, &[INIT_THIS, INIT_CFG]);
+        });
     }
 
     /// Both codec generations (the version is `seed % 5`). `SND_EaxaDecode` is faked (capped at
@@ -4472,12 +4020,11 @@ mod tests {
     fn dec_eaxa_decode_loop_boundary() {
         install();
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003CCF90),
+            0x003c_cf90,
             fake_eaxa_decode_capped,
             prev_cell(fake_eaxa_decode_capped),
         );
         run(
-            old_dec_eaxa_decode_loop,
             new_dec_eaxa_decode_loop,
             0x003c_a0b8,
             HEAVY,
@@ -4527,24 +4074,18 @@ mod tests {
     /// every byte pair occur.
     #[test]
     fn eaxa_decode_raw_block_boundary() {
-        run(
-            ssx3_ee::s14::f_003cc938__generated,
-            a_eaxa_decode_raw_block,
-            0x003c_c938,
-            SEEDS,
-            &|c, r, _| {
-                bytes(c, r, IN, 0x100);
-                let header = if r.next_u32() % 3 == 0 {
-                    r.next_u32() as u8
-                } else {
-                    0xee
-                };
-                c.bus.write8(IN, header);
-                noise(c, r, ST, 8);
-                word(c, ST + eaxa::ST_INPUT, IN);
-                word(c, ST + eaxa::ST_OUTPUT, OUT + pick(r, &[0, 4, 16]));
-                args(c, &[ST]);
-            },
-        );
+        run(a_eaxa_decode_raw_block, 0x003c_c938, SEEDS, &|c, r, _| {
+            bytes(c, r, IN, 0x100);
+            let header = if r.next_u32() % 3 == 0 {
+                r.next_u32() as u8
+            } else {
+                0xee
+            };
+            c.bus.write8(IN, header);
+            noise(c, r, ST, 8);
+            word(c, ST + eaxa::ST_INPUT, IN);
+            word(c, ST + eaxa::ST_OUTPUT, OUT + pick(r, &[0, 4, 16]));
+            args(c, &[ST]);
+        });
     }
 }

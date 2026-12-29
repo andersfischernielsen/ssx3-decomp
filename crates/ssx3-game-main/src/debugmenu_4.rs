@@ -417,7 +417,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -468,7 +467,7 @@ mod tests {
         ($name:ident, $generated:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::s09::$generated);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
                 clobber($c);
@@ -496,39 +495,38 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA58),
+                0x002c_aa58,
                 fake_menu_page_ctor,
                 prev_cell(fake_menu_page_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD2A0),
+                0x002c_d2a0,
                 fake_null_menu_item_ctor,
                 prev_cell(fake_null_menu_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD350),
+                0x002c_d350,
                 fake_space_menu_item_ctor,
                 prev_cell(fake_space_menu_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD8F8),
+                0x002c_d8f8,
                 fake_int_menu_item_ctor,
                 prev_cell(fake_int_menu_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CDCE8),
+                0x002c_dce8,
                 fake_float_menu_item_ctor,
                 prev_cell(fake_float_menu_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D02B0),
+                0x002d_02b0,
                 fake_argb_menu_item_ctor,
                 prev_cell(fake_argb_menu_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CBCC8),
+                0x002c_bcc8,
                 fake_menu_page_insert_item,
                 prev_cell(fake_menu_page_insert_item),
             );
@@ -537,12 +535,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -558,32 +551,22 @@ mod tests {
     // whole incoming self returned. The fixture varies self's high 32 bits, the incoming junk
     // lanes and the gp-relative variable targets.
 
-    pair!(
-        old_splash_toggles_menu_ctor,
-        new_splash_toggles_menu_ctor,
-        ssx3_ee::s06::f_0024bf60__generated,
-        a_splash_toggles_menu_ctor
-    );
+    pair!(new_splash_toggles_menu_ctor, a_splash_toggles_menu_ctor);
 
     #[test]
     fn splash_toggles_menu_ctor_boundary() {
-        fakes::boundary(
-            old_splash_toggles_menu_ctor,
-            new_splash_toggles_menu_ctor,
-            48,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0024_bf60, 0);
-                c.pc = 0x0024_bf60;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                put64(c, RESULT, 0);
-                put32(c, JOURNAL_COUNT, 0);
-                fill(c, &mut r, SELF, 0x200 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_splash_toggles_menu_ctor, 48, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0024_bf60, 0);
+            c.pc = 0x0024_bf60;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            put64(c, RESULT, 0);
+            put32(c, JOURNAL_COUNT, 0);
+            fill(c, &mut r, SELF, 0x200 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            arm(c);
+        });
     }
 }

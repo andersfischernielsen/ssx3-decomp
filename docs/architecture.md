@@ -14,8 +14,8 @@ but the default mode does not use them on the frame path.
  build time                                   run time (native mode, the default)
  ┌──────────────────────────────────────┐     ┌──────────────────────────────────────────────┐
  │ Ghidra: names, boundaries            │     │ ssx3-engine ◄ window, headless, browser      │
- │ ssx3-recomp: recomp-ee ─► generated/ │     └───────────────┬──────────────────────────────┘
- │   ee (reference oracle only)         │                     │ one VBlank per frame
+ │ ssx3-recomp: recomp-iop ─► generated/│     └───────────────┬──────────────────────────────┘
+ │   iop (the IRX modules)              │                     │ one VBlank per frame
  │                                      │                     ▼
  └──────────────────────────────────────┘     ┌──────────────────────────────────────────────┐
                                               │ EE game code (hand-written Rust, ssx3-game): │
@@ -63,7 +63,7 @@ but the default mode does not use them on the frame path.
 | `ssx3-engine` | The game as a library for every front end: boot, input, pacing, renderer, lifecycle (`frontends.md`). |
 | `ssx3-iop` | IOP runtime for the recompiled IRX modules, SPU2, SIO2/pad/memory card. |
 | `ssx3-audio` | Host audio: the sound ring in a speaker layout, the output device (cpal) placed by its speaker order, the front end's pull API, WAV capture. |
-| `ssx3-recomp` | `recomp-ee`, `recomp-iop` (generators). |
+| `ssx3-recomp` | `recomp-iop` (the IOP generator). |
 | `ssx3` | Desktop front ends (window, headless). |
 
 A hardware change rebuilds only its crate and relinks (GS/kernel ~3 s, VU

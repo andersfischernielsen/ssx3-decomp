@@ -815,7 +815,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -962,7 +961,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -973,7 +972,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1320,12 +1319,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1335,10 +1329,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1357,16 +1348,11 @@ mod tests {
     // manager typed. Not reached: a negative view count (old loop is an unsigned 64-bit count,
     // effectively huge). The old body's loop back-edge event delivery is dropped on purpose.
 
-    pair_void!(
-        old_sim_step,
-        new_sim_step,
-        ssx3_ee::s06::f_00244e60__generated,
-        a_game_module_sim_step
-    );
+    pair_void!(new_sim_step, a_game_module_sim_step);
 
     #[test]
     fn game_module_sim_step_boundary() {
-        fakes::boundary(old_sim_step, new_sim_step, 320, &|c, seed| {
+        fakes::boundary(new_sim_step, 320, &|c, seed| {
             sim_step_fixture(c, seed);
         });
     }
@@ -1378,16 +1364,11 @@ mod tests {
     // object (null test and virtual setVisible call with signed vtable deltas). Fake unwinds at
     // varied call indices. Not reached: unwind paths for none beyond the listed call indices.
 
-    pair_void!(
-        old_conquer_init,
-        new_conquer_init,
-        ssx3_ee::s06::f_00245730__generated,
-        a_c_game_load_state_conquer_init
-    );
+    pair_void!(new_conquer_init, a_c_game_load_state_conquer_init);
 
     #[test]
     fn c_game_load_state_conquer_init_boundary() {
-        fakes::boundary(old_conquer_init, new_conquer_init, 96, &|c, seed| {
+        fakes::boundary(new_conquer_init, 96, &|c, seed| {
             conquer_init_fixture(c, seed);
         });
     }
@@ -1398,13 +1379,12 @@ mod tests {
     // fake-call coverage floor. Incoming a0-a3 are whole 64-bit scrambled values.
 
     macro_rules! leaf_test {
-        ($test:ident, $old:ident, $new:ident, $oldf:expr, $adm:ident, $entry:expr) => {
-            pair_result!($old, $new, $oldf, $adm);
+        ($test:ident, $new:ident, $adm:ident, $entry:expr) => {
+            pair_result!($new, $adm);
 
             #[test]
             fn $test() {
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     16,
                     &|c, seed| leaf_fixture(c, seed, $entry),
@@ -1417,153 +1397,115 @@ mod tests {
 
     leaf_test!(
         pre_start_screen_load_00243ab0_boundary,
-        old_pre_start_screen_load,
         new_pre_start_screen_load,
-        ssx3_ee::s06::f_00243ab0__generated,
         a_pre_start_screen_load,
         0x0024_3ab0
     );
     leaf_test!(
         game_state_overlay_enter_00243cb0_boundary,
-        old_game_state_overlay_enter,
         new_game_state_overlay_enter,
-        ssx3_ee::s06::f_00243cb0__generated,
         a_game_state_overlay_enter,
         0x0024_3cb0
     );
     leaf_test!(
         game_state_overlay_update_00243cb8_boundary,
-        old_game_state_overlay_update,
         new_game_state_overlay_update,
-        ssx3_ee::s06::f_00243cb8__generated,
         a_game_state_overlay_update,
         0x0024_3cb8
     );
     leaf_test!(
         game_state_overlay_exit_00243cc0_boundary,
-        old_game_state_overlay_exit,
         new_game_state_overlay_exit,
-        ssx3_ee::s06::f_00243cc0__generated,
         a_game_state_overlay_exit,
         0x0024_3cc0
     );
     leaf_test!(
         game_state_enter_00243cc8_boundary,
-        old_game_state_enter,
         new_game_state_enter,
-        ssx3_ee::s06::f_00243cc8__generated,
         a_game_state_enter,
         0x0024_3cc8
     );
     leaf_test!(
         game_state_update_00243cd0_boundary,
-        old_game_state_update,
         new_game_state_update,
-        ssx3_ee::s06::f_00243cd0__generated,
         a_game_state_update,
         0x0024_3cd0
     );
     leaf_test!(
         game_state_exit_00243cd8_boundary,
-        old_game_state_exit,
         new_game_state_exit,
-        ssx3_ee::s06::f_00243cd8__generated,
         a_game_state_exit,
         0x0024_3cd8
     );
     leaf_test!(
         game_state_v08_00243ce0_boundary,
-        old_game_state_v08,
         new_game_state_v08,
-        ssx3_ee::s06::f_00243ce0__generated,
         a_game_state_v08,
         0x0024_3ce0
     );
     leaf_test!(
         game_state_v09_00243ce8_boundary,
-        old_game_state_v09,
         new_game_state_v09,
-        ssx3_ee::s06::f_00243ce8__generated,
         a_game_state_v09,
         0x0024_3ce8
     );
     leaf_test!(
         generic_stream_pause_v03_002443f8_boundary,
-        old_generic_stream_pause_v03,
         new_generic_stream_pause_v03,
-        ssx3_ee::s06::f_002443f8__generated,
         a_generic_stream_pause_v03,
         0x0024_43f8
     );
     leaf_test!(
         gm_handler_reset_00244528_boundary,
-        old_gm_handler_reset,
         new_gm_handler_reset,
-        ssx3_ee::s06::f_00244528__generated,
         a_gm_handler_reset,
         0x0024_4528
     );
     leaf_test!(
         gm_handler_v06_00244530_boundary,
-        old_gm_handler_v06,
         new_gm_handler_v06,
-        ssx3_ee::s06::f_00244530__generated,
         a_gm_handler_v06,
         0x0024_4530
     );
     leaf_test!(
         gm_handler_v07_00244538_boundary,
-        old_gm_handler_v07,
         new_gm_handler_v07,
-        ssx3_ee::s06::f_00244538__generated,
         a_gm_handler_v07,
         0x0024_4538
     );
     leaf_test!(
         gm_handler_on_rider_finished_00244540_boundary,
-        old_gm_handler_on_rider_finished,
         new_gm_handler_on_rider_finished,
-        ssx3_ee::s06::f_00244540__generated,
         a_gm_handler_on_rider_finished,
         0x0024_4540
     );
     leaf_test!(
         gm_handler_v09_00244548_boundary,
-        old_gm_handler_v09,
         new_gm_handler_v09,
-        ssx3_ee::s06::f_00244548__generated,
         a_gm_handler_v09,
         0x0024_4548
     );
     leaf_test!(
         gm_handler_save_state_00244550_boundary,
-        old_gm_handler_save_state,
         new_gm_handler_save_state,
-        ssx3_ee::s06::f_00244550__generated,
         a_gm_handler_save_state,
         0x0024_4550
     );
     leaf_test!(
         gm_handler_load_state_00244558_boundary,
-        old_gm_handler_load_state,
         new_gm_handler_load_state,
-        ssx3_ee::s06::f_00244558__generated,
         a_gm_handler_load_state,
         0x0024_4558
     );
     leaf_test!(
         gm_handler9_save_state_00244620_boundary,
-        old_gm_handler9_save_state,
         new_gm_handler9_save_state,
-        ssx3_ee::s06::f_00244620__generated,
         a_gm_handler9_save_state,
         0x0024_4620
     );
     leaf_test!(
         gm_handler9_load_state_00244628_boundary,
-        old_gm_handler9_load_state,
         new_gm_handler9_load_state,
-        ssx3_ee::s06::f_00244628__generated,
         a_gm_handler9_load_state,
         0x0024_4628
     );
@@ -1573,30 +1515,20 @@ mod tests {
     // half, the title source's whole 64-bit value, stale a2/a3, and fake unwinds at call index
     // 0/1; v0 is compared.
 
-    pair_result!(
-        old_set_title_w,
-        new_set_title_w,
-        ssx3_ee::s06::f_002447f0__generated,
-        a_gm_handler_set_title_w
-    );
+    pair_result!(new_set_title_w, a_gm_handler_set_title_w);
 
     #[test]
     fn gm_handler_set_title_w_boundary() {
-        fakes::boundary(old_set_title_w, new_set_title_w, 32, &|c, seed| {
+        fakes::boundary(new_set_title_w, 32, &|c, seed| {
             title_fixture(c, seed, ENTRY_TITLE_W);
         });
     }
 
-    pair_result!(
-        old_set_title_a,
-        new_set_title_a,
-        ssx3_ee::s06::f_00244810__generated,
-        a_gm_handler_set_title_a
-    );
+    pair_result!(new_set_title_a, a_gm_handler_set_title_a);
 
     #[test]
     fn gm_handler_set_title_a_boundary() {
-        fakes::boundary(old_set_title_a, new_set_title_a, 32, &|c, seed| {
+        fakes::boundary(new_set_title_a, 32, &|c, seed| {
             title_fixture(c, seed, ENTRY_TITLE_A);
         });
     }
@@ -1604,17 +1536,13 @@ mod tests {
     // --- Widget-created leaves. ----------------------------------------------------------------
     leaf_test!(
         c_game_load_state_out_lodge_on_widget_created_00245690_boundary,
-        old_out_lodge_on_widget_created,
         new_out_lodge_on_widget_created,
-        ssx3_ee::s06::f_00245690__generated,
         a_c_game_load_state_out_lodge_on_widget_created,
         0x0024_5690
     );
     leaf_test!(
         c_game_load_state_conquer_on_widget_created_002458b0_boundary,
-        old_conquer_on_widget_created,
         new_conquer_on_widget_created,
-        ssx3_ee::s06::f_002458b0__generated,
         a_c_game_load_state_conquer_on_widget_created,
         0x0024_58b0
     );

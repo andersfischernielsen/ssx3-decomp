@@ -945,11 +945,9 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ps2f::FpuF32;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::emitter_rings::{adopt_colour_ring, adopt_quad_ring};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle`).
     const GATE: u32 = DATA + 0x38a0;
@@ -989,11 +987,7 @@ mod tests {
 
     fn fake_random(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_random),
-                ssx3_ee::s10::f_003177f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_random));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RANDOM_ADDR, ra);
@@ -1001,11 +995,7 @@ mod tests {
 
     fn fake_spawn(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spawn),
-                ssx3_ee::s12::f_003710d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spawn));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPAWN_ADDR, ra);
@@ -1013,11 +1003,7 @@ mod tests {
 
     fn fake_emitter_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emitter_ctor),
-                ssx3_ee::s12::f_00370b60__generated,
-            );
+            return fall_back(c, prev_cell(fake_emitter_ctor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EMITTER_CTOR_ADDR, ra);
@@ -1025,11 +1011,7 @@ mod tests {
 
     fn fake_memitter_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memitter_free),
-                ssx3_ee::s12::f_003715b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_memitter_free));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEMITTER_FREE_ADDR, ra);
@@ -1037,11 +1019,7 @@ mod tests {
 
     fn fake_emitter_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emitter_dtor),
-                ssx3_ee::s12::f_00370c08__generated,
-            );
+            return fall_back(c, prev_cell(fake_emitter_dtor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EMITTER_DTOR_ADDR, ra);
@@ -1049,11 +1027,7 @@ mod tests {
 
     fn fake_emitter_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emitter_reset),
-                ssx3_ee::s12::f_00370d60__generated,
-            );
+            return fall_back(c, prev_cell(fake_emitter_reset));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EMITTER_RESET_ADDR, ra);
@@ -1061,11 +1035,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEM_FREE_ADDR, ra);
@@ -1073,11 +1043,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_DELETE_ADDR, ra);
@@ -1086,43 +1052,23 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_77f0, fake_random, prev_cell(fake_random));
+            hook(0x0037_10d0, fake_spawn, prev_cell(fake_spawn));
+            hook(0x0037_0b60, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
-                fake_random,
-                prev_cell(fake_random),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003710D0),
-                fake_spawn,
-                prev_cell(fake_spawn),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370B60),
-                fake_emitter_ctor,
-                prev_cell(fake_emitter_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003715B0),
+                0x0037_15b0,
                 fake_memitter_free,
                 prev_cell(fake_memitter_free),
             );
+            hook(0x0037_0c08, fake_emitter_dtor, prev_cell(fake_emitter_dtor));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370C08),
-                fake_emitter_dtor,
-                prev_cell(fake_emitter_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370D60),
+                0x0037_0d60,
                 fake_emitter_reset,
                 prev_cell(fake_emitter_reset),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
@@ -1138,13 +1084,10 @@ mod tests {
     #[test]
     fn dynamic_emitter_spawn_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_003710d0__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_dynamic_emitter_spawn(c);
         }
-        fakes::boundary(old_entry, new_entry, 128, &|c, seed| {
+        fakes::boundary(new_entry, 128, &|c, seed| {
             c.pc = 0x0037_10d0;
             let mut r = prepare(c, seed, 0x3710_d0);
             let e = F + 0x1000;
@@ -1226,15 +1169,11 @@ mod tests {
     #[test]
     fn emitter_ctor_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_003714b8__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_emitter_ctor(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        fakes::boundary(old_entry, new_entry, 32, &|c, seed| {
+        fakes::boundary(new_entry, 32, &|c, seed| {
             c.pc = 0x0037_14b8;
             let mut r = prepare(c, seed, 0x3714_b8);
             let e = F + 0x1000;
@@ -1257,13 +1196,10 @@ mod tests {
     #[test]
     fn memitter_dtor_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_003714f8__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_memitter_dtor(c);
         }
-        fakes::boundary(old_entry, new_entry, 32, &|c, seed| {
+        fakes::boundary(new_entry, 32, &|c, seed| {
             c.pc = 0x0037_14f8;
             let mut r = prepare(c, seed, 0x3714_f8);
             let e = F + 0x1000;
@@ -1293,13 +1229,10 @@ mod tests {
     #[test]
     fn memitter_reset_particles_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00371600__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_memitter_reset_particles(c);
         }
-        fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+        fakes::boundary(new_entry, 64, &|c, seed| {
             c.pc = 0x0037_1600;
             let mut r = prepare(c, seed, 0x3716_00);
             let e = F + 0x1000;
@@ -1344,13 +1277,10 @@ mod tests {
 
     #[test]
     fn m_emitter_render_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00371688__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_m_emitter_render(c);
         }
-        fakes::boundary(old_entry, new_entry, 96, &|c, seed| {
+        fakes::boundary(new_entry, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x3716_88);
             let ctx = F + 0x2000;
             let vt = F + 0x5000;
@@ -1421,13 +1351,10 @@ mod tests {
     #[test]
     fn dynamic_emitter_spawn_at_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_003717c0__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_dynamic_emitter_spawn_at(c);
         }
-        fakes::boundary(old_entry, new_entry, 128, &|c, seed| {
+        fakes::boundary(new_entry, 128, &|c, seed| {
             c.pc = 0x0037_17c0;
             let mut r = prepare(c, seed, 0x3717_c0);
             let e = F + 0x1000;
@@ -1499,13 +1426,10 @@ mod tests {
     #[test]
     fn rail_tube_dtor_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00372660__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_rail_tube_dtor(c);
         }
-        fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+        fakes::boundary(new_entry, 64, &|c, seed| {
             c.pc = 0x0037_2660;
             let mut r = prepare(c, seed, 0x3726_60);
             let e = F + 0x1000;
@@ -1541,16 +1465,11 @@ mod tests {
 
     #[test]
     fn path_arrow_ctor_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00372aa0__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_path_arrow_ctor(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             32,
             &|c, seed| {
@@ -1584,16 +1503,11 @@ mod tests {
 
     #[test]
     fn bezier_patch_cache_ctor_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00372b30__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_bezier_patch_cache_ctor(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             32,
             &|c, seed| {
@@ -1619,14 +1533,10 @@ mod tests {
 
     #[test]
     fn bezier_patch_cache_mark_used_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00374a88__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_bezier_patch_cache_mark_used(c);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             96,
             &|c, seed| {
@@ -1677,16 +1587,11 @@ mod tests {
 
     #[test]
     fn bezier_man_base_ctor_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00374c90__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_bezier_man_base_ctor(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             32,
             &|c, seed| {
@@ -1713,13 +1618,10 @@ mod tests {
     #[test]
     fn bezier_man_base_dtor_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00374ca8__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_bezier_man_base_dtor(c);
         }
-        fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+        fakes::boundary(new_entry, 64, &|c, seed| {
             c.pc = 0x0037_4ca8;
             let mut r = prepare(c, seed, 0x374c_a8);
             let e = F + 0x1000;
@@ -1748,14 +1650,10 @@ mod tests {
 
     #[test]
     fn boader_shadow_set_params_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00374ce0__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_boader_shadow_set_params(c);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             32,
             &|c, seed| {
@@ -1780,11 +1678,7 @@ mod tests {
 
     fn fake_stream_read(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_stream_read),
-                ssx3_ee::s07::f_0026ea20__generated,
-            );
+            return fall_back(c, prev_cell(fake_stream_read));
         }
         let p = c.g[A1][0] as u32;
         let n = c.g[A2][0] as u32;
@@ -1795,10 +1689,6 @@ mod tests {
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
-    }
-
-    fn old_dynamic_emitter_load(c: &mut Cpu) {
-        ssx3_ee::s12::f_00371318__generated(c);
     }
 
     fn new_dynamic_emitter_load(c: &mut Cpu) {
@@ -1812,39 +1702,30 @@ mod tests {
         const EM: u32 = F + 0x7400;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026EA20),
-                fake_stream_read,
-                prev_cell(fake_stream_read),
-            );
+            hook(0x0026_ea20, fake_stream_read, prev_cell(fake_stream_read));
         });
-        fakes::boundary(
-            old_dynamic_emitter_load,
-            new_dynamic_emitter_load,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_1318);
-                c.pc = 0x0037_1318;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                fill(c, &mut r, EM, 0x200 / 4);
-                fill(c, &mut r, DATA_OBJ, 0x10 / 4);
-                fill(c, &mut r, VT, 0x20 / 4);
-                let delta: i16 = match seed % 6 {
-                    0 => 0,
-                    1 => 4,
-                    2 => -4,
-                    3 => 0x7ffc,
-                    4 => i16::MIN,
-                    _ => (r.next_u32() as i16) & !3,
-                };
-                c.bus.write16(VT + 0x10, delta as u16);
-                c.bus.write32(VT + 0x14, 0x0026_ea20);
-                c.bus.write32(DATA_OBJ, VT);
-                c.bus.write32(F + 0x7f00, r.next_u32());
-                let hi = [0, 0xdead_beef_0000_0000, 0xffff_ffff_0000_0000, 0][(seed % 4) as usize];
-                c.g[A0][0] = hi | EM as u64;
-                c.g[A1][0] = hi | DATA_OBJ as u64;
-            },
-        );
+        fakes::boundary(new_dynamic_emitter_load, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_1318);
+            c.pc = 0x0037_1318;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            fill(c, &mut r, EM, 0x200 / 4);
+            fill(c, &mut r, DATA_OBJ, 0x10 / 4);
+            fill(c, &mut r, VT, 0x20 / 4);
+            let delta: i16 = match seed % 6 {
+                0 => 0,
+                1 => 4,
+                2 => -4,
+                3 => 0x7ffc,
+                4 => i16::MIN,
+                _ => (r.next_u32() as i16) & !3,
+            };
+            c.bus.write16(VT + 0x10, delta as u16);
+            c.bus.write32(VT + 0x14, 0x0026_ea20);
+            c.bus.write32(DATA_OBJ, VT);
+            c.bus.write32(F + 0x7f00, r.next_u32());
+            let hi = [0, 0xdead_beef_0000_0000, 0xffff_ffff_0000_0000, 0][(seed % 4) as usize];
+            c.g[A0][0] = hi | EM as u64;
+            c.g[A1][0] = hi | DATA_OBJ as u64;
+        });
     }
 }

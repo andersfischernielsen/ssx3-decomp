@@ -848,11 +848,10 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
-    use ssx3_game_base::lighting::{adopt_world_light_man, release_world_light_man};
+    use ssx3_game_base::lighting::adopt_world_light_man;
     use ssx3_game_base::vbase::VbPtr;
-    use ssx3_game_base::world_painter::{WorldPainterQuery, release_query};
+    use ssx3_game_base::world_painter::WorldPainterQuery;
 
     /// Cheat matcher fields (the fixtures write them raw): state, step, count, flags byte.
     const CHEAT_STATE: u32 = 0x04;
@@ -944,11 +943,7 @@ mod tests {
     /// Gated fakes for the four anim/flag queries.
     fn fake_00312aa0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00312aa0),
-                ssx3_ee::s10::f_00312aa0__generated,
-            );
+            return fall_back(c, prev_cell(fake_00312aa0));
         }
         let ra = c.g[RA][0] as u32;
         let layer = c.g[A1][0] as u32 & 1;
@@ -958,11 +953,7 @@ mod tests {
 
     fn fake_00311ae8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00311ae8),
-                ssx3_ee::s10::f_00311ae8__generated,
-            );
+            return fall_back(c, prev_cell(fake_00311ae8));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, ANIM_GET_LAYER_ENTRY, ra);
@@ -971,11 +962,7 @@ mod tests {
 
     fn fake_00311b20(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00311b20),
-                ssx3_ee::s10::f_00311b20__generated,
-            );
+            return fall_back(c, prev_cell(fake_00311b20));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, ANIM_GET_LAYER_SEQUENCE, ra);
@@ -984,11 +971,7 @@ mod tests {
 
     fn fake_001446a0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_001446a0),
-                ssx3_ee::s01::f_001446a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_001446a0));
         }
         let ra = c.g[RA][0] as u32;
         let flags_at = c.g[A0][0] as u32;
@@ -1001,27 +984,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00312AA0),
-                fake_00312aa0,
-                prev_cell(fake_00312aa0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311AE8),
-                fake_00311ae8,
-                prev_cell(fake_00311ae8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311B20),
-                fake_00311b20,
-                prev_cell(fake_00311b20),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001446A0),
-                fake_001446a0,
-                prev_cell(fake_001446a0),
-            );
+            hook(0x0031_2aa0, fake_00312aa0, prev_cell(fake_00312aa0));
+            hook(0x0031_1ae8, fake_00311ae8, prev_cell(fake_00311ae8));
+            hook(0x0031_1b20, fake_00311b20, prev_cell(fake_00311b20));
+            hook(0x0014_46a0, fake_001446a0, prev_cell(fake_001446a0));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1037,91 +1003,86 @@ mod tests {
     // fakes do not unwind).
     #[test]
     fn rider_base_update_attack_fx_boundary() {
-        fakes::boundary(
-            ssx3_ee::s09::f_002f1150__generated,
-            a_rider_base_update_attack_fx,
-            256,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002f_1150);
-                arm(c);
-                fill(c, &mut r, ATTACK_FX, 0xb0 / 4);
-                fill(c, &mut r, ATTACK_RIDER, 0x900 / 4);
-                fill(c, &mut r, ATTACK_MODEL, 0x40 / 4);
-                fill(c, &mut r, ATTACK_CTRL, 0x10 / 4);
-                for k in 0..(0x100u32 / 4) {
-                    c.bus.write32(ATTACK_BONES + 4 * k, r.f32(10.0));
-                }
-                for k in 0..4u32 {
-                    c.bus.write32(ORIGIN_ROW + 4 * k, r.f32(2.0));
-                }
-                c.bus.write32(ATTACK_FX + AFX_OWNER, ATTACK_RIDER);
-                c.note_block(ATTACK_BONES, 0x100);
-                c.bus.write32(ATTACK_MODEL + MODEL_SKEL, ATTACK_BONES);
-                c.bus
-                    .write32(GAME_GP.wrapping_sub(GP_COLOUR_SCALE), 0.9f32.to_bits());
-                c.bus.write32(GAME_GP + GP_RAND_SEED, r.next_u32());
+        fakes::boundary(a_rider_base_update_attack_fx, 256, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002f_1150);
+            arm(c);
+            fill(c, &mut r, ATTACK_FX, 0xb0 / 4);
+            fill(c, &mut r, ATTACK_RIDER, 0x900 / 4);
+            fill(c, &mut r, ATTACK_MODEL, 0x40 / 4);
+            fill(c, &mut r, ATTACK_CTRL, 0x10 / 4);
+            for k in 0..(0x100u32 / 4) {
+                c.bus.write32(ATTACK_BONES + 4 * k, r.f32(10.0));
+            }
+            for k in 0..4u32 {
+                c.bus.write32(ORIGIN_ROW + 4 * k, r.f32(2.0));
+            }
+            c.bus.write32(ATTACK_FX + AFX_OWNER, ATTACK_RIDER);
+            c.note_block(ATTACK_BONES, 0x100);
+            c.bus.write32(ATTACK_MODEL + MODEL_SKEL, ATTACK_BONES);
+            c.bus
+                .write32(GAME_GP.wrapping_sub(GP_COLOUR_SCALE), 0.9f32.to_bits());
+            c.bus.write32(GAME_GP + GP_RAND_SEED, r.next_u32());
 
-                let strength = if seed >= 240 {
-                    [0u32, 0x8000_0000, 0xbf80_0000, 0x0000_0123][((seed - 240) % 4) as usize]
-                } else {
-                    let s = 0.05f32 + (r.next_u32() % 196) as f32 * 0.01;
-                    s.to_bits()
-                };
-                c.bus.write32(ATTACK_RIDER + RIDER_STRENGTH, strength);
+            let strength = if seed >= 240 {
+                [0u32, 0x8000_0000, 0xbf80_0000, 0x0000_0123][((seed - 240) % 4) as usize]
+            } else {
+                let s = 0.05f32 + (r.next_u32() % 196) as f32 * 0.01;
+                s.to_bits()
+            };
+            c.bus.write32(ATTACK_RIDER + RIDER_STRENGTH, strength);
 
-                let cse = (seed % 240) as u32;
-                let track0 = match cse % 5 {
-                    0 => 0x146u32,
-                    1 => 0x147,
-                    2 => 0x143,
-                    3 => 0x144,
-                    _ => 0x10,
-                };
-                let track1 = match (cse / 5) % 3 {
-                    0 => 0x143u32,
-                    1 => 0x144,
-                    _ => 0x20,
-                };
-                let seq_punch = ((cse / 15) % 2) == 1;
-                let flag_pattern = (cse / 30) % 4;
-                let flip_zero = ((cse / 120) % 2) == 0;
-                c.bus.write32(ATTACK_STATES, track0);
-                c.bus.write32(ATTACK_STATES + 4, track1);
-                c.bus
-                    .write32(ATTACK_SEQ_TYPE, if seq_punch { 0xd } else { 0x20 });
-                c.bus
-                    .write32(ATTACK_SEQ_PTR, ATTACK_FLAGS.wrapping_sub(0xb0));
-                let mut flags = full64(&mut r);
-                flags &= !3u64;
-                match flag_pattern {
-                    0 => flags |= 2,
-                    1 => flags |= 1,
-                    2 => {}
-                    _ => flags |= 3,
-                }
-                c.bus.write64(ATTACK_FLAGS, flags);
+            let cse = (seed % 240) as u32;
+            let track0 = match cse % 5 {
+                0 => 0x146u32,
+                1 => 0x147,
+                2 => 0x143,
+                3 => 0x144,
+                _ => 0x10,
+            };
+            let track1 = match (cse / 5) % 3 {
+                0 => 0x143u32,
+                1 => 0x144,
+                _ => 0x20,
+            };
+            let seq_punch = ((cse / 15) % 2) == 1;
+            let flag_pattern = (cse / 30) % 4;
+            let flip_zero = ((cse / 120) % 2) == 0;
+            c.bus.write32(ATTACK_STATES, track0);
+            c.bus.write32(ATTACK_STATES + 4, track1);
+            c.bus
+                .write32(ATTACK_SEQ_TYPE, if seq_punch { 0xd } else { 0x20 });
+            c.bus
+                .write32(ATTACK_SEQ_PTR, ATTACK_FLAGS.wrapping_sub(0xb0));
+            let mut flags = full64(&mut r);
+            flags &= !3u64;
+            match flag_pattern {
+                0 => flags |= 2,
+                1 => flags |= 1,
+                2 => {}
+                _ => flags |= 3,
+            }
+            c.bus.write64(ATTACK_FLAGS, flags);
 
-                let bone_a = r.next_u32() % 4;
-                let bone_b = r.next_u32() % 4;
-                c.bus.write32(ATTACK_RIDER + RIDER_BONE_A, bone_a);
-                c.bus.write32(ATTACK_RIDER + RIDER_BONE_B, bone_b);
-                c.bus.write32(ATTACK_RIDER + RIDER_MODEL, ATTACK_MODEL);
-                c.bus.write32(ATTACK_RIDER + RIDER_ANIM, ATTACK_CTRL);
-                c.bus.write32(
-                    ATTACK_RIDER + RIDER_FLIP,
-                    if flip_zero { 0 } else { r.next_u32().max(1) },
-                );
-                // Odd seeds: the part's `_vb$6cRider` is a live typed word (after every raw write;
-                // its block bytes inverted).
-                if seed % 2 == 1 {
-                    adopt_stale::<VbPtr>(c, ATTACK_FX + AFX_OWNER);
-                }
-                c.g[A0][0] = ptr_hi(ATTACK_FX, high_bits(&mut r, seed));
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+            let bone_a = r.next_u32() % 4;
+            let bone_b = r.next_u32() % 4;
+            c.bus.write32(ATTACK_RIDER + RIDER_BONE_A, bone_a);
+            c.bus.write32(ATTACK_RIDER + RIDER_BONE_B, bone_b);
+            c.bus.write32(ATTACK_RIDER + RIDER_MODEL, ATTACK_MODEL);
+            c.bus.write32(ATTACK_RIDER + RIDER_ANIM, ATTACK_CTRL);
+            c.bus.write32(
+                ATTACK_RIDER + RIDER_FLIP,
+                if flip_zero { 0 } else { r.next_u32().max(1) },
+            );
+            // Odd seeds: the part's `_vb$6cRider` is a live typed word (after every raw write;
+            // its block bytes inverted).
+            if seed % 2 == 1 {
+                adopt_stale::<VbPtr>(c, ATTACK_FX + AFX_OWNER);
+            }
+            c.g[A0][0] = ptr_hi(ATTACK_FX, high_bits(&mut r, seed));
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- RiderBase_MatchCheatCode (0x2f6910). -------------------------------------------------
@@ -1131,85 +1092,80 @@ mod tests {
     // button, and with 0x20 checking a matching count at steps 0..8 (step 8 unlocks) and a
     // mismatching count (fails to -1); state 1 with events 0x60 (unlock word), 0x40 (toggle
     // on), 0x20 (toggle off), and other events; state 2 and 127 (direct return); state -1 with
-    // 0x40 (restart) and without; state -2 and -128 (direct return). The real generated
-    // Get/ClearCheatCodeEvents leaves run in both sides.
+    // 0x40 (restart) and without; state -2 and -128 (direct return). The real
+    // Get/ClearCheatCodeEvents leaves run.
     #[test]
     fn rider_base_match_cheat_code_boundary() {
-        fakes::boundary(
-            ssx3_ee::s09::f_002f6910__generated,
-            a_rider_base_match_cheat_code,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002f_6910);
-                fill(c, &mut r, MATCH_SELF, 0x10 / 4);
-                let code = [3u8, 1, 4, 1, 5, 9, 2, 6, 5];
-                for (i, &n) in code.iter().enumerate() {
-                    c.bus.write8(CHEAT_CODE + i as u32, n);
+        fakes::boundary(a_rider_base_match_cheat_code, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002f_6910);
+            fill(c, &mut r, MATCH_SELF, 0x10 / 4);
+            let code = [3u8, 1, 4, 1, 5, 9, 2, 6, 5];
+            for (i, &n) in code.iter().enumerate() {
+                c.bus.write8(CHEAT_CODE + i as u32, n);
+            }
+            let this = MATCH_SELF;
+            let kind = seed % 16;
+            let (state, step, count, events, extra_flags) = match kind {
+                0 => {
+                    let f = r.next_u32() as u8 & 0x8f;
+                    (
+                        0u8,
+                        (r.next_u32() % 9) as u8,
+                        (r.next_u32() % 10) as u8,
+                        0u8,
+                        f,
+                    )
                 }
-                let this = MATCH_SELF;
-                let kind = seed % 16;
-                let (state, step, count, events, extra_flags) = match kind {
-                    0 => {
-                        let f = r.next_u32() as u8 & 0x8f;
-                        (
-                            0u8,
-                            (r.next_u32() % 9) as u8,
-                            (r.next_u32() % 10) as u8,
-                            0u8,
-                            f,
-                        )
-                    }
-                    1 => {
-                        let f = (r.next_u32() as u8 & 0x8c) | 1;
-                        (0, 2, 0, 0x10, f)
-                    }
-                    2 => {
-                        let f = r.next_u32() as u8 & 0x8c;
-                        (0, 3, 4, 0x10, f)
-                    }
-                    3 => (0, 3, 4, 0x40, r.next_u32() as u8 & 0x8c),
-                    4 => {
-                        let st = (r.next_u32() % 8) as u8;
-                        (0, st, code[st as usize], 0x20, r.next_u32() as u8 & 0x8c)
-                    }
-                    5 => (0, 8, code[8], 0x20, r.next_u32() as u8 & 0x8c),
-                    6 => {
-                        let st = (r.next_u32() % 9) as u8;
-                        let wrong = code[st as usize].wrapping_add(1);
-                        (0, st, wrong, 0x20, r.next_u32() as u8 & 0x8c)
-                    }
-                    7 => (1, 0, 0, 0x60, r.next_u32() as u8 & 0x8c),
-                    8 => (1, 0, 0, 0x40, r.next_u32() as u8 & 0x8c),
-                    9 => (1, 0, 0, 0x20, r.next_u32() as u8 & 0x8c),
-                    10 => (1, 0, 0, 0x10, r.next_u32() as u8 & 0x8c),
-                    11 => (2, 0, 0, 0x10, r.next_u32() as u8 & 0x8c),
-                    12 => (127, 0, 0, 0x40, r.next_u32() as u8 & 0x8c),
-                    13 => (-1i8 as u8, 1, 2, 0x40, r.next_u32() as u8 & 0x8c),
-                    14 => (-1i8 as u8, 1, 2, 0x10, r.next_u32() as u8 & 0x8c),
-                    _ => (
-                        if (seed / 16) % 2 == 0 {
-                            -2i8 as u8
-                        } else {
-                            -128i8 as u8
-                        },
-                        0,
-                        0,
-                        0x10,
-                        r.next_u32() as u8 & 0x8c,
-                    ),
-                };
-                let flags = (events & 0x70) | (extra_flags & 0x8f);
-                c.bus.write32(this, r.next_u32());
-                c.bus.write8(this.wrapping_add(CHEAT_STATE), state);
-                c.bus.write8(this.wrapping_add(CHEAT_STEP), step);
-                c.bus.write8(this.wrapping_add(CHEAT_COUNT), count);
-                c.bus.write8(this.wrapping_add(CHEAT_FLAGS), flags);
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                1 => {
+                    let f = (r.next_u32() as u8 & 0x8c) | 1;
+                    (0, 2, 0, 0x10, f)
+                }
+                2 => {
+                    let f = r.next_u32() as u8 & 0x8c;
+                    (0, 3, 4, 0x10, f)
+                }
+                3 => (0, 3, 4, 0x40, r.next_u32() as u8 & 0x8c),
+                4 => {
+                    let st = (r.next_u32() % 8) as u8;
+                    (0, st, code[st as usize], 0x20, r.next_u32() as u8 & 0x8c)
+                }
+                5 => (0, 8, code[8], 0x20, r.next_u32() as u8 & 0x8c),
+                6 => {
+                    let st = (r.next_u32() % 9) as u8;
+                    let wrong = code[st as usize].wrapping_add(1);
+                    (0, st, wrong, 0x20, r.next_u32() as u8 & 0x8c)
+                }
+                7 => (1, 0, 0, 0x60, r.next_u32() as u8 & 0x8c),
+                8 => (1, 0, 0, 0x40, r.next_u32() as u8 & 0x8c),
+                9 => (1, 0, 0, 0x20, r.next_u32() as u8 & 0x8c),
+                10 => (1, 0, 0, 0x10, r.next_u32() as u8 & 0x8c),
+                11 => (2, 0, 0, 0x10, r.next_u32() as u8 & 0x8c),
+                12 => (127, 0, 0, 0x40, r.next_u32() as u8 & 0x8c),
+                13 => (-1i8 as u8, 1, 2, 0x40, r.next_u32() as u8 & 0x8c),
+                14 => (-1i8 as u8, 1, 2, 0x10, r.next_u32() as u8 & 0x8c),
+                _ => (
+                    if (seed / 16) % 2 == 0 {
+                        -2i8 as u8
+                    } else {
+                        -128i8 as u8
+                    },
+                    0,
+                    0,
+                    0x10,
+                    r.next_u32() as u8 & 0x8c,
+                ),
+            };
+            let flags = (events & 0x70) | (extra_flags & 0x8f);
+            c.bus.write32(this, r.next_u32());
+            c.bus.write8(this.wrapping_add(CHEAT_STATE), state);
+            c.bus.write8(this.wrapping_add(CHEAT_STEP), step);
+            c.bus.write8(this.wrapping_add(CHEAT_COUNT), count);
+            c.bus.write8(this.wrapping_add(CHEAT_FLAGS), flags);
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- RiderBase_SaveCheatCode (0x2f6a58). --------------------------------------------------
@@ -1219,47 +1175,37 @@ mod tests {
     // `stream` upper words forwarded (`a3` keeps whole stream, `a1 = this + 4`, `a2 = 4`).
     #[test]
     fn rider_base_save_cheat_code_boundary() {
-        fakes::boundary(
-            ssx3_ee::s09::f_002f6a58__generated,
-            a_rider_base_save_cheat_code,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002f_6a58);
-                fill(c, &mut r, SAVE_SELF, 0x20 / 4);
-                fill(c, &mut r, SAVE_STREAM, 0x20 / 4);
-                fill(c, &mut r, SAVE_VT, 0x40 / 4);
-                c.bus.write32(SAVE_STREAM, SAVE_VT);
-                let delta: i16 = match seed % 6 {
-                    0 => 0,
-                    1 => 4,
-                    2 => -4,
-                    3 => 0x7ffc,
-                    4 => i16::MIN,
-                    _ => (r.next_u32() as i16) & !3,
-                };
-                c.bus
-                    .write16(SAVE_VT.wrapping_add(STREAM_WRITE_SLOT), delta as u16);
-                let target = if seed % 3 == 0 {
-                    fakes::FAKE
-                } else {
-                    fakes::FAKE + 0x10
-                };
-                c.bus
-                    .write32(SAVE_VT.wrapping_add(STREAM_WRITE_SLOT + 4), target);
-                c.g[A0][0] = ptr_hi(SAVE_SELF, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(SAVE_STREAM, high_bits(&mut r, seed / 2));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_rider_base_save_cheat_code, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002f_6a58);
+            fill(c, &mut r, SAVE_SELF, 0x20 / 4);
+            fill(c, &mut r, SAVE_STREAM, 0x20 / 4);
+            fill(c, &mut r, SAVE_VT, 0x40 / 4);
+            c.bus.write32(SAVE_STREAM, SAVE_VT);
+            let delta: i16 = match seed % 6 {
+                0 => 0,
+                1 => 4,
+                2 => -4,
+                3 => 0x7ffc,
+                4 => i16::MIN,
+                _ => (r.next_u32() as i16) & !3,
+            };
+            c.bus
+                .write16(SAVE_VT.wrapping_add(STREAM_WRITE_SLOT), delta as u16);
+            let target = if seed % 3 == 0 {
+                fakes::FAKE
+            } else {
+                fakes::FAKE + 0x10
+            };
+            c.bus
+                .write32(SAVE_VT.wrapping_add(STREAM_WRITE_SLOT + 4), target);
+            c.g[A0][0] = ptr_hi(SAVE_SELF, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(SAVE_STREAM, high_bits(&mut r, seed / 2));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- WorldLightMan_GetOverlapRegion (0x2f5a70). ------------------------------------------
-
-    fn old_overlap_region(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f5a70__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_overlap_region(c: &mut Cpu) {
         a_world_light_man_get_overlap_region(c);
@@ -1274,7 +1220,6 @@ mod tests {
     #[test]
     fn world_light_man_get_overlap_region_boundary() {
         fakes::boundary_mapped(
-            old_overlap_region,
             new_overlap_region,
             480,
             &|c, seed| {
@@ -1374,12 +1319,12 @@ mod tests {
     fn lighting_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         let cfg = |c: &mut Cpu, i: u32| c.bus.read32(LT_CFG + 4 * i) as u64;
         match r[0] as u32 {
-            // The point lights run as owned cores on the typed side: the old side's real ports
-            // reach these by address.
+            // The point lights run as owned cores on the typed side (the old body reached these
+            // by address).
             0x002f_59d0 | 0x002f_5a70 | 0x002f_5af0 | 0x002f_5b68 | 0x002f_5d30 | 0x0034_fed8
             | 0x0038_a6a8 | 0x0038_9520 | 0x0038_9308 => fakes::Map::Drop(0),
-            // The overlap-list gather: a direct call of its value core on the typed side; the
-            // old side's real port reaches it by address.
+            // The overlap-list gather: a direct call of its value core on the typed side (the
+            // old body reached it by address).
             0x0033_1450 => fakes::Map::Drop(0),
             // The lighting data's name getters: the typed side reads the names; the old body's
             // calls answer what the real getters do (`this + 0x38`, `this + 0x08`).
@@ -1392,21 +1337,11 @@ mod tests {
         }
     }
 
-    /// The old body reads the lighting data's and the query's blocks: the typed objects are
-    /// released first.
-    fn old_get_instance_lighting(c: &mut Cpu) {
-        c.release_object(LT_INNER);
-        release_query(c, LT_WORLD);
-        release_world_light_man(c, LT_THIS);
-        ssx3_ee::s09::f_002f5400__generated(c)
-    }
-
     #[test]
     fn world_light_man_get_instance_lighting_boundary() {
         use crate::difftest::{elf_image, put_vec, put_words};
         let fl = |x: f32| x.to_bits();
         fakes::boundary_mapped(
-            old_get_instance_lighting,
             a_world_light_man_get_instance_lighting,
             300,
             &|c, seed| {

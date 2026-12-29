@@ -864,7 +864,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -981,7 +980,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -992,7 +991,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1062,7 +1061,7 @@ mod tests {
         fake_findkey s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
             // The real `SpatialKey_FromAABB`, folded: the typed side takes the key from its
             // owned-result core (proven against the generated body in the intersect crate).
-            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         fake_hash_remove s10 OVERRIDE_003284B8 f_003284b8__generated |c| {
             fakes::sum_lent(c, c.g[A3][0] as u32, 4, KEY_SUMS);
@@ -1107,10 +1106,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1118,12 +1114,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1156,130 +1147,120 @@ mod tests {
     // side adopts the modifier and its cursor (the InitPath fake and the real SetSpeed write the
     // live parts); the null-self test below covers the view path.
 
-    pair!(
-        old_spline_modifier_ctor,
-        new_spline_modifier_ctor,
-        ssx3_ee::s11::f_00359460__generated,
-        a_spline_modifier_ctor
-    );
+    pair!(new_spline_modifier_ctor, a_spline_modifier_ctor);
 
     #[test]
     fn spline_modifier_ctor_boundary() {
         const ENTRY: u32 = 0x0035_9460;
-        fakes::boundary(
-            old_spline_modifier_ctor,
-            new_spline_modifier_ctor,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = SPL_SELF;
-                let desc = SPL_DESC;
-                fill(c, &mut r, this, 0x100 / 4);
-                fill(c, &mut r, desc, 0x40 / 4);
-                put32(c, GAME_GP.wrapping_sub(GP_DEG2RAD), 0x3c8e_fa36);
-                put32(c, GAME_GP.wrapping_sub(0x2a60), 0x3dcc_cccd);
-                for i in 0..4u32 {
-                    let w = r.next_u32();
-                    put32(c, 0x004f_f120 + 4 * i, w);
+        fakes::boundary(new_spline_modifier_ctor, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = SPL_SELF;
+            let desc = SPL_DESC;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, desc, 0x40 / 4);
+            put32(c, GAME_GP.wrapping_sub(GP_DEG2RAD), 0x3c8e_fa36);
+            put32(c, GAME_GP.wrapping_sub(0x2a60), 0x3dcc_cccd);
+            for i in 0..4u32 {
+                let w = r.next_u32();
+                put32(c, 0x004f_f120 + 4 * i, w);
+            }
+            let path = match seed % 6 {
+                0 => 0u32,
+                1 => 0x1234_5678,
+                2 => 0xffff_fff0,
+                _ => r.next_u32() | 1,
+            };
+            put32(c, desc + DESC_PATH, path);
+            put32(c, desc + DESC_A, r.next_u32());
+            put32(c, desc + DESC_B, r.next_u32());
+            let (speed, override_f, jitter, path_len, rand_f0, flag) = match seed % 8 {
+                0 => (
+                    1.0f32.to_bits(),
+                    0u32,
+                    2.0f32.to_bits(),
+                    5.0f32.to_bits(),
+                    (-1.0f32).to_bits(),
+                    0u32,
+                ),
+                1 => (
+                    1.0f32.to_bits(),
+                    7.0f32.to_bits(),
+                    1.0f32.to_bits(),
+                    5.0f32.to_bits(),
+                    1.0f32.to_bits(),
+                    1u32,
+                ),
+                2 => (
+                    1.0f32.to_bits(),
+                    2.0f32.to_bits(),
+                    1.0f32.to_bits(),
+                    5.0f32.to_bits(),
+                    0.5f32.to_bits(),
+                    0xffff_ffff,
+                ),
+                3 => (
+                    (-1.0f32).to_bits(),
+                    0u32,
+                    1.0f32.to_bits(),
+                    5.0f32.to_bits(),
+                    0.0f32.to_bits(),
+                    0u32,
+                ),
+                4 => (
+                    0.0f32.to_bits(),
+                    (-0.0f32).to_bits(),
+                    3.0f32.to_bits(),
+                    5.0f32.to_bits(),
+                    0.5f32.to_bits(),
+                    0u32,
+                ),
+                5 => (
+                    (-0.0f32).to_bits(),
+                    1.5f32.to_bits(),
+                    2.0f32.to_bits(),
+                    5.0f32.to_bits(),
+                    (-0.5f32).to_bits(),
+                    0u32,
+                ),
+                6 => (
+                    (-2.5f32).to_bits(),
+                    10.0f32.to_bits(),
+                    0.0f32.to_bits(),
+                    5.0f32.to_bits(),
+                    1.0f32.to_bits(),
+                    0u32,
+                ),
+                _ => {
+                    let speed = r.edge_f32();
+                    let override_f = if seed % 2 == 0 { 0 } else { r.next_u32() };
+                    let jitter = r.edge_f32();
+                    let path_len = r.edge_f32();
+                    let rand_f0 = r.edge_f32();
+                    (
+                        speed,
+                        override_f,
+                        jitter,
+                        path_len,
+                        rand_f0,
+                        (seed % 3) as u32,
+                    )
                 }
-                let path = match seed % 6 {
-                    0 => 0u32,
-                    1 => 0x1234_5678,
-                    2 => 0xffff_fff0,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, desc + DESC_PATH, path);
-                put32(c, desc + DESC_A, r.next_u32());
-                put32(c, desc + DESC_B, r.next_u32());
-                let (speed, override_f, jitter, path_len, rand_f0, flag) = match seed % 8 {
-                    0 => (
-                        1.0f32.to_bits(),
-                        0u32,
-                        2.0f32.to_bits(),
-                        5.0f32.to_bits(),
-                        (-1.0f32).to_bits(),
-                        0u32,
-                    ),
-                    1 => (
-                        1.0f32.to_bits(),
-                        7.0f32.to_bits(),
-                        1.0f32.to_bits(),
-                        5.0f32.to_bits(),
-                        1.0f32.to_bits(),
-                        1u32,
-                    ),
-                    2 => (
-                        1.0f32.to_bits(),
-                        2.0f32.to_bits(),
-                        1.0f32.to_bits(),
-                        5.0f32.to_bits(),
-                        0.5f32.to_bits(),
-                        0xffff_ffff,
-                    ),
-                    3 => (
-                        (-1.0f32).to_bits(),
-                        0u32,
-                        1.0f32.to_bits(),
-                        5.0f32.to_bits(),
-                        0.0f32.to_bits(),
-                        0u32,
-                    ),
-                    4 => (
-                        0.0f32.to_bits(),
-                        (-0.0f32).to_bits(),
-                        3.0f32.to_bits(),
-                        5.0f32.to_bits(),
-                        0.5f32.to_bits(),
-                        0u32,
-                    ),
-                    5 => (
-                        (-0.0f32).to_bits(),
-                        1.5f32.to_bits(),
-                        2.0f32.to_bits(),
-                        5.0f32.to_bits(),
-                        (-0.5f32).to_bits(),
-                        0u32,
-                    ),
-                    6 => (
-                        (-2.5f32).to_bits(),
-                        10.0f32.to_bits(),
-                        0.0f32.to_bits(),
-                        5.0f32.to_bits(),
-                        1.0f32.to_bits(),
-                        0u32,
-                    ),
-                    _ => {
-                        let speed = r.edge_f32();
-                        let override_f = if seed % 2 == 0 { 0 } else { r.next_u32() };
-                        let jitter = r.edge_f32();
-                        let path_len = r.edge_f32();
-                        let rand_f0 = r.edge_f32();
-                        (
-                            speed,
-                            override_f,
-                            jitter,
-                            path_len,
-                            rand_f0,
-                            (seed % 3) as u32,
-                        )
-                    }
-                };
-                put32(c, desc + DESC_SPEED, speed);
-                put32(c, desc + DESC_ANGLE, r.edge_f32());
-                put32(c, desc + DESC_OVERRIDE, override_f);
-                put32(c, desc + DESC_JITTER, jitter);
-                put32(c, desc + DESC_FLAG, flag);
-                put32(c, desc + DESC_SCALE, r.edge_f32());
-                put32(c, desc + DESC_END, r.edge_f32());
-                put32(c, CFG + CFG_PATH_LEN, path_len);
-                put32(c, CFG + CFG_PATH_NODE, r.next_u32());
-                put32(c, CFG + CFG_RAND_F0, rand_f0);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | desc as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            };
+            put32(c, desc + DESC_SPEED, speed);
+            put32(c, desc + DESC_ANGLE, r.edge_f32());
+            put32(c, desc + DESC_OVERRIDE, override_f);
+            put32(c, desc + DESC_JITTER, jitter);
+            put32(c, desc + DESC_FLAG, flag);
+            put32(c, desc + DESC_SCALE, r.edge_f32());
+            put32(c, desc + DESC_END, r.edge_f32());
+            put32(c, CFG + CFG_PATH_LEN, path_len);
+            put32(c, CFG + CFG_PATH_NODE, r.next_u32());
+            put32(c, CFG + CFG_RAND_F0, rand_f0);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | desc as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // An allocation that failed (a null modifier): the words land where the old body put them,
@@ -1311,66 +1292,56 @@ mod tests {
     // larger one, and two with the high bit set, which the second loop takes for negative.
 
     pair!(
-        old_multi_particle_create_emitter,
         new_multi_particle_create_emitter,
-        |c: &mut Cpu| {
-            c.release_object(MP_SELF);
-            ssx3_ee::s11::f_00358020__generated(c)
-        },
         a_multi_particle_create_emitter
     );
 
     #[test]
     fn multi_particle_create_emitter_boundary() {
         const ENTRY: u32 = 0x0035_8020;
-        fakes::boundary(
-            old_multi_particle_create_emitter,
-            new_multi_particle_create_emitter,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, MP_SELF, 0x20 / 4);
-                fill(c, &mut r, MP_REFS, 0x40 / 4);
-                fill(c, &mut r, MP_BLOCK, 0x190 / 4);
-                fill(c, &mut r, MP_SYS, 0x40 / 4);
-                let count = match seed % 8 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 4,
-                    5 => 0,
-                    6 => 2,
-                    _ => r.next_u32() % 5,
-                };
-                put32(c, MP_SELF + MP_CAPACITY, count);
-                put32(c, MP_SELF + MP_TEMPLATE, r.next_u32());
-                adopt_stale::<MultiParticle>(c, MP_SELF);
-                let after = [count, 0, 6, 0x8000_0000, 0xffff_ffff][(seed / 8 % 5) as usize];
-                put32(c, CFG + CFG_CAPACITY_SET, (after != count) as u32);
-                put32(c, CFG + CFG_CAPACITY, after);
-                put64(
-                    c,
-                    CFG + CFG_ALLOC_RET,
-                    high_bits(&mut r, seed) | MP_REFS as u64,
-                );
-                put64(
-                    c,
-                    CFG + CFG_MEM_RET,
-                    high_bits(&mut r, seed / 2) | MP_BLOCK as u64,
-                );
-                put64(
-                    c,
-                    CFG + CFG_SYS_RET,
-                    high_bits(&mut r, seed / 3) | MP_SYS as u64,
-                );
-                put64(c, CFG + CFG_FINAL_RET, full64(&mut r));
-                c.g[A0][0] = high_bits(&mut r, seed) | MP_SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_multi_particle_create_emitter, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, MP_SELF, 0x20 / 4);
+            fill(c, &mut r, MP_REFS, 0x40 / 4);
+            fill(c, &mut r, MP_BLOCK, 0x190 / 4);
+            fill(c, &mut r, MP_SYS, 0x40 / 4);
+            let count = match seed % 8 {
+                0 => 0u32,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 4,
+                5 => 0,
+                6 => 2,
+                _ => r.next_u32() % 5,
+            };
+            put32(c, MP_SELF + MP_CAPACITY, count);
+            put32(c, MP_SELF + MP_TEMPLATE, r.next_u32());
+            adopt_stale::<MultiParticle>(c, MP_SELF);
+            let after = [count, 0, 6, 0x8000_0000, 0xffff_ffff][(seed / 8 % 5) as usize];
+            put32(c, CFG + CFG_CAPACITY_SET, (after != count) as u32);
+            put32(c, CFG + CFG_CAPACITY, after);
+            put64(
+                c,
+                CFG + CFG_ALLOC_RET,
+                high_bits(&mut r, seed) | MP_REFS as u64,
+            );
+            put64(
+                c,
+                CFG + CFG_MEM_RET,
+                high_bits(&mut r, seed / 2) | MP_BLOCK as u64,
+            );
+            put64(
+                c,
+                CFG + CFG_SYS_RET,
+                high_bits(&mut r, seed / 3) | MP_SYS as u64,
+            );
+            put64(c, CFG + CFG_FINAL_RET, full64(&mut r));
+            c.g[A0][0] = high_bits(&mut r, seed) | MP_SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BoostModifier_BaseCtor_2. ------------------------------------------------------------
@@ -1378,42 +1349,32 @@ mod tests {
     // to the low word of `obj`); the virtual target is a synthetic miss-hook address. The
     // whole 64-bit self and object lanes are preserved and the whole 64-bit self is returned.
 
-    pair!(
-        old_boost_modifier_base_ctor_2,
-        new_boost_modifier_base_ctor_2,
-        ssx3_ee::s11::f_00358468__generated,
-        a_boost_modifier_base_ctor_2
-    );
+    pair!(new_boost_modifier_base_ctor_2, a_boost_modifier_base_ctor_2);
 
     #[test]
     fn boost_modifier_base_ctor_2_boundary() {
         const ENTRY: u32 = 0x0035_8468;
-        fakes::boundary(
-            old_boost_modifier_base_ctor_2,
-            new_boost_modifier_base_ctor_2,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, BOOST_SELF, 0x40 / 4);
-                fill(c, &mut r, BOOST_OBJ, 0x40 / 4);
-                fill(c, &mut r, BOOST_VT, 0x20 / 4);
-                put32(c, BOOST_OBJ, BOOST_VT);
-                let delta = match seed % 6 {
-                    0 => 0i16,
-                    1 => 4,
-                    2 => -4,
-                    3 => 0x7ffc,
-                    4 => i16::MIN,
-                    _ => r.next_u32() as i16,
-                };
-                put16(c, BOOST_VT + 0x10, delta as u16);
-                put32(c, BOOST_VT + 0x14, fakes::FAKE + 0x40);
-                c.g[A0][0] = high_bits(&mut r, seed) | BOOST_SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | BOOST_OBJ as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_boost_modifier_base_ctor_2, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, BOOST_SELF, 0x40 / 4);
+            fill(c, &mut r, BOOST_OBJ, 0x40 / 4);
+            fill(c, &mut r, BOOST_VT, 0x20 / 4);
+            put32(c, BOOST_OBJ, BOOST_VT);
+            let delta = match seed % 6 {
+                0 => 0i16,
+                1 => 4,
+                2 => -4,
+                3 => 0x7ffc,
+                4 => i16::MIN,
+                _ => r.next_u32() as i16,
+            };
+            put16(c, BOOST_VT + 0x10, delta as u16);
+            put32(c, BOOST_VT + 0x14, fakes::FAKE + 0x40);
+            c.g[A0][0] = high_bits(&mut r, seed) | BOOST_SELF as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | BOOST_OBJ as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- RailMan_SetRailEnabled. --------------------------------------------------------------
@@ -1425,113 +1386,103 @@ mod tests {
     // enableRail; whole 64-bit key and add comparisons (non-canonical upper words). Leaves the
     // old body's leftover v0 on every path.
 
-    pair!(
-        old_rail_man_set_rail_enabled,
-        new_rail_man_set_rail_enabled,
-        ssx3_ee::s11::f_00358b28__generated,
-        a_rail_man_set_rail_enabled
-    );
+    pair!(new_rail_man_set_rail_enabled, a_rail_man_set_rail_enabled);
 
     #[test]
     fn rail_man_set_rail_enabled_boundary() {
         const ENTRY: u32 = 0x0035_8b28;
-        fakes::boundary(
-            old_rail_man_set_rail_enabled,
-            new_rail_man_set_rail_enabled,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let mode = seed % 14;
-                let create = matches!(mode, 0 | 1 | 11);
-                let mgr = if create {
-                    put32(c, GAME_GP.wrapping_add(GP_ACTIVE_RAIL_MAN), 0);
-                    RAIL_MGR_B
-                } else {
-                    put32(c, GAME_GP.wrapping_add(GP_ACTIVE_RAIL_MAN), RAIL_MGR_A);
-                    RAIL_MGR_A
-                };
-                fill(c, &mut r, mgr, 0x220 / 4);
-                rail_table_other(c, mgr);
-                let add = match (seed / 14) % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x1_0000_0000,
-                    _ => u64::MAX,
-                };
-                let mut key = match mode {
-                    0 => 2u64,
-                    1 => 3,
-                    2 => 4,
-                    3 => 9,
-                    4 => 9,
-                    5 => 6,
-                    6 => u64::MAX,
-                    7 => 0xdead_beef_0000_0005,
-                    8 => 7,
-                    9 => 8,
-                    10 => 5,
-                    11 => 9,
-                    12 => 0xffff_ffff_ffff_fffd,
-                    _ => (r.next_u32() % 8) as u64,
-                };
-                let mut add = add;
-                match mode {
-                    0 => rail_slot(c, mgr, 0, u32::MAX),
-                    1 => rail_slot(c, mgr, 5, 3),
-                    2 => rail_slot(c, mgr, 7, 4),
-                    3 => rail_slot(c, mgr, 2, u32::MAX),
-                    5 => {
-                        rail_slot(c, mgr, 0, u32::MAX);
-                        rail_slot(c, mgr, 10, 6);
+        fakes::boundary(new_rail_man_set_rail_enabled, 160, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let mode = seed % 14;
+            let create = matches!(mode, 0 | 1 | 11);
+            let mgr = if create {
+                put32(c, GAME_GP.wrapping_add(GP_ACTIVE_RAIL_MAN), 0);
+                RAIL_MGR_B
+            } else {
+                put32(c, GAME_GP.wrapping_add(GP_ACTIVE_RAIL_MAN), RAIL_MGR_A);
+                RAIL_MGR_A
+            };
+            fill(c, &mut r, mgr, 0x220 / 4);
+            rail_table_other(c, mgr);
+            let add = match (seed / 14) % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x1_0000_0000,
+                _ => u64::MAX,
+            };
+            let mut key = match mode {
+                0 => 2u64,
+                1 => 3,
+                2 => 4,
+                3 => 9,
+                4 => 9,
+                5 => 6,
+                6 => u64::MAX,
+                7 => 0xdead_beef_0000_0005,
+                8 => 7,
+                9 => 8,
+                10 => 5,
+                11 => 9,
+                12 => 0xffff_ffff_ffff_fffd,
+                _ => (r.next_u32() % 8) as u64,
+            };
+            let mut add = add;
+            match mode {
+                0 => rail_slot(c, mgr, 0, u32::MAX),
+                1 => rail_slot(c, mgr, 5, 3),
+                2 => rail_slot(c, mgr, 7, 4),
+                3 => rail_slot(c, mgr, 2, u32::MAX),
+                5 => {
+                    rail_slot(c, mgr, 0, u32::MAX);
+                    rail_slot(c, mgr, 10, 6);
+                }
+                6 => rail_slot(c, mgr, 0, u32::MAX),
+                7 => {
+                    rail_slot(c, mgr, 0, 5);
+                    rail_slot(c, mgr, 1, u32::MAX);
+                }
+                8 => rail_slot(c, mgr, 127, 7),
+                9 => {
+                    rail_slot(c, mgr, 0, 8);
+                    rail_slot(c, mgr, 5, u32::MAX);
+                }
+                10 => {
+                    for i in 0..RAIL_SLOTS {
+                        rail_slot(c, mgr, i, u32::MAX);
                     }
-                    6 => rail_slot(c, mgr, 0, u32::MAX),
-                    7 => {
-                        rail_slot(c, mgr, 0, 5);
-                        rail_slot(c, mgr, 1, u32::MAX);
-                    }
-                    8 => rail_slot(c, mgr, 127, 7),
-                    9 => {
-                        rail_slot(c, mgr, 0, 8);
-                        rail_slot(c, mgr, 5, u32::MAX);
-                    }
-                    10 => {
+                }
+                _ => {
+                    if mode == 13 {
                         for i in 0..RAIL_SLOTS {
-                            rail_slot(c, mgr, i, u32::MAX);
+                            let pick = r.next_u32() % 3;
+                            let v = match pick {
+                                0 => u32::MAX,
+                                1 => r.next_u32() % 8,
+                                _ => 0x8000_0000u32.wrapping_add(i),
+                            };
+                            rail_slot(c, mgr, i, v);
                         }
-                    }
-                    _ => {
-                        if mode == 13 {
-                            for i in 0..RAIL_SLOTS {
-                                let pick = r.next_u32() % 3;
-                                let v = match pick {
-                                    0 => u32::MAX,
-                                    1 => r.next_u32() % 8,
-                                    _ => 0x8000_0000u32.wrapping_add(i),
-                                };
-                                rail_slot(c, mgr, i, v);
-                            }
-                            if seed % 3 == 0 {
-                                key = high_bits(&mut r, seed) | 1;
-                            }
-                            if seed % 5 == 0 {
-                                add = 0;
-                            } else {
-                                add = full64(&mut r) | 1;
-                            }
+                        if seed % 3 == 0 {
+                            key = high_bits(&mut r, seed) | 1;
+                        }
+                        if seed % 5 == 0 {
+                            add = 0;
+                        } else {
+                            add = full64(&mut r) | 1;
                         }
                     }
                 }
-                if create {
-                    put64(c, CFG + CFG_MEM_RET, high_bits(&mut r, seed) | mgr as u64);
-                }
-                put64(c, CFG + CFG_ENABLE_RET, full64(&mut r));
-                put64(c, CFG + CFG_DISABLE_RET, full64(&mut r));
-                c.g[A0][0] = key;
-                c.g[A1][0] = add;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            if create {
+                put64(c, CFG + CFG_MEM_RET, high_bits(&mut r, seed) | mgr as u64);
+            }
+            put64(c, CFG + CFG_ENABLE_RET, full64(&mut r));
+            put64(c, CFG + CFG_DISABLE_RET, full64(&mut r));
+            c.g[A0][0] = key;
+            c.g[A1][0] = add;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- AnimCombo_ctor. ----------------------------------------------------------------------
@@ -1541,17 +1492,12 @@ mod tests {
     // TimerHz positive/zero/negative/random. Whole 64-bit self/instance/adata lanes are
     // forwarded (T0 recorded by the ctor fake), the whole self is returned.
 
-    pair!(
-        old_anim_combo_ctor,
-        new_anim_combo_ctor,
-        ssx3_ee::s11::f_00358c80__generated,
-        a_anim_combo_ctor
-    );
+    pair!(new_anim_combo_ctor, a_anim_combo_ctor);
 
     #[test]
     fn anim_combo_ctor_boundary() {
         const ENTRY: u32 = 0x0035_8c80;
-        fakes::boundary(old_anim_combo_ctor, new_anim_combo_ctor, 96, &|c, seed| {
+        fakes::boundary(new_anim_combo_ctor, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, COMBO_SELF, 0x100 / 4);
             fill(c, &mut r, COMBO_INST, 0x100 / 4);
@@ -1630,17 +1576,12 @@ mod tests {
     // the end-script hook returning zero or nonzero (including high-word-only nonzero) with the
     // flags halfword update. Whole 64-bit hook arguments are the sign-extended object offsets.
 
-    pair!(
-        old_anim_combo_v15,
-        new_anim_combo_v15,
-        ssx3_ee::s11::f_00358eb8__generated,
-        a_anim_combo_v15
-    );
+    pair!(new_anim_combo_v15, a_anim_combo_v15);
 
     #[test]
     fn anim_combo_v15_boundary() {
         const ENTRY: u32 = 0x0035_8eb8;
-        fakes::boundary(old_anim_combo_v15, new_anim_combo_v15, 144, &|c, seed| {
+        fakes::boundary(new_anim_combo_v15, 144, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let s = COMBO_V15_SELF;
             fill(c, &mut r, s, 0x100 / 4);
@@ -1740,42 +1681,32 @@ mod tests {
     // base constructor, sign-extended self+0x6c out pointer and 4-byte size to the stream read;
     // returns the whole incoming self.
 
-    pair!(
-        old_anim_delta_ctor_2,
-        new_anim_delta_ctor_2,
-        ssx3_ee::s11::f_00359270__generated,
-        a_anim_delta_ctor_2
-    );
+    pair!(new_anim_delta_ctor_2, a_anim_delta_ctor_2);
 
     #[test]
     fn anim_delta_ctor_2_boundary() {
         const ENTRY: u32 = 0x0035_9270;
-        fakes::boundary(
-            old_anim_delta_ctor_2,
-            new_anim_delta_ctor_2,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, DELTA_CTOR_SELF, 0x100 / 4);
-                fill(c, &mut r, DELTA_STREAM, 0x40 / 4);
-                fill(c, &mut r, DELTA_VT, 0x20 / 4);
-                put32(c, DELTA_STREAM, DELTA_VT);
-                let delta = match seed % 6 {
-                    0 => 0i16,
-                    1 => 4,
-                    2 => -4,
-                    3 => 0x7ffc,
-                    4 => i16::MIN,
-                    _ => r.next_u32() as i16,
-                };
-                put16(c, DELTA_VT + 0x10, delta as u16);
-                put32(c, DELTA_VT + 0x14, fakes::FAKE + 0x20);
-                c.g[A0][0] = high_bits(&mut r, seed) | DELTA_CTOR_SELF as u64;
-                c.g[A1][0] = if seed % 5 == 0 { 0 } else { full64(&mut r) };
-                c.g[A2][0] = high_bits(&mut r, seed / 2) | DELTA_STREAM as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_anim_delta_ctor_2, 80, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, DELTA_CTOR_SELF, 0x100 / 4);
+            fill(c, &mut r, DELTA_STREAM, 0x40 / 4);
+            fill(c, &mut r, DELTA_VT, 0x20 / 4);
+            put32(c, DELTA_STREAM, DELTA_VT);
+            let delta = match seed % 6 {
+                0 => 0i16,
+                1 => 4,
+                2 => -4,
+                3 => 0x7ffc,
+                4 => i16::MIN,
+                _ => r.next_u32() as i16,
+            };
+            put16(c, DELTA_VT + 0x10, delta as u16);
+            put32(c, DELTA_VT + 0x14, fakes::FAKE + 0x20);
+            c.g[A0][0] = high_bits(&mut r, seed) | DELTA_CTOR_SELF as u64;
+            c.g[A1][0] = if seed % 5 == 0 { 0 } else { full64(&mut r) };
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | DELTA_STREAM as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- AnimDelta_v15. -----------------------------------------------------------------------
@@ -1788,17 +1719,12 @@ mod tests {
     // not reached by any fixture): the inner `self+0x8 != 0` virtual-slot-0x110 branch in the
     // v <= 0 path.
 
-    pair!(
-        old_anim_delta_v15,
-        new_anim_delta_v15,
-        ssx3_ee::s11::f_003592d0__generated,
-        a_anim_delta_v15
-    );
+    pair!(new_anim_delta_v15, a_anim_delta_v15);
 
     #[test]
     fn anim_delta_v15_boundary() {
         const ENTRY: u32 = 0x0035_92d0;
-        fakes::boundary(old_anim_delta_v15, new_anim_delta_v15, 128, &|c, seed| {
+        fakes::boundary(new_anim_delta_v15, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let s = DELTA_V15_SELF;
             fill(c, &mut r, s, 0x100 / 4);
@@ -2033,16 +1959,11 @@ mod tests {
         c.g[A1][0] = high_bits(r, seed / 3) | idx as u64;
     }
 
-    pair_void!(
-        old_disable_rail,
-        new_disable_rail,
-        ssx3_ee::s11::f_00358780__generated,
-        a_rail_man_disable_rail
-    );
+    pair_void!(new_disable_rail, a_rail_man_disable_rail);
 
     #[test]
     fn rail_man_disable_rail_boundary() {
-        fakes::boundary(old_disable_rail, new_disable_rail, 156, &|c, seed| {
+        fakes::boundary(new_disable_rail, 156, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_8780);
             rail_fixture(c, &mut r, seed);
         });

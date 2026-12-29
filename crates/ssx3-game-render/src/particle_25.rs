@@ -760,10 +760,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_25`).
     const GATE: u32 = DATA + 0x3a20;
@@ -910,11 +908,6 @@ mod tests {
         c.g[A3][0] = ((r.next_u32() as u64) << 32) | SHADOW_COLOUR as u64;
     }
 
-    fn old_shadow(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037b548__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_shadow(c: &mut Cpu) {
         a_ps2_graphics_man_draw_skinned_model_shadow(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -923,7 +916,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_draw_skinned_model_shadow_boundary() {
         fakes::boundary_mapped(
-            old_shadow,
             new_shadow,
             200,
             &|c, seed| shadow_setup(c, seed),
@@ -960,11 +952,6 @@ mod tests {
         c.g[A3][0] = ((r.next_u32() as u64) << 32) | MAT_B as u64;
     }
 
-    fn old_shadow_mat(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037ba50__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_shadow_mat(c: &mut Cpu) {
         a_ps2_graphics_man_set_shadow_char_matrices(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -973,7 +960,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_set_shadow_char_matrices_boundary() {
         fakes::boundary_mapped(
-            old_shadow_mat,
             new_shadow_mat,
             48,
             &|c, seed| shadow_mat_setup(c, seed),
@@ -996,33 +982,21 @@ mod tests {
 
     fn fake_spr_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_begin),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_begin));
         }
         fake_call(c, 0x0038_f460);
     }
 
     fn fake_spr_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_end),
-                ssx3_ee::s12::f_0038f668__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_end));
         }
         fake_call(c, 0x0038_f668);
     }
 
     fn fake_tex_upload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tex_upload),
-                ssx3_ee::s12::f_00367db8__generated,
-            );
+            return fall_back(c, prev_cell(fake_tex_upload));
         }
         fake_call(c, 0x0036_7db8);
     }
@@ -1030,21 +1004,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
-                fake_spr_begin,
-                prev_cell(fake_spr_begin),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
-                fake_spr_end,
-                prev_cell(fake_spr_end),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367DB8),
-                fake_tex_upload,
-                prev_cell(fake_tex_upload),
-            );
+            hook(0x0038_f460, fake_spr_begin, prev_cell(fake_spr_begin));
+            hook(0x0038_f668, fake_spr_end, prev_cell(fake_spr_end));
+            hook(0x0036_7db8, fake_tex_upload, prev_cell(fake_tex_upload));
         });
     }
 
@@ -1110,11 +1072,6 @@ mod tests {
         c.g[A1][0] = ((r.next_u32() as u64) << 32) | DT_ARGS as u64;
     }
 
-    fn old_transition(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037cc98__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_transition(c: &mut Cpu) {
         a_draw_transition(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1123,9 +1080,7 @@ mod tests {
     #[test]
     fn draw_transition_boundary() {
         install_fakes();
-        fakes::boundary(old_transition, new_transition, 96, &|c, seed| {
-            transition_setup(c, seed)
-        });
+        fakes::boundary(new_transition, 96, &|c, seed| transition_setup(c, seed));
     }
 
     // --- SetRenderTargetTexture. --------------------------------------------------------------
@@ -1175,11 +1130,6 @@ mod tests {
         c.g[A3][0] = hi3 | r.next_u32() as u64;
     }
 
-    fn old_render_target(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037d348__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_render_target(c: &mut Cpu) {
         a_ps2_graphics_man_set_render_target_texture(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1188,7 +1138,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_set_render_target_texture_boundary() {
         install_fakes();
-        fakes::boundary(old_render_target, new_render_target, 64, &|c, seed| {
+        fakes::boundary(new_render_target, 64, &|c, seed| {
             render_target_setup(c, seed)
         });
     }

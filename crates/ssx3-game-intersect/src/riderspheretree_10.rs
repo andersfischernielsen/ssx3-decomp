@@ -691,7 +691,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -702,7 +702,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -749,7 +749,8 @@ mod tests {
             0
         };
         fake_shell_sort s11 OVERRIDE_0032DA40 f_0032da40__generated |c| {
-            // The keys it is given, then the real sort.
+            // The keys it is given, then the real sort: the port in the slot (the generated body
+            // is not present in a replay, and it walks the image's gap table).
             let (_, at) = next_slot(c);
             let (count, keys) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
             c.bus.write32(at, count);
@@ -757,16 +758,15 @@ mod tests {
                 let key = c.bus.read32(keys + 4 * i);
                 c.bus.write32(at + 0x10 + 4 * i, key);
             }
-            ssx3_ee::s11::f_0032da40__generated(c);
+            fall_back(c, prev_cell(fake_shell_sort));
             c.g[V0][0] as u32
         };
     }
 
-    /// A scrambled machine at `entry`, the fakes armed, the image loaded (the `.lit4` pool and
-    /// the shell sort's gap table), the stack window zeroed, the call counter reset, then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    /// A scrambled machine at `entry`, the fakes armed, the image loaded (the `.lit4` pool), the
+    /// stack window zeroed, the call counter reset, then `fix`.
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -832,7 +832,6 @@ mod tests {
         }
     }
 
-    wrapped!(old_triangle, ssx3_ee::s11::f_0032ffa0__generated);
     wrapped!(typed_triangle, a_coll_sphere_collide_triangle_2sided);
 
     // Branches: the plane distance callee answering 0 (nothing else runs, the outputs stay) or
@@ -843,7 +842,7 @@ mod tests {
     // literal in `f12`) and the contact point are compared through the call log and the RAM.
     #[test]
     fn coll_sphere_collide_triangle_2sided_boundary() {
-        run(old_triangle, typed_triangle, 0x0032_ffa0, &|c, r| {
+        run(typed_triangle, 0x0032_ffa0, &|c, r| {
             let vals = [1.0f32, -1.0, 0.5, 0.0, 2.0, -0.25, 3.0];
             fill(c, r, SELF, 0x30);
             let center = vec_of(r, &vals);
@@ -867,14 +866,13 @@ mod tests {
         });
     }
 
-    wrapped_f0!(old_neg_dot, ssx3_ee::s11::f_003300f8__generated);
     wrapped_f0!(typed_neg_dot, a_vec3_neg_dot);
 
     // Leaf. Random and edge vectors (all four lanes count), the two vectors sometimes equal;
     // the result in `f0` is compared.
     #[test]
     fn vec3_neg_dot_boundary() {
-        run(old_neg_dot, typed_neg_dot, 0x0033_00f8, &|c, r| {
+        run(typed_neg_dot, 0x0033_00f8, &|c, r| {
             let vals = [1.0f32, -1.0, 0.5, 2.0, 0.0, 1e10, 1e-10, 1e30, 3.0, -7.0];
             let a = vec_of(r, &vals);
             let b = if r.next_u32() % 8 == 0 {
@@ -888,7 +886,6 @@ mod tests {
         });
     }
 
-    wrapped64!(old_closest, ssx3_ee::s11::f_00330128__generated);
     wrapped64!(typed_closest, a_closest_point_on_segment);
 
     /// A register holding the address `v` with an upper half that is canonical (0), a
@@ -907,7 +904,7 @@ mod tests {
     // are compared along with the stored point.
     #[test]
     fn closest_point_on_segment_boundary() {
-        run(old_closest, typed_closest, 0x0033_0128, &|c, r| {
+        run(typed_closest, 0x0033_0128, &|c, r| {
             let vals = [1.0f32, -1.0, 0.5, 2.0, 0.0, 3.0, -0.25];
             let from = f32::from_bits;
             let a = vec_of(r, &vals);
@@ -936,7 +933,6 @@ mod tests {
             args64(c, &regs);
         });
     }
-    wrapped!(old_tree_node, ssx3_ee::s10::f_0032cbf8__generated);
     wrapped!(typed_tree_node, a_sphere_tree_collide_tree_node);
 
     /// The tree (axes, scale, info with the given depth limits to pick from, level table, bit
@@ -993,7 +989,7 @@ mod tests {
     // registers, `f12` and the centre quads of every call are logged by the fakes.
     #[test]
     fn sphere_tree_collide_tree_node_boundary() {
-        run(old_tree_node, typed_tree_node, 0x0032_cbf8, &|c, r| {
+        run(typed_tree_node, 0x0032_cbf8, &|c, r| {
             let limits = [0, 1, 2, 3, 4, 4, 5, 6, u32::MAX];
             let node_off = tree_fixture(c, r, &limits, &[0, 1, 3, 0x10, 0x40, 0x7f]);
             let depth = pick(r, &[0, 0, 1, 2, 3, 4, 5, u32::MAX]);
@@ -1051,7 +1047,7 @@ mod tests {
     // offset and the position with random upper halves (only their low words count).
     #[test]
     fn sphere_tree_collide_tree_node_wide_registers_boundary() {
-        run(old_tree_node, typed_tree_node, 0x0032_cbf8, &|c, r| {
+        run(typed_tree_node, 0x0032_cbf8, &|c, r| {
             let limits = [0, 3, 5, 0x7fff_ffff, 0x8000_0000, u32::MAX];
             let node_off = tree_fixture(c, r, &limits, &[0, 1, 0x10]);
             let depth = WIDE_DEPTHS[r.next_u32() as usize % WIDE_DEPTHS.len()];
@@ -1071,28 +1067,22 @@ mod tests {
     // the tree's RAM (the real sort runs).
     #[test]
     fn sphere_tree_sort_child_order_boundary() {
-        run(
-            ssx3_ee::s11::f_0032db40__generated,
-            a_sphere_tree_sort_child_order,
-            0x0032_db40,
-            &|c, r| {
-                let units = [1.0f32, -1.0, 0.5, -0.5, 0.0, 0.25, 0.3];
-                fill(c, r, SELF, 0x30);
-                for i in 0..8 {
-                    let axis = vec_of(r, &units);
-                    put_vec(c, SELF + 16 * i, axis);
-                }
-                let dir = match r.next_u32() % 6 {
-                    0 => [0; 4],
-                    _ => vec_of(r, &[1.0, -1.0, 0.5, 0.0, 0.001, 100.0, 1e8]),
-                };
-                put_vec(c, DIR, dir);
-                args(c, &[SELF, DIR]);
-            },
-        );
+        run(a_sphere_tree_sort_child_order, 0x0032_db40, &|c, r| {
+            let units = [1.0f32, -1.0, 0.5, -0.5, 0.0, 0.25, 0.3];
+            fill(c, r, SELF, 0x30);
+            for i in 0..8 {
+                let axis = vec_of(r, &units);
+                put_vec(c, SELF + 16 * i, axis);
+            }
+            let dir = match r.next_u32() % 6 {
+                0 => [0; 4],
+                _ => vec_of(r, &[1.0, -1.0, 0.5, 0.0, 0.001, 100.0, 1e8]),
+            };
+            put_vec(c, DIR, dir);
+            args(c, &[SELF, DIR]);
+        });
     }
 
-    wrapped!(old_collide_plane, ssx3_ee::s10::f_0032c9b8__generated);
     wrapped!(typed_collide_plane, a_sphere_tree_collide_plane);
 
     // Branches: the info compressed (the bit tree allocated and stored in the info) or not;
@@ -1102,24 +1092,19 @@ mod tests {
     // plane collision are logged by the fake.
     #[test]
     fn sphere_tree_collide_plane_boundary() {
-        run(
-            old_collide_plane,
-            typed_collide_plane,
-            0x0032_c9b8,
-            &|c, r| {
-                fill(c, r, SELF, 0x30);
-                put32(c, SELF + ST_TREE_INFO, INFO);
-                fill(c, r, INFO, 0x10);
-                let compressed = pick(r, &[0, 1, 1, 7]);
-                put32(c, INFO + TI_IS_COMPRESSED, compressed);
-                let plane = vec_of(r, &[1.0, -1.0, 0.5, 0.0, 3.0]);
-                put_vec(c, PLANE, plane);
-                let worst = fpick(r, &[-1.0, -0.5, 0.0, -0.0, 0.5, 2.0]);
-                put32(c, SCRIPT + 4, worst);
-                fill(c, r, OUT_POS, 0x10);
-                args(c, &[SELF, PLANE, OUT_POS, OUT_DIR]);
-            },
-        );
+        run(typed_collide_plane, 0x0032_c9b8, &|c, r| {
+            fill(c, r, SELF, 0x30);
+            put32(c, SELF + ST_TREE_INFO, INFO);
+            fill(c, r, INFO, 0x10);
+            let compressed = pick(r, &[0, 1, 1, 7]);
+            put32(c, INFO + TI_IS_COMPRESSED, compressed);
+            let plane = vec_of(r, &[1.0, -1.0, 0.5, 0.0, 3.0]);
+            put_vec(c, PLANE, plane);
+            let worst = fpick(r, &[-1.0, -0.5, 0.0, -0.0, 0.5, 2.0]);
+            put32(c, SCRIPT + 4, worst);
+            fill(c, r, OUT_POS, 0x10);
+            args(c, &[SELF, PLANE, OUT_POS, OUT_DIR]);
+        });
     }
 
     // Leaf. Random and edge matrix and end points (all four lanes count), the scale in `f12`
@@ -1127,34 +1112,28 @@ mod tests {
     // flag are compared in RAM.
     #[test]
     fn cworldline_transform_boundary() {
-        run(
-            ssx3_ee::s11::f_0032e398__generated,
-            a_cworldline_transform,
-            0x0032_e398,
-            &|c, r| {
-                let vals = [1.0f32, -1.0, 0.5, 2.0, 0.0, 0.25, -3.0, 100.0];
-                fill(c, r, SELF, 0x30);
-                for off in [WL_ORIG_START, WL_ORIG_END] {
-                    let p = vec_of(r, &vals);
-                    put_vec(c, SELF + off, p);
-                }
-                for row in 0..4 {
-                    let v = vec_of(r, &vals);
-                    put_vec(c, MAT + 16 * row, v);
-                }
-                c.f[12] = fpick(r, &[1.0, 2.0, 0.5, -1.0, 0.0, 3.0, 0.1]);
-                args(c, &[SELF, MAT]);
-            },
-        );
+        run(a_cworldline_transform, 0x0032_e398, &|c, r| {
+            let vals = [1.0f32, -1.0, 0.5, 2.0, 0.0, 0.25, -3.0, 100.0];
+            fill(c, r, SELF, 0x30);
+            for off in [WL_ORIG_START, WL_ORIG_END] {
+                let p = vec_of(r, &vals);
+                put_vec(c, SELF + off, p);
+            }
+            for row in 0..4 {
+                let v = vec_of(r, &vals);
+                put_vec(c, MAT + 16 * row, v);
+            }
+            c.f[12] = fpick(r, &[1.0, 2.0, 0.5, -1.0, 0.0, 3.0, 0.1]);
+            args(c, &[SELF, MAT]);
+        });
     }
 
-    wrapped!(old_segment, ssx3_ee::s11::f_0032e688__generated);
     wrapped!(typed_segment, a_coll_segment_collide_sphere_tree);
 
     // The only branch: the answer is always 0, whatever the arguments.
     #[test]
     fn coll_segment_collide_sphere_tree_boundary() {
-        run(old_segment, typed_segment, 0x0032_e688, &|c, r| {
+        run(typed_segment, 0x0032_e688, &|c, r| {
             fill(c, r, SELF, 0x30);
             args(c, &[SELF, OTHER, POS, 0]);
         });

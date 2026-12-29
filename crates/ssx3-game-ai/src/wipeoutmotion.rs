@@ -1103,15 +1103,8 @@ mod tests {
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`;
     /// on odd seeds the state's `_vb$6cRider` word is a live typed word with wrong bytes behind
     /// it (after every raw write).
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1181,7 +1174,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1190,7 +1183,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1216,7 +1209,7 @@ mod tests {
         };
         fake_cast s01 OVERRIDE_00138960 f_00138960__generated |c| {
             if c.bus.read32(CFG_FAKE_CAST) == 0 {
-                return fall_back(c, prev_cell(fake_cast), ssx3_ee::s01::f_00138960__generated);
+                return fall_back(c, prev_cell(fake_cast));
             }
             let hit = reg(c, A1);
             for i in 0..0x20u32 {
@@ -1262,24 +1255,10 @@ mod tests {
         };
     }
 
-    /// Wrappers that leave a result where the oracle compares it (RAM): `f0` of the ground ray,
-    /// `v0` of `LoadState`.
-    fn old_cast(c: &mut Cpu) {
-        ssx3_ee::s01::f_00138960__generated(c);
-        let f = c.f[0];
-        c.bus.write32(RESULT, f);
-    }
-
     fn typed_cast(c: &mut Cpu) {
         a_cast_ground_ray(c);
         let f = c.f[0];
         c.bus.write32(RESULT, f);
-    }
-
-    fn old_load(c: &mut Cpu) {
-        ssx3_ee::s01::f_00138b10__generated(c);
-        let v = c.g[V0][0] as u32;
-        c.bus.write32(RESULT, v);
     }
 
     fn typed_load(c: &mut Cpu) {
@@ -1419,7 +1398,6 @@ mod tests {
     #[test]
     fn enable_root_pose_override_boundary() {
         run(
-            ssx3_ee::s01::f_00136d40__generated,
             a_enable_root_pose_override,
             0x0013_6d40,
             SEEDS,
@@ -1440,13 +1418,7 @@ mod tests {
     /// The value core against the entry it was cut from, on the entry's scenes.
     #[test]
     fn enable_root_pose_override_value_boundary() {
-        run(
-            ssx3_ee::s01::f_00136d40__generated,
-            override_value,
-            0x0013_6d40,
-            SEEDS,
-            &override_fixture,
-        );
+        run(override_value, 0x0013_6d40, SEEDS, &override_fixture);
     }
 
     // --- Exit. -------------------------------------------------------------------------------
@@ -1454,16 +1426,10 @@ mod tests {
     /// Nothing to compare but the empty effect.
     #[test]
     fn exit_boundary() {
-        run(
-            ssx3_ee::s01::f_00136f28__generated,
-            a_exit,
-            0x0013_6f28,
-            SEEDS / 4,
-            &|c, r, _| {
-                world(c, r);
-                args(c, &[STATE]);
-            },
-        );
+        run(a_exit, 0x0013_6f28, SEEDS / 4, &|c, r, _| {
+            world(c, r);
+            args(c, &[STATE]);
+        });
     }
 
     // --- LoadState. --------------------------------------------------------------------------
@@ -1471,7 +1437,7 @@ mod tests {
     /// The interface's vtable slot with a random `this` delta; the call's arguments and `v0`.
     #[test]
     fn load_state_boundary() {
-        run(old_load, typed_load, 0x0013_8b10, SEEDS, &|c, r, _| {
+        run(typed_load, 0x0013_8b10, SEEDS, &|c, r, _| {
             world(c, r);
             let iface = INST;
             put32(c, iface, VT_OWNER);
@@ -1490,29 +1456,23 @@ mod tests {
     /// is reached).
     #[test]
     fn update_root_pose_boundary() {
-        run(
-            ssx3_ee::s01::f_00136f30__generated,
-            a_update_root_pose,
-            0x0013_6f30,
-            SEEDS,
-            &|c, r, _| {
-                world(c, r);
-                if r.next_u32() % 2 == 0 {
-                    let big = [r.f32(5000.0), r.f32(5000.0), r.f32(5000.0), r.f32(5.0)];
-                    put_vec(c, STATE + WS_VEL, big);
-                }
-                if r.next_u32() % 5 == 0 {
-                    rq(c, r, STATE + WS_ANG_VEL);
-                }
-                if r.next_u32() % 5 == 0 {
-                    rq(c, r, RIDER + R_ROOT_QUAT);
-                }
-                if r.next_u32() % 9 == 0 {
-                    put_vec(c, RIDER + R_ROOT_QUAT, [0, 0, 0, 0]);
-                }
-                args(c, &[STATE]);
-            },
-        );
+        run(a_update_root_pose, 0x0013_6f30, SEEDS, &|c, r, _| {
+            world(c, r);
+            if r.next_u32() % 2 == 0 {
+                let big = [r.f32(5000.0), r.f32(5000.0), r.f32(5000.0), r.f32(5.0)];
+                put_vec(c, STATE + WS_VEL, big);
+            }
+            if r.next_u32() % 5 == 0 {
+                rq(c, r, STATE + WS_ANG_VEL);
+            }
+            if r.next_u32() % 5 == 0 {
+                rq(c, r, RIDER + R_ROOT_QUAT);
+            }
+            if r.next_u32() % 9 == 0 {
+                put_vec(c, RIDER + R_ROOT_QUAT, [0, 0, 0, 0]);
+            }
+            args(c, &[STATE]);
+        });
     }
 
     // --- BuildBoardSpheres. ------------------------------------------------------------------
@@ -1532,16 +1492,10 @@ mod tests {
     /// position as the centre and the radius) is compared.
     #[test]
     fn build_board_spheres_boundary() {
-        run(
-            ssx3_ee::s01::f_00137550__generated,
-            build_with_typed_skeleton,
-            0x0013_7550,
-            SEEDS,
-            &|c, r, _| {
-                world(c, r);
-                args(c, &[STATE]);
-            },
-        );
+        run(build_with_typed_skeleton, 0x0013_7550, SEEDS, &|c, r, _| {
+            world(c, r);
+            args(c, &[STATE]);
+        });
     }
 
     // --- CastGroundRay. ----------------------------------------------------------------------
@@ -1551,7 +1505,7 @@ mod tests {
     /// whose vtable slot is called; random directions.
     #[test]
     fn cast_ground_ray_boundary() {
-        run(old_cast, typed_cast, 0x0013_8960, SEEDS, &cast_fixture);
+        run(typed_cast, 0x0013_8960, SEEDS, &cast_fixture);
     }
 
     /// The typed side of the value core's boundary: the direction read here (a quadword, as the
@@ -1569,7 +1523,7 @@ mod tests {
     /// The value core against the entry it was cut from, on the entry's scenes.
     #[test]
     fn cast_ground_ray_along_boundary() {
-        run(old_cast, cast_along, 0x0013_8960, SEEDS, &cast_fixture);
+        run(cast_along, 0x0013_8960, SEEDS, &cast_fixture);
     }
 
     fn cast_fixture(c: &mut Cpu, r: &mut Rng, _seed: u32) {
@@ -1603,52 +1557,46 @@ mod tests {
     /// one). The ground ray and the world query are fakes that fill the two hit records.
     #[test]
     fn post_update_air_boundary() {
-        run(
-            ssx3_ee::s01::f_00137860__generated,
-            a_post_update_air,
-            0x0013_7860,
-            SEEDS * 3,
-            &|c, r, _| {
-                world(c, r);
-                put32(c, CFG_WRITE_WALL, 1);
-                put32(c, CFG_FAKE_CAST, 1);
-                // The ground hit the faked ground ray writes.
-                fill(c, r, GROUND_SRC, 0x20);
-                mq(c, r, GROUND_SRC + HIT_IPOS, 100.0);
-                if r.next_u32() % 2 == 0 {
-                    // A normal that points against the rider's velocity.
-                    let vel = quad(c, RIDER + R_VELOCITY);
-                    let n = [
-                        (-f32::from_bits(vel[0]).signum() * 0.5f32).to_bits(),
-                        (-f32::from_bits(vel[1]).signum() * 0.5f32).to_bits(),
-                        0,
-                        0,
-                    ];
-                    put_vec(c, GROUND_SRC + HIT_INORM, n);
-                } else {
-                    mq(c, r, GROUND_SRC + HIT_INORM, 1.0);
-                }
-                mq(c, r, GROUND_SRC + HIT_IVEL, 50.0);
-                let stype = pick(r, &[0, 1, 3, 7]);
-                put32(c, GROUND_SRC + HIT_STYPE, stype);
-                let inst = pick(r, &[0, INST, INST]);
-                put32(c, GROUND_SRC + HIT_INST, inst);
-                // The wall normal the faked world query writes.
-                if r.next_u32() % 3 == 0 {
-                    let q = quad(c, GROUND_SRC + HIT_INORM);
-                    put_vec(c, WALL_SRC, q);
-                } else {
-                    mq(c, r, WALL_SRC, 1.0);
-                }
-                // The rider's position near the contact so the height test goes both ways.
-                if r.next_u32() % 2 == 0 {
-                    let q = quad(c, GROUND_SRC + HIT_IPOS);
-                    let lift = f32::from_bits(r.f32(15.0));
-                    let z = (f32::from_bits(q[2]) + lift).to_bits();
-                    put_vec(c, RIDER + R_POSITION, [q[0], q[1], z, q[3]]);
-                }
-                args(c, &[STATE]);
-            },
-        );
+        run(a_post_update_air, 0x0013_7860, SEEDS * 3, &|c, r, _| {
+            world(c, r);
+            put32(c, CFG_WRITE_WALL, 1);
+            put32(c, CFG_FAKE_CAST, 1);
+            // The ground hit the faked ground ray writes.
+            fill(c, r, GROUND_SRC, 0x20);
+            mq(c, r, GROUND_SRC + HIT_IPOS, 100.0);
+            if r.next_u32() % 2 == 0 {
+                // A normal that points against the rider's velocity.
+                let vel = quad(c, RIDER + R_VELOCITY);
+                let n = [
+                    (-f32::from_bits(vel[0]).signum() * 0.5f32).to_bits(),
+                    (-f32::from_bits(vel[1]).signum() * 0.5f32).to_bits(),
+                    0,
+                    0,
+                ];
+                put_vec(c, GROUND_SRC + HIT_INORM, n);
+            } else {
+                mq(c, r, GROUND_SRC + HIT_INORM, 1.0);
+            }
+            mq(c, r, GROUND_SRC + HIT_IVEL, 50.0);
+            let stype = pick(r, &[0, 1, 3, 7]);
+            put32(c, GROUND_SRC + HIT_STYPE, stype);
+            let inst = pick(r, &[0, INST, INST]);
+            put32(c, GROUND_SRC + HIT_INST, inst);
+            // The wall normal the faked world query writes.
+            if r.next_u32() % 3 == 0 {
+                let q = quad(c, GROUND_SRC + HIT_INORM);
+                put_vec(c, WALL_SRC, q);
+            } else {
+                mq(c, r, WALL_SRC, 1.0);
+            }
+            // The rider's position near the contact so the height test goes both ways.
+            if r.next_u32() % 2 == 0 {
+                let q = quad(c, GROUND_SRC + HIT_IPOS);
+                let lift = f32::from_bits(r.f32(15.0));
+                let z = (f32::from_bits(q[2]) + lift).to_bits();
+                put_vec(c, RIDER + R_POSITION, [q[0], q[1], z, q[3]]);
+            }
+            args(c, &[STATE]);
+        });
     }
 }

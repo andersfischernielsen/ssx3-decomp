@@ -737,7 +737,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -748,7 +748,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -789,15 +789,8 @@ mod tests {
     /// A scrambled machine at `entry`, the image loaded (the `.lit4` pool, the jump table), the
     /// fakes armed with a script of random words, the stack window zeroed (the old body reads
     /// stack words it never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -827,22 +820,8 @@ mod tests {
         }
     }
 
-    /// The old float-returning bodies, and the typed adapters, each storing `f0` into RAM so the
-    /// boundary oracle compares the result.
-    fn old_spin_factor(c: &mut Cpu) {
-        ssx3_ee::s01::f_00135180__generated(c);
-        let f0 = c.f[0];
-        c.bus.write32(RESULT, f0);
-    }
-
     fn typed_spin_factor(c: &mut Cpu) {
         a_rider_spin_sub_get_spin_factor(c);
-        let f0 = c.f[0];
-        c.bus.write32(RESULT, f0);
-    }
-
-    fn old_hud_angle(c: &mut Cpu) {
-        ssx3_ee::s00::f_0012f118__generated(c);
         let f0 = c.f[0];
         c.bus.write32(RESULT, f0);
     }
@@ -917,7 +896,6 @@ mod tests {
     #[test]
     fn rider_prewind_sub_play_directional_anim_boundary() {
         run(
-            ssx3_ee::s00::f_0012ee30__generated,
             a_rider_prewind_sub_play_directional_anim,
             0x0012_ee30,
             SEEDS,
@@ -942,13 +920,9 @@ mod tests {
     // compared through RAM.
     #[test]
     fn rider_prewind_sub_get_hud_angle_boundary() {
-        run(
-            old_hud_angle,
-            typed_hud_angle,
-            0x0012_f118,
-            SEEDS,
-            &|c, r| hud_fixture(c, r),
-        );
+        run(typed_hud_angle, 0x0012_f118, SEEDS, &|c, r| {
+            hud_fixture(c, r)
+        });
     }
 
     // --- Spin factor. --------------------------------------------------------------------------
@@ -983,13 +957,9 @@ mod tests {
     // range); the float result is compared through RAM.
     #[test]
     fn rider_spin_sub_get_spin_factor_boundary() {
-        run(
-            old_spin_factor,
-            typed_spin_factor,
-            0x0013_5180,
-            SEEDS,
-            &|c, r| factor_fixture(c, r),
-        );
+        run(typed_spin_factor, 0x0013_5180, SEEDS, &|c, r| {
+            factor_fixture(c, r)
+        });
     }
 
     // --- Flip and spin progress. ---------------------------------------------------------------
@@ -1038,7 +1008,6 @@ mod tests {
     #[test]
     fn rider_spin_sub_get_flip_progress_boundary() {
         run(
-            ssx3_ee::s01::f_00135cb0__generated,
             a_rider_spin_sub_get_flip_progress,
             0x0013_5cb0,
             SEEDS,
@@ -1050,7 +1019,6 @@ mod tests {
     #[test]
     fn rider_spin_sub_get_spin_progress_boundary() {
         run(
-            ssx3_ee::s01::f_00135db0__generated,
             a_rider_spin_sub_get_spin_progress,
             0x0013_5db0,
             SEEDS,
@@ -1086,24 +1054,16 @@ mod tests {
     // Branches: as the flip and spin progress adapters, without the aliasing outputs.
     #[test]
     fn rider_spin_sub_get_flip_progress_value_boundary() {
-        run(
-            ssx3_ee::s01::f_00135cb0__generated,
-            a_flip_value,
-            0x0013_5cb0,
-            SEEDS,
-            &|c, r| distinct_outputs(c, r),
-        );
+        run(a_flip_value, 0x0013_5cb0, SEEDS, &|c, r| {
+            distinct_outputs(c, r)
+        });
     }
 
     #[test]
     fn rider_spin_sub_get_spin_progress_value_boundary() {
-        run(
-            ssx3_ee::s01::f_00135db0__generated,
-            a_spin_value,
-            0x0013_5db0,
-            SEEDS,
-            &|c, r| distinct_outputs(c, r),
-        );
+        run(a_spin_value, 0x0013_5db0, SEEDS, &|c, r| {
+            distinct_outputs(c, r)
+        });
     }
 
     // --- Wipeout input. ------------------------------------------------------------------------
@@ -1145,7 +1105,6 @@ mod tests {
     #[test]
     fn rider_wipeout_sub_handle_input_boundary() {
         run(
-            ssx3_ee::s00::f_0012cb68__generated,
             a_rider_wipeout_sub_handle_input,
             0x0012_cb68,
             SEEDS,

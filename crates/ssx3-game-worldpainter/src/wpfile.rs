@@ -315,10 +315,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row `wpfile`).
     const GATE: u32 = DATA + 0x3c50;
@@ -387,7 +385,7 @@ mod tests {
         ($name:ident, $target:expr, $bit:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let unwind = c.bus.read32(CFG_UNWIND) & $bit != 0;
                 fakes::fake_call(c, $target);
@@ -402,7 +400,7 @@ mod tests {
         ($name:ident, $target:expr, $bit:expr, $mail:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let unwind = c.bus.read32(CFG_UNWIND) & $bit != 0;
                 let ans = c.bus.read64($mail);
@@ -419,23 +417,19 @@ mod tests {
         fake_ea_mem_free,
         0x0031_7e98,
         UNWIND_FREE,
-        ssx3_ee::s10::f_00317e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_builtin_delete,
         0x0031_7e50,
         UNWIND_DELETE,
-        ssx3_ee::s10::f_00317e50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     /// `WPFile_Relocate(self)`: stores the resolved state 3 into the section's guest halfword, as
     /// the real body does (register level: it needs the section lent).
     fn fake_relocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_relocate),
-                ssx3_ee::s08::f_002bb5f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_relocate));
         }
         let this = c.g[A0][0] as u32;
         let unwind = c.bus.read32(CFG_UNWIND) & UNWIND_RELOCATE != 0;
@@ -450,24 +444,20 @@ mod tests {
         0x003d_f980,
         UNWIND_IS_DONE,
         MAIL_IS_DONE,
-        ssx3_ee::s14::f_003df980__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_ans64!(
         fake_unpacked_size,
         0x003b_4818,
         UNWIND_UNPACKED_SIZE,
         MAIL_UNPACKED,
-        ssx3_ee::s13::f_003b4818__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     /// `operator new` (named): a bump allocation (unrecorded, as the leaf fakes of the `cBXString`
     /// recipe) when `BUMP` is set, else the recorded mailbox answer.
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let bump = c.bus.read32(BUMP);
         if bump != 0 {
@@ -488,11 +478,7 @@ mod tests {
     /// `memcpy` and `strlen` (unrecorded leaves, as in the `cBXString` recipe).
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -507,11 +493,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strlen),
-                ssx3_ee::s15::f_00416810__generated,
-            );
+            return fall_back(c, prev_cell(fake_strlen));
         }
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
@@ -527,62 +509,58 @@ mod tests {
         fake_from_handle,
         0x003d_ef70,
         0,
-        ssx3_ee::s14::f_003def70__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_async_free,
         0x003d_efc0,
         0,
-        ssx3_ee::s14::f_003defc0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mutex_lock,
         0x003e_5700,
         0,
-        ssx3_ee::s14::f_003e5700__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mutex_unlock,
         0x003e_5760,
         0,
-        ssx3_ee::s14::f_003e5760__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     gated!(
         fake_unpack,
         0x003b_47f8,
         UNWIND_UNPACK,
-        ssx3_ee::s13::f_003b47f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mem_copy,
         0x003e_6574,
         UNWIND_MEM_COPY,
-        ssx3_ee::s14::f_003e6574__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_wp_mem_free,
         0x0025_23a8,
         UNWIND_WP_MEM_FREE,
-        ssx3_ee::s06::f_002523a8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_ans64!(
         fake_async_load,
         0x003d_f690,
         UNWIND_ASYNC_LOAD,
         MAIL_LOAD_HANDLE,
-        ssx3_ee::s14::f_003df690__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `AsyncFile_GetResult(handle, &pack_data, &pack_size)`: writes the two configured out-words
     /// through `a1`/`a2`, then answers 1.
     fn fake_async_get_result(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_async_get_result),
-                ssx3_ee::s14::f_003df9d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_async_get_result));
         }
         let out_a = c.g[A1][0] as u32;
         let out_b = c.g[A2][0] as u32;
@@ -602,101 +580,40 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ea_mem_free,
-                prev_cell(fake_ea_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
+            hook(0x002b_b5f0, fake_relocate, prev_cell(fake_relocate));
+            hook(0x003d_f980, fake_is_done, prev_cell(fake_is_done));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB5F0),
-                fake_relocate,
-                prev_cell(fake_relocate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF980),
-                fake_is_done,
-                prev_cell(fake_is_done),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF9D8),
+                0x003d_f9d8,
                 fake_async_get_result,
                 prev_cell(fake_async_get_result),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4818),
+                0x003b_4818,
                 fake_unpacked_size,
                 prev_cell(fake_unpacked_size),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B47F8),
-                fake_unpack,
-                prev_cell(fake_unpack),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002523A8),
-                fake_wp_mem_free,
-                prev_cell(fake_wp_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF690),
-                fake_async_load,
-                prev_cell(fake_async_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DEF70),
-                fake_from_handle,
-                prev_cell(fake_from_handle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DEFC0),
-                fake_async_free,
-                prev_cell(fake_async_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-                fake_mutex_lock,
-                prev_cell(fake_mutex_lock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-                fake_mutex_unlock,
-                prev_cell(fake_mutex_unlock),
-            );
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+            hook(0x003b_47f8, fake_unpack, prev_cell(fake_unpack));
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x0025_23a8, fake_wp_mem_free, prev_cell(fake_wp_mem_free));
+            hook(0x003d_f690, fake_async_load, prev_cell(fake_async_load));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x003d_ef70, fake_from_handle, prev_cell(fake_from_handle));
+            hook(0x003d_efc0, fake_async_free, prev_cell(fake_async_free));
+            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
+            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
         });
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:path, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -706,10 +623,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:path, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -720,17 +634,11 @@ mod tests {
     // Leaf straight line: the two half-words and two words are written; the whole incoming
     // pointer lane is returned.
 
-    pair_u64!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s08::f_002bb370__generated,
-        a_wpfile_ctor
-    );
+    pair_u64!(new_ctor, a_wpfile_ctor);
 
     #[test]
     fn wpfile_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             64,
             &|c, seed| {
@@ -748,16 +656,11 @@ mod tests {
     // flag zero and non-zero (1, -1, high bit); flags bit 0 clear/set with high bits; unwinds
     // from free, delete, and both; delete gets the whole incoming pointer lane.
 
-    pair_void!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s08::f_002bb390__generated,
-        a_wpfile_dtor
-    );
+    pair_void!(new_dtor, a_wpfile_dtor);
 
     #[test]
     fn wpfile_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 240, &|c, seed| {
+        fakes::boundary(new_dtor, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_b390);
             fill(c, &mut r, FILE, 8);
             let buffer = match seed % 5 {
@@ -809,12 +712,7 @@ mod tests {
     // words; the core's lookup, mutex and free calls are dropped by `poll_map`, as is the old
     // body's own `AsyncFile_GetResult` call. The core writes the slot's `waited` word: skipped.
 
-    pair_void!(
-        old_poll_load,
-        new_poll_load,
-        ssx3_ee::s08::f_002bb3f0__generated,
-        a_wpfile_poll_load
-    );
+    pair_void!(new_poll_load, a_wpfile_poll_load);
 
     /// The request slot the owned `AsyncFile_GetResult` core reads (cancelled 0, operation done).
     const SLOT: u32 = F + 0x5000;
@@ -830,7 +728,6 @@ mod tests {
     #[test]
     fn wpfile_poll_load_boundary() {
         fakes::boundary_mapped(
-            old_poll_load,
             new_poll_load,
             240,
             &|c, seed| {
@@ -972,17 +869,11 @@ mod tests {
         }
     }
 
-    pair_void!(
-        old_begin_load,
-        new_begin_load,
-        ssx3_ee::s08::f_002bb4d8__generated,
-        a_wp_file_begin_load
-    );
+    pair_void!(new_begin_load, a_wp_file_begin_load);
 
     #[test]
     fn wp_file_begin_load_boundary() {
         fakes::boundary_mapped(
-            old_begin_load,
             new_begin_load,
             240,
             &|c, seed| {
@@ -1044,16 +935,11 @@ mod tests {
     // Branches: the relocation call and its unwind; null, high-bit and whole 64-bit data lanes;
     // whole incoming self/index/data lanes forwarded to the relocation.
 
-    pair_void!(
-        old_set_data,
-        new_set_data,
-        ssx3_ee::s08::f_002bb570__generated,
-        a_wp_file_set_data
-    );
+    pair_void!(new_set_data, a_wp_file_set_data);
 
     #[test]
     fn wp_file_set_data_boundary() {
-        fakes::boundary(old_set_data, new_set_data, 160, &|c, seed| {
+        fakes::boundary(new_set_data, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_b570);
             fill(c, &mut r, FILE, 8);
             c.bus
@@ -1082,16 +968,11 @@ mod tests {
     // flag zero and non-zero (1, -1, high bit); free call and its unwind clearing neither the
     // header nor the state.
 
-    pair_void!(
-        old_unload,
-        new_unload,
-        ssx3_ee::s08::f_002bb5a8__generated,
-        a_wp_file_unload
-    );
+    pair_void!(new_unload, a_wp_file_unload);
 
     #[test]
     fn wp_file_unload_boundary() {
-        fakes::boundary(old_unload, new_unload, 160, &|c, seed| {
+        fakes::boundary(new_unload, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_b5a8);
             fill(c, &mut r, FILE, 8);
             let header = match seed % 5 {

@@ -689,11 +689,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::emitter_rings::{adopt_colour_ring, adopt_quad_ring};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`DATA+0x3a60` / `0x5e25_0037`).
     const GATE: u32 = DATA + 0x3a60;
@@ -737,22 +735,14 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view_matrices),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view_matrices));
         }
         fakes::fake_call(c, UPDATE_VIEW_MATRICES);
     }
 
     fn fake_spr_stream_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_stream_begin_block),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_stream_begin_block));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake_call(c, SPR_STREAM_BEGIN_BLOCK);
@@ -765,11 +755,7 @@ mod tests {
 
     fn fake_spr_stream_end_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_stream_end_block),
-                ssx3_ee::s12::f_0038f668__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_stream_end_block));
         }
         fakes::fake_call(c, SPR_STREAM_END_BLOCK);
     }
@@ -778,17 +764,17 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
+                0x0037_d968,
                 fake_update_view_matrices,
                 prev_cell(fake_update_view_matrices),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
+                0x0038_f460,
                 fake_spr_stream_begin_block,
                 prev_cell(fake_spr_stream_begin_block),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
+                0x0038_f668,
                 fake_spr_stream_end_block,
                 prev_cell(fake_spr_stream_end_block),
             );
@@ -804,19 +790,9 @@ mod tests {
         }
     }
 
-    fn old_draw_m_emitter(c: &mut Cpu) {
-        ssx3_ee::s12::f_00380ce0__generated(c);
-        c.bus.write64(RESULT0, c.g[V0][0]);
-    }
-
     fn new_draw_m_emitter(c: &mut Cpu) {
         a_ps2gm_draw_m_emitter(c);
         c.bus.write64(RESULT0, c.g[V0][0]);
-    }
-
-    fn old_draw_trail(c: &mut Cpu) {
-        ssx3_ee::s12::f_00381310__generated(c);
-        c.bus.write64(RESULT1, c.g[V0][0]);
     }
 
     fn new_draw_trail(c: &mut Cpu) {
@@ -979,7 +955,6 @@ mod tests {
     fn ps2gm_draw_m_emitter_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_draw_m_emitter,
             new_draw_m_emitter,
             160,
             &draw_m_emitter_setup,
@@ -991,13 +966,6 @@ mod tests {
     #[test]
     fn ps2gfx_draw_trail_boundary() {
         install_fakes();
-        fakes::boundary_mapped(
-            old_draw_trail,
-            new_draw_trail,
-            80,
-            &draw_trail_setup,
-            mem_copy_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_draw_trail, 80, &draw_trail_setup, mem_copy_map, &[]);
     }
 }

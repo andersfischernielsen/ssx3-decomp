@@ -623,7 +623,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -718,11 +717,7 @@ mod tests {
     /// `isType(type)` queries of WorldObjFactory_Hide (`a1` is 0x10 or 6).
     fn fake_type_query(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_type_query),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_type_query));
         }
         if !begin_fake(c) {
             return;
@@ -742,11 +737,7 @@ mod tests {
     /// Unary query (`isMoveNode`) and the Hide destructor slot.
     fn fake_unary_query(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_unary_query),
-                ssx3_ee::s01::f_001406c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_unary_query));
         }
         if !begin_fake(c) {
             return;
@@ -757,11 +748,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         if !begin_fake(c) {
             return;
@@ -772,11 +759,7 @@ mod tests {
 
     fn fake_hide_ctor(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hide_ctor),
-                ssx3_ee::s11::f_00350e90__generated,
-            );
+            return fall_back(c, prev_cell(fake_hide_ctor));
         }
         if !begin_fake(c) {
             return;
@@ -789,11 +772,7 @@ mod tests {
 
     fn fake_add_spline(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_spline),
-                ssx3_ee::s11::f_00355ad0__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_spline));
         }
         if !begin_fake(c) {
             return;
@@ -809,11 +788,7 @@ mod tests {
 
     fn fake_add_rail(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_rail),
-                ssx3_ee::s11::f_00355e38__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_rail));
         }
         if !begin_fake(c) {
             return;
@@ -829,11 +804,7 @@ mod tests {
 
     fn fake_mission_cmd(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mission_cmd),
-                ssx3_ee::s10::f_0030a868__generated,
-            );
+            return fall_back(c, prev_cell(fake_mission_cmd));
         }
         if !begin_fake(c) {
             return;
@@ -845,11 +816,7 @@ mod tests {
     /// `LunoVMRegister_AsInt`: returns its whole 64-bit `a0` like the real leaf.
     fn fake_register_as_int(c: &mut Cpu) {
         if rd32(c, GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_register_as_int),
-                ssx3_ee::s05::f_00226610__generated,
-            );
+            return fall_back(c, prev_cell(fake_register_as_int));
         }
         if !begin_fake(c) {
             return;
@@ -861,47 +828,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_06c0, fake_type_query, prev_cell(fake_type_query));
+            hook(0x0014_06c8, fake_unary_query, prev_cell(fake_unary_query));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0030_a868, fake_mission_cmd, prev_cell(fake_mission_cmd));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_type_query,
-                prev_cell(fake_type_query),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_unary_query,
-                prev_cell(fake_unary_query),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A868),
-                fake_mission_cmd,
-                prev_cell(fake_mission_cmd),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00226610),
+                0x0022_6610,
                 fake_register_as_int,
                 prev_cell(fake_register_as_int),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00350E90),
-                fake_hide_ctor,
-                prev_cell(fake_hide_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355AD0),
-                fake_add_spline,
-                prev_cell(fake_add_spline),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355E38),
-                fake_add_rail,
-                prev_cell(fake_add_rail),
-            );
+            hook(0x0035_0e90, fake_hide_ctor, prev_cell(fake_hide_ctor));
+            hook(0x0035_5ad0, fake_add_spline, prev_cell(fake_add_spline));
+            hook(0x0035_5e38, fake_add_rail, prev_cell(fake_add_rail));
         });
         put32(c, GATE, MAGIC);
     }
@@ -1085,14 +1023,7 @@ mod tests {
     // --- Pairs. -------------------------------------------------------------------------------
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1113,16 +1044,11 @@ mod tests {
     // the query and at addSpline; nil copy and whole 64-bit returned out pointer. Not reached:
     // out-of-record parameter index (typed halts) and event back-edge delivery.
 
-    pair!(
-        old_add_spline,
-        new_add_spline,
-        ssx3_ee::s10::f_002fded0__generated,
-        a_wscript_fn_add_spline_modifier
-    );
+    pair!(new_add_spline, a_wscript_fn_add_spline_modifier);
 
     #[test]
     fn wscript_fn_add_spline_modifier_boundary() {
-        fakes::boundary(old_add_spline, new_add_spline, 512, &|c, seed| {
+        fakes::boundary(new_add_spline, 512, &|c, seed| {
             let mut r = prepare(c, seed, 0x2fded0, 0x002f_ded0);
             seed_nil(c, &mut r);
             let flag = seed % 2;
@@ -1192,16 +1118,11 @@ mod tests {
     // copy and whole 64-bit returned out pointer. Not reached: out-of-record parameter index and
     // event back-edge delivery.
 
-    pair!(
-        old_hide,
-        new_hide,
-        ssx3_ee::s10::f_002ffb50__generated,
-        a_world_obj_factory_hide
-    );
+    pair!(new_hide, a_world_obj_factory_hide);
 
     #[test]
     fn world_obj_factory_hide_boundary() {
-        fakes::boundary(old_hide, new_hide, 384, &|c, seed| {
+        fakes::boundary(new_hide, 384, &|c, seed| {
             let mut r = prepare(c, seed, 0x2ffb50, 0x002f_fb50);
             seed_nil(c, &mut r);
             let flag = seed % 2;
@@ -1275,16 +1196,11 @@ mod tests {
     // manager call and at the int registration call (after the type write). Not reached:
     // out-of-record parameter index and event back-edge delivery.
 
-    pair!(
-        old_mission,
-        new_mission,
-        ssx3_ee::s10::f_003012f0__generated,
-        a_wscript_fn_mission_command
-    );
+    pair!(new_mission, a_wscript_fn_mission_command);
 
     #[test]
     fn wscript_fn_mission_command_boundary() {
-        fakes::boundary(old_mission, new_mission, 384, &|c, seed| {
+        fakes::boundary(new_mission, 384, &|c, seed| {
             let mut r = prepare(c, seed, 0x3012f0, 0x0030_12f0);
             seed_nil(c, &mut r);
             let flag = seed % 2;
@@ -1353,16 +1269,11 @@ mod tests {
     // the int registration call (after the type write). Not reached: out-of-record parameter
     // index and event back-edge delivery.
 
-    pair!(
-        old_object_exists,
-        new_object_exists,
-        ssx3_ee::s10::f_00303130__generated,
-        a_wscript_fn_object_exists
-    );
+    pair!(new_object_exists, a_wscript_fn_object_exists);
 
     #[test]
     fn wscript_fn_object_exists_boundary() {
-        fakes::boundary(old_object_exists, new_object_exists, 384, &|c, seed| {
+        fakes::boundary(new_object_exists, 384, &|c, seed| {
             let mut r = prepare(c, seed, 0x303130, 0x0030_3130);
             let flag = seed % 2;
             put32(c, GAME_GP.wrapping_add(OBJECT_EXISTS_INIT_FLAG), flag);
@@ -1412,16 +1323,11 @@ mod tests {
     // pointer; unwind at the int registration call. Not reached: out-of-record parameter index
     // and event back-edge delivery.
 
-    pair!(
-        old_progress_flag,
-        new_progress_flag,
-        ssx3_ee::s10::f_003061b0__generated,
-        a_wscript_fn_get_progress_flag_bit
-    );
+    pair!(new_progress_flag, a_wscript_fn_get_progress_flag_bit);
 
     #[test]
     fn wscript_fn_get_progress_flag_bit_boundary() {
-        fakes::boundary(old_progress_flag, new_progress_flag, 384, &|c, seed| {
+        fakes::boundary(new_progress_flag, 384, &|c, seed| {
             let mut r = prepare(c, seed, 0x3061b0, 0x0030_61b0);
             let flag = seed % 2;
             put32(c, GAME_GP.wrapping_add(PROGRESS_INIT_FLAG), flag);
@@ -1482,16 +1388,11 @@ mod tests {
     // at the query and at addRail; nil copy and whole 64-bit returned out pointer. Not reached:
     // out-of-record parameter index and event back-edge delivery.
 
-    pair!(
-        old_add_rail,
-        new_add_rail,
-        ssx3_ee::s10::f_002ff1c8__generated,
-        a_wscript_fn_add_rail_modifier
-    );
+    pair!(new_add_rail, a_wscript_fn_add_rail_modifier);
 
     #[test]
     fn wscript_fn_add_rail_modifier_boundary() {
-        fakes::boundary(old_add_rail, new_add_rail, 512, &|c, seed| {
+        fakes::boundary(new_add_rail, 512, &|c, seed| {
             let mut r = prepare(c, seed, 0x2ff1c8, 0x002f_f1c8);
             seed_nil(c, &mut r);
             let flag = seed % 2;

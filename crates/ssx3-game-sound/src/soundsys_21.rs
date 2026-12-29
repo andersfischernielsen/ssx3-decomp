@@ -829,7 +829,6 @@ mod tests {
     const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -872,7 +871,7 @@ mod tests {
         ($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -991,77 +990,20 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_0014dc80,
-                prev_cell(fake_0014dc80),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_0014dd58,
-                prev_cell(fake_0014dd58),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140B80),
-                fake_00140b80,
-                prev_cell(fake_00140b80),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
-                fake_0011fe98,
-                prev_cell(fake_0011fe98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00285D98),
-                fake_00285d98,
-                prev_cell(fake_00285d98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00287968),
-                fake_00287968,
-                prev_cell(fake_00287968),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00288A20),
-                fake_00288a20,
-                prev_cell(fake_00288a20),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00288AE0),
-                fake_00288ae0,
-                prev_cell(fake_00288ae0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002906B8),
-                fake_002906b8,
-                prev_cell(fake_002906b8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00290B58),
-                fake_00290b58,
-                prev_cell(fake_00290b58),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002917B8),
-                fake_002917b8,
-                prev_cell(fake_002917b8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00293948),
-                fake_00293948,
-                prev_cell(fake_00293948),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A9988),
-                fake_002a9988,
-                prev_cell(fake_002a9988),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_00416210,
-                prev_cell(fake_00416210),
-            );
+            hook(0x0014_dc80, fake_0014dc80, prev_cell(fake_0014dc80));
+            hook(0x0014_dd58, fake_0014dd58, prev_cell(fake_0014dd58));
+            hook(0x0014_0b80, fake_00140b80, prev_cell(fake_00140b80));
+            hook(0x0011_fe98, fake_0011fe98, prev_cell(fake_0011fe98));
+            hook(0x0028_5d98, fake_00285d98, prev_cell(fake_00285d98));
+            hook(0x0028_7968, fake_00287968, prev_cell(fake_00287968));
+            hook(0x0028_8a20, fake_00288a20, prev_cell(fake_00288a20));
+            hook(0x0028_8ae0, fake_00288ae0, prev_cell(fake_00288ae0));
+            hook(0x0029_06b8, fake_002906b8, prev_cell(fake_002906b8));
+            hook(0x0029_0b58, fake_00290b58, prev_cell(fake_00290b58));
+            hook(0x0029_17b8, fake_002917b8, prev_cell(fake_002917b8));
+            hook(0x0029_3948, fake_00293948, prev_cell(fake_00293948));
+            hook(0x002a_9988, fake_002a9988, prev_cell(fake_002a9988));
+            hook(0x0041_6210, fake_00416210, prev_cell(fake_00416210));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1075,12 +1017,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1166,18 +1103,11 @@ mod tests {
         c.g[A1][0] = req64;
     }
 
-    v0_pair!(
-        old_delayed,
-        new_delayed,
-        ssx3_ee::s07::f_00290358__generated,
-        a_audio_on_delayed_sound_pitched
-    );
+    v0_pair!(new_delayed, a_audio_on_delayed_sound_pitched);
 
     #[test]
     fn audio_on_delayed_sound_pitched_boundary() {
-        fakes::boundary(old_delayed, new_delayed, 120, &|c, seed| {
-            setup_delayed(c, seed)
-        });
+        fakes::boundary(new_delayed, 120, &|c, seed| setup_delayed(c, seed));
     }
 
     // --- SSXAudioSystem_v02 (0x290fd0). ---------------------------------------------------------
@@ -1255,16 +1185,11 @@ mod tests {
         c.g[A1][0] = index64;
     }
 
-    v0_pair!(
-        old_v02,
-        new_v02,
-        ssx3_ee::s07::f_00290fd0__generated,
-        a_ssx_audio_system_v02
-    );
+    v0_pair!(new_v02, a_ssx_audio_system_v02);
 
     #[test]
     fn ssx_audio_system_v02_boundary() {
-        fakes::boundary(old_v02, new_v02, 320, &|c, seed| setup_v02(c, seed));
+        fakes::boundary(new_v02, 320, &|c, seed| setup_v02(c, seed));
     }
 
     // --- SSXAudioSystem_CalcSurfaceLoopRemoteGroup2 (0x293b90). ---------------------------------
@@ -1281,18 +1206,11 @@ mod tests {
         c.f[13] = r.next_u32();
     }
 
-    v0_pair!(
-        old_remote2,
-        new_remote2,
-        ssx3_ee::s07::f_00293b90__generated,
-        a_ssx_audio_calc_surface_loop_remote_group2
-    );
+    v0_pair!(new_remote2, a_ssx_audio_calc_surface_loop_remote_group2);
 
     #[test]
     fn ssx_audio_calc_surface_loop_remote_group2_boundary() {
-        fakes::boundary(old_remote2, new_remote2, 80, &|c, seed| {
-            setup_remote2(c, seed)
-        });
+        fakes::boundary(new_remote2, 80, &|c, seed| setup_remote2(c, seed));
     }
 
     // --- SSXAudioSystem_StartBoardBaseLoop (0x2917d0). ------------------------------------------
@@ -1465,12 +1383,9 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_start_board_base_loop_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_002917d0__generated,
-            a_ssx_audio_system_start_board_base_loop,
-            160,
-            &|c, seed| setup_board(c, seed),
-        );
+        fakes::boundary(a_ssx_audio_system_start_board_base_loop, 160, &|c, seed| {
+            setup_board(c, seed)
+        });
     }
 
     // --- SSXAudioSystem_CalcEdgeLoopGroup2 (0x293fc8). ------------------------------------------
@@ -1616,12 +1531,9 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_calc_edge_loop_group2_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00293fc8__generated,
-            a_ssx_audio_system_calc_edge_loop_group2,
-            120,
-            &|c, seed| setup_edge(c, seed),
-        );
+        fakes::boundary(a_ssx_audio_system_calc_edge_loop_group2, 120, &|c, seed| {
+            setup_edge(c, seed)
+        });
     }
 
     // --- SSXAudioSystem_ClearRiderAirFlags (0x2948a0). ------------------------------------------
@@ -1633,7 +1545,6 @@ mod tests {
     #[test]
     fn ssx_audio_clear_rider_air_flags_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_002948a0__generated,
             a_ssx_audio_clear_rider_air_flags,
             40,
             &|c, seed| {

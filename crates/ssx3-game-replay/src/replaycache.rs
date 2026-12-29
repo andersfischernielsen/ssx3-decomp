@@ -3864,7 +3864,6 @@ mod tests {
     use ssx3_game_base::inseq_state::{InSeq, ScriptChannelSpline};
     use ssx3_game_base::race::{Rider, with_rider};
     use ssx3_game_base::replay::{Replay, ReplayFrame, ReplayFrameList, ReplayHighlight};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 200;
@@ -3936,13 +3935,7 @@ mod tests {
         fakes::fake_call(c, target);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         let map: fakes::MapFn = if entry == 0x0027_3208 {
             |c, r| {
                 // FireKey reads this and key. NextKey reads only this.
@@ -3965,7 +3958,6 @@ mod tests {
             fakes::kernel_map
         };
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -4010,7 +4002,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -4018,30 +4010,30 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gate_fakes! {
-        (fk_new, PV_NEW, OPERATOR_NEW_TAGGED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_ee::s10::f_00317d70__generated),
-        (fk_cache_ctor, PV_CACHE_CTOR, REPLAY_CACHE_CTOR, ssx3_ee::s07::OVERRIDE_0026D0A0, ssx3_ee::s07::f_0026d0a0__generated),
-        (fk_cache_dtor, PV_CACHE_DTOR, REPLAY_CACHE_DTOR, ssx3_ee::s07::OVERRIDE_0026D0E8, ssx3_ee::s07::f_0026d0e8__generated),
-        (fk_recycle, PV_RECYCLE, REPLAY_RECYCLE_OLDEST_SNAPSHOT, ssx3_ee::s07::OVERRIDE_002701A0, ssx3_ee::s07::f_002701a0__generated),
-        (fk_pop_front, PV_POP_FRONT, SNAPSHOT_LIST_POP_FRONT, ssx3_ee::s07::OVERRIDE_0026E670, ssx3_ee::s07::f_0026e670__generated),
-        (fk_find_snapshot, PV_FIND_SNAPSHOT, REPLAY_FIND_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E448, ssx3_ee::s07::f_0026e448__generated),
-        (fk_run_list_seek, PV_RUN_LIST_SEEK, RUN_LIST_SEEK, ssx3_ee::s07::OVERRIDE_0026D4D8, ssx3_ee::s07::f_0026d4d8__generated),
-        (fk_free_snapshot, PV_FREE_SNAPSHOT, REPLAY_FREE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_00270238, ssx3_ee::s07::f_00270238__generated),
-        (fk_request_instant, PV_REQUEST_INSTANT, REPLAY_REQUEST_INSTANT_REPLAY, ssx3_ee::s07::OVERRIDE_00270658, ssx3_ee::s07::f_00270658__generated),
-        (fk_end_playback, PV_END_PLAYBACK, REPLAY_END_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F980, ssx3_ee::s07::f_0026f980__generated),
-        (fk_app_something, PV_APP_SOMETHING, APP_SOMETHING, ssx3_ee::s00::OVERRIDE_001173B8, ssx3_ee::s00::f_001173b8__generated),
-        (fk_set_state, PV_SET_STATE, REPLAY_SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_ee::s07::f_0026f4a0__generated),
-        (fk_find_rider, PV_FIND_RIDER, REPLAY_FIND_RIDER_INDEX, ssx3_ee::s07::OVERRIDE_00270730, ssx3_ee::s07::f_00270730__generated),
-        (fk_begin_highlight, PV_BEGIN_HIGHLIGHT, REPLAY_BEGIN_HIGHLIGHT, ssx3_ee::s07::OVERRIDE_00270B88, ssx3_ee::s07::f_00270b88__generated),
-        (fk_empty_hook, PV_EMPTY_HOOK, REPLAY_EMPTY_RIDER_HOOK, ssx3_ee::s07::OVERRIDE_002705A8, ssx3_ee::s07::f_002705a8__generated),
-        (fk_end_highlight, PV_END_HIGHLIGHT, REPLAY_END_HIGHLIGHT, ssx3_ee::s07::OVERRIDE_00270CE8, ssx3_ee::s07::f_00270ce8__generated),
-        (fk_check_instant, PV_CHECK_INSTANT, REPLAY_CHECK_INSTANT_REPLAY, ssx3_ee::s07::OVERRIDE_002705B0, ssx3_ee::s07::f_002705b0__generated),
+        (fk_new, PV_NEW, OPERATOR_NEW_TAGGED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_cache_ctor, PV_CACHE_CTOR, REPLAY_CACHE_CTOR, ssx3_ee::s07::OVERRIDE_0026D0A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_cache_dtor, PV_CACHE_DTOR, REPLAY_CACHE_DTOR, ssx3_ee::s07::OVERRIDE_0026D0E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_recycle, PV_RECYCLE, REPLAY_RECYCLE_OLDEST_SNAPSHOT, ssx3_ee::s07::OVERRIDE_002701A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_pop_front, PV_POP_FRONT, SNAPSHOT_LIST_POP_FRONT, ssx3_ee::s07::OVERRIDE_0026E670, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_find_snapshot, PV_FIND_SNAPSHOT, REPLAY_FIND_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E448, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_run_list_seek, PV_RUN_LIST_SEEK, RUN_LIST_SEEK, ssx3_ee::s07::OVERRIDE_0026D4D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_free_snapshot, PV_FREE_SNAPSHOT, REPLAY_FREE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_00270238, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_request_instant, PV_REQUEST_INSTANT, REPLAY_REQUEST_INSTANT_REPLAY, ssx3_ee::s07::OVERRIDE_00270658, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_end_playback, PV_END_PLAYBACK, REPLAY_END_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F980, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_app_something, PV_APP_SOMETHING, APP_SOMETHING, ssx3_ee::s00::OVERRIDE_001173B8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_state, PV_SET_STATE, REPLAY_SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_find_rider, PV_FIND_RIDER, REPLAY_FIND_RIDER_INDEX, ssx3_ee::s07::OVERRIDE_00270730, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_begin_highlight, PV_BEGIN_HIGHLIGHT, REPLAY_BEGIN_HIGHLIGHT, ssx3_ee::s07::OVERRIDE_00270B88, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_empty_hook, PV_EMPTY_HOOK, REPLAY_EMPTY_RIDER_HOOK, ssx3_ee::s07::OVERRIDE_002705A8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_end_highlight, PV_END_HIGHLIGHT, REPLAY_END_HIGHLIGHT, ssx3_ee::s07::OVERRIDE_00270CE8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_check_instant, PV_CHECK_INSTANT, REPLAY_CHECK_INSTANT_REPLAY, ssx3_ee::s07::OVERRIDE_002705B0, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------
@@ -4111,8 +4103,7 @@ mod tests {
     #[test]
     fn world_state_stream_reset_boundary() {
         store_v0!(t, a_world_state_stream_reset);
-        store_v0!(o, ssx3_ee::s07::f_0026d628__generated);
-        run(o, t, 0x0026_d628, 40, &|c, r, _| {
+        run(t, 0x0026_d628, 40, &|c, r, _| {
             fill(c, r, REPLAY, 16);
             maybe_stale::<ReplayFrame>(c, r, REPLAY);
             args(c, &[REPLAY]);
@@ -4121,17 +4112,11 @@ mod tests {
 
     #[test]
     fn replay_empty_rider_hook_boundary() {
-        run(
-            ssx3_ee::s07::f_002705a8__generated,
-            a_empty_rider_hook,
-            0x0027_05a8,
-            8,
-            &|c, r, _| {
-                fill(c, r, REPLAY, 8);
-                let data = r.next_u32();
-                args(c, &[REPLAY, data]);
-            },
-        );
+        run(a_empty_rider_hook, 0x0027_05a8, 8, &|c, r, _| {
+            fill(c, r, REPLAY, 8);
+            let data = r.next_u32();
+            args(c, &[REPLAY, data]);
+        });
     }
 
     /// A heap and a block at distinct places and the block at the heap itself (the tail read
@@ -4139,8 +4124,7 @@ mod tests {
     #[test]
     fn in_seq_heap_init_boundary() {
         store_v0!(t, a_in_seq_heap_init);
-        store_v0!(o, ssx3_ee::s07::f_002722e0__generated);
-        run(o, t, 0x0027_22e0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_22e0, SEEDS, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
             let heap = REPLAY;
             let data = pick(r, &[REPLAY + 0x40, REPLAY + 0x80, heap, REPLAY + 0x10]);
@@ -4157,8 +4141,7 @@ mod tests {
     #[test]
     fn in_seq_channel_get_track_boundary() {
         store_v0!(t, a_in_seq_channel_get_track);
-        store_v0!(o, ssx3_ee::s07::f_002742c8__generated);
-        run(o, t, 0x0027_42c8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_42c8, SEEDS, &|c, r, _| {
             fill(c, r, REPLAY, 0x40);
             put32(c, REPLAY + CH_TRACK_TABLE, REPLAY + 0x80);
             let index = pick(r, &[0, 1, 2, 5, 15, 0x4000_0001, 0xffff_ffff]);
@@ -4170,8 +4153,7 @@ mod tests {
     #[test]
     fn in_seq_channel_get_length_boundary() {
         store_v0!(t, a_in_seq_channel_get_length);
-        store_v0!(o, ssx3_ee::s07::f_00274348__generated);
-        run(o, t, 0x0027_4348, SEEDS, &|c, r, _| {
+        run(t, 0x0027_4348, SEEDS, &|c, r, _| {
             fill(c, r, REPLAY, 0x40);
             put32(c, REPLAY + CH_TRACK, REPLAY + 0x80);
             maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
@@ -4182,8 +4164,7 @@ mod tests {
     #[test]
     fn in_seq_channel_get_id_boundary() {
         store_v0!(t, a_in_seq_channel_get_id);
-        store_v0!(o, ssx3_ee::s07::f_002743c8__generated);
-        run(o, t, 0x0027_43c8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_43c8, SEEDS, &|c, r, _| {
             fill(c, r, REPLAY, 0x40);
             put32(c, REPLAY + CH_TRACK, REPLAY + 0x80);
             maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
@@ -4195,8 +4176,7 @@ mod tests {
     #[test]
     fn player_alloc_replay_cache_boundary() {
         store_v0!(t, a_player_alloc_replay_cache);
-        store_v0!(o, ssx3_ee::s07::f_00270070__generated);
-        run(o, t, 0x0027_0070, SEEDS, &|c, r, _| {
+        run(t, 0x0027_0070, SEEDS, &|c, r, _| {
             arm(c);
             fill(c, r, PLAYER + R_CACHES - 0x10, 0x10);
             let (s0, s1) = (zero_or_word(r), zero_or_word(r));
@@ -4212,7 +4192,6 @@ mod tests {
     #[test]
     fn player_free_replay_cache_boundary() {
         run(
-            ssx3_ee::s07::f_002700d8__generated,
             a_player_free_replay_cache,
             0x0027_00d8,
             SEEDS,
@@ -4236,8 +4215,7 @@ mod tests {
     #[test]
     fn replay_alloc_snapshot_boundary() {
         store_v0!(t, a_alloc_snapshot);
-        store_v0!(o, ssx3_ee::s07::f_00270130__generated);
-        run(o, t, 0x0027_0130, SEEDS, &|c, r, _| {
+        run(t, 0x0027_0130, SEEDS, &|c, r, _| {
             arm(c);
             fill(c, r, REPLAY + 0x3b0, 0x10);
             fill(c, r, POP_NODE, 0x20);
@@ -4254,8 +4232,7 @@ mod tests {
     #[test]
     fn replay_is_paused_boundary() {
         store_v0!(t, a_is_paused);
-        store_v0!(o, ssx3_ee::s07::f_00270280__generated);
-        run(o, t, 0x0027_0280, 1000, &|c, r, _| {
+        run(t, 0x0027_0280, 1000, &|c, r, _| {
             elf_image(c);
             fill(c, r, REPLAY, 0x20);
             let small = [0, 1, 0xffff_ffff, 5, 0x8000_0000];
@@ -4280,100 +4257,81 @@ mod tests {
     /// Cache slots empty / set; the found snapshot's position random.
     #[test]
     fn replay_seek_to_end_boundary() {
-        run(
-            ssx3_ee::s07::f_00270378__generated,
-            a_seek_to_end,
-            0x0027_0378,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, REPLAY + 0x470, 0x20);
-                fill(c, r, FIND_NODE, 0x20);
-                let (s0, s1) = (zero_or_word(r), zero_or_word(r));
-                put32(c, REPLAY + R_CACHES, s0);
-                put32(c, REPLAY + R_CACHES + 4, s1);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                maybe_stale::<ReplayFrame>(c, r, FIND_NODE);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_seek_to_end, 0x0027_0378, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, REPLAY + 0x470, 0x20);
+            fill(c, r, FIND_NODE, 0x20);
+            let (s0, s1) = (zero_or_word(r), zero_or_word(r));
+            put32(c, REPLAY + R_CACHES, s0);
+            put32(c, REPLAY + R_CACHES + 4, s1);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            maybe_stale::<ReplayFrame>(c, r, FIND_NODE);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// No list; lists of one to five nodes with keep marks mostly zero (freed) and sometimes
     /// set in each of the three places (kept).
     #[test]
     fn replay_prune_snapshots_boundary() {
-        run(
-            ssx3_ee::s07::f_00270538__generated,
-            a_prune_snapshots,
-            0x0027_0538,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let n = r.next_u32() % 6;
-                put32(c, REPLAY + R_LIVE_LIST, if n == 0 { 0 } else { NODES });
-                for i in 0..n {
-                    let node = NODES + 0x40 * i;
-                    fill(c, r, node, 16);
-                    put32(c, node + N_KEEP_HALF, 0);
-                    if r.next_u32() % 4 == 0 {
-                        c.bus.write16(node + N_KEEP_HALF, (r.next_u32() | 1) as u16);
-                    }
-                    if r.next_u32() % 4 == 0 {
-                        c.bus.write8(node + N_KEEP_A, (r.next_u32() | 1) as u8);
-                    }
-                    if r.next_u32() % 4 == 0 {
-                        c.bus.write8(node + N_KEEP_B, (r.next_u32() | 1) as u8);
-                    }
-                    let next = if i + 1 < n { NODES + 0x40 * (i + 1) } else { 0 };
-                    put32(c, node + N_NEXT, next);
+        run(a_prune_snapshots, 0x0027_0538, SEEDS, &|c, r, _| {
+            arm(c);
+            let n = r.next_u32() % 6;
+            put32(c, REPLAY + R_LIVE_LIST, if n == 0 { 0 } else { NODES });
+            for i in 0..n {
+                let node = NODES + 0x40 * i;
+                fill(c, r, node, 16);
+                put32(c, node + N_KEEP_HALF, 0);
+                if r.next_u32() % 4 == 0 {
+                    c.bus.write16(node + N_KEEP_HALF, (r.next_u32() | 1) as u16);
                 }
-                maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
-                for i in 0..n {
-                    maybe_stale::<ReplayFrame>(c, r, NODES + 0x40 * i);
+                if r.next_u32() % 4 == 0 {
+                    c.bus.write8(node + N_KEEP_A, (r.next_u32() | 1) as u8);
                 }
-                args(c, &[REPLAY]);
-            },
-        );
+                if r.next_u32() % 4 == 0 {
+                    c.bus.write8(node + N_KEEP_B, (r.next_u32() | 1) as u8);
+                }
+                let next = if i + 1 < n { NODES + 0x40 * (i + 1) } else { 0 };
+                put32(c, node + N_NEXT, next);
+            }
+            maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
+            for i in 0..n {
+                maybe_stale::<ReplayFrame>(c, r, NODES + 0x40 * i);
+            }
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Nothing pending; one rider or not exactly one; the elapsed time around 1000 (both sides
     /// of it, exactly 1000, wrapping), `alt` set and not.
     #[test]
     fn replay_check_instant_replay_boundary() {
-        run(
-            ssx3_ee::s07::f_002705b0__generated,
-            a_check_instant_replay,
-            0x0027_05b0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, REPLAY + 0x3d0, 0x8);
-                fill(c, r, REPLAY + 0x470, 0x8);
-                let i = ids(r);
-                let count = pick(r, &[1, 1, 1, 0, 2, 0xffff_ffff]);
-                world_with(c, r, count, &i);
-                let pending = pick(r, &[0, 1, 1, 1, 7]);
-                put32(c, REPLAY + R_INSTANT_PENDING, pending);
-                let start = r.next_u32();
-                let delta = pick(r, &[999, 1000, 1001, 0, 0xffff_fffb, 0x8000_0000, 5000]);
-                let data = OBJECTS;
-                put32(c, data + 0xa4, start.wrapping_add(delta));
-                put32(c, data + 0x9c, start.wrapping_add(delta));
-                put32(c, REPLAY + R_START, start);
-                put32(c, REPLAY + R_START_ALT, start);
-                let alt = pick(r, &[0, 1, 2]);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY, data, alt]);
-            },
-        );
+        run(a_check_instant_replay, 0x0027_05b0, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, REPLAY + 0x3d0, 0x8);
+            fill(c, r, REPLAY + 0x470, 0x8);
+            let i = ids(r);
+            let count = pick(r, &[1, 1, 1, 0, 2, 0xffff_ffff]);
+            world_with(c, r, count, &i);
+            let pending = pick(r, &[0, 1, 1, 1, 7]);
+            put32(c, REPLAY + R_INSTANT_PENDING, pending);
+            let start = r.next_u32();
+            let delta = pick(r, &[999, 1000, 1001, 0, 0xffff_fffb, 0x8000_0000, 5000]);
+            let data = OBJECTS;
+            put32(c, data + 0xa4, start.wrapping_add(delta));
+            put32(c, data + 0x9c, start.wrapping_add(delta));
+            put32(c, REPLAY + R_START, start);
+            put32(c, REPLAY + R_START_ALT, start);
+            let alt = pick(r, &[0, 1, 2]);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY, data, alt]);
+        });
     }
 
     #[test]
     fn replay_request_instant_replay_boundary() {
         store_v0!(t, a_request_instant_replay);
-        store_v0!(o, ssx3_ee::s07::f_00270658__generated);
-        run(o, t, 0x0027_0658, 40, &|c, r, _| {
+        run(t, 0x0027_0658, 40, &|c, r, _| {
             fill(c, r, REPLAY + 0x600, 0x10);
             let running = pick(r, &[0, 0, 1, 9]);
             put32(c, REPLAY + R_INSTANT_REPLAY, running);
@@ -4385,43 +4343,31 @@ mod tests {
     /// An instant replay running or not; the rider is live.
     #[test]
     fn replay_end_instant_replay_boundary() {
-        run(
-            ssx3_ee::s07::f_00270670__generated,
-            a_end_instant_replay,
-            0x0027_0670,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                let i = ids(r);
-                world_with(c, r, 2, &i);
-                adopt_rider_links(c, seed);
-                let running = pick(r, &[0, 1, 5]);
-                put32(c, REPLAY + R_INSTANT_REPLAY, running);
-                hold_live::<Rider>(c, OBJECTS);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_end_instant_replay, 0x0027_0670, SEEDS, &|c, r, seed| {
+            arm(c);
+            let i = ids(r);
+            world_with(c, r, 2, &i);
+            adopt_rider_links(c, seed);
+            let running = pick(r, &[0, 1, 5]);
+            put32(c, REPLAY + R_INSTANT_REPLAY, running);
+            hold_live::<Rider>(c, OBJECTS);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Auto replay set; the state 9 or not (0..12); both free.
     #[test]
     fn replay_open_menu_boundary() {
-        run(
-            ssx3_ee::s07::f_002706b8__generated,
-            a_open_menu,
-            0x0027_06b8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let auto = pick(r, &[0, 0, 1, 3]);
-                let state = pick(r, &[9, 9, 0, 1, 12, 0xffff_ffff]);
-                put32(c, REPLAY + R_AUTO_REPLAY, auto);
-                put32(c, REPLAY + R_STATE, state);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_open_menu, 0x0027_06b8, SEEDS, &|c, r, _| {
+            arm(c);
+            let auto = pick(r, &[0, 0, 1, 3]);
+            let state = pick(r, &[9, 9, 0, 1, 12, 0xffff_ffff]);
+            put32(c, REPLAY + R_AUTO_REPLAY, auto);
+            put32(c, REPLAY + R_STATE, state);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Zero to four riders (and a negative count), every id wanted: found early, found late
@@ -4429,8 +4375,7 @@ mod tests {
     #[test]
     fn replay_find_rider_index_boundary() {
         store_v0!(t, a_find_rider_index);
-        store_v0!(o, ssx3_ee::s07::f_00270730__generated);
-        run(o, t, 0x0027_0730, SEEDS, &|c, r, seed| {
+        run(t, 0x0027_0730, SEEDS, &|c, r, seed| {
             arm(c);
             let i = ids(r);
             let count = pick(r, &[0, 1, 2, 3, 4, 4, 0xffff_ffff]);
@@ -4474,69 +4419,51 @@ mod tests {
     /// positive one.
     #[test]
     fn replay_on_rider_launch_boundary() {
-        run(
-            ssx3_ee::s07::f_002707e0__generated,
-            a_on_rider_launch,
-            0x0027_07e0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                busy_fixture(c, r, true);
-                let (id, data) = (r.next_u32(), r.next_u32());
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY, id, data]);
-            },
-        );
+        run(a_on_rider_launch, 0x0027_07e0, SEEDS, &|c, r, _| {
+            arm(c);
+            busy_fixture(c, r, true);
+            let (id, data) = (r.next_u32(), r.next_u32());
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY, id, data]);
+        });
     }
 
     #[test]
     fn replay_on_rider_land_boundary() {
-        run(
-            ssx3_ee::s07::f_00270870__generated,
-            a_on_rider_land,
-            0x0027_0870,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                busy_fixture(c, r, false);
-                let (id, data) = (r.next_u32(), r.next_u32());
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY, id, data]);
-            },
-        );
+        run(a_on_rider_land, 0x0027_0870, SEEDS, &|c, r, _| {
+            arm(c);
+            busy_fixture(c, r, false);
+            let (id, data) = (r.next_u32(), r.next_u32());
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY, id, data]);
+        });
     }
 
     /// The busy flags, the index (-1, in range, large), the bit (negative, in range, out of
     /// range, already set or not), the live tail snapshot.
     #[test]
     fn replay_on_rider_checkpoint_boundary() {
-        run(
-            ssx3_ee::s07::f_00270ab0__generated,
-            a_on_rider_checkpoint,
-            0x0027_0ab0,
-            SEEDS * 2,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, REPLAY + R_CHECKPOINT_MASKS, 4);
-                busy_fixture(c, r, true);
-                let answer = pick(r, &[0xffff_ffff, 0, 1, 3, 7, 33]);
-                put32(c, ANSWER, answer);
-                let count = pick(r, &[0, 4, 8, 32, 0xffff_ffff]);
-                put32(c, REPLAY + R_BIT_COUNT, count);
-                put32(c, REPLAY + R_LIVE_TAIL, NODES);
-                fill(c, r, NODES, 16);
-                let bit = pick(r, &[0xffff_ffff, 0, 1, 3, 7, 8, 31, 0x8000_0000]);
-                let id = r.next_u32();
-                // The rider index stays inside the two riders on the typed seeds (a raw word past them is
-                // the old raw access).
-                if answer <= 1 || answer as i32 == -1 {
-                    maybe_stale::<Replay>(c, r, REPLAY);
-                }
-                maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
-                maybe_stale::<ReplayFrame>(c, r, NODES);
-                args(c, &[REPLAY, id, bit]);
-            },
-        );
+        run(a_on_rider_checkpoint, 0x0027_0ab0, SEEDS * 2, &|c, r, _| {
+            arm(c);
+            fill(c, r, REPLAY + R_CHECKPOINT_MASKS, 4);
+            busy_fixture(c, r, true);
+            let answer = pick(r, &[0xffff_ffff, 0, 1, 3, 7, 33]);
+            put32(c, ANSWER, answer);
+            let count = pick(r, &[0, 4, 8, 32, 0xffff_ffff]);
+            put32(c, REPLAY + R_BIT_COUNT, count);
+            put32(c, REPLAY + R_LIVE_TAIL, NODES);
+            fill(c, r, NODES, 16);
+            let bit = pick(r, &[0xffff_ffff, 0, 1, 3, 7, 8, 31, 0x8000_0000]);
+            let id = r.next_u32();
+            // The rider index stays inside the two riders on the typed seeds (a raw word past them is
+            // the old raw access).
+            if answer <= 1 || answer as i32 == -1 {
+                maybe_stale::<Replay>(c, r, REPLAY);
+            }
+            maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
+            maybe_stale::<ReplayFrame>(c, r, NODES);
+            args(c, &[REPLAY, id, bit]);
+        });
     }
 
     // --- List `list-n6-replay-replaycache-2`: fake callees (gated by `GATE2`). -------------------
@@ -4584,7 +4511,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE2) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer2(c, $addr);
                 }
@@ -4592,31 +4519,31 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm2(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE2, MAGIC);
             }
         };
     }
 
     gate_fakes2! {
-        (g2_slot_detach, P2_SLOT_DETACH, HIGHLIGHT_SLOT_DETACH, ssx3_ee::s07::OVERRIDE_0026E7F8, ssx3_ee::s07::f_0026e7f8__generated),
-        (g2_slot_clear, P2_SLOT_CLEAR, HIGHLIGHT_SLOT_CLEAR, ssx3_ee::s07::OVERRIDE_0026E800, ssx3_ee::s07::f_0026e800__generated),
-        (g2_slot_score, P2_SLOT_SCORE, HIGHLIGHT_SLOT_SCORE, ssx3_ee::s07::OVERRIDE_0026E838, ssx3_ee::s07::f_0026e838__generated),
-        (g2_count_highlights, P2_COUNT_HIGHLIGHTS, REPLAY_COUNT_HIGHLIGHTS, ssx3_ee::s07::OVERRIDE_00270BD8, ssx3_ee::s07::f_00270bd8__generated),
-        (g2_get_max, P2_GET_MAX, REPLAY_GET_MAX_HIGHLIGHTS, ssx3_ee::s07::OVERRIDE_00270C40, ssx3_ee::s07::f_00270c40__generated),
-        (g2_find_weakest, P2_FIND_WEAKEST, REPLAY_FIND_WEAKEST_HIGHLIGHT, ssx3_ee::s07::OVERRIDE_00270C58, ssx3_ee::s07::f_00270c58__generated),
-        (g2_alloc_save, P2_ALLOC_SAVE, REPLAY_ALLOC_SAVE_BUFFERS, ssx3_ee::s07::OVERRIDE_00270F20, ssx3_ee::s07::f_00270f20__generated),
-        (g2_save_emit, P2_SAVE_EMIT, REPLAY_SAVE_EMIT, ssx3_ee::s07::OVERRIDE_00271058, ssx3_ee::s07::f_00271058__generated),
-        (g2_count_save, P2_COUNT_SAVE, REPLAY_COUNT_SAVE_SNAPSHOTS, ssx3_ee::s07::OVERRIDE_002712F8, ssx3_ee::s07::f_002712f8__generated),
-        (g2_sync_words, P2_SYNC_WORDS, AI_GET_SYNC_WORDS, ssx3_ee::s00::OVERRIDE_0012BAF0, ssx3_ee::s00::f_0012baf0__generated),
-        (g2_belibrary, P2_BELIBRARY, BELIBRARY_GET_INSTANCE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_ee::s01::f_0014dc80__generated),
-        (g2_save_size, P2_SAVE_SIZE, BELIBRARY_GET_SAVE_DATA_SIZE, ssx3_ee::s01::OVERRIDE_0014E048, ssx3_ee::s01::f_0014e048__generated),
-        (g2_new_tagged, P2_NEW_TAGGED, OPERATOR_NEW_TAGGED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_ee::s10::f_00317d70__generated),
-        (g2_new_named, P2_NEW_NAMED, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
-        (g2_delete, P2_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
-        (g2_mem_free, P2_MEM_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
-        (g2_mem_set, P2_MEM_SET, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_ee::s14::f_003e6448__generated),
-        (g2_mem_copy, P2_MEM_COPY, EA_MEM_COPY, ssx3_ee::s14::OVERRIDE_003E6574, ssx3_ee::s14::f_003e6574__generated),
+        (g2_slot_detach, P2_SLOT_DETACH, HIGHLIGHT_SLOT_DETACH, ssx3_ee::s07::OVERRIDE_0026E7F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_slot_clear, P2_SLOT_CLEAR, HIGHLIGHT_SLOT_CLEAR, ssx3_ee::s07::OVERRIDE_0026E800, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_slot_score, P2_SLOT_SCORE, HIGHLIGHT_SLOT_SCORE, ssx3_ee::s07::OVERRIDE_0026E838, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_count_highlights, P2_COUNT_HIGHLIGHTS, REPLAY_COUNT_HIGHLIGHTS, ssx3_ee::s07::OVERRIDE_00270BD8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_get_max, P2_GET_MAX, REPLAY_GET_MAX_HIGHLIGHTS, ssx3_ee::s07::OVERRIDE_00270C40, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_find_weakest, P2_FIND_WEAKEST, REPLAY_FIND_WEAKEST_HIGHLIGHT, ssx3_ee::s07::OVERRIDE_00270C58, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_alloc_save, P2_ALLOC_SAVE, REPLAY_ALLOC_SAVE_BUFFERS, ssx3_ee::s07::OVERRIDE_00270F20, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_save_emit, P2_SAVE_EMIT, REPLAY_SAVE_EMIT, ssx3_ee::s07::OVERRIDE_00271058, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_count_save, P2_COUNT_SAVE, REPLAY_COUNT_SAVE_SNAPSHOTS, ssx3_ee::s07::OVERRIDE_002712F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_sync_words, P2_SYNC_WORDS, AI_GET_SYNC_WORDS, ssx3_ee::s00::OVERRIDE_0012BAF0, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_belibrary, P2_BELIBRARY, BELIBRARY_GET_INSTANCE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_save_size, P2_SAVE_SIZE, BELIBRARY_GET_SAVE_DATA_SIZE, ssx3_ee::s01::OVERRIDE_0014E048, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_new_tagged, P2_NEW_TAGGED, OPERATOR_NEW_TAGGED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_new_named, P2_NEW_NAMED, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_delete, P2_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_mem_free, P2_MEM_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_mem_set, P2_MEM_SET, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_game_base::difftest::fakes::deleted_body),
+        (g2_mem_copy, P2_MEM_COPY, EA_MEM_COPY, ssx3_ee::s14::OVERRIDE_003E6574, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// A chain of `len` snapshot nodes at `NODES` (spacing 0x100, random contents, next pointers
@@ -4638,8 +4565,7 @@ mod tests {
     #[test]
     fn replay_count_highlights_boundary() {
         store_v0!(t, a_count_highlights);
-        store_v0!(o, ssx3_ee::s07::f_00270bd8__generated);
-        run(o, t, 0x0027_0bd8, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_0bd8, SEEDS * 2, &|c, r, _| {
             fill(c, r, REPLAY + 0x3a0, 0x10);
             let len = r.next_u32() % 6;
             let head = chain(c, r, len);
@@ -4669,8 +4595,7 @@ mod tests {
     #[test]
     fn replay_get_max_highlights_boundary() {
         store_v0!(t, a_get_max_highlights);
-        store_v0!(o, ssx3_ee::s07::f_00270c40__generated);
-        run(o, t, 0x0027_0c40, 40, &|c, r, _| {
+        run(t, 0x0027_0c40, 40, &|c, r, _| {
             fill(c, r, REPLAY, 8);
             let positive = pick(r, &[0, 1, 0x8000_0000, 0xffff_ffff]);
             maybe_stale::<Replay>(c, r, REPLAY);
@@ -4683,216 +4608,156 @@ mod tests {
     /// byte random), slots 0..=2.
     #[test]
     fn replay_end_highlight_boundary() {
-        run(
-            ssx3_ee::s07::f_00270ce8__generated,
-            a_end_highlight,
-            0x0027_0ce8,
-            SEEDS * 3,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY, 0x1c0);
-                fill(c, r, NODES, 0x80);
-                let w = r.next_u32() | 1;
-                for s in 0..3u32 {
-                    let node = pick(r, &[0, w, w, w]);
-                    put32(c, REPLAY + R_SLOT_NODE + SLOT_SIZE * s, node);
-                }
-                let score = pick(r, &[0, 1, w]);
-                put32(c, ANSWERS2, score);
-                let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                put32(c, ANSWERS2 + 4, count);
-                let max = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
-                put32(c, ANSWERS2 + 8, max);
-                let weakest = pick(r, &[NODES, NODES + 0x40, NODES + 0x80]);
-                put32(c, ANSWERS2 + 12, weakest);
-                let slot = r.next_u32() % 3;
-                let data = r.next_u32();
-                let mode = pick(r, &[0, 1, 2, 0xffff_ffff]);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                if slot < 2 {
-                    maybe_stale::<ReplayHighlight>(c, r, REPLAY + HIGHLIGHTS_AT + SLOT_SIZE * slot);
-                }
-                for at in [NODES, NODES + 0x40, NODES + 0x80] {
-                    maybe_stale::<ReplayFrame>(c, r, at);
-                }
-                args(c, &[REPLAY, slot, data, mode]);
-            },
-        );
+        run(a_end_highlight, 0x0027_0ce8, SEEDS * 3, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY, 0x1c0);
+            fill(c, r, NODES, 0x80);
+            let w = r.next_u32() | 1;
+            for s in 0..3u32 {
+                let node = pick(r, &[0, w, w, w]);
+                put32(c, REPLAY + R_SLOT_NODE + SLOT_SIZE * s, node);
+            }
+            let score = pick(r, &[0, 1, w]);
+            put32(c, ANSWERS2, score);
+            let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            put32(c, ANSWERS2 + 4, count);
+            let max = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
+            put32(c, ANSWERS2 + 8, max);
+            let weakest = pick(r, &[NODES, NODES + 0x40, NODES + 0x80]);
+            put32(c, ANSWERS2 + 12, weakest);
+            let slot = r.next_u32() % 3;
+            let data = r.next_u32();
+            let mode = pick(r, &[0, 1, 2, 0xffff_ffff]);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            if slot < 2 {
+                maybe_stale::<ReplayHighlight>(c, r, REPLAY + HIGHLIGHTS_AT + SLOT_SIZE * slot);
+            }
+            for at in [NODES, NODES + 0x40, NODES + 0x80] {
+                maybe_stale::<ReplayFrame>(c, r, at);
+            }
+            args(c, &[REPLAY, slot, data, mode]);
+        });
     }
 
     /// State zero and not, slots 0..=2.
     #[test]
     fn replay_cancel_highlight_boundary() {
-        run(
-            ssx3_ee::s07::f_00270de0__generated,
-            a_cancel_highlight,
-            0x0027_0de0,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY, 0x1c0);
-                let state = zero_or_word(r);
-                put32(c, REPLAY + R_STATE, state);
-                let slot = r.next_u32() % 3;
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY, slot]);
-            },
-        );
+        run(a_cancel_highlight, 0x0027_0de0, SEEDS, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY, 0x1c0);
+            let state = zero_or_word(r);
+            put32(c, REPLAY + R_STATE, state);
+            let slot = r.next_u32() % 3;
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY, slot]);
+        });
     }
 
     /// State zero (both slots cleared) and not.
     #[test]
     fn replay_clear_all_highlights_boundary() {
-        run(
-            ssx3_ee::s07::f_00270e18__generated,
-            a_clear_all_highlights,
-            0x0027_0e18,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY, 0x1c0);
-                let state = zero_or_word(r);
-                put32(c, REPLAY + R_STATE, state);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_clear_all_highlights, 0x0027_0e18, SEEDS, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY, 0x1c0);
+            let state = zero_or_word(r);
+            put32(c, REPLAY + R_STATE, state);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Random writer fields: every one of them is reset.
     #[test]
     fn replay_begin_save_boundary() {
-        run(
-            ssx3_ee::s07::f_00270e68__generated,
-            a_begin_save,
-            0x0027_0e68,
-            40,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY + 0x630, 0x20);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_begin_save, 0x0027_0e68, 40, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY + 0x630, 0x20);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// The two allocations (answered by the fakes) land in `+0x63c` and `+0x640`.
     #[test]
     fn replay_alloc_save_buffers_boundary() {
-        run(
-            ssx3_ee::s07::f_00270f20__generated,
-            a_alloc_save_buffers,
-            0x0027_0f20,
-            40,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY + 0x630, 0x20);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_alloc_save_buffers, 0x0027_0f20, 40, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY + 0x630, 0x20);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// The header buffer set and not (the free is skipped).
     #[test]
     fn replay_free_save_buffers_boundary() {
-        run(
-            ssx3_ee::s07::f_00270f78__generated,
-            a_free_save_buffers,
-            0x0027_0f78,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY + 0x630, 0x20);
-                let header = zero_or_word(r);
-                put32(c, REPLAY + SV_HEADER, header);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_free_save_buffers, 0x0027_0f78, SEEDS, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY + 0x630, 0x20);
+            let header = zero_or_word(r);
+            put32(c, REPLAY + SV_HEADER, header);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// No source, no bytes left (zero, negative), a full block, little space (the copy is cut by
     /// the space), more space than bytes (cut by the bytes), a block already over full.
     #[test]
     fn replay_flush_save_output_boundary() {
-        run(
-            ssx3_ee::s07::f_00270fc0__generated,
-            a_flush_save_output,
-            0x0027_0fc0,
-            SEEDS * 2,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY + 0x630, 0x20);
-                let src = pick(r, &[0, SAVE_BYTES, SAVE_BYTES, SAVE_BYTES]);
-                put32(c, REPLAY + SV_SRC, src);
-                let left = pick(r, &[0xffff_fff0, 0, 1, 0x20, 0x3000, 0x5000]);
-                put32(c, REPLAY + SV_LEFT, left);
-                let used = pick(r, &[0, 0x10, 0x3ff0, 0x4000, 0x4010, 0x1000, 0x2fe0]);
-                put32(c, REPLAY + SV_USED, used);
-                put32(c, REPLAY + SV_DST, SAVE_DST);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_flush_save_output, 0x0027_0fc0, SEEDS * 2, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY + 0x630, 0x20);
+            let src = pick(r, &[0, SAVE_BYTES, SAVE_BYTES, SAVE_BYTES]);
+            put32(c, REPLAY + SV_SRC, src);
+            let left = pick(r, &[0xffff_fff0, 0, 1, 0x20, 0x3000, 0x5000]);
+            put32(c, REPLAY + SV_LEFT, left);
+            let used = pick(r, &[0, 0x10, 0x3ff0, 0x4000, 0x4010, 0x1000, 0x2fe0]);
+            put32(c, REPLAY + SV_USED, used);
+            put32(c, REPLAY + SV_DST, SAVE_DST);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Sizes zero, negative, one, small and a few hundred (bytes of both signs, summed signed),
     /// a data pointer inside the buffer.
     #[test]
     fn replay_save_emit_boundary() {
-        run(
-            ssx3_ee::s07::f_00271058__generated,
-            a_save_emit,
-            0x0027_1058,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, REPLAY + 0x630, 0x20);
-                fill(c, r, SAVE_BYTES, 0x100);
-                let data = pick(r, &[SAVE_BYTES, SAVE_BYTES + 3, SAVE_BYTES + 0x40]);
-                let size = pick(r, &[0, 1, 7, 40, 0x100, 0x1f3, 0xffff_fff0, 0x8000_0000]);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY, data, size]);
-            },
-        );
+        run(a_save_emit, 0x0027_1058, SEEDS, &|c, r, _| {
+            fill(c, r, REPLAY + 0x630, 0x20);
+            fill(c, r, SAVE_BYTES, 0x100);
+            let data = pick(r, &[SAVE_BYTES, SAVE_BYTES + 3, SAVE_BYTES + 0x40]);
+            let size = pick(r, &[0, 1, 7, 40, 0x100, 0x1f3, 0xffff_fff0, 0x8000_0000]);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY, data, size]);
+        });
     }
 
     /// A world with 0..=4 riders; random counters.
     #[test]
     fn replay_save_build_header_boundary() {
-        run(
-            ssx3_ee::s07::f_00271228__generated,
-            a_save_build_header,
-            0x0027_1228,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY, 0x1c0);
-                fill(c, r, SAVE_HEADER_BUF, 0x20);
-                let count = r.next_u32() % 5;
-                let riders = ids(r);
-                world_with(c, r, count, &riders);
-                put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_save_build_header, 0x0027_1228, SEEDS, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY, 0x1c0);
+            fill(c, r, SAVE_HEADER_BUF, 0x20);
+            let count = r.next_u32() % 5;
+            let riders = ids(r);
+            world_with(c, r, count, &riders);
+            put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     #[test]
     fn replay_save_write_header_boundary() {
-        run(
-            ssx3_ee::s07::f_002712c0__generated,
-            a_save_write_header,
-            0x0027_12c0,
-            40,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY + 0x630, 0x20);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_save_write_header, 0x0027_12c0, 40, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY + 0x630, 0x20);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Chains of 0..=5 nodes; the skipped node one of the chain (first, middle, last), past
@@ -4900,8 +4765,7 @@ mod tests {
     #[test]
     fn replay_count_save_snapshots_boundary() {
         store_v0!(t, a_count_save_snapshots);
-        store_v0!(o, ssx3_ee::s07::f_002712f8__generated);
-        run(o, t, 0x0027_12f8, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_12f8, SEEDS * 2, &|c, r, _| {
             fill(c, r, REPLAY + 0x3a0, 0x10);
             fill(c, r, REPLAY + 0x650, 0x10);
             let len = r.next_u32() % 6;
@@ -4923,114 +4787,83 @@ mod tests {
     /// list (the skip differs).
     #[test]
     fn replay_save_begin_snapshots_boundary() {
-        run(
-            ssx3_ee::s07::f_00271348__generated,
-            a_save_begin_snapshots,
-            0x0027_1348,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, REPLAY + 0x3a0, 0x10);
-                fill(c, r, REPLAY + 0x630, 0x20);
-                chain(c, r, 3);
-                let first = pick(r, &[0, NODES, NODES + 0x100]);
-                let mut skip = pick(r, &[0, first, NODES + 0x100, 0x1234]);
-                if first == 0 && skip == 0 {
-                    skip = NODES;
-                }
-                put32(c, REPLAY + R_LIVE_LIST, first);
-                put32(c, REPLAY + R_LIVE_SKIP, skip);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
-                for i in 0..3 {
-                    maybe_stale::<ReplayFrame>(c, r, NODES + 0x100 * i);
-                }
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_save_begin_snapshots, 0x0027_1348, SEEDS, &|c, r, _| {
+            fill(c, r, REPLAY + 0x3a0, 0x10);
+            fill(c, r, REPLAY + 0x630, 0x20);
+            chain(c, r, 3);
+            let first = pick(r, &[0, NODES, NODES + 0x100]);
+            let mut skip = pick(r, &[0, first, NODES + 0x100, 0x1234]);
+            if first == 0 && skip == 0 {
+                skip = NODES;
+            }
+            put32(c, REPLAY + R_LIVE_LIST, first);
+            put32(c, REPLAY + R_LIVE_SKIP, skip);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
+            for i in 0..3 {
+                maybe_stale::<ReplayFrame>(c, r, NODES + 0x100 * i);
+            }
+            args(c, &[REPLAY]);
+        });
     }
 
     #[test]
     fn replay_save_begin_caches_boundary() {
-        run(
-            ssx3_ee::s07::f_002714e0__generated,
-            a_save_begin_caches,
-            0x0027_14e0,
-            40,
-            &|c, r, _| {
-                fill(c, r, REPLAY + 0x630, 0x20);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_save_begin_caches, 0x0027_14e0, 40, &|c, r, _| {
+            fill(c, r, REPLAY + 0x630, 0x20);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Random written count (the padding wraps below zero too).
     #[test]
     fn replay_save_compute_padding_boundary() {
-        run(
-            ssx3_ee::s07::f_00271620__generated,
-            a_save_compute_padding,
-            0x0027_1620,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY + 0x630, 0x20);
-                let word = r.next_u32();
-                let written = pick(r, &[0, 0x1000, 0x7_0000, word, 0xffff_fff0]);
-                put32(c, REPLAY + SV_WRITTEN, written);
-                put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_save_compute_padding, 0x0027_1620, SEEDS, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY + 0x630, 0x20);
+            let word = r.next_u32();
+            let written = pick(r, &[0, 0x1000, 0x7_0000, word, 0xffff_fff0]);
+            put32(c, REPLAY + SV_WRITTEN, written);
+            put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Padding left: negative, zero, small, just below and above 0x4000, large.
     #[test]
     fn replay_save_write_padding_boundary() {
-        run(
-            ssx3_ee::s07::f_00271688__generated,
-            a_save_write_padding,
-            0x0027_1688,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY + 0x630, 0x20);
-                let left = pick(
-                    r,
-                    &[0xffff_fff0, 0, 1, 0x100, 0x4000, 0x4001, 0x4002, 0x10000],
-                );
-                put32(c, REPLAY + SV_PADDING, left);
-                put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_save_write_padding, 0x0027_1688, SEEDS, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY + 0x630, 0x20);
+            let left = pick(
+                r,
+                &[0xffff_fff0, 0, 1, 0x100, 0x4000, 0x4001, 0x4002, 0x10000],
+            );
+            put32(c, REPLAY + SV_PADDING, left);
+            put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     #[test]
     fn replay_save_write_footer_boundary() {
-        run(
-            ssx3_ee::s07::f_00271708__generated,
-            a_save_write_footer,
-            0x0027_1708,
-            40,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY + 0x630, 0x20);
-                put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_save_write_footer, 0x0027_1708, 40, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY + 0x630, 0x20);
+            put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Flags with bit 0 clear (the vtable only) and set (and the delete).
     #[test]
     fn replay_stream_dtor_boundary() {
         store_v0!(t, a_replay_stream_dtor);
-        store_v0!(o, ssx3_ee::s07::f_002721d0__generated);
-        run(o, t, 0x0027_21d0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_21d0, SEEDS, &|c, r, _| {
             arm2(c);
             fill(c, r, REPLAY, 0x10);
             let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
@@ -5041,8 +4874,7 @@ mod tests {
     #[test]
     fn world_state_stream_dtor_boundary() {
         store_v0!(t, a_world_state_stream_dtor);
-        store_v0!(o, ssx3_ee::s07::f_00272258__generated);
-        run(o, t, 0x0027_2258, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2258, SEEDS, &|c, r, _| {
             arm2(c);
             fill(c, r, REPLAY, 0x10);
             let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
@@ -5104,7 +4936,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE3) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer3(c, $addr);
                 }
@@ -5112,27 +4944,27 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm3(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE3, MAGIC);
             }
         };
     }
 
     gate_fakes3! {
-        (g3_heap_alloc, P3_HEAP_ALLOC, IN_SEQ_HEAP_ALLOC, ssx3_ee::s07::OVERRIDE_00272308, ssx3_ee::s07::f_00272308__generated),
-        (g3_heap_free, P3_HEAP_FREE, IN_SEQ_HEAP_FREE, ssx3_ee::s07::OVERRIDE_002723A8, ssx3_ee::s07::f_002723a8__generated),
-        (g3_heap_delete, P3_HEAP_DELETE, IN_SEQ_HEAP_DELETE, ssx3_ee::s07::OVERRIDE_002724E8, ssx3_ee::s07::f_002724e8__generated),
-        (g3_get_instance, P3_GET_INSTANCE, IN_SEQ_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_00272CC0, ssx3_ee::s07::f_00272cc0__generated),
-        (g3_inst_start, P3_INST_START, IN_SEQ_INSTANCE_START, ssx3_ee::s07::OVERRIDE_00274830, ssx3_ee::s07::f_00274830__generated),
-        (g3_inst_stop, P3_INST_STOP, IN_SEQ_INSTANCE_STOP, ssx3_ee::s07::OVERRIDE_00274918, ssx3_ee::s07::f_00274918__generated),
-        (g3_inst_update, P3_INST_UPDATE, IN_SEQ_INSTANCE_UPDATE, ssx3_ee::s07::OVERRIDE_00274A30, ssx3_ee::s07::f_00274a30__generated),
-        (g3_inst_setup, P3_INST_SETUP, IN_SEQ_INSTANCE_SETUP, ssx3_ee::s07::OVERRIDE_002745C0, ssx3_ee::s07::f_002745c0__generated),
-        (g3_inst_release, P3_INST_RELEASE, IN_SEQ_INSTANCE_RELEASE, ssx3_ee::s07::OVERRIDE_002746F8, ssx3_ee::s07::f_002746f8__generated),
-        (g3_cubic, P3_CUBIC, MATH_EVAL_CUBIC, ssx3_ee::s07::OVERRIDE_00272570, ssx3_ee::s07::f_00272570__generated),
-        (g3_stop, P3_STOP, IN_SEQ_STOP, ssx3_ee::s07::OVERRIDE_00272B58, ssx3_ee::s07::f_00272b58__generated),
-        (g3_activate_key, P3_ACTIVATE_KEY, IN_SEQ_SPAN_TRACK_ACTIVATE_KEY, ssx3_ee::s07::OVERRIDE_002730C0, ssx3_ee::s07::f_002730c0__generated),
-        (g3_next_key, P3_NEXT_KEY, IN_SEQ_SPAN_TRACK_NEXT_KEY, ssx3_ee::s07::OVERRIDE_00273140, ssx3_ee::s07::f_00273140__generated),
-        (g3_span_stop, P3_SPAN_STOP, IN_SEQ_SPAN_TRACK_STOP, ssx3_ee::s07::OVERRIDE_00272EC0, ssx3_ee::s07::f_00272ec0__generated),
+        (g3_heap_alloc, P3_HEAP_ALLOC, IN_SEQ_HEAP_ALLOC, ssx3_ee::s07::OVERRIDE_00272308, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_heap_free, P3_HEAP_FREE, IN_SEQ_HEAP_FREE, ssx3_ee::s07::OVERRIDE_002723A8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_heap_delete, P3_HEAP_DELETE, IN_SEQ_HEAP_DELETE, ssx3_ee::s07::OVERRIDE_002724E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_get_instance, P3_GET_INSTANCE, IN_SEQ_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_00272CC0, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_inst_start, P3_INST_START, IN_SEQ_INSTANCE_START, ssx3_ee::s07::OVERRIDE_00274830, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_inst_stop, P3_INST_STOP, IN_SEQ_INSTANCE_STOP, ssx3_ee::s07::OVERRIDE_00274918, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_inst_update, P3_INST_UPDATE, IN_SEQ_INSTANCE_UPDATE, ssx3_ee::s07::OVERRIDE_00274A30, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_inst_setup, P3_INST_SETUP, IN_SEQ_INSTANCE_SETUP, ssx3_ee::s07::OVERRIDE_002745C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_inst_release, P3_INST_RELEASE, IN_SEQ_INSTANCE_RELEASE, ssx3_ee::s07::OVERRIDE_002746F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_cubic, P3_CUBIC, MATH_EVAL_CUBIC, ssx3_ee::s07::OVERRIDE_00272570, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_stop, P3_STOP, IN_SEQ_STOP, ssx3_ee::s07::OVERRIDE_00272B58, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_activate_key, P3_ACTIVATE_KEY, IN_SEQ_SPAN_TRACK_ACTIVATE_KEY, ssx3_ee::s07::OVERRIDE_002730C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_next_key, P3_NEXT_KEY, IN_SEQ_SPAN_TRACK_NEXT_KEY, ssx3_ee::s07::OVERRIDE_00273140, ssx3_game_base::difftest::fakes::deleted_body),
+        (g3_span_stop, P3_SPAN_STOP, IN_SEQ_SPAN_TRACK_STOP, ssx3_ee::s07::OVERRIDE_00272EC0, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// Like `store_v0!`, for the float result in f0.
@@ -5163,18 +4995,12 @@ mod tests {
     /// callee, the payload).
     #[test]
     fn replay_highlight_slot_init_boundary() {
-        run(
-            ssx3_ee::s07::f_00272288__generated,
-            a_highlight_slot_init,
-            0x0027_2288,
-            40,
-            &|c, r, _| {
-                // The old side runs the real `EA_MemSet`: no fakes armed.
-                fill(c, r, REPLAY, 0x30);
-                maybe_stale::<ReplayHighlight>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_highlight_slot_init, 0x0027_2288, 40, &|c, r, _| {
+            // The old side runs the real `EA_MemSet`: no fakes armed.
+            fill(c, r, REPLAY, 0x30);
+            maybe_stale::<ReplayHighlight>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// A free list of 0..=4 blocks (one or two 0x20-byte arena slots each, address-ordered, often
@@ -5183,71 +5009,64 @@ mod tests {
     /// the one before it, touching both neighbours (the merge loop continues).
     #[test]
     fn in_seq_heap_free_boundary() {
-        run(
-            ssx3_ee::s07::f_002723a8__generated,
-            a_in_seq_heap_free,
-            0x0027_23a8,
-            SEEDS * 4,
-            &|c, r, _| {
-                fill(c, r, ARENA, 0x40);
-                fill(c, r, HEAP, 0x10);
-                let mut used = [false; 8];
-                let mut blocks: Vec<(u32, u32)> = Vec::new();
-                let mut i = 0usize;
-                while i < 8 {
-                    if r.next_u32() % 3 == 0 {
-                        let m = 1 + (r.next_u32() % 2) as usize;
-                        if i + m <= 8 {
-                            for k in i..i + m {
-                                used[k] = true;
-                            }
-                            blocks.push((i as u32, m as u32));
-                            i += m;
-                            continue;
+        run(a_in_seq_heap_free, 0x0027_23a8, SEEDS * 4, &|c, r, _| {
+            fill(c, r, ARENA, 0x40);
+            fill(c, r, HEAP, 0x10);
+            let mut used = [false; 8];
+            let mut blocks: Vec<(u32, u32)> = Vec::new();
+            let mut i = 0usize;
+            while i < 8 {
+                if r.next_u32() % 3 == 0 {
+                    let m = 1 + (r.next_u32() % 2) as usize;
+                    if i + m <= 8 {
+                        for k in i..i + m {
+                            used[k] = true;
                         }
-                    }
-                    i += 1;
-                }
-                if r.next_u32() % 6 == 0 {
-                    blocks.clear();
-                    used = [false; 8];
-                }
-                for (n, (slot, m)) in blocks.iter().enumerate() {
-                    let at = ARENA + 0x20 * slot;
-                    let next = blocks.get(n + 1).map_or(0, |(s, _)| ARENA + 0x20 * s);
-                    put32(c, at, 0x20 * m - 8);
-                    put32(c, at + 4, next);
-                }
-                let head = blocks.first().map_or(0, |(s, _)| ARENA + 0x20 * s);
-                put32(c, HEAP + 8, head);
-                let mut cand = Vec::new();
-                for j in 0..8usize {
-                    for m in 1..=2usize {
-                        if j + m <= 8 && (j..j + m).all(|k| !used[k]) {
-                            cand.push((j as u32, m as u32));
-                        }
+                        blocks.push((i as u32, m as u32));
+                        i += m;
+                        continue;
                     }
                 }
-                let p = if cand.is_empty() || r.next_u32() % 8 == 0 {
-                    0
-                } else {
-                    let (j, m) = cand[r.next_u32() as usize % cand.len()];
-                    let b = ARENA + 0x20 * j;
-                    put32(c, b, 0x20 * m - 8);
-                    b + 8
-                };
-                maybe_stale::<InSeq>(c, r, HEAP - IN_SEQ_HEAP);
-                args(c, &[HEAP, p]);
-            },
-        );
+                i += 1;
+            }
+            if r.next_u32() % 6 == 0 {
+                blocks.clear();
+                used = [false; 8];
+            }
+            for (n, (slot, m)) in blocks.iter().enumerate() {
+                let at = ARENA + 0x20 * slot;
+                let next = blocks.get(n + 1).map_or(0, |(s, _)| ARENA + 0x20 * s);
+                put32(c, at, 0x20 * m - 8);
+                put32(c, at + 4, next);
+            }
+            let head = blocks.first().map_or(0, |(s, _)| ARENA + 0x20 * s);
+            put32(c, HEAP + 8, head);
+            let mut cand = Vec::new();
+            for j in 0..8usize {
+                for m in 1..=2usize {
+                    if j + m <= 8 && (j..j + m).all(|k| !used[k]) {
+                        cand.push((j as u32, m as u32));
+                    }
+                }
+            }
+            let p = if cand.is_empty() || r.next_u32() % 8 == 0 {
+                0
+            } else {
+                let (j, m) = cand[r.next_u32() as usize % cand.len()];
+                let b = ARENA + 0x20 * j;
+                put32(c, b, 0x20 * m - 8);
+                b + 8
+            };
+            maybe_stale::<InSeq>(c, r, HEAP - IN_SEQ_HEAP);
+            args(c, &[HEAP, p]);
+        });
     }
 
     /// `t` zero, negative zero, one, two and random bits; random coefficients.
     #[test]
     fn math_eval_cubic_boundary() {
         store_f0!(t, a_math_eval_cubic);
-        store_f0!(o, ssx3_ee::s07::f_00272570__generated);
-        run(o, t, 0x0027_2570, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_2570, SEEDS * 2, &|c, r, _| {
             fill(c, r, COEFFS, 4);
             let w = r.next_u32();
             let bits = pick(
@@ -5262,8 +5081,7 @@ mod tests {
     #[test]
     fn in_seq_curve_track_ctor_boundary() {
         store_v0!(t, a_curve_track_ctor);
-        store_v0!(o, ssx3_ee::s07::f_002725b8__generated);
-        run(o, t, 0x0027_25b8, 40, &|c, r, _| {
+        run(t, 0x0027_25b8, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
             // A channel already typed there (the constructor adopts it either way).
             maybe_stale::<ScriptChannelSpline>(c, r, REPLAY);
@@ -5274,8 +5092,7 @@ mod tests {
     #[test]
     fn in_seq_span_track_ctor_boundary() {
         store_v0!(t, a_span_track_ctor);
-        store_v0!(o, ssx3_ee::s07::f_00272d68__generated);
-        run(o, t, 0x0027_2d68, 40, &|c, r, _| {
+        run(t, 0x0027_2d68, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
             // A channel already typed there (the constructor adopts it either way).
             maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
@@ -5286,8 +5103,7 @@ mod tests {
     #[test]
     fn in_seq_event_track_ctor_boundary() {
         store_v0!(t, a_event_track_ctor);
-        store_v0!(o, ssx3_ee::s07::f_00273180__generated);
-        run(o, t, 0x0027_3180, 40, &|c, r, _| {
+        run(t, 0x0027_3180, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
             // A channel already typed there (the constructor adopts it either way).
             maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
@@ -5300,8 +5116,7 @@ mod tests {
     #[test]
     fn in_seq_curve_track_start_boundary() {
         store_v0!(t, a_curve_track_start);
-        store_v0!(o, ssx3_ee::s07::f_002725f0__generated);
-        run(o, t, 0x0027_25f0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_25f0, SEEDS, &|c, r, _| {
             arm3(c);
             fill(c, r, REPLAY, 0x30);
             fill(c, r, SPAN_DATA, 0x20);
@@ -5321,8 +5136,7 @@ mod tests {
     #[test]
     fn in_seq_curve_track_update_boundary() {
         store_v0!(t, a_curve_track_update);
-        store_v0!(o, ssx3_ee::s07::f_002726a8__generated);
-        run(o, t, 0x0027_26a8, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_26a8, SEEDS * 2, &|c, r, _| {
             arm3(c);
             fill(c, r, REPLAY, 0x30);
             fill(c, r, SPAN_DATA, 0x20);
@@ -5366,46 +5180,34 @@ mod tests {
     /// Flags with bit 0 clear (nothing) and set (the delete, with the masked flag as `a1`).
     #[test]
     fn in_seq_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_002728d0__generated,
-            a_in_seq_dtor,
-            0x0027_28d0,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, REPLAY, 0x10);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
-                args(c, &[REPLAY, flags]);
-            },
-        );
+        run(a_in_seq_dtor, 0x0027_28d0, SEEDS, &|c, r, _| {
+            arm2(c);
+            fill(c, r, REPLAY, 0x10);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
+            args(c, &[REPLAY, flags]);
+        });
     }
 
     /// Live lists of 0..=4 slots.
     #[test]
     fn in_seq_update_all_boundary() {
-        run(
-            ssx3_ee::s07::f_002728f8__generated,
-            a_update_all,
-            0x0027_28f8,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c);
-                fill(c, r, REPLAY, 0x30);
-                let len = r.next_u32() % 5;
-                for i in 0..len {
-                    let n = NODES + 0x100 * i;
-                    fill(c, r, n, 0x20);
-                    let next = if i + 1 < len { n + 0x100 } else { 0 };
-                    put32(c, n + SLOT_NEXT, next);
-                }
-                put32(c, REPLAY + SEQ_LIVE, if len == 0 { 0 } else { NODES });
-                maybe_stale::<InSeq>(c, r, REPLAY);
-                for i in 0..len {
-                    maybe_stale::<ScriptMainNode>(c, r, NODES + 0x100 * i);
-                }
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_update_all, 0x0027_28f8, SEEDS, &|c, r, _| {
+            arm3(c);
+            fill(c, r, REPLAY, 0x30);
+            let len = r.next_u32() % 5;
+            for i in 0..len {
+                let n = NODES + 0x100 * i;
+                fill(c, r, n, 0x20);
+                let next = if i + 1 < len { n + 0x100 } else { 0 };
+                put32(c, n + SLOT_NEXT, next);
+            }
+            put32(c, REPLAY + SEQ_LIVE, if len == 0 { 0 } else { NODES });
+            maybe_stale::<InSeq>(c, r, REPLAY);
+            for i in 0..len {
+                maybe_stale::<ScriptMainNode>(c, r, NODES + 0x100 * i);
+            }
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Free lists of 1..=3 slots (the next free slot's back link cleared or not: a single slot
@@ -5413,8 +5215,7 @@ mod tests {
     #[test]
     fn in_seq_start_sequence_boundary() {
         store_v0!(t, a_start_sequence);
-        store_v0!(o, ssx3_ee::s07::f_00272938__generated);
-        run(o, t, 0x0027_2938, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2938, SEEDS, &|c, r, _| {
             arm3(c);
             fill(c, r, REPLAY, 0x30);
             let len = 1 + r.next_u32() % 3;
@@ -5442,83 +5243,59 @@ mod tests {
     /// and without a next one, free list empty and not.
     #[test]
     fn in_seq_free_sequence_boundary() {
-        run(
-            ssx3_ee::s07::f_002729a8__generated,
-            a_free_sequence,
-            0x0027_29a8,
-            SEEDS * 2,
-            &|c, r, _| {
-                arm3(c);
-                fill(c, r, REPLAY, 0x30);
-                fill(c, r, NODES, 0x88);
-                put32(c, REPLAY + SEQ_INSTANCES, NODES);
-                let index = r.next_u32() % 6;
-                let slot = NODES + SLOT_STRIDE * index;
-                let other = |k: u32| NODES + SLOT_STRIDE * ((index + 1 + k) % 6);
-                let prev = pick(r, &[0, other(0)]);
-                let next = pick(r, &[0, other(1), other(0)]);
-                put32(c, slot + SLOT_PREV, prev);
-                put32(c, slot + SLOT_NEXT, next);
-                let free = pick(r, &[0, other(2)]);
-                put32(c, REPLAY + SEQ_FREE, free);
-                let live = pick(r, &[0, other(3)]);
-                put32(c, REPLAY + SEQ_LIVE, live);
-                maybe_stale::<InSeq>(c, r, REPLAY);
-                for i in 0..6 {
-                    maybe_stale::<ScriptMainNode>(c, r, NODES + SLOT_STRIDE * i);
-                }
-                args(c, &[REPLAY, index]);
-            },
-        );
+        run(a_free_sequence, 0x0027_29a8, SEEDS * 2, &|c, r, _| {
+            arm3(c);
+            fill(c, r, REPLAY, 0x30);
+            fill(c, r, NODES, 0x88);
+            put32(c, REPLAY + SEQ_INSTANCES, NODES);
+            let index = r.next_u32() % 6;
+            let slot = NODES + SLOT_STRIDE * index;
+            let other = |k: u32| NODES + SLOT_STRIDE * ((index + 1 + k) % 6);
+            let prev = pick(r, &[0, other(0)]);
+            let next = pick(r, &[0, other(1), other(0)]);
+            put32(c, slot + SLOT_PREV, prev);
+            put32(c, slot + SLOT_NEXT, next);
+            let free = pick(r, &[0, other(2)]);
+            put32(c, REPLAY + SEQ_FREE, free);
+            let live = pick(r, &[0, other(3)]);
+            put32(c, REPLAY + SEQ_LIVE, live);
+            maybe_stale::<InSeq>(c, r, REPLAY);
+            for i in 0..6 {
+                maybe_stale::<ScriptMainNode>(c, r, NODES + SLOT_STRIDE * i);
+            }
+            args(c, &[REPLAY, index]);
+        });
     }
 
     #[test]
     fn in_seq_play_boundary() {
-        run(
-            ssx3_ee::s07::f_00272ad0__generated,
-            a_in_seq_play,
-            0x0027_2ad0,
-            60,
-            &|c, r, _| {
-                arm3(c);
-                fill(c, r, REPLAY, 0x10);
-                let (index, owner) = (r.next_u32() % 8, r.next_u32() | 1);
-                args(c, &[REPLAY, index, owner]);
-            },
-        );
+        run(a_in_seq_play, 0x0027_2ad0, 60, &|c, r, _| {
+            arm3(c);
+            fill(c, r, REPLAY, 0x10);
+            let (index, owner) = (r.next_u32() % 8, r.next_u32() | 1);
+            args(c, &[REPLAY, index, owner]);
+        });
     }
 
     #[test]
     fn in_seq_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_00272b58__generated,
-            a_in_seq_stop,
-            0x0027_2b58,
-            60,
-            &|c, r, _| {
-                arm3(c);
-                fill(c, r, REPLAY, 0x10);
-                let index = r.next_u32() % 8;
-                args(c, &[REPLAY, index]);
-            },
-        );
+        run(a_in_seq_stop, 0x0027_2b58, 60, &|c, r, _| {
+            arm3(c);
+            fill(c, r, REPLAY, 0x10);
+            let index = r.next_u32() % 8;
+            args(c, &[REPLAY, index]);
+        });
     }
 
     /// Flags with bit 0 clear (the stop only) and set (and the free).
     #[test]
     fn in_seq_span_track_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00272da0__generated,
-            a_span_track_dtor,
-            0x0027_2da0,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c);
-                fill(c, r, REPLAY, 0x10);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
-                args(c, &[REPLAY, flags]);
-            },
-        );
+        run(a_span_track_dtor, 0x0027_2da0, SEEDS, &|c, r, _| {
+            arm3(c);
+            fill(c, r, REPLAY, 0x10);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
+            args(c, &[REPLAY, flags]);
+        });
     }
 
     /// No data (count 0), data with 0..=4 records whose start times are 0 (activated: the loop
@@ -5528,8 +5305,7 @@ mod tests {
     #[test]
     fn in_seq_span_track_start_boundary() {
         store_v0!(t, a_span_track_start);
-        store_v0!(o, ssx3_ee::s07::f_00272df0__generated);
-        run(o, t, 0x0027_2df0, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_2df0, SEEDS * 2, &|c, r, _| {
             arm3(c);
             fill(c, r, REPLAY, 0x30);
             owner_fixture(c, r);
@@ -5558,23 +5334,17 @@ mod tests {
     /// No owner (nothing); an owner with and without a record array.
     #[test]
     fn in_seq_span_track_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_00272ec0__generated,
-            a_span_track_stop,
-            0x0027_2ec0,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c);
-                fill(c, r, REPLAY, 0x30);
-                owner_fixture(c, r);
-                let owner = pick(r, &[0, OWNER]);
-                put32(c, REPLAY + TRK_OWNER, owner);
-                let records = zero_or_word(r);
-                put32(c, REPLAY + SPAN_RECORDS, records);
-                maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_span_track_stop, 0x0027_2ec0, SEEDS, &|c, r, _| {
+            arm3(c);
+            fill(c, r, REPLAY, 0x30);
+            owner_fixture(c, r);
+            let owner = pick(r, &[0, OWNER]);
+            put32(c, REPLAY + TRK_OWNER, owner);
+            let records = zero_or_word(r);
+            put32(c, REPLAY + SPAN_RECORDS, records);
+            maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// No data pointer; data whose count is 0; an active list of 0..=3 records (times of both
@@ -5582,8 +5352,7 @@ mod tests {
     #[test]
     fn in_seq_span_track_get_next_event_time_boundary() {
         store_v0!(t, a_span_track_get_next_event_time);
-        store_v0!(o, ssx3_ee::s07::f_00273040__generated);
-        run(o, t, 0x0027_3040, SEEDS * 3, &|c, r, _| {
+        run(t, 0x0027_3040, SEEDS * 3, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             fill(c, r, SPAN_DATA, 0x10);
             fill(c, r, REC_A, 0x10);
@@ -5619,8 +5388,7 @@ mod tests {
     #[test]
     fn in_seq_span_track_activate_key_boundary() {
         store_v0!(t, a_span_track_activate_key);
-        store_v0!(o, ssx3_ee::s07::f_002730c0__generated);
-        run(o, t, 0x0027_30c0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_30c0, SEEDS, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             fill(c, r, ENTRIES, 0x40);
             fill(c, r, SPAN_DATA, 0x10);
@@ -5641,27 +5409,21 @@ mod tests {
     /// (the cursor cleared) and before it (the cursor moves by the record's size).
     #[test]
     fn in_seq_span_track_next_key_boundary() {
-        run(
-            ssx3_ee::s07::f_00273140__generated,
-            a_span_track_next_key,
-            0x0027_3140,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, REPLAY, 0x30);
-                fill(c, r, SPAN_DATA, 0x10);
-                fill(c, r, REC_A, 0x10);
-                put32(c, REPLAY + TRK_KEYS, SPAN_DATA);
-                let count = pick(r, &[0, 1, 2, 3]);
-                c.bus.write16(SPAN_DATA, count as u16);
-                let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                put32(c, REPLAY + TRK_INDEX, index);
-                put32(c, REPLAY + TRK_CURSOR, REC_A);
-                let size = pick(r, &[0x10, 0x20]);
-                c.bus.write16(REC_A, size as u16);
-                maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_span_track_next_key, 0x0027_3140, SEEDS, &|c, r, _| {
+            fill(c, r, REPLAY, 0x30);
+            fill(c, r, SPAN_DATA, 0x10);
+            fill(c, r, REC_A, 0x10);
+            put32(c, REPLAY + TRK_KEYS, SPAN_DATA);
+            let count = pick(r, &[0, 1, 2, 3]);
+            c.bus.write16(SPAN_DATA, count as u16);
+            let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            put32(c, REPLAY + TRK_INDEX, index);
+            put32(c, REPLAY + TRK_CURSOR, REC_A);
+            let size = pick(r, &[0x10, 0x20]);
+            c.bus.write16(REC_A, size as u16);
+            maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     // --- List `list-n6-replay-replaycache-4`: fake callees (gated by `GATE4`). -------------------
@@ -5691,7 +5453,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE4) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer4(c, $addr);
                 }
@@ -5699,17 +5461,17 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm4(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE4, MAGIC);
             }
         };
     }
 
     gate_fakes4! {
-        (g4_event_stop, P4_EVENT_STOP, IN_SEQ_EVENT_TRACK_STOP, ssx3_ee::s07::OVERRIDE_002732C8, ssx3_ee::s07::f_002732c8__generated),
-        (g4_ramp_stop, P4_RAMP_STOP, IN_SEQ_RAMP_TRACK_STOP, ssx3_ee::s07::OVERRIDE_00273630, ssx3_ee::s07::f_00273630__generated),
-        (g4_channel_release, P4_CHANNEL_RELEASE, IN_SEQ_CHANNEL_RELEASE, ssx3_ee::s07::OVERRIDE_00273A00, ssx3_ee::s07::f_00273a00__generated),
-        (g4_channel_stop, P4_CHANNEL_STOP, IN_SEQ_CHANNEL_STOP, ssx3_ee::s07::OVERRIDE_00273DC0, ssx3_ee::s07::f_00273dc0__generated),
+        (g4_event_stop, P4_EVENT_STOP, IN_SEQ_EVENT_TRACK_STOP, ssx3_ee::s07::OVERRIDE_002732C8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g4_ramp_stop, P4_RAMP_STOP, IN_SEQ_RAMP_TRACK_STOP, ssx3_ee::s07::OVERRIDE_00273630, ssx3_game_base::difftest::fakes::deleted_body),
+        (g4_channel_release, P4_CHANNEL_RELEASE, IN_SEQ_CHANNEL_RELEASE, ssx3_ee::s07::OVERRIDE_00273A00, ssx3_game_base::difftest::fakes::deleted_body),
+        (g4_channel_stop, P4_CHANNEL_STOP, IN_SEQ_CHANNEL_STOP, ssx3_ee::s07::OVERRIDE_00273DC0, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// Two listeners: object -> vtable, the vtable's slots (`+8`, `+0x10`, `+0x18`, `+0x20`) with
@@ -5731,19 +5493,13 @@ mod tests {
     /// Flags with bit 0 clear (the stop only) and set (and the free).
     #[test]
     fn in_seq_event_track_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_002731b8__generated,
-            a_event_track_dtor,
-            0x0027_31b8,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c);
-                arm4(c);
-                fill(c, r, REPLAY, 0x10);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
-                args(c, &[REPLAY, flags]);
-            },
-        );
+        run(a_event_track_dtor, 0x0027_31b8, SEEDS, &|c, r, _| {
+            arm3(c);
+            arm4(c);
+            fill(c, r, REPLAY, 0x10);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
+            args(c, &[REPLAY, flags]);
+        });
     }
 
     /// No data (count 0), data with 0..=4 records of sizes 8 (no payload), 0x10 and 0x20 whose
@@ -5753,8 +5509,7 @@ mod tests {
     #[test]
     fn in_seq_event_track_start_boundary() {
         store_v0!(t, a_event_track_start);
-        store_v0!(o, ssx3_ee::s07::f_00273208__generated);
-        run(o, t, 0x0027_3208, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_3208, SEEDS * 2, &|c, r, _| {
             arm3(c);
             fill(c, r, REPLAY, 0x30);
             owner_fixture(c, r);
@@ -5780,23 +5535,17 @@ mod tests {
     /// No owner (nothing); an owner with and without an element array.
     #[test]
     fn in_seq_event_track_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_002732c8__generated,
-            a_event_track_stop,
-            0x0027_32c8,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c);
-                fill(c, r, REPLAY, 0x30);
-                owner_fixture(c, r);
-                let owner = pick(r, &[0, OWNER]);
-                put32(c, REPLAY + TRK_OWNER, owner);
-                let elems = zero_or_word(r);
-                put32(c, REPLAY + EVENT_ELEMS, elems);
-                maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_event_track_stop, 0x0027_32c8, SEEDS, &|c, r, _| {
+            arm3(c);
+            fill(c, r, REPLAY, 0x30);
+            owner_fixture(c, r);
+            let owner = pick(r, &[0, OWNER]);
+            put32(c, REPLAY + TRK_OWNER, owner);
+            let elems = zero_or_word(r);
+            put32(c, REPLAY + EVENT_ELEMS, elems);
+            maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// No data pointer; data whose count is 0; no cursor; a cursor with times 0, small and
@@ -5804,8 +5553,7 @@ mod tests {
     #[test]
     fn in_seq_event_track_get_next_event_time_boundary() {
         store_v0!(t, a_event_track_get_next_event_time);
-        store_v0!(o, ssx3_ee::s07::f_002733e0__generated);
-        run(o, t, 0x0027_33e0, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_33e0, SEEDS * 2, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             fill(c, r, SPAN_DATA, 0x10);
             fill(c, r, REC_A, 0x10);
@@ -5827,8 +5575,7 @@ mod tests {
     #[test]
     fn in_seq_event_track_fire_key_boundary() {
         store_v0!(t, a_event_track_fire_key);
-        store_v0!(o, ssx3_ee::s07::f_00273418__generated);
-        run(o, t, 0x0027_3418, SEEDS, &|c, r, _| {
+        run(t, 0x0027_3418, SEEDS, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             fill(c, r, ENTRIES, 0x40);
             fill(c, r, SPAN_DATA, 0x10);
@@ -5849,34 +5596,27 @@ mod tests {
     /// (the cursor cleared) and before it (the cursor moves by the record's size).
     #[test]
     fn in_seq_event_track_next_key_boundary() {
-        run(
-            ssx3_ee::s07::f_00273468__generated,
-            a_event_track_next_key,
-            0x0027_3468,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, REPLAY, 0x30);
-                fill(c, r, SPAN_DATA, 0x10);
-                fill(c, r, REC_A, 0x10);
-                put32(c, REPLAY + TRK_KEYS, SPAN_DATA);
-                let count = pick(r, &[0, 1, 2, 3]);
-                c.bus.write16(SPAN_DATA, count as u16);
-                let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                put32(c, REPLAY + TRK_INDEX, index);
-                put32(c, REPLAY + TRK_CURSOR, REC_A);
-                let size = pick(r, &[0x10, 0x20]);
-                c.bus.write16(REC_A, size as u16);
-                maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_event_track_next_key, 0x0027_3468, SEEDS, &|c, r, _| {
+            fill(c, r, REPLAY, 0x30);
+            fill(c, r, SPAN_DATA, 0x10);
+            fill(c, r, REC_A, 0x10);
+            put32(c, REPLAY + TRK_KEYS, SPAN_DATA);
+            let count = pick(r, &[0, 1, 2, 3]);
+            c.bus.write16(SPAN_DATA, count as u16);
+            let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            put32(c, REPLAY + TRK_INDEX, index);
+            put32(c, REPLAY + TRK_CURSOR, REC_A);
+            let size = pick(r, &[0x10, 0x20]);
+            c.bus.write16(REC_A, size as u16);
+            maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     #[test]
     fn in_seq_ramp_track_ctor_boundary() {
         store_v0!(t, a_ramp_track_ctor);
-        store_v0!(o, ssx3_ee::s07::f_002734a8__generated);
-        run(o, t, 0x0027_34a8, 40, &|c, r, _| {
+        run(t, 0x0027_34a8, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
             // A channel already typed there (the constructor adopts it either way).
             maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
@@ -5887,41 +5627,29 @@ mod tests {
     /// Flags with bit 0 clear (the stop only) and set (and the free).
     #[test]
     fn in_seq_ramp_track_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_002734e0__generated,
-            a_ramp_track_dtor,
-            0x0027_34e0,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c);
-                arm4(c);
-                fill(c, r, REPLAY, 0x10);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
-                args(c, &[REPLAY, flags]);
-            },
-        );
+        run(a_ramp_track_dtor, 0x0027_34e0, SEEDS, &|c, r, _| {
+            arm3(c);
+            arm4(c);
+            fill(c, r, REPLAY, 0x10);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
+            args(c, &[REPLAY, flags]);
+        });
     }
 
     /// No owner (nothing); an owner with and without a record array.
     #[test]
     fn in_seq_ramp_track_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_00273630__generated,
-            a_ramp_track_stop,
-            0x0027_3630,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c);
-                fill(c, r, REPLAY, 0x30);
-                owner_fixture(c, r);
-                let owner = pick(r, &[0, OWNER]);
-                put32(c, REPLAY + TRK_OWNER, owner);
-                let records = zero_or_word(r);
-                put32(c, REPLAY + RAMP_RECORDS, records);
-                maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_ramp_track_stop, 0x0027_3630, SEEDS, &|c, r, _| {
+            arm3(c);
+            fill(c, r, REPLAY, 0x30);
+            owner_fixture(c, r);
+            let owner = pick(r, &[0, OWNER]);
+            put32(c, REPLAY + TRK_OWNER, owner);
+            let records = zero_or_word(r);
+            put32(c, REPLAY + RAMP_RECORDS, records);
+            maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// No data pointer; data whose count is 0; an active list of 0..=3 ramps (times of both
@@ -5929,8 +5657,7 @@ mod tests {
     #[test]
     fn in_seq_ramp_track_get_next_event_time_boundary() {
         store_v0!(t, a_ramp_track_get_next_event_time);
-        store_v0!(o, ssx3_ee::s07::f_002737e0__generated);
-        run(o, t, 0x0027_37e0, SEEDS * 3, &|c, r, _| {
+        run(t, 0x0027_37e0, SEEDS * 3, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             fill(c, r, SPAN_DATA, 0x10);
             fill(c, r, REC_A, 0x10);
@@ -5966,8 +5693,7 @@ mod tests {
     #[test]
     fn in_seq_ramp_track_activate_key_boundary() {
         store_v0!(t, a_ramp_track_activate_key);
-        store_v0!(o, ssx3_ee::s07::f_00273860__generated);
-        run(o, t, 0x0027_3860, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_3860, SEEDS * 2, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             fill(c, r, ENTRIES, 0x40);
             fill(c, r, SPAN_DATA, 0x10);
@@ -5990,34 +5716,27 @@ mod tests {
     /// (the cursor cleared) and before it (the cursor moves by the record's size).
     #[test]
     fn in_seq_ramp_track_next_key_boundary() {
-        run(
-            ssx3_ee::s07::f_002738f8__generated,
-            a_ramp_track_next_key,
-            0x0027_38f8,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, REPLAY, 0x30);
-                fill(c, r, SPAN_DATA, 0x10);
-                fill(c, r, REC_A, 0x10);
-                put32(c, REPLAY + TRK_KEYS, SPAN_DATA);
-                let count = pick(r, &[0, 1, 2, 3]);
-                c.bus.write16(SPAN_DATA, count as u16);
-                let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                put32(c, REPLAY + TRK_INDEX, index);
-                put32(c, REPLAY + TRK_CURSOR, REC_A);
-                let size = pick(r, &[0x10, 0x20]);
-                c.bus.write16(REC_A, size as u16);
-                maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_ramp_track_next_key, 0x0027_38f8, SEEDS, &|c, r, _| {
+            fill(c, r, REPLAY, 0x30);
+            fill(c, r, SPAN_DATA, 0x10);
+            fill(c, r, REC_A, 0x10);
+            put32(c, REPLAY + TRK_KEYS, SPAN_DATA);
+            let count = pick(r, &[0, 1, 2, 3]);
+            c.bus.write16(SPAN_DATA, count as u16);
+            let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            put32(c, REPLAY + TRK_INDEX, index);
+            put32(c, REPLAY + TRK_CURSOR, REC_A);
+            let size = pick(r, &[0x10, 0x20]);
+            c.bus.write16(REC_A, size as u16);
+            maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     #[test]
     fn in_seq_channel_ctor_boundary() {
         store_v0!(t, a_channel_ctor);
-        store_v0!(o, ssx3_ee::s07::f_00273938__generated);
-        run(o, t, 0x0027_3938, 40, &|c, r, _| {
+        run(t, 0x0027_3938, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
             maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
             args(c, &[REPLAY]);
@@ -6027,19 +5746,13 @@ mod tests {
     /// Flags with bit 0 clear (the release only) and set (and the free).
     #[test]
     fn in_seq_channel_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00273970__generated,
-            a_channel_dtor,
-            0x0027_3970,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c);
-                arm4(c);
-                fill(c, r, REPLAY, 0x10);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
-                args(c, &[REPLAY, flags]);
-            },
-        );
+        run(a_channel_dtor, 0x0027_3970, SEEDS, &|c, r, _| {
+            arm3(c);
+            arm4(c);
+            fill(c, r, REPLAY, 0x10);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
+            args(c, &[REPLAY, flags]);
+        });
     }
 
     /// The first track's first halfword below 9 (no payload), at 9 and above; the track offset
@@ -6047,8 +5760,7 @@ mod tests {
     #[test]
     fn in_seq_channel_setup_boundary() {
         store_v0!(t, a_channel_setup);
-        store_v0!(o, ssx3_ee::s07::f_002739b8__generated);
-        run(o, t, 0x0027_39b8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_39b8, SEEDS, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             fill(c, r, SPAN_DATA, 0x40);
             let delta = pick(r, &[0x10, 0x20, 0x30]);
@@ -6064,46 +5776,34 @@ mod tests {
     /// No data bound (nothing); data bound (the stop, then the fields cleared).
     #[test]
     fn in_seq_channel_release_boundary() {
-        run(
-            ssx3_ee::s07::f_00273a00__generated,
-            a_channel_release,
-            0x0027_3a00,
-            SEEDS,
-            &|c, r, _| {
-                arm4(c);
-                fill(c, r, REPLAY, 0x30);
-                let data = zero_or_word(r);
-                put32(c, REPLAY + CH_DATA, data);
-                maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a_channel_release, 0x0027_3a00, SEEDS, &|c, r, _| {
+            arm4(c);
+            fill(c, r, REPLAY, 0x30);
+            let data = zero_or_word(r);
+            put32(c, REPLAY + CH_DATA, data);
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Blocks 0..=5 of a table, the block's first halfword below 9 (no payload), at 9 and above.
     #[test]
     fn in_seq_channel_select_block_boundary() {
-        run(
-            ssx3_ee::s07::f_00273a60__generated,
-            a_channel_select_block,
-            0x0027_3a60,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, REPLAY, 0x30);
-                fill(c, r, SPAN_DATA, 0x80);
-                for i in 0..6u32 {
-                    let off = pick(r, &[0x40, 0x80, 0xc0, 0x100]);
-                    put32(c, TABLE + 4 * i, off);
-                    let kind = pick(r, &[0, 8, 9, 0x20]);
-                    c.bus.write16(SPAN_DATA + off, kind as u16);
-                }
-                put32(c, REPLAY + CH_TABLE, TABLE);
-                put32(c, REPLAY + CH_DATA, SPAN_DATA);
-                let index = r.next_u32() % 6;
-                maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
-                args(c, &[REPLAY, index]);
-            },
-        );
+        run(a_channel_select_block, 0x0027_3a60, SEEDS, &|c, r, _| {
+            fill(c, r, REPLAY, 0x30);
+            fill(c, r, SPAN_DATA, 0x80);
+            for i in 0..6u32 {
+                let off = pick(r, &[0x40, 0x80, 0xc0, 0x100]);
+                put32(c, TABLE + 4 * i, off);
+                let kind = pick(r, &[0, 8, 9, 0x20]);
+                c.bus.write16(SPAN_DATA + off, kind as u16);
+            }
+            put32(c, REPLAY + CH_TABLE, TABLE);
+            put32(c, REPLAY + CH_DATA, SPAN_DATA);
+            let index = r.next_u32() % 6;
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
+            args(c, &[REPLAY, index]);
+        });
     }
 
     /// No listener (nothing but the clears); a listener with and without the event argument
@@ -6111,8 +5811,7 @@ mod tests {
     #[test]
     fn in_seq_channel_flush_events_boundary() {
         store_v0!(t, a_channel_flush_events);
-        store_v0!(o, ssx3_ee::s07::f_00273d20__generated);
-        run(o, t, 0x0027_3d20, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_3d20, SEEDS * 2, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             fill(c, r, SPAN_DATA, 0x10);
             listeners(c, r);
@@ -6131,8 +5830,7 @@ mod tests {
     #[test]
     fn in_seq_channel_set_listener_boundary() {
         store_v0!(t, a_channel_set_listener);
-        store_v0!(o, ssx3_ee::s07::f_00274240__generated);
-        run(o, t, 0x0027_4240, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_4240, SEEDS * 2, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             fill(c, r, SPAN_DATA, 0x10);
             listeners(c, r);
@@ -6148,8 +5846,7 @@ mod tests {
     #[test]
     fn in_seq_instance_ctor_boundary() {
         store_v0!(t, a_instance_ctor);
-        store_v0!(o, ssx3_ee::s07::f_00274518__generated);
-        run(o, t, 0x0027_4518, 40, &|c, r, _| {
+        run(t, 0x0027_4518, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
             args(c, &[REPLAY]);
@@ -6251,7 +5948,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE5) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer5(c, $addr);
                 }
@@ -6259,35 +5956,35 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm5(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE5, MAGIC);
             }
         };
     }
 
     gate_fakes5! {
-        (g5_chan_len, P5_CHAN_LEN, IN_SEQ_CHANNEL_GET_LENGTH, ssx3_ee::s07::OVERRIDE_00274348, ssx3_ee::s07::f_00274348__generated),
-        (g5_inst_len, P5_INST_LEN, IN_SEQ_INSTANCE_GET_LENGTH, ssx3_ee::s07::OVERRIDE_00274C70, ssx3_ee::s07::f_00274c70__generated),
-        (g5_tick, P5_TICK, IN_SEQ_INSTANCE_TICK, ssx3_ee::s07::OVERRIDE_00274DE0, ssx3_ee::s07::f_00274de0__generated),
-        (g5_restart, P5_RESTART, IN_SEQ_INSTANCE_RESTART, ssx3_ee::s07::OVERRIDE_00274810, ssx3_ee::s07::f_00274810__generated),
-        (g5_pause, P5_PAUSE, IN_SEQ_INSTANCE_PAUSE, ssx3_ee::s07::OVERRIDE_002749E8, ssx3_ee::s07::f_002749e8__generated),
-        (g5_stop, P5_STOP, IN_SEQ_INSTANCE_STOP, ssx3_ee::s07::OVERRIDE_00274918, ssx3_ee::s07::f_00274918__generated),
-        (g5_listener, P5_LISTENER, IN_SEQ_INSTANCE_GET_LISTENER, ssx3_ee::s07::OVERRIDE_00274D70, ssx3_ee::s07::f_00274d70__generated),
-        (g5_advance, P5_ADVANCE, IN_SEQ_INSTANCE_ADVANCE, ssx3_ee::s07::OVERRIDE_002751A0, ssx3_ee::s07::f_002751a0__generated),
-        (g5_ch_start, P5_CH_START, IN_SEQ_CHANNEL_START, ssx3_ee::s07::OVERRIDE_00273AA8, ssx3_ee::s07::f_00273aa8__generated),
-        (g5_flush, P5_FLUSH, IN_SEQ_CHANNEL_FLUSH_EVENTS, ssx3_ee::s07::OVERRIDE_00273D20, ssx3_ee::s07::f_00273d20__generated),
-        (g5_ch_restart, P5_CH_RESTART, IN_SEQ_CHANNEL_RESTART, ssx3_ee::s07::OVERRIDE_00273F68, ssx3_ee::s07::f_00273f68__generated),
-        (g5_ch_advance, P5_CH_ADVANCE, IN_SEQ_CHANNEL_ADVANCE, ssx3_ee::s07::OVERRIDE_00274100, ssx3_ee::s07::f_00274100__generated),
-        (g5_update_tracks, P5_UPDATE_TRACKS, IN_SEQ_CHANNEL_UPDATE_TRACKS, ssx3_ee::s07::OVERRIDE_002743E8, ssx3_ee::s07::f_002743e8__generated),
-        (g5_ramp_activate, P5_RAMP_ACTIVATE, IN_SEQ_RAMP_TRACK_ACTIVATE_KEY, ssx3_ee::s07::OVERRIDE_00273860, ssx3_ee::s07::f_00273860__generated),
-        (g5_ramp_next, P5_RAMP_NEXT, IN_SEQ_RAMP_TRACK_NEXT_KEY, ssx3_ee::s07::OVERRIDE_002738F8, ssx3_ee::s07::f_002738f8__generated),
-        (g5_span_activate, P5_SPAN_ACTIVATE, IN_SEQ_SPAN_TRACK_ACTIVATE_KEY, ssx3_ee::s07::OVERRIDE_002730C0, ssx3_ee::s07::f_002730c0__generated),
-        (g5_span_next, P5_SPAN_NEXT, IN_SEQ_SPAN_TRACK_NEXT_KEY, ssx3_ee::s07::OVERRIDE_00273140, ssx3_ee::s07::f_00273140__generated),
-        (g5_event_fire, P5_EVENT_FIRE, IN_SEQ_EVENT_TRACK_FIRE_KEY, ssx3_ee::s07::OVERRIDE_00273418, ssx3_ee::s07::f_00273418__generated),
-        (g5_event_next, P5_EVENT_NEXT, IN_SEQ_EVENT_TRACK_NEXT_KEY, ssx3_ee::s07::OVERRIDE_00273468, ssx3_ee::s07::f_00273468__generated),
-        (g5_slot_begin, P5_SLOT_BEGIN, REPLAY_HIGHLIGHT_SLOT_BEGIN, ssx3_ee::s07::OVERRIDE_0026E6E0, ssx3_ee::s07::f_0026e6e0__generated),
-        (g5_heap_delete, P5_HEAP_DELETE, IN_SEQ_HEAP_DELETE, ssx3_ee::s07::OVERRIDE_002724E8, ssx3_ee::s07::f_002724e8__generated),
-        (g5_heap_free, P5_HEAP_FREE, IN_SEQ_HEAP_FREE, ssx3_ee::s07::OVERRIDE_002723A8, ssx3_ee::s07::f_002723a8__generated),
+        (g5_chan_len, P5_CHAN_LEN, IN_SEQ_CHANNEL_GET_LENGTH, ssx3_ee::s07::OVERRIDE_00274348, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_inst_len, P5_INST_LEN, IN_SEQ_INSTANCE_GET_LENGTH, ssx3_ee::s07::OVERRIDE_00274C70, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_tick, P5_TICK, IN_SEQ_INSTANCE_TICK, ssx3_ee::s07::OVERRIDE_00274DE0, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_restart, P5_RESTART, IN_SEQ_INSTANCE_RESTART, ssx3_ee::s07::OVERRIDE_00274810, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_pause, P5_PAUSE, IN_SEQ_INSTANCE_PAUSE, ssx3_ee::s07::OVERRIDE_002749E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_stop, P5_STOP, IN_SEQ_INSTANCE_STOP, ssx3_ee::s07::OVERRIDE_00274918, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_listener, P5_LISTENER, IN_SEQ_INSTANCE_GET_LISTENER, ssx3_ee::s07::OVERRIDE_00274D70, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_advance, P5_ADVANCE, IN_SEQ_INSTANCE_ADVANCE, ssx3_ee::s07::OVERRIDE_002751A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_ch_start, P5_CH_START, IN_SEQ_CHANNEL_START, ssx3_ee::s07::OVERRIDE_00273AA8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_flush, P5_FLUSH, IN_SEQ_CHANNEL_FLUSH_EVENTS, ssx3_ee::s07::OVERRIDE_00273D20, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_ch_restart, P5_CH_RESTART, IN_SEQ_CHANNEL_RESTART, ssx3_ee::s07::OVERRIDE_00273F68, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_ch_advance, P5_CH_ADVANCE, IN_SEQ_CHANNEL_ADVANCE, ssx3_ee::s07::OVERRIDE_00274100, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_update_tracks, P5_UPDATE_TRACKS, IN_SEQ_CHANNEL_UPDATE_TRACKS, ssx3_ee::s07::OVERRIDE_002743E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_ramp_activate, P5_RAMP_ACTIVATE, IN_SEQ_RAMP_TRACK_ACTIVATE_KEY, ssx3_ee::s07::OVERRIDE_00273860, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_ramp_next, P5_RAMP_NEXT, IN_SEQ_RAMP_TRACK_NEXT_KEY, ssx3_ee::s07::OVERRIDE_002738F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_span_activate, P5_SPAN_ACTIVATE, IN_SEQ_SPAN_TRACK_ACTIVATE_KEY, ssx3_ee::s07::OVERRIDE_002730C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_span_next, P5_SPAN_NEXT, IN_SEQ_SPAN_TRACK_NEXT_KEY, ssx3_ee::s07::OVERRIDE_00273140, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_event_fire, P5_EVENT_FIRE, IN_SEQ_EVENT_TRACK_FIRE_KEY, ssx3_ee::s07::OVERRIDE_00273418, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_event_next, P5_EVENT_NEXT, IN_SEQ_EVENT_TRACK_NEXT_KEY, ssx3_ee::s07::OVERRIDE_00273468, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_slot_begin, P5_SLOT_BEGIN, REPLAY_HIGHLIGHT_SLOT_BEGIN, ssx3_ee::s07::OVERRIDE_0026E6E0, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_heap_delete, P5_HEAP_DELETE, IN_SEQ_HEAP_DELETE, ssx3_ee::s07::OVERRIDE_002724E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (g5_heap_free, P5_HEAP_FREE, IN_SEQ_HEAP_FREE, ssx3_ee::s07::OVERRIDE_002723A8, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// The dummy targets answer from the callee's real arguments: a kind from the word at
@@ -6423,69 +6120,50 @@ mod tests {
     /// Idle (takes the data, state 1), running with and without a pending update.
     #[test]
     fn in_seq_instance_start_boundary() {
-        run(
-            ssx3_ee::s07::f_00274830__generated,
-            a5_instance_start,
-            0x0027_4830,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, REPLAY, 0x30);
-                let state = pick(r, &[0, 0, 1, 2, 4]);
-                put32(c, REPLAY + IS_STATE, state);
-                let updating = zero_or_word(r);
-                put32(c, REPLAY + IS_UPDATING, updating);
-                let data = r.next_u32();
-                maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
-                args(c, &[REPLAY, data]);
-            },
-        );
+        run(a5_instance_start, 0x0027_4830, SEEDS, &|c, r, _| {
+            fill(c, r, REPLAY, 0x30);
+            let state = pick(r, &[0, 0, 1, 2, 4]);
+            put32(c, REPLAY + IS_STATE, state);
+            let updating = zero_or_word(r);
+            put32(c, REPLAY + IS_UPDATING, updating);
+            let data = r.next_u32();
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
+            args(c, &[REPLAY, data]);
+        });
     }
 
     /// Idle and running; counts around zero and the sign bit.
     #[test]
     fn in_seq_instance_pause_boundary() {
-        run(
-            ssx3_ee::s07::f_002749e8__generated,
-            a5_instance_pause,
-            0x0027_49e8,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, REPLAY, 0x30);
-                let state = pick(r, &[0, 1, 2]);
-                put32(c, REPLAY + IS_STATE, state);
-                let n = pick(r, &[0, 1, 5, 0xffff_ffff, 0x7fff_ffff]);
-                put32(c, REPLAY + IS_PAUSES, n);
-                maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a5_instance_pause, 0x0027_49e8, SEEDS, &|c, r, _| {
+            fill(c, r, REPLAY, 0x30);
+            let state = pick(r, &[0, 1, 2]);
+            put32(c, REPLAY + IS_STATE, state);
+            let n = pick(r, &[0, 1, 5, 0xffff_ffff, 0x7fff_ffff]);
+            put32(c, REPLAY + IS_PAUSES, n);
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// Idle and running; counts 0 (clamped from -1), 1, large and negative.
     #[test]
     fn in_seq_instance_resume_boundary() {
-        run(
-            ssx3_ee::s07::f_00274a08__generated,
-            a5_instance_resume,
-            0x0027_4a08,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, REPLAY, 0x30);
-                let state = pick(r, &[0, 1, 2]);
-                put32(c, REPLAY + IS_STATE, state);
-                let n = pick(r, &[0, 1, 5, 0xffff_ffff, 0x8000_0000]);
-                put32(c, REPLAY + IS_PAUSES, n);
-                maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a5_instance_resume, 0x0027_4a08, SEEDS, &|c, r, _| {
+            fill(c, r, REPLAY, 0x30);
+            let state = pick(r, &[0, 1, 2]);
+            put32(c, REPLAY + IS_STATE, state);
+            let n = pick(r, &[0, 1, 5, 0xffff_ffff, 0x8000_0000]);
+            put32(c, REPLAY + IS_PAUSES, n);
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
+            args(c, &[REPLAY]);
+        });
     }
 
     #[test]
     fn in_seq_instance_get_channel_boundary() {
         store_v0!(t, a5_instance_get_channel);
-        store_v0!(o, ssx3_ee::s07::f_00274c20__generated);
-        run(o, t, 0x0027_4c20, 60, &|c, r, _| {
+        run(t, 0x0027_4c20, 60, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             let index = pick(r, &[0, 1, 2, 7, 0xffff_ffff, 0x1000_0000]);
             maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
@@ -6497,8 +6175,7 @@ mod tests {
     #[test]
     fn in_seq_get_header_extra_boundary() {
         store_v0!(t, a5_get_header_extra);
-        store_v0!(o, ssx3_ee::s07::f_00274c38__generated);
-        run(o, t, 0x0027_4c38, 60, &|c, r, _| {
+        run(t, 0x0027_4c38, 60, &|c, r, _| {
             fill(c, r, HDR5, 0x10);
             let version = pick(r, &[0, 1, 12, 13, 14, 0xffff]);
             c.bus.write16(HDR5 + 2, version as u16);
@@ -6510,8 +6187,7 @@ mod tests {
     #[test]
     fn in_seq_instance_get_listener_boundary() {
         store_v0!(t, a5_instance_get_listener);
-        store_v0!(o, ssx3_ee::s07::f_00274d70__generated);
-        run(o, t, 0x0027_4d70, 60, &|c, r, _| {
+        run(t, 0x0027_4d70, 60, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             fill(c, r, HDR5, 0x10);
             put32(c, REPLAY + IS_LINK, HDR5);
@@ -6527,8 +6203,7 @@ mod tests {
     #[test]
     fn in_seq_instance_get_length_boundary() {
         store_v0!(t, a5_instance_get_length);
-        store_v0!(o, ssx3_ee::s07::f_00274c70__generated);
-        run(o, t, 0x0027_4c70, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_4c70, SEEDS * 2, &|c, r, _| {
             arm5(c);
             fill(c, r, REPLAY, 0x30);
             let count = r.next_u32() % 4;
@@ -6546,8 +6221,7 @@ mod tests {
     #[test]
     fn in_seq_instance_get_remaining_steps_boundary() {
         store_v0!(t, a5_instance_get_remaining_steps);
-        store_v0!(o, ssx3_ee::s07::f_00274d08__generated);
-        run(o, t, 0x0027_4d08, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0027_4d08, SEEDS * 2, &|c, r, _| {
             arm5(c);
             fill(c, r, REPLAY, 0x30);
             let len = pick(r, &[0, 1, 7, 100, 0xffff_fff0]);
@@ -6570,79 +6244,61 @@ mod tests {
     /// moves the position on by one.
     #[test]
     fn in_seq_instance_update_boundary() {
-        run(
-            ssx3_ee::s07::f_00274a30__generated,
-            a5_instance_update,
-            0x0027_4a30,
-            SEEDS * 3,
-            &|c, r, _| {
-                arm5(c);
-                fill(c, r, REPLAY, 0x30);
-                let state = pick(r, &[0, 1, 2, 2]);
-                put32(c, REPLAY + IS_STATE, state);
-                let seek = pick(r, &[0xffff_ffff, 0xffff_ffff, 0, 2, 5, 7]);
-                put32(c, REPLAY + IS_SEEK, seek);
-                let pauses = pick(r, &[0, 1, 3, 0xffff_ffff]);
-                put32(c, REPLAY + IS_PAUSES, pauses);
-                let steps = pick(r, &[0, 0, 1, 3, 5]);
-                put32(c, REPLAY + IS_STEPS, steps);
-                let looping = pick(r, &[0, 1]);
-                put32(c, REPLAY + IS_LOOP, looping);
-                let pos = pick(r, &[0, F_ONE, F_2_5, F_THREE, F_SIX]);
-                put32(c, REPLAY + IS_POS, pos);
-                let speed = pick(r, &[F_ONE, F_HALF, F_TWO, 0]);
-                put32(c, REPLAY + IS_SPEED, speed);
-                let len = pick(r, &[0, 1, 3, 5, 20]);
-                put32(c, ANS5, len);
-                maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a5_instance_update, 0x0027_4a30, SEEDS * 3, &|c, r, _| {
+            arm5(c);
+            fill(c, r, REPLAY, 0x30);
+            let state = pick(r, &[0, 1, 2, 2]);
+            put32(c, REPLAY + IS_STATE, state);
+            let seek = pick(r, &[0xffff_ffff, 0xffff_ffff, 0, 2, 5, 7]);
+            put32(c, REPLAY + IS_SEEK, seek);
+            let pauses = pick(r, &[0, 1, 3, 0xffff_ffff]);
+            put32(c, REPLAY + IS_PAUSES, pauses);
+            let steps = pick(r, &[0, 0, 1, 3, 5]);
+            put32(c, REPLAY + IS_STEPS, steps);
+            let looping = pick(r, &[0, 1]);
+            put32(c, REPLAY + IS_LOOP, looping);
+            let pos = pick(r, &[0, F_ONE, F_2_5, F_THREE, F_SIX]);
+            put32(c, REPLAY + IS_POS, pos);
+            let speed = pick(r, &[F_ONE, F_HALF, F_TWO, 0]);
+            put32(c, REPLAY + IS_SPEED, speed);
+            let len = pick(r, &[0, 1, 3, 5, 20]);
+            put32(c, ANS5, len);
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// The busy flags (each place set in turn, or none) and the index answer (-1, 0, positive).
     #[test]
     fn replay_on_rider_wipeout_boundary() {
-        run(
-            ssx3_ee::s07::f_002708f0__generated,
-            a5_on_rider_wipeout,
-            0x0027_08f0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                busy_fixture(c, r, false);
-                let (id, data) = (r.next_u32(), r.next_u32());
-                maybe_stale::<Replay>(c, r, REPLAY);
-                args(c, &[REPLAY, id, data]);
-            },
-        );
+        run(a5_on_rider_wipeout, 0x0027_08f0, SEEDS, &|c, r, _| {
+            arm(c);
+            busy_fixture(c, r, false);
+            let (id, data) = (r.next_u32(), r.next_u32());
+            maybe_stale::<Replay>(c, r, REPLAY);
+            args(c, &[REPLAY, id, data]);
+        });
     }
 
     /// Recording or not, slot 0..=3 busy or free.
     #[test]
     fn replay_begin_highlight_boundary() {
-        run(
-            ssx3_ee::s07::f_00270b88__generated,
-            a5_begin_highlight,
-            0x0027_0b88,
-            SEEDS,
-            &|c, r, _| {
-                arm5(c);
-                fill(c, r, REPLAY, 0x1e0);
-                let recording = pick(r, &[0, 0, 0, 5]);
-                put32(c, REPLAY + R_STATE, recording);
-                let slot = r.next_u32() % 4;
-                let busy = pick(r, &[0, 0, 7]);
-                put32(c, REPLAY + slot * SLOT_SIZE + R_SLOT_NODE, busy);
-                let id = r.next_u32();
-                maybe_stale::<Replay>(c, r, REPLAY);
-                maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
-                if slot < 2 {
-                    maybe_stale::<ReplayHighlight>(c, r, REPLAY + HIGHLIGHTS_AT + SLOT_SIZE * slot);
-                }
-                args(c, &[REPLAY, slot, id]);
-            },
-        );
+        run(a5_begin_highlight, 0x0027_0b88, SEEDS, &|c, r, _| {
+            arm5(c);
+            fill(c, r, REPLAY, 0x1e0);
+            let recording = pick(r, &[0, 0, 0, 5]);
+            put32(c, REPLAY + R_STATE, recording);
+            let slot = r.next_u32() % 4;
+            let busy = pick(r, &[0, 0, 7]);
+            put32(c, REPLAY + slot * SLOT_SIZE + R_SLOT_NODE, busy);
+            let id = r.next_u32();
+            maybe_stale::<Replay>(c, r, REPLAY);
+            maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
+            if slot < 2 {
+                maybe_stale::<ReplayHighlight>(c, r, REPLAY + HIGHLIGHTS_AT + SLOT_SIZE * slot);
+            }
+            args(c, &[REPLAY, slot, id]);
+        });
     }
 
     /// 0..=3 active ramps (end times before and after `t`, so some are unlinked from the head,
@@ -6650,8 +6306,7 @@ mod tests {
     #[test]
     fn in_seq_ramp_track_update_boundary() {
         store_v0!(t, a5_ramp_track_update);
-        store_v0!(o, ssx3_ee::s07::f_00273698__generated);
-        run(o, t, 0x0027_3698, SEEDS * 4, &|c, r, _| {
+        run(t, 0x0027_3698, SEEDS * 4, &|c, r, _| {
             arm5(c);
             fill(c, r, REPLAY, 0x30);
             fill(c, r, FLAGS5, 4);
@@ -6684,8 +6339,7 @@ mod tests {
     #[test]
     fn in_seq_heap_alloc_boundary() {
         store_v0!(t, a5_heap_alloc);
-        store_v0!(o, ssx3_ee::s07::f_00272308__generated);
-        run(o, t, 0x0027_2308, SEEDS * 4, &|c, r, _| {
+        run(t, 0x0027_2308, SEEDS * 4, &|c, r, _| {
             fill(c, r, HEAP5, 0x10);
             let len = r.next_u32() % 4;
             for i in 0..len {
@@ -6709,8 +6363,7 @@ mod tests {
     #[test]
     fn in_seq_span_track_update_boundary() {
         store_v0!(t, a5_span_track_update);
-        store_v0!(o, ssx3_ee::s07::f_00272f28__generated);
-        run(o, t, 0x0027_2f28, SEEDS * 4, &|c, r, _| {
+        run(t, 0x0027_2f28, SEEDS * 4, &|c, r, _| {
             arm5(c);
             fill(c, r, REPLAY, 0x30);
             fill(c, r, FLAGS5, 4);
@@ -6733,8 +6386,7 @@ mod tests {
     #[test]
     fn in_seq_event_track_update_boundary() {
         store_v0!(t, a5_event_track_update);
-        store_v0!(o, ssx3_ee::s07::f_00273330__generated);
-        run(o, t, 0x0027_3330, SEEDS * 4, &|c, r, _| {
+        run(t, 0x0027_3330, SEEDS * 4, &|c, r, _| {
             arm5(c);
             fill(c, r, REPLAY, 0x30);
             fill(c, r, FLAGS5, 4);
@@ -6754,31 +6406,25 @@ mod tests {
     /// release, 4 nothing); with no players only the playing flag is cleared.
     #[test]
     fn in_seq_channel_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_00273dc0__generated,
-            a5_channel_stop,
-            0x0027_3dc0,
-            SEEDS * 3,
-            &|c, r, _| {
-                arm5(c);
-                c.hooks.miss = miss5;
-                fill(c, r, REPLAY, 0x30);
-                owner_fixture(c, r);
-                listeners(c, r);
-                let n = r.next_u32() % 4;
-                header5(c, r, 0, n);
-                players5(c, r, &[0, 1, 2, 3, 4, 7]);
-                let playing = pick(r, &[0, 1, 1, 1]);
-                put32(c, REPLAY + CH_PLAYING, playing);
-                let comm = pick(r, &[0, LISTEN_A, LISTEN_A]);
-                put32(c, REPLAY + CH_LISTENER_A, comm);
-                put32(c, REPLAY + CH_TRACK, HDR5);
-                put32(c, REPLAY + CH_TRACK_TABLE, TABLE5);
-                put32(c, REPLAY + CH_LISTENER, OWNER);
-                maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a5_channel_stop, 0x0027_3dc0, SEEDS * 3, &|c, r, _| {
+            arm5(c);
+            c.hooks.miss = miss5;
+            fill(c, r, REPLAY, 0x30);
+            owner_fixture(c, r);
+            listeners(c, r);
+            let n = r.next_u32() % 4;
+            header5(c, r, 0, n);
+            players5(c, r, &[0, 1, 2, 3, 4, 7]);
+            let playing = pick(r, &[0, 1, 1, 1]);
+            put32(c, REPLAY + CH_PLAYING, playing);
+            let comm = pick(r, &[0, LISTEN_A, LISTEN_A]);
+            put32(c, REPLAY + CH_LISTENER_A, comm);
+            put32(c, REPLAY + CH_TRACK, HDR5);
+            put32(c, REPLAY + CH_TRACK_TABLE, TABLE5);
+            put32(c, REPLAY + CH_LISTENER, OWNER);
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
+            args(c, &[REPLAY]);
+        });
     }
 
     /// 0..=3 tracks with flags 0..=3 and results 0/1, with and without a comm object (no flags:
@@ -6786,8 +6432,7 @@ mod tests {
     #[test]
     fn in_seq_channel_update_tracks_boundary() {
         store_v0!(t, a5_channel_update_tracks);
-        store_v0!(o, ssx3_ee::s07::f_002743e8__generated);
-        run(o, t, 0x0027_43e8, SEEDS * 3, &|c, r, _| {
+        run(t, 0x0027_43e8, SEEDS * 3, &|c, r, _| {
             arm5(c);
             c.hooks.miss = miss5;
             fill(c, r, REPLAY, 0x30);
@@ -6818,8 +6463,7 @@ mod tests {
     #[test]
     fn in_seq_channel_advance_boundary() {
         store_v0!(t, a5_channel_advance);
-        store_v0!(o, ssx3_ee::s07::f_00274100__generated);
-        run(o, t, 0x0027_4100, SEEDS * 4, &|c, r, _| {
+        run(t, 0x0027_4100, SEEDS * 4, &|c, r, _| {
             arm5(c);
             c.hooks.miss = miss5;
             fill(c, r, REPLAY, 0x30);
@@ -6846,8 +6490,7 @@ mod tests {
     #[test]
     fn in_seq_instance_advance_boundary() {
         store_v0!(t, a5_instance_advance);
-        store_v0!(o, ssx3_ee::s07::f_002751a0__generated);
-        run(o, t, 0x0027_51a0, SEEDS * 4, &|c, r, _| {
+        run(t, 0x0027_51a0, SEEDS * 4, &|c, r, _| {
             arm5(c);
             c.hooks.miss = miss5;
             fill(c, r, REPLAY, 0x30);
@@ -6871,45 +6514,39 @@ mod tests {
     /// before and after the end.
     #[test]
     fn in_seq_instance_tick_boundary() {
-        run(
-            ssx3_ee::s07::f_00274de0__generated,
-            a5_instance_tick,
-            0x0027_4de0,
-            SEEDS * 6,
-            &|c, r, _| {
-                arm5(c);
-                c.hooks.miss = miss5;
-                fill(c, r, REPLAY, 0x30);
-                listeners5(c, r);
-                let count = r.next_u32() % 3;
-                instance5(c, r, count);
-                let state = pick(r, &[0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
-                put32(c, REPLAY + IS_STATE, state);
-                let pauses = pick(r, &[0, 0, 0, 1, 0xffff_ffff]);
-                put32(c, REPLAY + IS_PAUSES, pauses);
-                let looping = pick(r, &[0, 1]);
-                put32(c, REPLAY + IS_LOOP, looping);
-                let stop = pick(r, &[0, 0, 0, 1]);
-                put32(c, REPLAY + IS_STOP_REQUEST, stop);
-                let speed = pick(r, &[F_HALF, F_ONE, F_TWO, F_THREE, F_FIFTY, F_NEG_ONE]);
-                put32(c, REPLAY + IS_SPEED, speed);
-                let pos = pick(r, &[0, F_HALF, F_ONE, F_2_5, F_FOUR, F_NINE, F_TWENTY]);
-                put32(c, REPLAY + IS_POS, pos);
-                // The state a tick moves on from state 1 is 2.
-                let advancing = matches!(state, 3 | 4);
-                let len = if advancing {
-                    pick(r, &[1, 2, 3, 5, 10])
-                } else {
-                    pick(r, &[0, 1, 3, 10])
-                };
-                put32(c, ANS5, len);
-                let listener = pick(r, &[0, LISTEN_A, LISTEN_A]);
-                put32(c, ANS5 + 4, listener);
-                let keep = pick(r, &[0, 1]);
-                put32(c, ANS5 + 8, keep);
-                maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
-                args(c, &[REPLAY]);
-            },
-        );
+        run(a5_instance_tick, 0x0027_4de0, SEEDS * 6, &|c, r, _| {
+            arm5(c);
+            c.hooks.miss = miss5;
+            fill(c, r, REPLAY, 0x30);
+            listeners5(c, r);
+            let count = r.next_u32() % 3;
+            instance5(c, r, count);
+            let state = pick(r, &[0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
+            put32(c, REPLAY + IS_STATE, state);
+            let pauses = pick(r, &[0, 0, 0, 1, 0xffff_ffff]);
+            put32(c, REPLAY + IS_PAUSES, pauses);
+            let looping = pick(r, &[0, 1]);
+            put32(c, REPLAY + IS_LOOP, looping);
+            let stop = pick(r, &[0, 0, 0, 1]);
+            put32(c, REPLAY + IS_STOP_REQUEST, stop);
+            let speed = pick(r, &[F_HALF, F_ONE, F_TWO, F_THREE, F_FIFTY, F_NEG_ONE]);
+            put32(c, REPLAY + IS_SPEED, speed);
+            let pos = pick(r, &[0, F_HALF, F_ONE, F_2_5, F_FOUR, F_NINE, F_TWENTY]);
+            put32(c, REPLAY + IS_POS, pos);
+            // The state a tick moves on from state 1 is 2.
+            let advancing = matches!(state, 3 | 4);
+            let len = if advancing {
+                pick(r, &[1, 2, 3, 5, 10])
+            } else {
+                pick(r, &[0, 1, 3, 10])
+            };
+            put32(c, ANS5, len);
+            let listener = pick(r, &[0, LISTEN_A, LISTEN_A]);
+            put32(c, ANS5 + 4, listener);
+            let keep = pick(r, &[0, 1]);
+            put32(c, ANS5 + 8, keep);
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
+            args(c, &[REPLAY]);
+        });
     }
 }

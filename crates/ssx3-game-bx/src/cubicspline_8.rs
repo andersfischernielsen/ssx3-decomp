@@ -267,7 +267,6 @@ mod tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `cubicspline_8`).
@@ -310,7 +309,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, $ret:ident, $counter:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let unwind = c.bus.read32(CFG + CFG_UNWIND) == $target;
                 let skip = c.bus.read32(CFG + CFG_UNWIND_SKIP);
@@ -339,28 +338,28 @@ mod tests {
     gated_fake!(
         fake_block_man,
         BLOCK_MAN_CTOR,
-        ssx3_ee::s10::f_00316a00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RET_BLOCK,
         no_counter
     );
     gated_fake!(
         fake_rand,
         RAND_GET_DEFAULT_STATE,
-        ssx3_ee::s10::f_00317930__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RET_RAND,
         rand_counter
     );
     gated_fake!(
         fake_core_ctor,
         EACORE_GLOBAL_CTOR,
-        ssx3_ee::s10::f_0031ff20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RET_CTOR,
         no_counter
     );
     gated_fake!(
         fake_core_dtor,
         EACORE_GLOBAL_DTOR,
-        ssx3_ee::s10::f_0031ff38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RET_DTOR,
         no_counter
     );
@@ -368,37 +367,15 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00316A00),
-                fake_block_man,
-                prev_cell(fake_block_man),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317930),
-                fake_rand,
-                prev_cell(fake_rand),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031FF20),
-                fake_core_ctor,
-                prev_cell(fake_core_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031FF38),
-                fake_core_dtor,
-                prev_cell(fake_core_dtor),
-            );
+            hook(0x0031_6a00, fake_block_man, prev_cell(fake_block_man));
+            hook(0x0031_7930, fake_rand, prev_cell(fake_rand));
+            hook(0x0031_ff20, fake_core_ctor, prev_cell(fake_core_ctor));
+            hook(0x0031_ff38, fake_core_dtor, prev_cell(fake_core_dtor));
         });
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -414,78 +391,68 @@ mod tests {
     // and EACoreGlobal_ctor. The construct path writes every colour, bxIop_instance, 2/3/4-vector,
     // matrix, quaternion and pose global; the prefill junk around them checks every word.
 
-    pair!(
-        old_static_init_destroy,
-        new_static_init_destroy,
-        ssx3_ee::s10::f_00320550__generated,
-        a_eacore_static_init_destroy
-    );
+    pair!(new_static_init_destroy, a_eacore_static_init_destroy);
 
     #[test]
     fn eacore_static_init_destroy_boundary() {
         install();
-        fakes::boundary(
-            old_static_init_destroy,
-            new_static_init_destroy,
-            96,
-            &|c, seed| {
-                let _ = fakes::machine(c, seed, 0x0032_0550, 0);
-                let mut off = 0u32;
-                while off < 0x140 {
-                    c.bus.write64(CFG + off, 0);
-                    off += 8;
-                }
-                c.bus.write32(GATE, MAGIC);
-                c.pc = 0x0032_0550;
+        fakes::boundary(new_static_init_destroy, 96, &|c, seed| {
+            let _ = fakes::machine(c, seed, 0x0032_0550, 0);
+            let mut off = 0u32;
+            while off < 0x140 {
+                c.bus.write64(CFG + off, 0);
+                off += 8;
+            }
+            c.bus.write32(GATE, MAGIC);
+            c.pc = 0x0032_0550;
 
-                // Junk the globals this initialiser overwrites, so every store is observable.
-                for i in 0..0x180u32 {
-                    let junk = 0xdead_0000u32
-                        .wrapping_add(seed.wrapping_mul(0x0101_0101))
-                        .wrapping_add(i.wrapping_mul(0x0001_0001))
-                        | 1;
-                    c.bus.write32(0x004f_f000 + 4 * i, junk);
-                }
-                c.bus.write32(BX_IOP_INSTANCE, 0xfeed_face);
-                for i in 0..6u32 {
-                    c.bus.write32(T2VECT_ZERO + 4 * i, 0xfeed_cafe ^ i);
-                }
+            // Junk the globals this initialiser overwrites, so every store is observable.
+            for i in 0..0x180u32 {
+                let junk = 0xdead_0000u32
+                    .wrapping_add(seed.wrapping_mul(0x0101_0101))
+                    .wrapping_add(i.wrapping_mul(0x0001_0001))
+                    | 1;
+                c.bus.write32(0x004f_f000 + 4 * i, junk);
+            }
+            c.bus.write32(BX_IOP_INSTANCE, 0xfeed_face);
+            for i in 0..6u32 {
+                c.bus.write32(T2VECT_ZERO + 4 * i, 0xfeed_cafe ^ i);
+            }
 
-                cfg64(c, CFG_RET_BLOCK, answer(seed, 0x1));
-                cfg64(c, CFG_RET_RAND, answer(seed, 0x2));
-                cfg64(c, CFG_RET_CTOR, answer(seed, 0x3));
-                cfg64(c, CFG_RET_DTOR, answer(seed, 0x4));
+            cfg64(c, CFG_RET_BLOCK, answer(seed, 0x1));
+            cfg64(c, CFG_RET_RAND, answer(seed, 0x2));
+            cfg64(c, CFG_RET_CTOR, answer(seed, 0x3));
+            cfg64(c, CFG_RET_DTOR, answer(seed, 0x4));
 
-                let kind = seed % 12;
-                let init: u64 = match kind {
-                    0 | 1 | 2 | 3 | 11 => 0,
-                    4 => 1,
-                    5 => 0x1_0000_0000,
-                    6 => 0xdead_beef_0000_0001,
-                    _ => (answer(seed, 0x5) | 1) & 0xffff_ffff_ffff_ffff,
-                };
-                let priority: u64 = match kind {
-                    0 => 0,
-                    1 => 0x1_0000_ffff,
-                    11 => answer(seed, 0x6),
-                    _ => 0xffff,
-                };
-                // Seed 8 unwinds at the first Rand, seed 9 at the second.
-                let unwind = match kind {
-                    3 => EACORE_GLOBAL_DTOR,
-                    7 => BLOCK_MAN_CTOR,
-                    8 | 9 => RAND_GET_DEFAULT_STATE,
-                    10 => EACORE_GLOBAL_CTOR,
-                    _ => 0,
-                };
-                cfg32(c, CFG_UNWIND, unwind);
-                cfg32(c, CFG_UNWIND_SKIP, if kind == 9 { 1 } else { 0 });
+            let kind = seed % 12;
+            let init: u64 = match kind {
+                0 | 1 | 2 | 3 | 11 => 0,
+                4 => 1,
+                5 => 0x1_0000_0000,
+                6 => 0xdead_beef_0000_0001,
+                _ => (answer(seed, 0x5) | 1) & 0xffff_ffff_ffff_ffff,
+            };
+            let priority: u64 = match kind {
+                0 => 0,
+                1 => 0x1_0000_ffff,
+                11 => answer(seed, 0x6),
+                _ => 0xffff,
+            };
+            // Seed 8 unwinds at the first Rand, seed 9 at the second.
+            let unwind = match kind {
+                3 => EACORE_GLOBAL_DTOR,
+                7 => BLOCK_MAN_CTOR,
+                8 | 9 => RAND_GET_DEFAULT_STATE,
+                10 => EACORE_GLOBAL_CTOR,
+                _ => 0,
+            };
+            cfg32(c, CFG_UNWIND, unwind);
+            cfg32(c, CFG_UNWIND_SKIP, if kind == 9 { 1 } else { 0 });
 
-                c.g[A0][0] = init;
-                c.g[A1][0] = priority;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+            c.g[A0][0] = init;
+            c.g[A1][0] = priority;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 }

@@ -143,10 +143,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, SP as STACK, elf_image, fakes, fill, put_vec};
-    use crate::ssx3_ee::{s12, s13};
+
     use ssx3_ee_rt::cpu::reg::{A1, SP};
     use ssx3_ee_rt::vu0::Src;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6d_1000;
     const MAGIC: u32 = 0x369c_56b0;
@@ -257,7 +256,7 @@ mod tests {
 
     fn fake_draw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_draw), s12::f_0037e238__generated);
+            return fakes::fall_back(c, fakes::prev_cell(fake_draw));
         }
         if enter(c, 0x0037_e238, 0x0036_9ce8) {
             let transform = abi::arg(c, 3);
@@ -270,49 +269,42 @@ mod tests {
     // embedded at the manager address. Exercise both exits of the dispatch.
     #[test]
     fn graphics_man_draw_model_simple_boundary() {
-        fakes::hook(
-            addr_of_mut!(s12::OVERRIDE_0037E238),
-            fake_draw,
-            fakes::prev_cell(fake_draw),
-        );
-        fakes::boundary(
-            |c| run(c, s12::f_00369cb0__generated),
-            |c| run(c, a_draw_model_simple),
-            24,
-            &|c, seed| {
-                let mut r = setup(c, 0x0036_9cb0, seed);
-                let shape = seed / 6;
-                let model = if shape == 3 { MANAGER } else { MODEL };
-                let alias = if shape >= 2 { 0xa000_0000 } else { 0 };
-                fill(c, &mut r, model, 48);
-                fill(c, &mut r, MANAGER + 0x10c0, 12);
-                if shape == 0 {
-                    elf_image(c);
-                    assert_eq!(c.bus.read16(TABLE + 0x2f8), 0);
-                    assert_eq!(c.bus.read32(TABLE + 0x2fc), 0x0037_e238);
-                } else {
-                    let delta = [0i16, -0x30, 0x58, -8][shape as usize];
-                    c.bus
-                        .write32(TABLE + 0x2f8, 0x7654_0000 | u32::from(delta as u16));
-                    c.bus.write32(TABLE + 0x2fc, 0x0037_e238);
-                }
-                c.bus.write32(MANAGER + 0x10d8, TABLE | alias);
-                c.bus.write32(
-                    model + 0x94,
-                    if shape == 0 { 0x4567_abc0 } else { 0x8123_4fe0 },
-                );
-                c.g[A0][0] = 0x4567_9abc_0000_0000 | u64::from(MANAGER | alias);
-                c.g[A1][0] = 0x5678_abcd_0000_0000 | u64::from(model | alias);
-                c.g[A2][0] = 0x1837_01aa_9393_3456;
-                c.g[A3][0] = 0x9371_f595_3579_2222;
-                c.g[T0][0] = 0x9abc_def0_2828_1111;
-            },
-        );
+        fakes::hook(0x0037_e238, fake_draw, fakes::prev_cell(fake_draw));
+        fakes::boundary(|c| run(c, a_draw_model_simple), 24, &|c, seed| {
+            let mut r = setup(c, 0x0036_9cb0, seed);
+            let shape = seed / 6;
+            let model = if shape == 3 { MANAGER } else { MODEL };
+            let alias = if shape >= 2 { 0xa000_0000 } else { 0 };
+            fill(c, &mut r, model, 48);
+            fill(c, &mut r, MANAGER + 0x10c0, 12);
+            if shape == 0 {
+                // The game's table entry (adjustment 0 and the draw), over the synthetic
+                // image's hash words.
+                elf_image(c);
+                c.bus.write16(TABLE + 0x2f8, 0);
+                c.bus.write32(TABLE + 0x2fc, 0x0037_e238);
+            } else {
+                let delta = [0i16, -0x30, 0x58, -8][shape as usize];
+                c.bus
+                    .write32(TABLE + 0x2f8, 0x7654_0000 | u32::from(delta as u16));
+                c.bus.write32(TABLE + 0x2fc, 0x0037_e238);
+            }
+            c.bus.write32(MANAGER + 0x10d8, TABLE | alias);
+            c.bus.write32(
+                model + 0x94,
+                if shape == 0 { 0x4567_abc0 } else { 0x8123_4fe0 },
+            );
+            c.g[A0][0] = 0x4567_9abc_0000_0000 | u64::from(MANAGER | alias);
+            c.g[A1][0] = 0x5678_abcd_0000_0000 | u64::from(model | alias);
+            c.g[A2][0] = 0x1837_01aa_9393_3456;
+            c.g[A3][0] = 0x9371_f595_3579_2222;
+            c.g[T0][0] = 0x9abc_def0_2828_1111;
+        });
     }
 
     fn fake_ensure(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_ensure), s13::f_003956b0__generated);
+            return fakes::fall_back(c, fakes::prev_cell(fake_ensure));
         }
         if enter(c, 0x0039_56b0, 0x0039_53d8) {
             let matrix = abi::arg(c, 0) + 0x58a0;
@@ -329,37 +321,28 @@ mod tests {
     // A forced unwind leaves the changed matrix without copying it.
     #[test]
     fn ps2_graphics_man_get_world_to_clip_matrix_boundary() {
-        fakes::hook(
-            addr_of_mut!(s13::OVERRIDE_003956B0),
-            fake_ensure,
-            fakes::prev_cell(fake_ensure),
-        );
-        fakes::boundary(
-            |c| run(c, s13::f_003953b8__generated),
-            |c| run(c, a_get_world_to_clip_matrix),
-            36,
-            &|c, seed| {
-                let mut r = setup(c, 0x0039_53b8, seed);
-                let matrix = MANAGER + 0x58a0;
-                fill(c, &mut r, matrix - 48, 40);
-                fill(c, &mut r, DEST - 16, 24);
-                let out = [
-                    DEST,
-                    matrix,
-                    matrix + 16,
-                    matrix - 16,
-                    matrix + 32,
-                    matrix - 32,
-                ][(seed / 6) as usize];
-                c.g[A0][0] = 0x9456_2112_0000_0000 | u64::from(out | 0x8000_0000);
-                c.g[A1][0] = 0x2468_abcd_0000_0000 | u64::from(MANAGER | 0xa000_0000);
-            },
-        );
+        fakes::hook(0x0039_56b0, fake_ensure, fakes::prev_cell(fake_ensure));
+        fakes::boundary(|c| run(c, a_get_world_to_clip_matrix), 36, &|c, seed| {
+            let mut r = setup(c, 0x0039_53b8, seed);
+            let matrix = MANAGER + 0x58a0;
+            fill(c, &mut r, matrix - 48, 40);
+            fill(c, &mut r, DEST - 16, 24);
+            let out = [
+                DEST,
+                matrix,
+                matrix + 16,
+                matrix - 16,
+                matrix + 32,
+                matrix - 32,
+            ][(seed / 6) as usize];
+            c.g[A0][0] = 0x9456_2112_0000_0000 | u64::from(out | 0x8000_0000);
+            c.g[A1][0] = 0x2468_abcd_0000_0000 | u64::from(MANAGER | 0xa000_0000);
+        });
     }
 
     fn fake_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fake_update), s12::f_0037d968__generated);
+            return fakes::fall_back(c, fakes::prev_cell(fake_update));
         }
         if enter(c, 0x0037_d968, 0x0039_56cc) {
             let manager = abi::arg(c, 0);
@@ -372,22 +355,13 @@ mod tests {
     // include a high bit and a low half of zero to check the full load.
     #[test]
     fn ps2_graphics_man_ensure_view_matrices_boundary() {
-        fakes::hook(
-            addr_of_mut!(s12::OVERRIDE_0037D968),
-            fake_update,
-            fakes::prev_cell(fake_update),
-        );
-        fakes::boundary(
-            |c| run(c, s13::f_003956b0__generated),
-            |c| run(c, a_ensure_view_matrices),
-            24,
-            &|c, seed| {
-                let mut r = setup(c, 0x0039_56b0, seed);
-                fill(c, &mut r, MANAGER + 0x6b80, 12);
-                let valid = [0, 0, 1, 0x8000_0000, 0xffff_ffff, 0x7654_1234][(seed / 4) as usize];
-                c.bus.write32(MANAGER + 0x6b90, valid);
-                c.g[A0][0] = 0x7131_abcd_0000_0000 | u64::from(MANAGER | 0x8000_0000);
-            },
-        );
+        fakes::hook(0x0037_d968, fake_update, fakes::prev_cell(fake_update));
+        fakes::boundary(|c| run(c, a_ensure_view_matrices), 24, &|c, seed| {
+            let mut r = setup(c, 0x0039_56b0, seed);
+            fill(c, &mut r, MANAGER + 0x6b80, 12);
+            let valid = [0, 0, 1, 0x8000_0000, 0xffff_ffff, 0x7654_1234][(seed / 4) as usize];
+            c.bus.write32(MANAGER + 0x6b90, valid);
+            c.g[A0][0] = 0x7131_abcd_0000_0000 | u64::from(MANAGER | 0x8000_0000);
+        });
     }
 }

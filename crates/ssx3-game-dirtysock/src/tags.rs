@@ -1276,7 +1276,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1360,11 +1359,7 @@ pub(crate) mod tests {
 
     fn fake_tag_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_find),
-                ssx3_ee::s14::f_003eb6d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_find));
         }
         let v = c.bus.read64(CFG + CFG_FIND);
         answer(c, v);
@@ -1372,11 +1367,7 @@ pub(crate) mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strlen),
-                ssx3_ee::s15::f_00416810__generated,
-            );
+            return fall_back(c, prev_cell(fake_strlen));
         }
         let v = c.bus.read32(CFG + CFG_STRLEN);
         answer(c, sx(v));
@@ -1384,11 +1375,7 @@ pub(crate) mod tests {
 
     fn fake_memcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcmp),
-                ssx3_ee::s15::f_00415fc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcmp));
         }
         let v = c.bus.read32(CFG + CFG_MEMCMP);
         answer(c, sx(v));
@@ -1396,11 +1383,7 @@ pub(crate) mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1414,11 +1397,7 @@ pub(crate) mod tests {
 
     fn fake_memmove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memmove),
-                ssx3_ee::s15::f_0041610c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memmove));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1438,31 +1417,11 @@ pub(crate) mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB6D8),
-            fake_tag_find,
-            prev_cell(fake_tag_find),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-            fake_strlen,
-            prev_cell(fake_strlen),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FC8),
-            fake_memcmp,
-            prev_cell(fake_memcmp),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            fake_memcpy,
-            prev_cell(fake_memcpy),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041610C),
-            fake_memmove,
-            prev_cell(fake_memmove),
-        );
+        hook(0x003e_b6d8, fake_tag_find, prev_cell(fake_tag_find));
+        hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+        hook(0x0041_5fc8, fake_memcmp, prev_cell(fake_memcmp));
+        hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+        hook(0x0041_610c, fake_memmove, prev_cell(fake_memmove));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1480,12 +1439,7 @@ pub(crate) mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:ident, $newf:ident $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s14::$oldf(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:ident $(,)?) => {
             fn $new(c: &mut Cpu) {
                 $newf(c);
                 let v = c.g[V0][0];
@@ -1499,17 +1453,11 @@ pub(crate) mod tests {
     // multi-char names; destination carries noncanonical upper words on some seeds (null/empty
     // paths return full registers, copy paths sign-extend as the old body does).
 
-    result_pair!(
-        old_copy_tag,
-        new_copy_tag,
-        f_003eb198__generated,
-        a_tag_field_copy_tag
-    );
+    result_pair!(new_copy_tag, a_tag_field_copy_tag);
 
     #[test]
     fn tag_field_copy_tag_boundary() {
         fakes::boundary_mapped(
-            old_copy_tag,
             new_copy_tag,
             120,
             &|c, seed| {
@@ -1575,16 +1523,11 @@ pub(crate) mod tests {
     // case-insensitive match; room fail/fit; memcmp equal/non-equal; shrink/grow/equal sizeDelta
     // memmoves; final divider vs NUL rewrite; high-byte temp first byte (signed class lookup).
 
-    result_pair!(
-        old_set_raw,
-        new_set_raw,
-        f_003eb1e0__generated,
-        a_tag_field_set_raw
-    );
+    result_pair!(new_set_raw, a_tag_field_set_raw);
 
     #[test]
     fn tag_field_set_raw_boundary() {
-        fakes::boundary(old_set_raw, new_set_raw, 320, &|c, seed| {
+        fakes::boundary(new_set_raw, 320, &|c, seed| {
             let mut r = base_setup(c, seed, 0x003e_b1e0, 2);
             fill(c, &mut r, REC_BUF, 0x200);
             fill(c, &mut r, TEMP_BUF, 0x100);
@@ -1738,16 +1681,11 @@ pub(crate) mod tests {
 
     // --- TagFieldFindSkipWs. -------------------------------------------------------------------
 
-    result_pair!(
-        old_find_skip_ws,
-        new_find_skip_ws,
-        f_003eb8b8__generated,
-        a_tag_field_find_skip_ws
-    );
+    result_pair!(new_find_skip_ws, a_tag_field_find_skip_ws);
 
     #[test]
     fn tag_field_find_skip_ws_boundary() {
-        fakes::boundary(old_find_skip_ws, new_find_skip_ws, 120, &|c, seed| {
+        fakes::boundary(new_find_skip_ws, 120, &|c, seed| {
             let mut r = base_setup(c, seed, 0x003e_b8b8, 3);
             fill(c, &mut r, REC_BUF, 0x40);
             fill(c, &mut r, VALUE_BUF, 0x100);
@@ -1807,16 +1745,11 @@ pub(crate) mod tests {
 
     // --- TagFieldRename and TagFieldStrnzcpy old/new wrappers. ---------------------------------
 
-    result_pair!(
-        old_delete,
-        new_delete,
-        f_003eb918__generated,
-        a_tag_field_delete
-    );
+    result_pair!(new_delete, a_tag_field_delete);
 
     #[test]
     fn tag_field_delete_boundary() {
-        fakes::boundary(old_delete, new_delete, 160, &|c, seed| {
+        fakes::boundary(new_delete, 160, &|c, seed| {
             let mut r = base_setup(c, seed, 0x003e_b918, 4);
             fill(c, &mut r, REC_BUF, 0x200);
             fill(c, &mut r, TEMP_BUF, 0x40);
@@ -1888,16 +1821,11 @@ pub(crate) mod tests {
 
     // --- TagFieldStrnzcpy. ---------------------------------------------------------------------
 
-    result_pair!(
-        old_rename,
-        new_rename,
-        f_003eb9e8__generated,
-        a_tag_field_rename
-    );
+    result_pair!(new_rename, a_tag_field_rename);
 
     #[test]
     fn tag_field_rename_boundary() {
-        fakes::boundary(old_rename, new_rename, 160, &|c, seed| {
+        fakes::boundary(new_rename, 160, &|c, seed| {
             let mut r = base_setup(c, seed, 0x003e_b9e8, 5);
             fill(c, &mut r, REC_BUF, 0x200);
             fill(c, &mut r, TEMP_BUF, 0x80);
@@ -1995,17 +1923,11 @@ pub(crate) mod tests {
         });
     }
 
-    result_pair!(
-        old_strnzcpy,
-        new_strnzcpy,
-        f_003ebb60__generated,
-        a_tag_field_strnzcpy
-    );
+    result_pair!(new_strnzcpy, a_tag_field_strnzcpy);
 
     #[test]
     fn tag_field_strnzcpy_boundary() {
         fakes::boundary_mapped(
-            old_strnzcpy,
             new_strnzcpy,
             160,
             &|c, seed| {
@@ -2055,12 +1977,6 @@ pub(crate) mod tests {
     // TagFieldFind leaf wrapper and test (kept after the call-based ones because its wrapper uses
     // the generated body directly and no fake callees).
 
-    fn old_find(c: &mut Cpu) {
-        ssx3_ee::s14::f_003eb6d8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_find(c: &mut Cpu) {
         a_tag_field_find(c);
         let v = c.g[V0][0];
@@ -2070,7 +1986,6 @@ pub(crate) mod tests {
     #[test]
     fn tag_field_find_boundary() {
         fakes::boundary_mapped(
-            old_find,
             new_find,
             240,
             &|c, seed| {
@@ -2167,7 +2082,6 @@ mod writer_tests {
         fakes::{self, fall_back, hook, prev_cell},
         fresh,
     };
-    use crate::ssx3_ee::s14;
 
     const GATE: u32 = DATA + 0x2ba0;
     const RECORD: u32 = DATA + 0x34138;
@@ -2186,27 +2100,33 @@ mod writer_tests {
             ($name:ident,$slot:ident,$old:ident,$body:expr) => {{
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != BUILD {
-                        return fall_back(c, prev_cell($name), s14::$old);
+                        return fall_back(c, prev_cell($name));
                     }
                     ($body)(c)
                 }
-                hook(std::ptr::addr_of_mut!(s14::$slot), $name, prev_cell($name));
+                hook(
+                    ssx3_game_base::ports::named(stringify!(s14::$slot)),
+                    $name,
+                    prev_cell($name),
+                );
             }};
         }
+        // The setters run their ports (each held to the original by its own boundary test), so
+        // a replay, which has no generated code, takes the same path.
         intercept!(number, OVERRIDE_003EBE40, f_003ebe40__generated, |c| {
-            fakes::fold(c, s14::f_003ebe40__generated)
+            fakes::fold(c, installed(0x003e_be40))
         });
         intercept!(string, OVERRIDE_003EC180, f_003ec180__generated, |c| {
-            fakes::fold(c, s14::f_003ec180__generated)
+            fakes::fold(c, installed(0x003e_c180))
         });
         intercept!(structure, OVERRIDE_003EC3C0, f_003ec3c0__generated, |c| {
-            fakes::fold(c, s14::f_003ec3c0__generated)
+            fakes::fold(c, installed(0x003e_c3c0))
         });
         intercept!(flags, OVERRIDE_003EBF28, f_003ebf28__generated, |c| {
-            fakes::fold(c, s14::f_003ebf28__generated)
+            fakes::fold(c, installed(0x003e_bf28))
         });
         intercept!(binary, OVERRIDE_003ED678, f_003ed678__generated, |c| {
-            fakes::fold(c, installed_binary)
+            fakes::fold(c, installed(0x003e_d678))
         });
         intercept!(
             prefix,
@@ -2235,12 +2155,18 @@ mod writer_tests {
         c.bus.write32(GATE, BUILD);
     }
 
-    fn installed_binary(c: &mut Cpu) {
-        let entry = crate::tags_4::TYPED
-            .iter()
-            .find(|row| row.0 == 0x003e_d678)
-            .unwrap();
-        (entry.1)(c)
+    /// The port of the tag setter at `addr`, from the units' tables of replacements.
+    fn installed(addr: u32) -> GuestFn {
+        [
+            crate::tags::TYPED,
+            crate::tags_2::TYPED,
+            crate::tags_4::TYPED,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|row| row.0 == addr)
+        .expect("a tag setter with a port")
+        .1
     }
 
     /// `sp`, or an address on the stack, as the journal records it: anywhere in the stack window
@@ -2284,29 +2210,21 @@ mod writer_tests {
 
     fn raw_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != INSPECT {
-            return fall_back(c, prev_cell(raw_call), s14::f_003eb1e0__generated);
+            return fall_back(c, prev_cell(raw_call));
         }
         journal_call(c, false);
     }
     fn find_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != INSPECT {
-            return fall_back(c, prev_cell(find_call), s14::f_003eb6d8__generated);
+            return fall_back(c, prev_cell(find_call));
         }
         journal_call(c, true);
     }
     fn setup(c: &mut Cpu, entry: u32, seed: u32) {
         let mut rng = fakes::machine(c, seed, entry.into(), 0);
         elf_image(c);
-        hook(
-            std::ptr::addr_of_mut!(s14::OVERRIDE_003EB1E0),
-            raw_call,
-            prev_cell(raw_call),
-        );
-        hook(
-            std::ptr::addr_of_mut!(s14::OVERRIDE_003EB6D8),
-            find_call,
-            prev_cell(find_call),
-        );
+        hook(0x003e_b1e0, raw_call, prev_cell(raw_call));
+        hook(0x003e_b6d8, find_call, prev_cell(find_call));
         c.bus.write32(GATE, INSPECT);
         c.bus.write32(MODE, seed % 4);
         c.pc = entry;
@@ -2362,7 +2280,6 @@ mod writer_tests {
     #[test]
     fn tag_field_find2_boundary() {
         fakes::boundary_mapped(
-            |c| capture(c, s14::f_003eb840__generated),
             |c| capture(c, a_tag_field_find2),
             32,
             &|c, seed| {
@@ -2387,7 +2304,6 @@ mod writer_tests {
             fn $test() {
                 let cases: &[u64] = &$cases;
                 fakes::boundary_mapped(
-                    |c| capture(c, s14::$old),
                     |c| capture(c, $new),
                     8 * cases.len() as u32,
                     &|c, seed| {
@@ -2452,33 +2368,44 @@ mod writer_tests {
     #[test]
     fn tag_field_set_number_events() {
         use crate::difftest::events::{driven, take_resumes};
-        driven!(reference, s14::f_003ebe40__generated);
         driven!(native, a_tag_field_set_number);
-        for head in [DIVIDE_DIGITS, COPY_DIGITS] {
+        use crate::difftest::vectors::{Digest, check_outcome, value_or_stack};
+        // The typed run alone, its outcome folded into a digest.
+        let stack = crate::difftest::SP - 0x4000..crate::difftest::SP + 1;
+        for (i, head) in [DIVIDE_DIGITS, COPY_DIGITS].into_iter().enumerate() {
             let _ = take_resumes();
-            for run in [reference as GuestFn, native] {
-                let mut c = fresh();
-                setup(&mut c, 0x003e_be40, 0);
-                c.g[RA][0] = sx(crate::difftest::RA);
-                c.g[A3][0] = 12345;
-                c.next_event = 0;
-                c.bus.write32(MODE + 4, head);
-                c.hooks.event = |c| {
-                    if c.pc != c.bus.read32(MODE + 4) {
-                        return false;
-                    }
-                    c.next_event = u64::MAX;
-                    c.pc |= 1;
-                    true
-                };
-                run(&mut c);
-                assert_eq!(take_resumes().get(&head), Some(&1));
-                assert_eq!(c.g[SP][0], sx(crate::difftest::SP));
-                assert_eq!(
-                    &c.bus.ram[SENT as usize..SENT as usize + 10],
-                    b"TAG=12345\0"
-                );
+            let mut c = fresh();
+            setup(&mut c, 0x003e_be40, 0);
+            c.g[RA][0] = sx(crate::difftest::RA);
+            c.g[A3][0] = 12345;
+            c.next_event = 0;
+            c.bus.write32(MODE + 4, head);
+            c.hooks.event = |c| {
+                if c.pc != c.bus.read32(MODE + 4) {
+                    return false;
+                }
+                c.next_event = u64::MAX;
+                c.pc |= 1;
+                true
+            };
+            native(&mut c);
+            assert_eq!(take_resumes().get(&head), Some(&1));
+            assert_eq!(c.g[SP][0], sx(crate::difftest::SP));
+            assert_eq!(
+                &c.bus.ram[SENT as usize..SENT as usize + 10],
+                b"TAG=12345\0"
+            );
+            // The journal's argument words, with stack addresses as one token.
+            for at in [RESULT + 40, RESULT + 48, RESULT + 56] {
+                let word = value_or_stack(c.ld(at), &stack);
+                c.sd(at, word);
             }
+            let mut d = Digest::default();
+            d.u64(value_or_stack(c.g[V0][0], &stack));
+            d.u64(c.pc.into());
+            let sp = crate::difftest::SP;
+            d.ram(&c, &[sp - 0x1000..sp]);
+            check_outcome(i as u32, &d);
         }
     }
 
@@ -2509,6 +2436,7 @@ mod writer_tests {
             elf_image(&mut c);
             c.g[GP][0] = sx(GAME_GP);
             writer_fixture(&mut c);
+            super::data::lobby_data(&mut c);
             let mut record = TagRecord::new(limit);
             let second = NAME + 0x20;
             write_text(&mut c, NAME, b"NAME");
@@ -2731,6 +2659,7 @@ mod writer_tests {
     fn record_edits_on_short_inputs() {
         use std::collections::HashSet;
         let mut c = edit_machine();
+        super::data::lobby_data(&mut c);
         let mut fields = Vec::new();
         let mut seen = HashSet::new();
         let field_count = words::<4>(|field| {
@@ -2812,6 +2741,7 @@ mod writer_tests {
     #[test]
     fn record_edit_boundaries() {
         let mut c = edit_machine();
+        super::data::lobby_data(&mut c);
         for divider in DIVIDERS {
             for (initial, field, limit) in [
                 (&b"A=\x80"[..], &b"B"[..], 9),
@@ -2950,32 +2880,31 @@ mod writer_tests {
         let pairs: &[(u32, GuestFn, GuestFn, u64)] = &[
             (
                 0x003e_be40,
-                s14::f_003ebe40__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_tag_field_set_number,
                 10000,
             ),
             (
                 0x003e_be40,
-                s14::f_003ebe40__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_tag_field_set_number,
                 0,
             ),
             (
                 0x003e_bf28,
-                s14::f_003ebf28__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_tag_field_set_flags,
                 u64::MAX,
             ),
             (
                 0x003e_bfc8,
-                s14::f_003ebfc8__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_tag_field_set_address,
                 0x2112_2334,
             ),
         ];
-        for &(pc, old, new, value) in pairs {
+        for &(pc, _, new, value) in pairs {
             fakes::boundary_mapped(
-                old,
                 new,
                 1,
                 &|c, seed| {
@@ -2994,17 +2923,13 @@ mod writer_tests {
     fn guest_method_sets_call_arguments_and_depth() {
         fn deleting(c: &mut Cpu) {
             if c.bus.read32(GATE) != INSPECT {
-                return fall_back(c, prev_cell(deleting), s14::f_003eb918__generated);
+                return fall_back(c, prev_cell(deleting));
             }
             journal_call(c, true);
         }
         let mut c = fresh();
         setup(&mut c, 0x003e_c180, 2);
-        hook(
-            std::ptr::addr_of_mut!(s14::OVERRIDE_003EB918),
-            deleting,
-            prev_cell(deleting),
-        );
+        hook(0x003e_b918, deleting, prev_cell(deleting));
         let stack = c.g[SP][0];
         let mut r = TagRecord::guest(sx(RECORD + 1), 99);
         assert_eq!(r.set_string(&mut c, sx(NAME), 0).unwrap(), 0);
@@ -3036,7 +2961,7 @@ mod writer_tests {
         assert_eq!(c.bus.read32(RESULT), 3);
     }
 
-    /// Both searches against the generated one, with the loop heads they pass, on every short text.
+    /// The pointer search against the owned one, with the loop heads it passes, on every short text.
     #[test]
     fn searches_on_short_texts() {
         use std::cell::RefCell;
@@ -3052,28 +2977,305 @@ mod writer_tests {
             });
             false
         };
+        use crate::difftest::vectors::{Digest, check_outcome};
+        // The pointer search is checked against the owned one, and what it finds (and the heads
+        // it passes) is folded into one digest per name.
         let mut found = 0;
-        for name in [&b"A"[..], b"BA", b"a~B", b"\x80"] {
+        for (i, name) in [&b"A"[..], b"BA", b"a~B", b"\x80"].into_iter().enumerate() {
+            let mut d = Digest::default();
             // The original looks at the byte before each buffer. A zero there ends both.
             c.sb(NAME - 1, 0);
             write_text(&mut c, NAME, name);
             words::<4>(|text| {
                 c.sb(RECORD - 1, 0);
                 write_text(&mut c, RECORD, text);
-                for (r, word) in [(A0, RECORD), (A1, NAME), (RA, 0x0012_3450)] {
-                    c.g[r][0] = sx(word);
-                }
-                c.pc = 0x003e_b6d8;
-                s14::f_003eb6d8__generated(&mut c);
-                let want = (c.g[V0][0] as u32, HEADS.take());
                 let pointer = tag_field_find(&mut c, RECORD, NAME);
-                assert_eq!((pointer, HEADS.take()), want, "{name:x?} in {text:x?}");
+                let pointer = (pointer, HEADS.take());
                 let owned = find_in_text(&mut c, text, name);
                 let owned = owned.map_or(0, |at| RECORD + at as u32);
-                assert_eq!((owned, HEADS.take()), want, "{name:x?} in {text:x?}, owned");
+                assert_eq!(
+                    (owned, HEADS.take()),
+                    pointer,
+                    "{name:x?} in {text:x?}, owned"
+                );
+                d.u64(pointer.0.into());
+                d.u64(pointer.1.len() as u64);
+                for &head in &pointer.1 {
+                    d.u64(head.into());
+                }
                 found += u32::from(owned != 0);
             });
+            check_outcome(i as u32, &d);
         }
         assert!(found > 1000, "{found}");
+    }
+}
+
+/// What the lobby and buddy code reads from the executable, which the synthetic image does not
+/// hold: the tag library's tables, the field divider and the lobby's field names and formats.
+/// Without them a field name runs on into the hash words, no field is found, and a text that is
+/// copied or formatted onto the stack has no end. Fixtures that need them call `lobby_data`
+/// after `elf_image`.
+#[cfg(test)]
+pub(crate) mod data {
+    use crate::difftest::{put_c_str, put_words};
+    use ssx3_ee_rt::Cpu;
+
+    /// The hex digits of the tag library's encoder, one table for each half of a byte.
+    const HEX_HIGH: u32 = 0x0049_5fc0;
+    const HEX_LOW: u32 = 0x0049_60c0;
+    /// The decoder's tables: the value of a hex digit, shifted up for the high half.
+    const HEX_DECODE_HIGH: u32 = 0x0049_61c0;
+    const HEX_DECODE_LOW: u32 = 0x0049_62c0;
+    /// The flag letters and the bit of each letter.
+    const FLAG_LETTERS: u32 = 0x0049_65c0;
+    const FLAG_BITS: u32 = 0x0049_65e0;
+    /// The days of each month, in a leap year and then in a plain year.
+    const MONTH_DAYS: u32 = 0x0049_69e0;
+    /// `TagFieldSetDate`'s format.
+    const DATE_FORMAT: u32 = 0x0049_6a40;
+    /// The default key of a structure (`"GS"`) and the empty name.
+    const DEFAULT_KEY: u32 = 0x004a_4a88;
+    const EMPTY_NAME: u32 = 0x004a_4a90;
+    const BLOCK_END: u32 = 0x004a_4a80;
+
+    /// The lobby's and the buddy list's field names, values and formats, at their places in the
+    /// executable's small data.
+    const TEXTS: &[(u32, &str)] = &[
+        (0x004a_2ed0, " "),
+        (0x004a_2f18, "en"),
+        (0x004a_2f20, "US"),
+        (0x004a_2f30, "l*"),
+        (0x004a_2f38, "N"),
+        (0x004a_2f40, ""),
+        (0x004a_2f48, "T"),
+        (0x004a_2f50, "ignore"),
+        (0x004a_2f58, "NAME"),
+        (0x004a_2f60, "SELF"),
+        (0x004a_2f68, "HOST"),
+        (0x004a_2f70, "OPPO"),
+        (0x004a_2f78, "AUTH"),
+        (0x004a_2f80, "WHEN"),
+        (0x004a_2f88, "P1"),
+        (0x004a_2f90, "P2"),
+        (0x004a_2f98, "FROM"),
+        (0x004a_2fa0, "ADDR"),
+        (0x004a_2fa8, "SEED"),
+        (0x004a_2fc8, "PROD"),
+        (0x004a_2fd0, "PS2"),
+        (0x004a_2fd8, "VERS"),
+        (0x004a_2fe0, "LANG"),
+        (0x004a_2fe8, "SLUS"),
+        (0x004a_3010, "TEXT"),
+        (0x004a_3030, "%c%c"),
+        (0x004a_3038, "%c"),
+        (0x004a_3040, "PASS"),
+        (0x004a_3048, "SPAM"),
+        (0x004a_3050, "MAIL"),
+        (0x004a_3058, "PMAIL"),
+        (0x004a_3060, "GEND"),
+        (0x004a_3068, "BORN"),
+        (0x004a_3070, "DEFPER"),
+        (0x004a_3078, "ALTS"),
+        (0x004a_3080, "MINAGE"),
+        (0x004a_3090, "OPTS"),
+        (0x004a_3098, "AGE"),
+        (0x004a_30a0, "CHNG"),
+        (0x004a_30c0, "TOS"),
+        (0x004a_30c8, "MID"),
+        (0x004a_30d0, "PID"),
+        (0x004a_30d8, "HWFLAG"),
+        (0x004a_30e0, "HWMASK"),
+        (0x004a_30f0, "CPAT"),
+        (0x004a_30f8, "DATE"),
+        (0x004a_3100, "INTRO"),
+        (0x004a_3108, "PERS"),
+        (0x004a_3110, "CDEV"),
+        (0x004a_3128, "STAT"),
+        (0x004a_3130, "R"),
+        (0x004a_3168, "PING"),
+        (0x004a_3188, "INDEX"),
+        (0x004a_3190, "CHAN"),
+        (0x004a_3198, "START"),
+        (0x004a_31a0, "RANGE"),
+        (0x004a_31a8, "SEQN"),
+        (0x004a_31c0, "RANK"),
+        (0x004a_31c8, "ROOM"),
+        (0x004a_31d8, "M"),
+        (0x004a_31e0, "A"),
+        (0x004a_31e8, "F"),
+        (0x004a_31f0, "P"),
+        (0x004a_31f8, "S"),
+        (0x004a_3200, "KIND"),
+        (0x004a_3208, "QMFP"),
+        (0x004a_3218, "*"),
+        (0x004a_3220, "MODE"),
+        (0x004a_3228, "chal"),
+        (0x004a_3230, "idle"),
+        (0x004a_3238, "play"),
+        (0x004a_3240, "1"),
+        (0x004a_3250, "0"),
+        (0x004a_3258, "PRIV"),
+        (0x004a_3260, "ATTR"),
+        (0x004a_3270, "decline"),
+        (0x004a_3278, "REPT"),
+        (0x004a_3280, "COMMERR"),
+        (0x004a_3288, "SCOMERR"),
+        (0x004a_3290, "FINISH0"),
+        (0x004a_3298, "FINISH1"),
+        (0x004a_32a0, "DNF0"),
+        (0x004a_32a8, "DNF1"),
+        (0x004a_32b0, "DESYNC"),
+        (0x004a_32b8, "NAME0"),
+        (0x004a_32c0, "QUIT0"),
+        (0x004a_32c8, "CHEAT0"),
+        (0x004a_32d0, "DISC0"),
+        (0x004a_32d8, "SCORE0"),
+        (0x004a_32e0, "POINTS0"),
+        (0x004a_32e8, "SCORE1"),
+        (0x004a_32f0, "NAME1"),
+        (0x004a_32f8, "QUIT1"),
+        (0x004a_3300, "CHEAT1"),
+        (0x004a_3308, "DISC1"),
+        (0x004a_3310, "POINTS1"),
+        (0x004a_3358, "TYPE"),
+        (0x004a_3360, "USER"),
+        (0x004a_3368, "SUBJ"),
+        (0x004a_3370, "BODY"),
+        (0x004a_3378, "TIME"),
+        (0x004a_3390, "C"),
+        (0x004a_3398, "SECS"),
+        (0x004a_33a8, "SSXID"),
+        (0x004a_33b0, "LOCID"),
+        (0x004a_33b8, "SZ1"),
+        (0x004a_33c0, "SZ2"),
+        (0x004a_33c8, "SZ3"),
+        (0x004a_4870, "%d"),
+        (0x004a_4878, "ORIG"),
+        (0x004a_4880, "NAME"),
+        (0x004a_4888, ""),
+        (0x004a_4890, "ADDR"),
+        (0x004a_4898, "PING"),
+        (0x004a_48d8, "PASS"),
+        (0x004a_48e0, "MASK"),
+        (0x004a_48e8, "CHAN"),
+        (0x004a_4908, "TIME"),
+        (0x004a_4910, "DIRECT"),
+        (0x004a_4918, "PORT"),
+        (0x004a_4920, "SESS"),
+        (0x004a_4928, "DOWN"),
+        (0x004a_4930, "SKEY"),
+        (0x004a_4938, "MORE"),
+        (0x004a_4940, "SLOTS"),
+        (0x004a_4948, "PERS"),
+        (0x004a_4950, "SELF"),
+        (0x004a_4958, "HOST"),
+        (0x004a_4960, "OPPO"),
+        (0x004a_4968, "P1"),
+        (0x004a_4970, "P2"),
+        (0x004a_4978, "P3"),
+        (0x004a_4980, "P4"),
+        (0x004a_4988, "AUTH"),
+        (0x004a_4990, "FROM"),
+        (0x004a_4998, "SEED"),
+        (0x004a_49a0, "WHEN"),
+        (0x004a_49a8, "F"),
+        (0x004a_49b0, "N"),
+        (0x004a_49b8, "RI"),
+        (0x004a_49c0, "RT"),
+        (0x004a_49c8, "R"),
+        (0x004a_49d0, "RF"),
+        (0x004a_49d8, "I"),
+        (0x004a_49e0, "H"),
+        (0x004a_49e8, "A"),
+        (0x004a_49f0, "T"),
+        (0x004a_49f8, "L"),
+        (0x004a_4a00, "No"),
+        (0x004a_4a08, "Yes"),
+        (0x004a_4a10, "P"),
+        (0x004a_4a18, "---"),
+        (0x004a_4a20, "~%dms"),
+        (0x004a_4a28, "Z"),
+        (0x004a_4a30, "S"),
+        (0x004a_4a38, "X"),
+        (0x004a_4a40, "D"),
+        (0x004a_4a48, "LIDENT"),
+        (0x004a_4a50, "LCOUNT"),
+        (0x004a_4a58, "IDENT"),
+        (0x004a_4a60, "COUNT"),
+        (0x004a_4a68, "FLAGS"),
+        (0x004a_4aa0, "PASS"),
+        (0x004a_4aa8, "DND"),
+        (0x004a_4ab0, "XA"),
+        (0x004a_4ab8, "AWAY"),
+        (0x004a_4ac0, "CHAT"),
+        (0x004a_4ac8, "DISC"),
+        (0x004a_4ae0, "USER"),
+        (0x004a_4ae8, ""),
+        (0x004a_4af0, "DOMN"),
+        (0x004a_4af8, "RSRC"),
+        (0x004a_4b00, "SHOW"),
+        (0x004a_4b08, "PROD"),
+        (0x004a_4b10, "STAT"),
+        (0x004a_4b18, "P"),
+        (0x004a_4b20, "VERS"),
+        (0x004a_4b28, "PRES"),
+        (0x004a_4b30, "LKEY"),
+        (0x004a_4b38, "LRSC"),
+        (0x004a_4b40, "LIST"),
+        (0x004a_4b48, "B"),
+        (0x004a_4b50, "Y"),
+        (0x004a_4b58, "ID"),
+        (0x004a_4b60, "I"),
+        (0x004a_4b68, "GROUP"),
+        (0x004a_4b70, "BODY"),
+        (0x004a_4b78, "SUBJ"),
+        (0x004a_4b88, "SIZE"),
+        (0x004a_4b90, "FUSR"),
+        // `.rodata`: the challenge line's word and format, and the persona list's field name.
+        (0x0048_0610, "challenge"),
+        (0x0048_08e0, "%s %d %d %d %d %d %d %d %d %s %d %d %d %d"),
+        (0x0048_0880, "PERSONAS"),
+        // A buddy message's text for a missing field, and the format of its date.
+        (0x0048_0e68, "Not Present"),
+        (0x0048_0e78, "%02d/%02d/%02d, %02d:%02d GMT"),
+        // The game's version tag (`cCommSystem::GetVersionTag`).
+        (0x0048_1370, "NA_R_F004"),
+    ];
+
+    pub(crate) fn lobby_data(c: &mut Cpu) {
+        crate::tags::tests::write_tag_tables(c);
+        let digits = b"0123456789abcdef";
+        for byte in 0..256u32 {
+            c.bus.write8(HEX_HIGH + byte, digits[byte as usize >> 4]);
+            c.bus.write8(HEX_LOW + byte, digits[byte as usize & 15]);
+            let value = (byte as u8 as char).to_digit(16).unwrap_or(0) as u8;
+            c.bus.write8(HEX_DECODE_HIGH + byte, value << 4);
+            c.bus.write8(HEX_DECODE_LOW + byte, value);
+        }
+        // `@` and the letters for bits 0 to 26, then the digits 0 to 3; a letter in either case.
+        put_c_str(c, FLAG_LETTERS, "@ABCDEFGHIJKLMNOPQRSTUVWXYZ0123");
+        for byte in 0..256u32 {
+            let bit = match byte as u8 {
+                b'@' | b'`' => 1,
+                letter @ b'A'..=b'Z' => 1 << (1 + u32::from(letter - b'A')),
+                letter @ b'a'..=b'z' => 1 << (1 + u32::from(letter - b'a')),
+                digit @ b'0'..=b'3' => 1 << (27 + u32::from(digit - b'0')),
+                _ => 0,
+            };
+            c.bus.write32(FLAG_BITS + 4 * byte, bit);
+        }
+        let days = [
+            31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31,
+            30, 31,
+        ];
+        put_words(c, MONTH_DAYS, &days);
+        put_c_str(c, DATE_FORMAT, "%d.%d.%d %d:%02d:%02d");
+        put_c_str(c, DEFAULT_KEY, "GS");
+        put_c_str(c, EMPTY_NAME, "");
+        put_c_str(c, BLOCK_END, "~~=\n");
+        for &(at, text) in TEXTS {
+            put_c_str(c, at, text);
+        }
     }
 }

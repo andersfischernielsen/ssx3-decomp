@@ -1109,7 +1109,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload`).
@@ -1195,7 +1194,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1393,7 +1392,7 @@ mod tests {
             macro_rules! hook_fake {
                 ($name:ident, $shard:ident, $slot:ident) => {
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1489,10 +1488,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1500,12 +1496,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1519,38 +1510,31 @@ mod tests {
     // callback whose old stale a0 is ignored.
 
     pair_void!(
-        old_reset_scripts_and_world,
         new_reset_scripts_and_world,
-        ssx3_ee::s06::f_002300f0__generated,
         a_game_module_reset_scripts_and_world
     );
 
     #[test]
     fn game_module_reset_scripts_and_world_boundary() {
-        fakes::boundary(
-            old_reset_scripts_and_world,
-            new_reset_scripts_and_world,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_RESET);
-                let gp = GAME_GP;
-                let self_ = FIX + 0x1000;
-                let race = FIX + 0x1200;
-                let world = FIX + 0x1400;
-                fill(c, &mut r, self_, 0x40 / 4);
-                put32(c, self_ + MODULE_RACE_MAN, race);
-                put32(c, self_ + MODULE_WORLD, world);
-                put32(c, self_ + MODULE_SCRIPT_MAN, FIX + 0x1500 + 4 * (seed % 4));
-                put32(c, self_ + MODULE_PLAYBACK, FIX + 0x1600 + 4 * (seed % 4));
-                put32(c, race + AI_FOCUS_MAN, FIX + 0x1700 + 4 * (seed % 4));
-                put32(
-                    c,
-                    gp.wrapping_add(GP_WSCRIPT),
-                    FIX + 0x1800 + 4 * (seed % 4),
-                );
-                c.g[A0][0] = ptr_hi(self_, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_reset_scripts_and_world, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_RESET);
+            let gp = GAME_GP;
+            let self_ = FIX + 0x1000;
+            let race = FIX + 0x1200;
+            let world = FIX + 0x1400;
+            fill(c, &mut r, self_, 0x40 / 4);
+            put32(c, self_ + MODULE_RACE_MAN, race);
+            put32(c, self_ + MODULE_WORLD, world);
+            put32(c, self_ + MODULE_SCRIPT_MAN, FIX + 0x1500 + 4 * (seed % 4));
+            put32(c, self_ + MODULE_PLAYBACK, FIX + 0x1600 + 4 * (seed % 4));
+            put32(c, race + AI_FOCUS_MAN, FIX + 0x1700 + 4 * (seed % 4));
+            put32(
+                c,
+                gp.wrapping_add(GP_WSCRIPT),
+                FIX + 0x1800 + 4 * (seed % 4),
+            );
+            c.g[A0][0] = ptr_hi(self_, high_bits(&mut r, seed));
+        });
     }
 
     // --- GameModule_QuickRestart. ------------------------------------------------------------
@@ -1558,16 +1542,11 @@ mod tests {
     // the back edge; whole 64-bit self forwarded to ResetRace/RequestState and the audio
     // instance forwarded whole to StartMode.
 
-    pair_void!(
-        old_quick_restart,
-        new_quick_restart,
-        ssx3_ee::s06::f_002302a8__generated,
-        a_game_module_quick_restart
-    );
+    pair_void!(new_quick_restart, a_game_module_quick_restart);
 
     #[test]
     fn game_module_quick_restart_boundary() {
-        fakes::boundary(old_quick_restart, new_quick_restart, 96, &|c, seed| {
+        fakes::boundary(new_quick_restart, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_QUICK_RESTART);
             let gp = GAME_GP;
             let self_ = FIX + 0x1000;
@@ -1606,17 +1585,11 @@ mod tests {
     // --- GameModule_InvalidateFocus. ---------------------------------------------------------
     // Leaf. Branches: race manager null, focus null, focus present (writes -1 at +0xd0).
 
-    pair_void!(
-        old_invalidate_focus,
-        new_invalidate_focus,
-        ssx3_ee::s06::f_00230338__generated,
-        a_game_module_invalidate_focus
-    );
+    pair_void!(new_invalidate_focus, a_game_module_invalidate_focus);
 
     #[test]
     fn game_module_invalidate_focus_boundary() {
         fakes::boundary_mapped(
-            old_invalidate_focus,
             new_invalidate_focus,
             80,
             &|c, seed| {
@@ -1649,68 +1622,53 @@ mod tests {
     // Branches: race manager null, focus null, focus present (two FocusMan_SetSection calls),
     // whole 64-bit section forwarded to all calls.
 
-    pair_void!(
-        old_on_section_unload,
-        new_on_section_unload,
-        ssx3_ee::s06::f_00230360__generated,
-        a_game_module_on_section_unload
-    );
+    pair_void!(new_on_section_unload, a_game_module_on_section_unload);
 
     #[test]
     fn game_module_on_section_unload_boundary() {
-        fakes::boundary(
-            old_on_section_unload,
-            new_on_section_unload,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_SECTION_UNLOAD);
-                let gp = GAME_GP;
-                let self_ = FIX + 0x1000;
-                fill(c, &mut r, self_, 0x50 / 4);
-                put32(c, gp.wrapping_sub(0x6f0), FIX + 0x1300);
-                put32(c, gp.wrapping_add(0xf00), FIX + 0x1400);
-                put32(c, gp.wrapping_add(0xf38), FIX + 0x1500);
-                put32(c, self_ + MODULE_SCRIPT_MAN, FIX + 0x1200);
-                match seed % 4 {
-                    0 => put32(c, self_ + MODULE_RACE_MAN, 0),
-                    1 => {
-                        let race = FIX + 0x1600;
-                        put32(c, self_ + MODULE_RACE_MAN, race);
-                        put32(c, race + AI_FOCUS_MAN, 0);
-                    }
-                    _ => {
-                        let race = FIX + 0x1600;
-                        let focus = FIX + 0x1700;
-                        put32(c, self_ + MODULE_RACE_MAN, race);
-                        put32(c, race + AI_FOCUS_MAN, focus);
-                    }
+        fakes::boundary(new_on_section_unload, 72, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_SECTION_UNLOAD);
+            let gp = GAME_GP;
+            let self_ = FIX + 0x1000;
+            fill(c, &mut r, self_, 0x50 / 4);
+            put32(c, gp.wrapping_sub(0x6f0), FIX + 0x1300);
+            put32(c, gp.wrapping_add(0xf00), FIX + 0x1400);
+            put32(c, gp.wrapping_add(0xf38), FIX + 0x1500);
+            put32(c, self_ + MODULE_SCRIPT_MAN, FIX + 0x1200);
+            match seed % 4 {
+                0 => put32(c, self_ + MODULE_RACE_MAN, 0),
+                1 => {
+                    let race = FIX + 0x1600;
+                    put32(c, self_ + MODULE_RACE_MAN, race);
+                    put32(c, race + AI_FOCUS_MAN, 0);
                 }
-                let section = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0x5,
-                    2 => 0xdead_beef_0000_0007,
-                    _ => full64(&mut r),
-                };
-                c.g[A0][0] = ptr_hi(self_, high_bits(&mut r, seed));
-                c.g[A1][0] = section;
-            },
-        );
+                _ => {
+                    let race = FIX + 0x1600;
+                    let focus = FIX + 0x1700;
+                    put32(c, self_ + MODULE_RACE_MAN, race);
+                    put32(c, race + AI_FOCUS_MAN, focus);
+                }
+            }
+            let section = match seed % 4 {
+                0 => 0u64,
+                1 => 0x5,
+                2 => 0xdead_beef_0000_0007,
+                _ => full64(&mut r),
+            };
+            c.g[A0][0] = ptr_hi(self_, high_bits(&mut r, seed));
+            c.g[A1][0] = section;
+        });
     }
 
     // --- GameModule_EndReplayPlayback. -------------------------------------------------------
     // Straight line (3 calls): pops the pause flag stack depth and copies the indexed mask into
     // gp-0x6a0; depth values 1..6 keep the indices in the seeded arrays.
 
-    pair_void!(
-        old_end_replay,
-        new_end_replay,
-        ssx3_ee::s06::f_002305c8__generated,
-        a_game_module_end_replay_playback
-    );
+    pair_void!(new_end_replay, a_game_module_end_replay_playback);
 
     #[test]
     fn game_module_end_replay_playback_boundary() {
-        fakes::boundary(old_end_replay, new_end_replay, 48, &|c, seed| {
+        fakes::boundary(new_end_replay, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_END_REPLAY);
             let gp = GAME_GP;
             let self_ = FIX + 0x1000;
@@ -1731,17 +1689,11 @@ mod tests {
     // Leaf; index values 0..15 with high bits on both pointers ignored in the address; result
     // is the sign-extended word and is compared whole.
 
-    pair_result!(
-        old_get_transition_man,
-        new_get_transition_man,
-        ssx3_ee::s06::f_00230698__generated,
-        a_game_module_get_transition_man
-    );
+    pair_result!(new_get_transition_man, a_game_module_get_transition_man);
 
     #[test]
     fn game_module_get_transition_man_boundary() {
         fakes::boundary_mapped(
-            old_get_transition_man,
             new_get_transition_man,
             64,
             &|c, seed| {
@@ -1762,16 +1714,11 @@ mod tests {
     // AppModule_TryExit zero vs nonzero (high-word-only included), then the full renderer-clear
     // path with the stack zero vector; whole self forwarded to AppModule_TryExit.
 
-    pair_result!(
-        old_try_exit,
-        new_try_exit,
-        ssx3_ee::s06::f_00230e98__generated,
-        a_game_module_try_exit
-    );
+    pair_result!(new_try_exit, a_game_module_try_exit);
 
     #[test]
     fn game_module_try_exit_boundary() {
-        fakes::boundary(old_try_exit, new_try_exit, 96, &|c, seed| {
+        fakes::boundary(new_try_exit, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_TRY_EXIT);
             c.hooks.miss = miss_try_exit;
             let gp = GAME_GP;
@@ -1838,16 +1785,11 @@ mod tests {
     // Branches: current state zero (no call) vs nonzero (call, whole sign-extended lw forwarded;
     // the fake journals a0 into RAM so the whole lane is compared).
 
-    pair_void!(
-        old_advance_state,
-        new_advance_state,
-        ssx3_ee::s06::f_00231320__generated,
-        a_game_module_advance_state
-    );
+    pair_void!(new_advance_state, a_game_module_advance_state);
 
     #[test]
     fn game_module_advance_state_boundary() {
-        fakes::boundary(old_advance_state, new_advance_state, 60, &|c, seed| {
+        fakes::boundary(new_advance_state, 60, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_ADVANCE_STATE);
             let self_ = FIX + 0x1000;
             fill(c, &mut r, self_, 0x210 / 4);
@@ -1872,331 +1814,321 @@ mod tests {
     // paths. High-word-only nonzero return values exercise the whole 64-bit compares, and
     // non-canonical pointers exercise whole forwarding.
 
-    pair_result!(
-        old_check_pause_request,
-        new_check_pause_request,
-        ssx3_ee::s06::f_00231840__generated,
-        a_game_module_check_pause_request
-    );
+    pair_result!(new_check_pause_request, a_game_module_check_pause_request);
 
     #[test]
     fn game_module_check_pause_request_boundary() {
-        fakes::boundary(
-            old_check_pause_request,
-            new_check_pause_request,
-            256,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_CHECK_PAUSE);
-                let gp = GAME_GP;
-                let self_ = FIX + 0x1000;
-                let game_cfg = FIX + 0xc000;
-                let race = FIX + 0x2100;
-                let app = FIX + 0x3000;
-                fill(c, &mut r, self_, 0x240 / 4);
-                put32(c, self_ + MODULE_REPLAY, game_cfg);
+        fakes::boundary(new_check_pause_request, 256, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_CHECK_PAUSE);
+            let gp = GAME_GP;
+            let self_ = FIX + 0x1000;
+            let game_cfg = FIX + 0xc000;
+            let race = FIX + 0x2100;
+            let app = FIX + 0x3000;
+            fill(c, &mut r, self_, 0x240 / 4);
+            put32(c, self_ + MODULE_REPLAY, game_cfg);
 
-                let kind = seed % 16;
-                let variant = seed / 16;
-                let p0 = variant % 4;
-                let p1 = (p0 + 1) % 4;
-                let (
-                    single,
-                    stopped,
-                    loading_nonzero,
-                    race_count,
-                    active_mask,
-                    pads,
-                    ready_mask,
-                    no_confirm,
-                    eval_on,
-                    restart_flag,
-                    can_restart,
-                ): (
-                    bool,
-                    bool,
-                    bool,
-                    i32,
-                    u32,
-                    [u32; 8],
-                    u32,
-                    bool,
-                    bool,
-                    u32,
-                    bool,
-                ) = match kind {
-                    0 => (false, true, true, 0, 0, [p0; 8], 0, false, false, 0, false),
-                    1 => (
-                        true,
-                        false,
-                        false,
-                        1,
-                        0b1,
-                        [p0; 8],
-                        0b1111 & !(1 << p0),
-                        false,
-                        false,
-                        0,
-                        false,
-                    ),
-                    2 => (
-                        true,
-                        false,
-                        false,
-                        0,
-                        0,
-                        [p0; 8],
-                        1 << p0,
-                        true,
-                        false,
-                        0,
-                        false,
-                    ),
-                    3 => (
-                        true,
-                        false,
-                        false,
-                        0,
-                        0,
-                        [p0; 8],
-                        1 << p0,
-                        false,
-                        false,
-                        0,
-                        false,
-                    ),
-                    4 => (
-                        true,
-                        false,
-                        false,
-                        0,
-                        0,
-                        [p0; 8],
-                        1 << p0,
-                        false,
-                        true,
-                        1,
-                        false,
-                    ),
-                    5 => (
-                        true,
-                        false,
-                        false,
-                        0,
-                        0,
-                        [p0; 8],
-                        1 << p0,
-                        false,
-                        true,
-                        0,
-                        true,
-                    ),
-                    6 => (
-                        true,
-                        false,
-                        false,
-                        0,
-                        0,
-                        [p0; 8],
-                        1 << p0,
-                        false,
-                        true,
-                        0,
-                        false,
-                    ),
-                    7 => (
-                        true,
-                        false,
-                        false,
-                        2,
-                        0b11,
-                        [p0, p1, p0, p1, p0, p1, p0, p1],
-                        1 << p1,
-                        false,
-                        false,
-                        0,
-                        false,
-                    ),
-                    8 => (
-                        false, false, false, 0, 0, [p0; 8], 0, false, false, 0, false,
-                    ),
-                    9 => (
-                        false, false, false, -1, 0, [p0; 8], 0, false, false, 0, false,
-                    ),
-                    10 => (
-                        false, false, false, 2, 0b01, [p0; 8], 0, false, true, 0, false,
-                    ),
-                    11 => (
-                        false,
-                        false,
-                        false,
-                        1,
-                        0b1,
-                        [p0; 8],
-                        1 << p0,
-                        false,
-                        true,
-                        1,
-                        false,
-                    ),
-                    12 => (
-                        false,
-                        false,
-                        false,
-                        1,
-                        0b1,
-                        [p0; 8],
-                        1 << p0,
-                        true,
-                        false,
-                        0,
-                        false,
-                    ),
-                    13 => (
-                        false,
-                        false,
-                        false,
-                        2,
-                        0b11,
-                        [p0, p1, p0, p1, p0, p1, p0, p1],
-                        1 << p1,
-                        false,
-                        true,
-                        0,
-                        false,
-                    ),
-                    14 => (
-                        false,
-                        false,
-                        false,
-                        2,
-                        0b11,
-                        [p0, p1, p0, p1, p0, p1, p0, p1],
-                        (1 << p0) | (1 << p1),
-                        false,
-                        true,
-                        0,
-                        true,
-                    ),
-                    _ => (
-                        true,
-                        false,
-                        true,
-                        0,
-                        0,
-                        [p0; 8],
-                        1 << p0,
-                        false,
-                        true,
-                        0,
-                        false,
-                    ),
-                };
+            let kind = seed % 16;
+            let variant = seed / 16;
+            let p0 = variant % 4;
+            let p1 = (p0 + 1) % 4;
+            let (
+                single,
+                stopped,
+                loading_nonzero,
+                race_count,
+                active_mask,
+                pads,
+                ready_mask,
+                no_confirm,
+                eval_on,
+                restart_flag,
+                can_restart,
+            ): (
+                bool,
+                bool,
+                bool,
+                i32,
+                u32,
+                [u32; 8],
+                u32,
+                bool,
+                bool,
+                u32,
+                bool,
+            ) = match kind {
+                0 => (false, true, true, 0, 0, [p0; 8], 0, false, false, 0, false),
+                1 => (
+                    true,
+                    false,
+                    false,
+                    1,
+                    0b1,
+                    [p0; 8],
+                    0b1111 & !(1 << p0),
+                    false,
+                    false,
+                    0,
+                    false,
+                ),
+                2 => (
+                    true,
+                    false,
+                    false,
+                    0,
+                    0,
+                    [p0; 8],
+                    1 << p0,
+                    true,
+                    false,
+                    0,
+                    false,
+                ),
+                3 => (
+                    true,
+                    false,
+                    false,
+                    0,
+                    0,
+                    [p0; 8],
+                    1 << p0,
+                    false,
+                    false,
+                    0,
+                    false,
+                ),
+                4 => (
+                    true,
+                    false,
+                    false,
+                    0,
+                    0,
+                    [p0; 8],
+                    1 << p0,
+                    false,
+                    true,
+                    1,
+                    false,
+                ),
+                5 => (
+                    true,
+                    false,
+                    false,
+                    0,
+                    0,
+                    [p0; 8],
+                    1 << p0,
+                    false,
+                    true,
+                    0,
+                    true,
+                ),
+                6 => (
+                    true,
+                    false,
+                    false,
+                    0,
+                    0,
+                    [p0; 8],
+                    1 << p0,
+                    false,
+                    true,
+                    0,
+                    false,
+                ),
+                7 => (
+                    true,
+                    false,
+                    false,
+                    2,
+                    0b11,
+                    [p0, p1, p0, p1, p0, p1, p0, p1],
+                    1 << p1,
+                    false,
+                    false,
+                    0,
+                    false,
+                ),
+                8 => (
+                    false, false, false, 0, 0, [p0; 8], 0, false, false, 0, false,
+                ),
+                9 => (
+                    false, false, false, -1, 0, [p0; 8], 0, false, false, 0, false,
+                ),
+                10 => (
+                    false, false, false, 2, 0b01, [p0; 8], 0, false, true, 0, false,
+                ),
+                11 => (
+                    false,
+                    false,
+                    false,
+                    1,
+                    0b1,
+                    [p0; 8],
+                    1 << p0,
+                    false,
+                    true,
+                    1,
+                    false,
+                ),
+                12 => (
+                    false,
+                    false,
+                    false,
+                    1,
+                    0b1,
+                    [p0; 8],
+                    1 << p0,
+                    true,
+                    false,
+                    0,
+                    false,
+                ),
+                13 => (
+                    false,
+                    false,
+                    false,
+                    2,
+                    0b11,
+                    [p0, p1, p0, p1, p0, p1, p0, p1],
+                    1 << p1,
+                    false,
+                    true,
+                    0,
+                    false,
+                ),
+                14 => (
+                    false,
+                    false,
+                    false,
+                    2,
+                    0b11,
+                    [p0, p1, p0, p1, p0, p1, p0, p1],
+                    (1 << p0) | (1 << p1),
+                    false,
+                    true,
+                    0,
+                    true,
+                ),
+                _ => (
+                    true,
+                    false,
+                    true,
+                    0,
+                    0,
+                    [p0; 8],
+                    1 << p0,
+                    false,
+                    true,
+                    0,
+                    false,
+                ),
+            };
 
-                put32(c, game_cfg + REPLAY_SINGLE, single as u32);
-                put32(c, game_cfg + REPLAY_LOCAL_PLAYER, p0);
-                if seed % 2 == 0 {
-                    ssx3_game_base::replay::adopt_replay(c, game_cfg);
-                }
-                put32(c, race + AI_RIDER_COUNT, race_count as u32);
-                for i in 0..4u32 {
-                    let rider = FIX + 0x2200 + 0x40 * i;
-                    put32(c, race + AI_RIDERS + 4 * i, rider);
-                    let data = FIX + 0x2400 + 0x40 * i;
-                    put32(c, rider + RIDER_PLAYER_DATA, data);
-                    put32(
-                        c,
-                        data + PLAYER_DATA_ACTIVE,
-                        ((active_mask >> i) & 1) as u32,
-                    );
-                }
-                put32(c, gp.wrapping_sub(GP_APP), app);
-                for p in 0..4u32 {
-                    let ready = (ready_mask >> p) & 1 != 0;
-                    let o = FIX + 0x3100 + 0x20 * p;
-                    let v = FIX + 0x3300 + 0x20 * p;
-                    put32(c, app + APP_PLAYER_OBJECTS + 4 * p, o);
-                    if ready {
-                        put32(c, o, v);
-                        put32(c, v, 1);
-                    } else if variant % 2 == 0 {
-                        put32(c, o, 0);
-                    } else {
-                        put32(c, o, v);
-                        put32(c, v, 0);
-                    }
-                }
-                // Half the variants adopt the App's inputs (after every raw write), so the
-                // pad word is read from the typed object.
-                if (variant / 2) % 2 == 1 {
-                    for p in 0..4u32 {
-                        let o = FIX + 0x3100 + 0x20 * p;
-                        c.note_block(o, 8);
-                        c.object::<ssx3_game_base::input::Input>(o);
-                    }
-                }
-                for (i, &p) in pads.iter().enumerate() {
-                    put64(c, CFG + CFG_PAD_TABLE + 8 * i as u32, p as u64);
-                }
-
-                let loading = if loading_nonzero {
-                    let screen = FIX + 0x1800;
-                    put32(c, screen + 0x8, if stopped { 1 } else { 0xffff_ffff });
-                    screen
-                } else {
-                    0
-                };
-                put32(c, gp.wrapping_sub(GP_LOADING_SCREEN), loading);
-                put32(c, gp.wrapping_sub(GP_NO_CONFIRM), no_confirm as u32);
-
-                let be = match variant % 3 {
-                    0 => ptr_hi(FIX + 0x3a00, 0),
-                    1 => ptr_hi(FIX + 0x3a10, 0xdead_beef_0000_0000),
-                    _ => full64(&mut r) | 1,
-                };
-                let iface = match variant % 3 {
-                    0 => ptr_hi(FIX + 0x3a20, 0),
-                    1 => ptr_hi(FIX + 0x3a30, 0xffff_ffff_0000_0000),
-                    _ => full64(&mut r) | 1,
-                };
-                put64(c, CFG + CFG_BE, be);
-                put64(c, CFG + CFG_IFACE, iface);
-                let eval = if eval_on {
-                    if variant % 2 == 0 {
-                        1
-                    } else {
-                        0x0000_0001_0000_0000u64
-                    }
-                } else {
-                    0
-                };
-                put64(c, CFG + CFG_EVAL, eval);
-                let can_restart = if can_restart {
-                    if variant % 2 == 0 {
-                        1
-                    } else {
-                        0x0000_0001_0000_0000u64
-                    }
-                } else {
-                    0
-                };
-                put64(c, CFG + CFG_CAN_RESTART, can_restart);
+            put32(c, game_cfg + REPLAY_SINGLE, single as u32);
+            put32(c, game_cfg + REPLAY_LOCAL_PLAYER, p0);
+            if seed % 2 == 0 {
+                ssx3_game_base::replay::adopt_replay(c, game_cfg);
+            }
+            put32(c, race + AI_RIDER_COUNT, race_count as u32);
+            for i in 0..4u32 {
+                let rider = FIX + 0x2200 + 0x40 * i;
+                put32(c, race + AI_RIDERS + 4 * i, rider);
+                let data = FIX + 0x2400 + 0x40 * i;
+                put32(c, rider + RIDER_PLAYER_DATA, data);
                 put32(
                     c,
-                    RESTART_FLAG,
-                    if restart_flag != 0 {
-                        match variant % 3 {
-                            0 => 1,
-                            1 => 0x8000_0000,
-                            _ => r.next_u32() | 1,
-                        }
-                    } else {
-                        0
-                    },
+                    data + PLAYER_DATA_ACTIVE,
+                    ((active_mask >> i) & 1) as u32,
                 );
-                c.g[A0][0] = ptr_hi(self_, high_bits(&mut r, seed));
-                c.next_event = if seed % 2 == 0 { 0 } else { u64::MAX };
-            },
-        );
+            }
+            put32(c, gp.wrapping_sub(GP_APP), app);
+            for p in 0..4u32 {
+                let ready = (ready_mask >> p) & 1 != 0;
+                let o = FIX + 0x3100 + 0x20 * p;
+                let v = FIX + 0x3300 + 0x20 * p;
+                put32(c, app + APP_PLAYER_OBJECTS + 4 * p, o);
+                if ready {
+                    put32(c, o, v);
+                    put32(c, v, 1);
+                } else if variant % 2 == 0 {
+                    put32(c, o, 0);
+                } else {
+                    put32(c, o, v);
+                    put32(c, v, 0);
+                }
+            }
+            // Half the variants adopt the App's inputs (after every raw write), so the
+            // pad word is read from the typed object.
+            if (variant / 2) % 2 == 1 {
+                for p in 0..4u32 {
+                    let o = FIX + 0x3100 + 0x20 * p;
+                    c.note_block(o, 8);
+                    c.object::<ssx3_game_base::input::Input>(o);
+                }
+            }
+            for (i, &p) in pads.iter().enumerate() {
+                put64(c, CFG + CFG_PAD_TABLE + 8 * i as u32, p as u64);
+            }
+
+            let loading = if loading_nonzero {
+                let screen = FIX + 0x1800;
+                put32(c, screen + 0x8, if stopped { 1 } else { 0xffff_ffff });
+                screen
+            } else {
+                0
+            };
+            put32(c, gp.wrapping_sub(GP_LOADING_SCREEN), loading);
+            put32(c, gp.wrapping_sub(GP_NO_CONFIRM), no_confirm as u32);
+
+            let be = match variant % 3 {
+                0 => ptr_hi(FIX + 0x3a00, 0),
+                1 => ptr_hi(FIX + 0x3a10, 0xdead_beef_0000_0000),
+                _ => full64(&mut r) | 1,
+            };
+            let iface = match variant % 3 {
+                0 => ptr_hi(FIX + 0x3a20, 0),
+                1 => ptr_hi(FIX + 0x3a30, 0xffff_ffff_0000_0000),
+                _ => full64(&mut r) | 1,
+            };
+            put64(c, CFG + CFG_BE, be);
+            put64(c, CFG + CFG_IFACE, iface);
+            let eval = if eval_on {
+                if variant % 2 == 0 {
+                    1
+                } else {
+                    0x0000_0001_0000_0000u64
+                }
+            } else {
+                0
+            };
+            put64(c, CFG + CFG_EVAL, eval);
+            let can_restart = if can_restart {
+                if variant % 2 == 0 {
+                    1
+                } else {
+                    0x0000_0001_0000_0000u64
+                }
+            } else {
+                0
+            };
+            put64(c, CFG + CFG_CAN_RESTART, can_restart);
+            put32(
+                c,
+                RESTART_FLAG,
+                if restart_flag != 0 {
+                    match variant % 3 {
+                        0 => 1,
+                        1 => 0x8000_0000,
+                        _ => r.next_u32() | 1,
+                    }
+                } else {
+                    0
+                },
+            );
+            c.g[A0][0] = ptr_hi(self_, high_bits(&mut r, seed));
+            c.next_event = if seed % 2 == 0 { 0 } else { u64::MAX };
+        });
     }
 
     // --- AppModule_TryExitWhenLoaded. -------------------------------------------------------
@@ -2204,60 +2136,44 @@ mod tests {
     // whole self and returns its whole result; unequal values (99.999977, 1, -100, +0, -0)
     // return 0 without a call. Return values include high-word-only nonzero.
 
-    pair_result!(
-        old_try_exit_when_loaded,
-        new_try_exit_when_loaded,
-        ssx3_ee::s06::f_00231c70__generated,
-        a_app_module_try_exit_when_loaded
-    );
+    pair_result!(new_try_exit_when_loaded, a_app_module_try_exit_when_loaded);
 
     #[test]
     fn app_module_try_exit_when_loaded_boundary() {
-        fakes::boundary(
-            old_try_exit_when_loaded,
-            new_try_exit_when_loaded,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_TRY_EXIT_LOADED);
-                let gp = GAME_GP;
-                let loader = FIX + 0x1000;
-                let self_ = FIX + 0x1100;
-                put32(c, gp.wrapping_add(GP_TIMER_BLOCK), loader);
-                let progress = match seed % 8 {
-                    0 | 1 | 2 => 0x42c8_0000u32,
-                    3 => 0x42c7_ffff,
-                    4 => 0x3f80_0000,
-                    5 => 0xc2c8_0000,
-                    6 => 0x0000_0000,
-                    _ => 0x8000_0000,
-                };
-                put32(c, loader + 0x38, progress);
-                let exit = match seed % 3 {
-                    0 => 0u64,
-                    1 => 1,
-                    _ => 0x0000_0001_0000_0005u64,
-                };
-                put64(c, CFG + CFG_APP_EXIT, exit);
-                c.g[A0][0] = ptr_hi(self_, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_try_exit_when_loaded, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_TRY_EXIT_LOADED);
+            let gp = GAME_GP;
+            let loader = FIX + 0x1000;
+            let self_ = FIX + 0x1100;
+            put32(c, gp.wrapping_add(GP_TIMER_BLOCK), loader);
+            let progress = match seed % 8 {
+                0 | 1 | 2 => 0x42c8_0000u32,
+                3 => 0x42c7_ffff,
+                4 => 0x3f80_0000,
+                5 => 0xc2c8_0000,
+                6 => 0x0000_0000,
+                _ => 0x8000_0000,
+            };
+            put32(c, loader + 0x38, progress);
+            let exit = match seed % 3 {
+                0 => 0u64,
+                1 => 1,
+                _ => 0x0000_0001_0000_0005u64,
+            };
+            put64(c, CFG + CFG_APP_EXIT, exit);
+            c.g[A0][0] = ptr_hi(self_, high_bits(&mut r, seed));
+        });
     }
 
     // --- AppModule_ctor. --------------------------------------------------------------------
     // Leaf. Reads gp-0x51b8 fade before any store (including an aliased self == gp-0x51b8 seed),
     // stores zero at +8, vtable at +0, fade at +4, and returns whole self.
 
-    pair_result!(
-        old_app_module_ctor,
-        new_app_module_ctor,
-        ssx3_ee::s06::f_00231cd0__generated,
-        a_app_module_ctor
-    );
+    pair_result!(new_app_module_ctor, a_app_module_ctor);
 
     #[test]
     fn app_module_ctor_boundary() {
         fakes::boundary_mapped(
-            old_app_module_ctor,
             new_app_module_ctor,
             64,
             &|c, seed| {
@@ -2291,17 +2207,11 @@ mod tests {
     // --- PreStartScreen_ctor. ---------------------------------------------------------------
     // Leaf. Stores zero at +4, vtable at +0, zero at +8, and returns whole self.
 
-    pair_result!(
-        old_pre_start_screen_ctor,
-        new_pre_start_screen_ctor,
-        ssx3_ee::s06::f_00232328__generated,
-        a_pre_start_screen_ctor
-    );
+    pair_result!(new_pre_start_screen_ctor, a_pre_start_screen_ctor);
 
     #[test]
     fn pre_start_screen_ctor_boundary() {
         fakes::boundary_mapped(
-            old_pre_start_screen_ctor,
             new_pre_start_screen_ctor,
             64,
             &|c, seed| {
@@ -2319,16 +2229,11 @@ mod tests {
     // Straight line plus the six-word clear loop (event due for half the seeds): every seed
     // calls the current mode object's vtable slot with varied deltas and clears all six words.
 
-    pair_void!(
-        old_reset_mode,
-        new_reset_mode,
-        ssx3_ee::s06::f_002382d8__generated,
-        a_game_mode_man_reset_mode
-    );
+    pair_void!(new_reset_mode, a_game_mode_man_reset_mode);
 
     #[test]
     fn game_mode_man_reset_mode_boundary() {
-        fakes::boundary(old_reset_mode, new_reset_mode, 48, &|c, seed| {
+        fakes::boundary(new_reset_mode, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_RESET_MODE);
             let self_ = FIX + 0x1000;
             fill(c, &mut r, self_, 0x10 / 4);
@@ -2366,16 +2271,11 @@ mod tests {
     // unreachable for a positive PS2 float (the fixture records f12..f17 / a1/a2 of the virtual
     // calls and the rectangle/colour vectors in CFG RAM).
 
-    pair_result!(
-        old_render_fade,
-        new_render_fade,
-        ssx3_ee::s06::f_00231d60__generated,
-        a_app_module_render_fade
-    );
+    pair_result!(new_render_fade, a_app_module_render_fade);
 
     #[test]
     fn app_module_render_fade_boundary() {
-        fakes::boundary(old_render_fade, new_render_fade, 128, &|c, seed| {
+        fakes::boundary(new_render_fade, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_RENDER_FADE);
             c.hooks.miss = miss_render_fade;
             let gp = GAME_GP;
@@ -2436,16 +2336,11 @@ mod tests {
     // the four words are written in order 0x214, 0x218, 0x210, 0x21c, and virtual slot deltas
     // vary (including negative).
 
-    pair_void!(
-        old_save_state,
-        new_save_state,
-        ssx3_ee::s06::f_00231348__generated,
-        a_game_module_save_state
-    );
+    pair_void!(new_save_state, a_game_module_save_state);
 
     #[test]
     fn game_module_save_state_boundary() {
-        fakes::boundary(old_save_state, new_save_state, 48, &|c, seed| {
+        fakes::boundary(new_save_state, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SAVE_STATE);
             let self_ = FIX + 0x1000;
             let stream = FIX + 0x2000;

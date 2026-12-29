@@ -304,7 +304,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -341,11 +340,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let idx = next_call(c);
         if idx == c.bus.read32(CFG + CFG_UNWIND) {
@@ -359,11 +354,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcpy),
-                ssx3_ee::s15::f_004166f4__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcpy));
         }
         let idx = next_call(c);
         let dst = c.g[A0][0] as u32;
@@ -390,16 +381,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-            fake_strcpy,
-            prev_cell(fake_strcpy),
-        );
+        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+        hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -409,27 +392,104 @@ mod tests {
     // source constants from the ELF `.lit4` and random pre-filled tables (so the untouched 4-byte
     // padding words after each handle stay random on both sides). `v0` is saved to RESULT.
 
-    fn old_static_init(c: &mut Cpu) {
-        ssx3_ee::s07::f_00267468__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_static_init(c: &mut Cpu) {
         a_lobby_man_static_init(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
+    /// The `.lit4` constants that `LobbyMan_StaticInit` loads its colours from (69 words from
+    /// `gp - 0x4b70`): the colour and the component each one is, from [`LOBBY_COLORS`]. The
+    /// colours of 1.0, 0.5 and 0 are immediates in the old body.
+    const COLOR_CONSTANTS: [(usize, usize); 69] = [
+        (1, 0),
+        (2, 0),
+        (3, 0),
+        (3, 3),
+        (4, 0),
+        (5, 0),
+        (6, 0),
+        (6, 3),
+        (7, 0),
+        (8, 0),
+        (3, 1),
+        (3, 2),
+        (4, 1),
+        (4, 2),
+        (6, 1),
+        (6, 2),
+        (7, 1),
+        (8, 1),
+        (9, 0),
+        (9, 3),
+        (12, 3),
+        (8, 2),
+        (9, 1),
+        (9, 2),
+        (12, 2),
+        (21, 3),
+        (23, 0),
+        (21, 1),
+        (21, 2),
+        (22, 2),
+        (23, 1),
+        (23, 2),
+        (27, 3),
+        (29, 3),
+        (29, 1),
+        (32, 1),
+        (32, 2),
+        (28, 1),
+        (25, 2),
+        (26, 1),
+        (26, 2),
+        (27, 1),
+        (27, 2),
+        (28, 2),
+        (37, 0),
+        (38, 3),
+        (39, 3),
+        (41, 3),
+        (34, 1),
+        (38, 1),
+        (38, 2),
+        (39, 1),
+        (40, 2),
+        (41, 1),
+        (47, 3),
+        (48, 3),
+        (47, 1),
+        (48, 2),
+        (49, 2),
+        (50, 1),
+        (50, 2),
+        (52, 3),
+        (53, 3),
+        (51, 1),
+        (51, 2),
+        (52, 1),
+        (52, 2),
+        (53, 1),
+        (53, 2),
+    ];
+
+    fn color_constants(c: &mut Cpu) {
+        let first = crate::difftest::GAME_GP - 0x4b70;
+        for (at, &(color, component)) in (first..).step_by(4).zip(&COLOR_CONSTANTS) {
+            c.bus.write32(at, LOBBY_COLORS[color][component]);
+        }
+    }
+
     #[test]
     fn lobby_man_static_init_boundary() {
         fakes::boundary_mapped(
-            old_static_init,
             new_static_init,
             24,
             &|c, seed| {
                 let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
+                c.pc = 0x0026_7468;
                 elf_image(c);
+                color_constants(c);
                 fill(c, &mut r, LOBBY_COLOR_TABLE, 56 * 4);
                 fill(c, &mut r, LOBBY_HANDLES, 0x80 / 4);
                 c.bus.write64(RESULT, 0);
@@ -456,12 +516,6 @@ mod tests {
     // low pointer 4/8-byte aligned (the blob copy takes both ldl/ldr alignments), source strings
     // of varying length, and pre-filled copy memory. The old `v0` is saved whole to RESULT.
 
-    fn old_clone(c: &mut Cpu) {
-        ssx3_ee::s07::f_002687c0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_clone(c: &mut Cpu) {
         a_net_event10d_clone(c);
         let v = c.g[V0][0];
@@ -470,7 +524,7 @@ mod tests {
 
     #[test]
     fn net_event10d_clone_boundary() {
-        fakes::boundary(old_clone, new_clone, 64, &|c, seed| {
+        fakes::boundary(new_clone, 64, &|c, seed| {
             c.pc = 0x0026_87c0;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x687c0, 0);
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -521,7 +575,6 @@ mod tests {
 #[cfg(test)]
 mod reply_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{as_reply, boundary, setup, text};
     use ssx3_ee_rt::cpu::reg::{A2, A3};
 
@@ -541,6 +594,7 @@ mod reply_tests {
         let n = RANKS.len() as u32;
         boundary(old, typed, n * n, &|c, seed| {
             setup(c, seed, entry, 0x400);
+            crate::tags::data::lobby_data(c);
             as_reply(c);
             for (r, rank) in [(A2, seed % n), (A3, seed / n)] {
                 let padded = [&[b'9'; RANK_FIELD as usize][..], RANKS[rank as usize]].concat();
@@ -553,8 +607,16 @@ mod reply_tests {
     #[test]
     fn lobby_man_compare_rank_boundary() {
         let desc = a_lobby_man_compare_rank_desc;
-        compare_boundary(s06::f_00259400__generated, desc, 0x0025_9400);
+        compare_boundary(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            desc,
+            0x0025_9400,
+        );
         let asc = a_lobby_man_compare_rank_asc;
-        compare_boundary(s06::f_00259468__generated, asc, 0x0025_9468);
+        compare_boundary(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            asc,
+            0x0025_9468,
+        );
     }
 }

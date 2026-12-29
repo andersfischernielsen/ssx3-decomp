@@ -65,7 +65,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -80,14 +79,6 @@ mod tests {
     const OBJ: u32 = FX + 0x1000;
 
     const ENTRY: u32 = 0x0031_d5e8;
-
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s10::f_0031d5e8__generated(c);
-        let v = c.g[V0][0];
-        let pc = c.pc as u64;
-        c.bus.write64(RESULT, v);
-        c.bus.write64(RESULT_PC, pc);
-    }
 
     fn new_ctor(c: &mut Cpu) {
         a_c_csi_cubic_spline_ctor(c);
@@ -105,7 +96,6 @@ mod tests {
     #[test]
     fn c_csi_cubic_spline_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             256,
             &|c, seed| {

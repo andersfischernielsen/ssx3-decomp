@@ -822,7 +822,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     if unwinds(c) {
                         return;
@@ -836,7 +836,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -893,20 +893,13 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed with a script of random words, the stack
     /// window zeroed (the old body reads stack words it never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_unwinding(old, typed, entry, seeds, 0, fix)
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_unwinding(typed, entry, seeds, 0, fix)
     }
 
     /// `run`, with every fixture run `calls` more times, unwinding at each of its first `calls`
     /// calls in turn.
     fn run_unwinding(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -914,7 +907,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds * (calls + 1),
             &|c, n| {
@@ -1031,7 +1023,6 @@ mod tests {
     #[test]
     fn ai_update_race_time_limit_boundary() {
         run(
-            ssx3_ee::s00::f_0012bb20__generated,
             a_ai_update_race_time_limit,
             0x0012_bb20,
             SEEDS_LIMIT,
@@ -1087,7 +1078,6 @@ mod tests {
     #[test]
     fn rider_spin_sub_update_trick_boundary() {
         run_unwinding(
-            ssx3_ee::s01::f_001352a8__generated,
             a_rider_spin_sub_update_trick,
             0x0013_52a8,
             SEEDS_TRICK,

@@ -2982,15 +2982,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -3009,7 +3002,7 @@ mod tests {
         ($name:ident, $idx:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANSWER + 4 * $idx));
                 c.pc = c.g[RA][0] as u32;
@@ -3020,55 +3013,119 @@ mod tests {
     fake_callee!(
         fake_vsprintf,
         A_VSPRINTF,
-        ssx3_ee::s15::f_004186c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee!(fake_print, A_PRINT, ssx3_ee::s14::f_003e5d30__generated);
-    fake_callee!(fake_valid, A_VALID, ssx3_ee::s14::f_003e6240__generated);
-    fake_callee!(fake_lock, A_LOCK, ssx3_ee::s14::f_003e5700__generated);
-    fake_callee!(fake_unlock, A_UNLOCK, ssx3_ee::s14::f_003e5760__generated);
-    fake_callee!(fake_resize, A_RESIZE, ssx3_ee::s10::f_00319bd8__generated);
-    fake_callee!(fake_alloc, A_ALLOC, ssx3_ee::s06::f_00252980__generated);
-    fake_callee!(fake_resume, A_RESUME, ssx3_ee::s13::f_003ae958__generated);
-    fake_callee!(fake_pause, A_PAUSE, ssx3_ee::s13::f_003ae938__generated);
-    fake_callee!(fake_start, A_START, ssx3_ee::s13::f_003ae450__generated);
+    fake_callee!(
+        fake_print,
+        A_PRINT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_valid,
+        A_VALID,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_lock,
+        A_LOCK,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_unlock,
+        A_UNLOCK,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_resize,
+        A_RESIZE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_alloc,
+        A_ALLOC,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_resume,
+        A_RESUME,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_pause,
+        A_PAUSE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_start,
+        A_START,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_shutdown,
         A_SHUTDOWN,
-        ssx3_ee::s13::f_003ae300__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_frame_due,
         A_FRAME_DUE,
-        ssx3_ee::s13::f_003ae780__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee!(fake_decode, A_DECODE, ssx3_ee::s13::f_003ae6c8__generated);
-    fake_callee!(fake_release, A_RELEASE, ssx3_ee::s13::f_003b0680__generated);
-    fake_callee!(fake_delete, A_DELETE, ssx3_ee::s10::f_00317e50__generated);
+    fake_callee!(
+        fake_decode,
+        A_DECODE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_release,
+        A_RELEASE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_delete,
+        A_DELETE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_mem_free,
         A_MEM_FREE,
-        ssx3_ee::s10::f_00317e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee!(fake_create, A_CREATE, ssx3_ee::s06::f_00254368__generated);
-    fake_callee!(fake_ctor, A_CTOR, ssx3_ee::s06::f_00254410__generated);
-    fake_callee!(fake_hooks, A_HOOKS, ssx3_ee::s06::f_00253aa0__generated);
-    fake_callee!(fake_init, A_INIT, ssx3_ee::s06::f_00253390__generated);
-    fake_callee!(fake_close, A_CLOSE, ssx3_ee::s06::f_002535f8__generated);
+    fake_callee!(
+        fake_create,
+        A_CREATE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_ctor,
+        A_CTOR,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_hooks,
+        A_HOOKS,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_init,
+        A_INIT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_close,
+        A_CLOSE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_start_playback,
         A_START_PLAYBACK,
-        ssx3_ee::s06::f_002536c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `AV_Player_IsAudioDone(player)`: the first `POLL_K` calls answer 0, then the slot's
     /// answer (the poll of the flush wait, and the audio check of the update).
     fn fake_audio_done(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_audio_done),
-                ssx3_ee::s13::f_003ae860__generated,
-            );
+            return fall_back(c, prev_cell(fake_audio_done));
         }
         let n = c.bus.read32(POLL_N);
         c.bus.write32(POLL_N, n + 1);
@@ -3086,10 +3143,10 @@ mod tests {
     fn arm(c: &mut Cpu, r: &mut Rng) {
         macro_rules! slots {
             ($(($sh:ident, $name:ident, $fake:ident)),* $(,)?) => {
-                [$((std::ptr::addr_of_mut!(ssx3_ee::$sh::$name), $fake as fn(&mut Cpu))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu), prev_cell($fake))),*]
             };
         }
-        let table: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 23] = slots![
+        let table: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 23] = slots![
             (s15, OVERRIDE_004186C8, fake_vsprintf),
             (s14, OVERRIDE_003E5D30, fake_print),
             (s14, OVERRIDE_003E6240, fake_valid),
@@ -3114,8 +3171,8 @@ mod tests {
             (s06, OVERRIDE_002535F8, fake_close),
             (s06, OVERRIDE_002536C8, fake_start_playback),
         ];
-        for (slot, f) in table {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in table {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(POLL_N, 0);
@@ -3133,26 +3190,19 @@ mod tests {
     /// two calls (`vsprintf(buf, fmt, va)`, `print(2, buf)`) carry the same arguments.
     #[test]
     fn mem_debug_printf_boundary() {
-        run(
-            ssx3_ee::s06::f_00251f68__generated,
-            a_mem_debug_printf,
-            0x0025_1f68,
-            SEEDS,
-            &|c, r, _| {
-                arm(c, r);
-                let fmt = DATA + 0x7000 + 4 * (r.next_u32() % 64);
-                args(c, &[fmt]);
-            },
-        );
+        run(a_mem_debug_printf, 0x0025_1f68, SEEDS, &|c, r, _| {
+            arm(c, r);
+            let fmt = DATA + 0x7000 + 4 * (r.next_u32() % 64);
+            args(c, &[fmt]);
+        });
     }
 
     /// The pointer check answers 0 (error), then nonzero with `"BF"`, `"BS"`, another magic
     /// and zero (error).
     #[test]
     fn mem_is_valid_block_link_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00252248__generated);
         store_v0!(t, a_mem_is_valid_block_link);
-        run(o, t, 0x0025_2248, SEEDS, &|c, r, _| {
+        run(t, 0x0025_2248, SEEDS, &|c, r, _| {
             arm(c, r);
             let p = DATA + 0x1000 + 2 * (r.next_u32() % 32);
             let magic = pick(r, &[0x4246, 0x4253, 0x1234, 0, 0x4254]);
@@ -3168,9 +3218,8 @@ mod tests {
     /// word is read unaligned.
     #[test]
     fn mem_get_block_tag_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00252660__generated);
         store_v0!(t, a_mem_get_block_tag);
-        run(o, t, 0x0025_2660, SEEDS, &|c, r, _| {
+        run(t, 0x0025_2660, SEEDS, &|c, r, _| {
             let p = DATA + 0x1100 + 4 * (r.next_u32() % 16);
             noise(c, r, DATA + 0x1000, 0x400);
             let ty = pick(r, &[0x800, 0, 0x7ff, 0xffff, 0x1800]);
@@ -3185,9 +3234,8 @@ mod tests {
     /// result.
     #[test]
     fn mem_resize_block_locked_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002526b8__generated);
         store_v0!(t, a_mem_resize_block_locked);
-        run(o, t, 0x0025_26b8, SEEDS, &|c, r, _| {
+        run(t, 0x0025_26b8, SEEDS, &|c, r, _| {
             arm(c, r);
             args(c, &[r.next_u32(), r.next_u32()]);
         });
@@ -3196,9 +3244,8 @@ mod tests {
     /// The call to `MEM_AllocNamedAligned(name, size, 0x80, 0)` and its result.
     #[test]
     fn mem_alloc_named128_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00252fa0__generated);
         store_v0!(t, a_mem_alloc_named128);
-        run(o, t, 0x0025_2fa0, SEEDS, &|c, r, _| {
+        run(t, 0x0025_2fa0, SEEDS, &|c, r, _| {
             arm(c, r);
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -3210,7 +3257,6 @@ mod tests {
     #[test]
     fn vid_engine_player_init_open_params_boundary() {
         run(
-            ssx3_ee::s06::f_00253390__generated,
             a_vid_engine_player_init_open_params,
             0x0025_3390,
             SEEDS,
@@ -3225,9 +3271,8 @@ mod tests {
     /// cleared words; the result is the player.
     #[test]
     fn vid_engine_player_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002533c8__generated);
         store_v0!(t, a_vid_engine_player_ctor);
-        run(o, t, 0x0025_33c8, SEEDS, &|c, r, _| {
+        run(t, 0x0025_33c8, SEEDS, &|c, r, _| {
             arm(c, r);
             noise(c, r, PLAYER, 0x60);
             args(c, &[PLAYER]);
@@ -3237,18 +3282,12 @@ mod tests {
     /// `flags` with bit 0 clear and set (the delete).
     #[test]
     fn vid_engine_player_dtor_boundary() {
-        run(
-            ssx3_ee::s06::f_00253418__generated,
-            a_vid_engine_player_dtor,
-            0x0025_3418,
-            SEEDS,
-            &|c, r, _| {
-                arm(c, r);
-                noise(c, r, PLAYER, 0x60);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                args(c, &[PLAYER, flags]);
-            },
-        );
+        run(a_vid_engine_player_dtor, 0x0025_3418, SEEDS, &|c, r, _| {
+            arm(c, r);
+            noise(c, r, PLAYER, 0x60);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            args(c, &[PLAYER, flags]);
+        });
     }
 
     /// With and without a decoder, a sink and a new-frame flag; a pending frame or none; the
@@ -3256,7 +3295,6 @@ mod tests {
     #[test]
     fn vid_engine_player_close_boundary() {
         run(
-            ssx3_ee::s06::f_002535f8__generated,
             a_vid_engine_player_close,
             0x0025_35f8,
             SEEDS,
@@ -3291,7 +3329,6 @@ mod tests {
     #[test]
     fn vid_engine_player_start_playback_boundary() {
         run(
-            ssx3_ee::s06::f_002536c8__generated,
             a_vid_engine_player_start_playback,
             0x0025_36c8,
             SEEDS,
@@ -3314,9 +3351,8 @@ mod tests {
     /// A movie open (starts, 1) and none (0).
     #[test]
     fn vid_engine_player_play_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00253860__generated);
         store_v0!(t, a_vid_engine_player_play);
-        run(o, t, 0x0025_3860, SEEDS, &|c, r, _| {
+        run(t, 0x0025_3860, SEEDS, &|c, r, _| {
             arm(c, r);
             noise(c, r, PLAYER, 0x60);
             let av = pick(r, &[0, AV, 0x1234]);
@@ -3331,7 +3367,6 @@ mod tests {
     #[test]
     fn vid_engine_player_update_boundary() {
         run(
-            ssx3_ee::s06::f_00253938__generated,
             a_vid_engine_player_update,
             0x0025_3938,
             SEEDS,
@@ -3363,7 +3398,6 @@ mod tests {
     #[test]
     fn vid_engine_player_pause_boundary() {
         run(
-            ssx3_ee::s06::f_002539e0__generated,
             a_vid_engine_player_pause,
             0x0025_39e0,
             SEEDS,
@@ -3383,7 +3417,6 @@ mod tests {
     #[test]
     fn vid_engine_player_resume_boundary() {
         run(
-            ssx3_ee::s06::f_00253a40__generated,
             a_vid_engine_player_resume,
             0x0025_3a40,
             SEEDS,
@@ -3403,7 +3436,6 @@ mod tests {
     #[test]
     fn vid_engine_install_mem_hooks_boundary() {
         run(
-            ssx3_ee::s06::f_00253aa0__generated,
             a_vid_engine_install_mem_hooks,
             0x0025_3aa0,
             SEEDS,
@@ -3419,9 +3451,8 @@ mod tests {
     /// rounds up).
     #[test]
     fn vd_floor_log2_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00254350__generated);
         store_v0!(t, a_vd_floor_log2);
-        run(o, t, 0x0025_4350, 600, &|c, r, seed| {
+        run(t, 0x0025_4350, 600, &|c, r, seed| {
             let x = match seed % 6 {
                 0 => 1u32 << (r.next_u32() % 31),
                 1 => (1u32 << (r.next_u32() % 31)).wrapping_sub(1),
@@ -3438,9 +3469,8 @@ mod tests {
     /// constructor with the layer in `t0`; the result is the constructor's.
     #[test]
     fn vd_create_texture_sink_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00254368__generated);
         store_v0!(t, a_vd_create_texture_sink);
-        run(o, t, 0x0025_4368, SEEDS, &|c, r, _| {
+        run(t, 0x0025_4368, SEEDS, &|c, r, _| {
             arm(c, r);
             put32(c, RCMP_SYS + RCMP_ALLOC, NO1);
             let random = r.next_u32();
@@ -3454,7 +3484,6 @@ mod tests {
     #[test]
     fn vd_texture_sink_set_frame_size_boundary() {
         run(
-            ssx3_ee::s06::f_002543f0__generated,
             a_vd_texture_sink_set_frame_size,
             0x0025_43f0,
             SEEDS,
@@ -3470,69 +3499,57 @@ mod tests {
     /// nowhere.
     #[test]
     fn vd_texture_sink_dtor_boundary() {
-        run(
-            ssx3_ee::s06::f_002547b8__generated,
-            a_vd_texture_sink_dtor,
-            0x0025_47b8,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c, r);
-                noise(c, r, SINK, 0x60);
-                noise(c, r, BUFS, 0x80);
-                let count = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff, 0x8000_0000]);
-                put32(c, SINK + S_BUFFER_COUNT, count);
-                put32(c, SINK + S_BUFFERS, if seed % 5 == 0 { 0 } else { ARR });
-                let frame = pick(r, &[0, 0x1234_0000]);
-                put32(c, SINK + S_FRAME, frame);
-                for i in 0..4 {
-                    let b = if r.next_u32() % 4 == 0 {
-                        0
-                    } else {
-                        BUFS + 0x20 * i
-                    };
-                    put32(c, ARR + 4 * i, b);
-                }
-                put32(c, GRAPHICS_MAN, DEV);
-                put32(c, DEV + DEVICE_VTABLE, VT_DEV);
-                let d = delta(r);
-                slot(c, VT_DEV, 8 * DEVICE_SLOT_RELEASE, d, NO1);
-                put32(c, RCMP_SYS + RCMP_FREE, NO2);
-                let flags = pick(r, &[0, 1, 2, 3]);
-                args(c, &[SINK, flags]);
-            },
-        );
+        run(a_vd_texture_sink_dtor, 0x0025_47b8, SEEDS, &|c, r, seed| {
+            arm(c, r);
+            noise(c, r, SINK, 0x60);
+            noise(c, r, BUFS, 0x80);
+            let count = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff, 0x8000_0000]);
+            put32(c, SINK + S_BUFFER_COUNT, count);
+            put32(c, SINK + S_BUFFERS, if seed % 5 == 0 { 0 } else { ARR });
+            let frame = pick(r, &[0, 0x1234_0000]);
+            put32(c, SINK + S_FRAME, frame);
+            for i in 0..4 {
+                let b = if r.next_u32() % 4 == 0 {
+                    0
+                } else {
+                    BUFS + 0x20 * i
+                };
+                put32(c, ARR + 4 * i, b);
+            }
+            put32(c, GRAPHICS_MAN, DEV);
+            put32(c, DEV + DEVICE_VTABLE, VT_DEV);
+            let d = delta(r);
+            slot(c, VT_DEV, 8 * DEVICE_SLOT_RELEASE, d, NO1);
+            put32(c, RCMP_SYS + RCMP_FREE, NO2);
+            let flags = pick(r, &[0, 1, 2, 3]);
+            args(c, &[SINK, flags]);
+        });
     }
 
     /// The device's completion poll (`AV_Player_IsAudioDone`, scripted) answers after 0 to 3
     /// rounds; a pending frame or none.
     #[test]
     fn vd_texture_sink_flush_boundary() {
-        run(
-            ssx3_ee::s06::f_00254dc0__generated,
-            a_vd_texture_sink_flush,
-            0x0025_4dc0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c, r);
-                noise(c, r, SINK, 0x60);
-                put32(c, SINK + S_DEVICE, DEV);
-                put32(c, DEV + DEVICE_VTABLE, VT_DEV);
-                let d = delta(r);
-                slot(
-                    c,
-                    VT_DEV,
-                    8 * DEVICE_SLOT_COMPLETE,
-                    d,
-                    AV_PLAYER_IS_AUDIO_DONE,
-                );
-                put32(c, ANSWER + 4 * A_AUDIO_DONE, 1);
-                let k = r.next_u32() % 4;
-                put32(c, POLL_K, k);
-                let frame = pick(r, &[0, 0x1234_0000]);
-                put32(c, SINK + S_FRAME, frame);
-                args(c, &[SINK]);
-            },
-        );
+        run(a_vd_texture_sink_flush, 0x0025_4dc0, SEEDS, &|c, r, _| {
+            arm(c, r);
+            noise(c, r, SINK, 0x60);
+            put32(c, SINK + S_DEVICE, DEV);
+            put32(c, DEV + DEVICE_VTABLE, VT_DEV);
+            let d = delta(r);
+            slot(
+                c,
+                VT_DEV,
+                8 * DEVICE_SLOT_COMPLETE,
+                d,
+                AV_PLAYER_IS_AUDIO_DONE,
+            );
+            put32(c, ANSWER + 4 * A_AUDIO_DONE, 1);
+            let k = r.next_u32() % 4;
+            put32(c, POLL_K, k);
+            let frame = pick(r, &[0, 0x1234_0000]);
+            put32(c, SINK + S_FRAME, frame);
+            args(c, &[SINK]);
+        });
     }
 
     // ===========================================================================================
@@ -3555,7 +3572,7 @@ mod tests {
         ($name:ident, $idx:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE2) != MAGIC2 {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANSWER2 + 4 * $idx));
                 c.pc = c.g[RA][0] as u32;
@@ -3566,27 +3583,47 @@ mod tests {
     fake_callee2!(
         fake_av_file,
         A2_AV_FILE,
-        ssx3_ee::s13::f_003ade08__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee2!(fake_av_mem, A2_AV_MEM, ssx3_ee::s13::f_003addc0__generated);
-    fake_callee2!(fake_filter, A2_FILTER, ssx3_ee::s12::f_0037d090__generated);
-    fake_callee2!(fake_open, A2_OPEN, ssx3_ee::s06::f_002534a8__generated);
-    fake_callee2!(fake_draw, A2_DRAW, ssx3_ee::s06::f_002548d0__generated);
-    fake_callee2!(fake_static, A2_STATIC, ssx3_ee::s06::f_00253b58__generated);
+    fake_callee2!(
+        fake_av_mem,
+        A2_AV_MEM,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee2!(
+        fake_filter,
+        A2_FILTER,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee2!(
+        fake_open,
+        A2_OPEN,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee2!(
+        fake_draw,
+        A2_DRAW,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee2!(
+        fake_static,
+        A2_STATIC,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee2!(
         fake_memman_free,
         A2_MEM_FREE,
-        ssx3_ee::s06::f_002523a8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// Hook the second list's fakes and gate them on for this machine.
     fn arm2(c: &mut Cpu, r: &mut Rng) {
         macro_rules! slots {
             ($(($sh:ident, $name:ident, $fake:ident)),* $(,)?) => {
-                [$((std::ptr::addr_of_mut!(ssx3_ee::$sh::$name), $fake as fn(&mut Cpu))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu), prev_cell($fake))),*]
             };
         }
-        let table: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = slots![
+        let table: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = slots![
             (s13, OVERRIDE_003ADE08, fake_av_file),
             (s13, OVERRIDE_003ADDC0, fake_av_mem),
             (s12, OVERRIDE_0037D090, fake_filter),
@@ -3595,8 +3632,8 @@ mod tests {
             (s06, OVERRIDE_00253B58, fake_static),
             (s06, OVERRIDE_002523A8, fake_memman_free),
         ];
-        for (slot, f) in table {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in table {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE2, MAGIC2);
         for i in 0..ANSWERS2 {
@@ -3703,14 +3740,8 @@ mod tests {
     }
 
     /// Like [`run`], with the miss hook of [`miss2`] and a clean stack window.
-    fn run2(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run(old, typed, entry, seeds, &|c, r, seed| {
+    fn run2(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run(typed, entry, seeds, &|c, r, seed| {
             c.hooks.miss = miss2;
             zero_stack(c);
             fix(c, r, seed);
@@ -3743,9 +3774,8 @@ mod tests {
     /// The words over random contents; the result is `self`.
     #[test]
     fn c_dsock_channel_base_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002557e0__generated);
         store_v0!(t, a_c_dsock_channel_base_ctor);
-        run(o, t, 0x0025_57e0, SEEDS, &|c, r, _| {
+        run(t, 0x0025_57e0, SEEDS, &|c, r, _| {
             noise(c, r, SINK, 0x20);
             args(c, &[SINK]);
         });
@@ -3754,24 +3784,17 @@ mod tests {
     /// `flags` with bit 0 clear and set; `a2`, `a3` stay scrambled and pass through.
     #[test]
     fn vd_sink_base_dtor_boundary() {
-        run(
-            ssx3_ee::s06::f_00255638__generated,
-            a_vd_sink_base_dtor,
-            0x0025_5638,
-            SEEDS,
-            &|c, r, _| {
-                arm(c, r);
-                noise(c, r, SINK, 0x20);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                args(c, &[SINK, flags]);
-            },
-        );
+        run(a_vd_sink_base_dtor, 0x0025_5638, SEEDS, &|c, r, _| {
+            arm(c, r);
+            noise(c, r, SINK, 0x20);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            args(c, &[SINK, flags]);
+        });
     }
 
     #[test]
     fn c_d_sock_channel_base_dtor_boundary() {
         run(
-            ssx3_ee::s06::f_00255800__generated,
             a_c_d_sock_channel_base_dtor,
             0x0025_5800,
             SEEDS,
@@ -3788,7 +3811,6 @@ mod tests {
     #[test]
     fn c_dsock_channel_set_open_boundary() {
         run(
-            ssx3_ee::s06::f_00255830__generated,
             a_c_dsock_channel_set_open,
             0x0025_5830,
             SEEDS,
@@ -3803,7 +3825,6 @@ mod tests {
     #[test]
     fn c_dsock_channel_reset_state_boundary() {
         run(
-            ssx3_ee::s06::f_00255840__generated,
             a_c_dsock_channel_reset_state,
             0x0025_5840,
             SEEDS,
@@ -3823,9 +3844,8 @@ mod tests {
     /// the result is the open's.
     #[test]
     fn vid_engine_player_reopen_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00253460__generated);
         store_v0!(t, a_vid_engine_player_reopen);
-        run(o, t, 0x0025_3460, SEEDS, &|c, r, _| {
+        run(t, 0x0025_3460, SEEDS, &|c, r, _| {
             arm(c, r);
             arm2(c, r);
             zero_stack(c);
@@ -3839,9 +3859,8 @@ mod tests {
     /// player's (the two ranges disjoint).
     #[test]
     fn vid_engine_player_open_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002534a8__generated);
         store_v0!(t, a_vid_engine_player_open);
-        run(o, t, 0x0025_34a8, SEEDS, &|c, r, seed| {
+        run(t, 0x0025_34a8, SEEDS, &|c, r, seed| {
             arm(c, r);
             arm2(c, r);
             zero_stack(c);
@@ -3925,7 +3944,7 @@ mod tests {
         ($name:ident, $target:expr, $argc:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(OPEN_GATE) != OPEN_MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 open_params_call(c, $target, $argc);
             }
@@ -3936,47 +3955,51 @@ mod tests {
         fake_open_params_close,
         PLAYER_CLOSE,
         1,
-        ssx3_ee::s06::f_002535f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_open_params!(
         fake_open_params_alloc,
         HOOK_ALLOC_FN,
         5,
-        ssx3_ee::s06::f_00253ad0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_open_params!(
         fake_open_params_file,
         AV_PLAYER_OPEN_FILE,
         7,
-        ssx3_ee::s13::f_003ade08__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_open_params!(
         fake_open_params_mem,
         AV_PLAYER_OPEN_MEM,
         5,
-        ssx3_ee::s13::f_003addc0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn open_params_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, p: u32) {
-        for (slot, f) in [
+        for (slot, f, prev) in [
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_002535F8),
+                0x0025_35f8,
                 fake_open_params_close as fn(&mut Cpu),
+                prev_cell(fake_open_params_close),
             ),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00253AD0),
+                0x0025_3ad0,
                 fake_open_params_alloc as fn(&mut Cpu),
+                prev_cell(fake_open_params_alloc),
             ),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ADE08),
+                0x003a_de08,
                 fake_open_params_file as fn(&mut Cpu),
+                prev_cell(fake_open_params_file),
             ),
             (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ADDC0),
+                0x003a_ddc0,
                 fake_open_params_mem as fn(&mut Cpu),
+                prev_cell(fake_open_params_mem),
             ),
         ] {
-            hook(slot, f, prev_cell(f));
+            hook(slot, f, prev);
         }
         put32(c, OPEN_GATE, OPEN_MAGIC);
         put32(c, OPEN_UNWIND, (seed % 4).wrapping_sub(1));
@@ -4016,9 +4039,8 @@ mod tests {
     /// replace the input, allocation changes live fields, and each of the three calls unwinds.
     #[test]
     fn vid_engine_player_open_alias_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002534a8__generated);
         store_v0!(t, a_vid_engine_player_open);
-        run(o, t, PLAYER_OPEN, SEEDS, &|c, r, seed| {
+        run(t, PLAYER_OPEN, SEEDS, &|c, r, seed| {
             let p = [
                 PARAMS,
                 PLAYER - 0x10,
@@ -4051,7 +4073,6 @@ mod tests {
     /// changed by allocation, and all three unwind points, against the real pointer consumer.
     #[test]
     fn vid_engine_player_open_value_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002534a8__generated);
         fn t(c: &mut Cpu) {
             let ra = c.g[RA][0];
             let this = arg(c, 0);
@@ -4064,7 +4085,6 @@ mod tests {
             put32(c, RES, result);
         }
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| {
@@ -4112,7 +4132,6 @@ mod tests {
     #[test]
     fn vid_engine_player_render_boundary() {
         run(
-            ssx3_ee::s06::f_00253890__generated,
             a_vid_engine_player_render,
             0x0025_3890,
             256,
@@ -4142,9 +4161,8 @@ mod tests {
     /// `MEM_Free(p)` with the other argument registers passing through.
     #[test]
     fn vid_engine_mem_free_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00253af8__generated);
         store_v0!(t, a_vid_engine_mem_free);
-        run(o, t, 0x0025_3af8, SEEDS, &|c, r, _| {
+        run(t, 0x0025_3af8, SEEDS, &|c, r, _| {
             arm2(c, r);
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -4153,18 +4171,16 @@ mod tests {
     /// Random arguments: the result is `fmt`, nothing else observable.
     #[test]
     fn vid_engine_debug_printf_stub_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00253b18__generated);
         store_v0!(t, a_debug_printf_stub);
-        run(o, t, 0x0025_3b18, SEEDS, &|c, r, _| {
+        run(t, 0x0025_3b18, SEEDS, &|c, r, _| {
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
     }
 
     #[test]
     fn vd_debug_printf_stub_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00254e20__generated);
         store_v0!(t, a_debug_printf_stub);
-        run(o, t, 0x0025_4e20, SEEDS, &|c, r, _| {
+        run(t, 0x0025_4e20, SEEDS, &|c, r, _| {
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
     }
@@ -4173,7 +4189,6 @@ mod tests {
     #[test]
     fn vid_engine_player_global_ctors_boundary() {
         run(
-            ssx3_ee::s06::f_00254330__generated,
             a_vid_engine_player_global_ctors,
             0x0025_4330,
             SEEDS,
@@ -4189,7 +4204,6 @@ mod tests {
     #[test]
     fn vd_texture_sink_set_frame_rate_boundary() {
         run(
-            ssx3_ee::s06::f_00254400__generated,
             a_vd_texture_sink_set_frame_rate,
             0x0025_4400,
             SEEDS,
@@ -4207,9 +4221,8 @@ mod tests {
     /// result is the sink; height 0 halts only the typed side (not tested).
     #[test]
     fn vd_texture_sink_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00254410__generated);
         store_v0!(t, a_vd_texture_sink_ctor);
-        run2(o, t, 0x0025_4410, SEEDS, &|c, r, seed| {
+        run2(t, 0x0025_4410, SEEDS, &|c, r, seed| {
             arm2(c, r);
             script(c, r);
             device(c, r);
@@ -4235,7 +4248,6 @@ mod tests {
     #[test]
     fn vd_texture_sink_draw_frame_boundary() {
         run2(
-            ssx3_ee::s06::f_002548d0__generated,
             a_vd_texture_sink_draw_frame,
             0x0025_48d0,
             SEEDS,
@@ -4278,7 +4290,6 @@ mod tests {
     #[test]
     fn vd_texture_sink_upload_frame_boundary() {
         run2(
-            ssx3_ee::s06::f_00254c48__generated,
             a_vd_texture_sink_upload_frame,
             0x0025_4c48,
             SEEDS,
@@ -4311,9 +4322,8 @@ mod tests {
     /// The draw call with the four argument registers passing through.
     #[test]
     fn vd_texture_sink_redraw_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00254da0__generated);
         store_v0!(t, a_vd_texture_sink_redraw);
-        run(o, t, 0x0025_4da0, SEEDS, &|c, r, _| {
+        run(t, 0x0025_4da0, SEEDS, &|c, r, _| {
             arm2(c, r);
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -4323,9 +4333,8 @@ mod tests {
     /// table's memory type.
     #[test]
     fn vd_alloc_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00255670__generated);
         store_v0!(t, a_vd_alloc);
-        run(o, t, 0x0025_5670, SEEDS, &|c, r, _| {
+        run(t, 0x0025_5670, SEEDS, &|c, r, _| {
             put32(c, RCMP_SYS + RCMP_ALLOC, NO1);
             let random = r.next_u32();
             let mem_dir = pick(r, &[0x400, 0, random]);
@@ -4336,9 +4345,8 @@ mod tests {
 
     #[test]
     fn vd_alloc_2_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002556b0__generated);
         store_v0!(t, a_vd_alloc);
-        run(o, t, 0x0025_56b0, SEEDS, &|c, r, _| {
+        run(t, 0x0025_56b0, SEEDS, &|c, r, _| {
             put32(c, RCMP_SYS + RCMP_ALLOC, NO1);
             let random = r.next_u32();
             let mem_dir = pick(r, &[0x400, 0, random]);
@@ -4350,9 +4358,8 @@ mod tests {
     /// The free hook (a function nowhere) with all four argument registers passing through.
     #[test]
     fn vd_free_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00255750__generated);
         store_v0!(t, a_vd_free);
-        run(o, t, 0x0025_5750, SEEDS, &|c, r, _| {
+        run(t, 0x0025_5750, SEEDS, &|c, r, _| {
             put32(c, RCMP_SYS + RCMP_FREE, NO2);
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -4383,7 +4390,7 @@ mod tests {
         ($name:ident, $idx:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE3) != MAGIC3 {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANSWER3 + 4 * $idx));
                 c.pc = c.g[RA][0] as u32;
@@ -4391,57 +4398,65 @@ mod tests {
         };
     }
 
-    fake_callee3!(fake_link_send, A3_SEND, ssx3_ee::s14::f_003e6c80__generated);
+    fake_callee3!(
+        fake_link_send,
+        A3_SEND,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee3!(
         fake_util_create,
         A3_UTIL_CREATE,
-        ssx3_ee::s14::f_003e6e08__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_util_connect,
         A3_UTIL_CONNECT,
-        ssx3_ee::s14::f_003e6f40__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_link_destroy,
         A3_LINK_DESTROY,
-        ssx3_ee::s14::f_003e67f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_util_destroy,
         A3_UTIL_DESTROY,
-        ssx3_ee::s14::f_003e6e70__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_util_complete,
         A3_UTIL_COMPLETE,
-        ssx3_ee::s14::f_003e6fc8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_link_create,
         A3_LINK_CREATE,
-        ssx3_ee::s14::f_003e66f0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_link_status,
         A3_LINK_STATUS,
-        ssx3_ee::s14::f_003e6958__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_sprintf,
         A3_SPRINTF,
-        ssx3_ee::s15::f_00417828__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_vd_static,
         A3_VD_STATIC,
-        ssx3_ee::s06::f_00254e60__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee3!(fake_yield, A3_YIELD, ssx3_ee::s14::f_003e5398__generated);
+    fake_callee3!(
+        fake_yield,
+        A3_YIELD,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee3!(
         fake_service,
         A3_SERVICE,
-        ssx3_ee::s14::f_003e5928__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The packet script of `NetGameLinkRecv`: call `n` reads the 16-byte entry `n` at `PKT`
@@ -4452,11 +4467,7 @@ mod tests {
 
     fn fake_link_recv(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC3 {
-            return fall_back(
-                c,
-                prev_cell(fake_link_recv),
-                ssx3_ee::s14::f_003e6b10__generated,
-            );
+            return fall_back(c, prev_cell(fake_link_recv));
         }
         let n = c.bus.read32(PKT_N);
         c.bus.write32(PKT_N, n + 1);
@@ -4483,10 +4494,10 @@ mod tests {
     fn arm3(c: &mut Cpu, r: &mut Rng) {
         macro_rules! slots {
             ($(($sh:ident, $name:ident, $fake:ident)),* $(,)?) => {
-                [$((std::ptr::addr_of_mut!(ssx3_ee::$sh::$name), $fake as fn(&mut Cpu))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu), prev_cell($fake))),*]
             };
         }
-        let table: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 13] = slots![
+        let table: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 13] = slots![
             (s14, OVERRIDE_003E6B10, fake_link_recv),
             (s14, OVERRIDE_003E6C80, fake_link_send),
             (s14, OVERRIDE_003E6E08, fake_util_create),
@@ -4501,8 +4512,8 @@ mod tests {
             (s14, OVERRIDE_003E5398, fake_yield),
             (s14, OVERRIDE_003E5928, fake_service),
         ];
-        for (slot, f) in table {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in table {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE3, MAGIC3);
         for i in 0..ANSWERS3 {
@@ -4600,24 +4611,17 @@ mod tests {
     /// The video static initializer called with `(1, 0xffff)`, `a2`, `a3` random.
     #[test]
     fn vd_global_ctors_boundary() {
-        run(
-            ssx3_ee::s06::f_002557c0__generated,
-            a_vd_global_ctors,
-            0x0025_57c0,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c, r);
-                args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
-            },
-        );
+        run(a_vd_global_ctors, 0x0025_57c0, SEEDS, &|c, r, _| {
+            arm3(c, r);
+            args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
+        });
     }
 
     /// The free hook (a function nowhere) with all four argument registers passing through.
     #[test]
     fn vd_free_2_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00255778__generated);
         store_v0!(t, a_vd_free_2);
-        run(o, t, 0x0025_5778, SEEDS, &|c, r, _| {
+        run(t, 0x0025_5778, SEEDS, &|c, r, _| {
             put32(c, RCMP_SYS + RCMP_FREE, NO2);
             args(c, &[r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()]);
         });
@@ -4627,9 +4631,8 @@ mod tests {
     /// runs for real; the result is `self`.
     #[test]
     fn c_dsock_channel_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00256698__generated);
         store_v0!(t, a_c_dsock_channel_ctor);
-        run(o, t, 0x0025_6698, SEEDS, &|c, r, _| {
+        run(t, 0x0025_6698, SEEDS, &|c, r, _| {
             noise(c, r, CHAN, 0x40);
             dsock_floats(c);
             args(c, &[CHAN, r.next_u32(), r.next_u32(), r.next_u32()]);
@@ -4640,21 +4643,15 @@ mod tests {
     /// and utility handles), `flags` with bit 0 clear and set (the delete hook).
     #[test]
     fn c_dsock_channel_dtor_boundary() {
-        run(
-            ssx3_ee::s06::f_002566e8__generated,
-            a_c_dsock_channel_dtor,
-            0x0025_66e8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c, r);
-                arm3(c, r);
-                zero_stack(c);
-                let state = pick(r, &[0, 1, 2, 3]);
-                channel(c, r, state);
-                let flags = pick(r, &[0, 1, 2, 3]);
-                args(c, &[CHAN, flags, r.next_u32(), r.next_u32()]);
-            },
-        );
+        run(a_c_dsock_channel_dtor, 0x0025_66e8, SEEDS, &|c, r, _| {
+            arm(c, r);
+            arm3(c, r);
+            zero_stack(c);
+            let state = pick(r, &[0, 1, 2, 3]);
+            channel(c, r, state);
+            let flags = pick(r, &[0, 1, 2, 3]);
+            args(c, &[CHAN, flags, r.next_u32(), r.next_u32()]);
+        });
     }
 
     /// Connected and not; scripts of one to three packets: results 1, 5, 0 (empty link), -1,
@@ -4662,9 +4659,8 @@ mod tests {
     /// 0, 4, 0x10, 0x40, 0x100, -1 (too long: dropped, next packet).
     #[test]
     fn c_dsock_channel_recv_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00256730__generated);
         store_v0!(t, a_c_dsock_channel_recv);
-        run(o, t, 0x0025_6730, 300, &|c, r, seed| {
+        run(t, 0x0025_6730, 300, &|c, r, seed| {
             arm3(c, r);
             zero_stack(c);
             let state = if seed % 11 == 0 {
@@ -4691,9 +4687,8 @@ mod tests {
     /// link's answer 0, 1, 5, -1, random (the result is "greater than 0"); the real copy.
     #[test]
     fn c_dsock_channel_send_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_002567e0__generated);
         store_v0!(t, a_c_dsock_channel_send);
-        run(o, t, 0x0025_67e0, 300, &|c, r, seed| {
+        run(t, 0x0025_67e0, 300, &|c, r, seed| {
             arm3(c, r);
             zero_stack(c);
             let state = if seed % 7 == 0 { pick(r, &[0, 1]) } else { 2 };
@@ -4725,25 +4720,17 @@ mod tests {
 
     #[test]
     fn c_dsock_channel_listen_boundary() {
-        run(
-            ssx3_ee::s06::f_00256860__generated,
-            a_c_dsock_channel_listen,
-            0x0025_6860,
-            SEEDS,
-            &|c, r, _| open_fixture(c, r),
-        );
+        run(a_c_dsock_channel_listen, 0x0025_6860, SEEDS, &|c, r, _| {
+            open_fixture(c, r)
+        });
     }
 
     /// As `listen`; the error word (random contents) is cleared first.
     #[test]
     fn c_dsock_channel_connect_boundary() {
-        run(
-            ssx3_ee::s06::f_002568f8__generated,
-            a_c_dsock_channel_connect,
-            0x0025_68f8,
-            SEEDS,
-            &|c, r, _| open_fixture(c, r),
-        );
+        run(a_c_dsock_channel_connect, 0x0025_68f8, SEEDS, &|c, r, _| {
+            open_fixture(c, r)
+        });
     }
 
     /// Closed channels (nothing happens) and open ones with and without link and utility
@@ -4751,7 +4738,6 @@ mod tests {
     #[test]
     fn c_dsock_channel_disconnect_boundary() {
         run(
-            ssx3_ee::s06::f_00256998__generated,
             a_c_dsock_channel_disconnect,
             0x0025_6998,
             SEEDS,
@@ -4775,46 +4761,39 @@ mod tests {
     /// fake utility, link and status.
     #[test]
     fn c_dsock_channel_update_boundary() {
-        run(
-            ssx3_ee::s06::f_00256a00__generated,
-            a_c_dsock_channel_update,
-            0x0025_6a00,
-            400,
-            &|c, r, _| {
-                arm3(c, r);
-                zero_stack(c);
-                // The switch's jump table (`.rodata` is zero in the test machine).
-                for (i, w) in [
-                    0x0025_6a4cu32,
-                    0x0025_6a34,
-                    0x0025_6a44,
-                    0x0025_6a4c,
-                    0x0025_6a4c,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    put32(c, 0x0048_0460 + 4 * i as u32, w);
-                }
-                let state = pick(r, &[0, 1, 2, 3, 4, 5, 0xffff_ffff, 1, 2]);
-                channel(c, r, state);
-                link_status(c, r);
-                let complete = pick(r, &[0, 0x1234]);
-                put32(c, ANSWER3 + 4 * A3_UTIL_COMPLETE, complete);
-                let create = pick(r, &[0, 0x5678]);
-                put32(c, ANSWER3 + 4 * A3_LINK_CREATE, create);
-                let status = pick(r, &[0, LSTAT, LSTAT]);
-                put32(c, ANSWER3 + 4 * A3_LINK_STATUS, status);
-                args(c, &[CHAN, r.next_u32(), r.next_u32(), r.next_u32()]);
-            },
-        );
+        run(a_c_dsock_channel_update, 0x0025_6a00, 400, &|c, r, _| {
+            arm3(c, r);
+            zero_stack(c);
+            // The switch's jump table (`.rodata` is zero in the test machine).
+            for (i, w) in [
+                0x0025_6a4cu32,
+                0x0025_6a34,
+                0x0025_6a44,
+                0x0025_6a4c,
+                0x0025_6a4c,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                put32(c, 0x0048_0460 + 4 * i as u32, w);
+            }
+            let state = pick(r, &[0, 1, 2, 3, 4, 5, 0xffff_ffff, 1, 2]);
+            channel(c, r, state);
+            link_status(c, r);
+            let complete = pick(r, &[0, 0x1234]);
+            put32(c, ANSWER3 + 4 * A3_UTIL_COMPLETE, complete);
+            let create = pick(r, &[0, 0x5678]);
+            put32(c, ANSWER3 + 4 * A3_LINK_CREATE, create);
+            let status = pick(r, &[0, LSTAT, LSTAT]);
+            put32(c, ANSWER3 + 4 * A3_LINK_STATUS, status);
+            args(c, &[CHAN, r.next_u32(), r.next_u32(), r.next_u32()]);
+        });
     }
 
     /// No connection yet, a connection and no link, a connection and a link (state 2).
     #[test]
     fn c_dsock_channel_update_connecting_boundary() {
         run(
-            ssx3_ee::s06::f_00256a58__generated,
             a_c_dsock_channel_update_connecting,
             0x0025_6a58,
             SEEDS,
@@ -4837,7 +4816,6 @@ mod tests {
     #[test]
     fn c_dsock_channel_update_connected_boundary() {
         run(
-            ssx3_ee::s06::f_00256aa8__generated,
             a_c_dsock_channel_update_connected,
             0x0025_6aa8,
             600,
@@ -4856,17 +4834,12 @@ mod tests {
     /// The latency word, returned as float bits in `f0`.
     #[test]
     fn dsock_channel_v05_boundary() {
-        fn o(c: &mut Cpu) {
-            ssx3_ee::s06::f_00256ba8__generated(c);
-            let v = c.f[0];
-            c.bus.write32(RES, v);
-        }
         fn t(c: &mut Cpu) {
             a_dsock_channel_v05(c);
             let v = c.f[0];
             c.bus.write32(RES, v);
         }
-        run(o, t, 0x0025_6ba8, SEEDS, &|c, r, _| {
+        run(t, 0x0025_6ba8, SEEDS, &|c, r, _| {
             noise(c, r, CHAN, 0x40);
             args(c, &[CHAN]);
         });
@@ -4875,9 +4848,8 @@ mod tests {
     /// The base class' slots: nothing, 0, 0, 0, 0 and the derived class' 1.
     #[test]
     fn c_dsock_channel_base_update_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00267dc8__generated);
         store_v0!(t, a_c_dsock_channel_base_update);
-        run(o, t, 0x0026_7dc8, 20, &|c, r, _| {
+        run(t, 0x0026_7dc8, 20, &|c, r, _| {
             noise(c, r, CHAN, 0x40);
             args(c, &[CHAN]);
         });
@@ -4885,9 +4857,8 @@ mod tests {
 
     #[test]
     fn c_dsock_channel_base_is_connected_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00267dd0__generated);
         store_v0!(t, a_c_dsock_channel_base_is_connected);
-        run(o, t, 0x0026_7dd0, 20, &|c, r, _| {
+        run(t, 0x0026_7dd0, 20, &|c, r, _| {
             noise(c, r, CHAN, 0x40);
             args(c, &[CHAN]);
         });
@@ -4895,9 +4866,8 @@ mod tests {
 
     #[test]
     fn c_dsock_channel_base_v06_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00267de8__generated);
         store_v0!(t, a_c_dsock_channel_base_v06);
-        run(o, t, 0x0026_7de8, 20, &|c, r, _| {
+        run(t, 0x0026_7de8, 20, &|c, r, _| {
             noise(c, r, CHAN, 0x40);
             args(c, &[CHAN]);
         });
@@ -4905,9 +4875,8 @@ mod tests {
 
     #[test]
     fn c_dsock_channel_base_recv_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00267df0__generated);
         store_v0!(t, a_c_dsock_channel_base_recv);
-        run(o, t, 0x0026_7df0, 20, &|c, r, _| {
+        run(t, 0x0026_7df0, 20, &|c, r, _| {
             noise(c, r, CHAN, 0x40);
             args(c, &[CHAN, DST3, 8]);
         });
@@ -4915,9 +4884,8 @@ mod tests {
 
     #[test]
     fn c_dsock_channel_base_send_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00267df8__generated);
         store_v0!(t, a_c_dsock_channel_base_send);
-        run(o, t, 0x0026_7df8, 20, &|c, r, _| {
+        run(t, 0x0026_7df8, 20, &|c, r, _| {
             noise(c, r, CHAN, 0x40);
             args(c, &[CHAN, SRC3, 8]);
         });
@@ -4925,9 +4893,8 @@ mod tests {
 
     #[test]
     fn c_dsock_channel_v06_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00267e10__generated);
         store_v0!(t, a_c_dsock_channel_v06);
-        run(o, t, 0x0026_7e10, 20, &|c, r, _| {
+        run(t, 0x0026_7e10, 20, &|c, r, _| {
             noise(c, r, CHAN, 0x40);
             args(c, &[CHAN]);
         });
@@ -4941,7 +4908,6 @@ mod tests {
     #[test]
     fn vid_engine_player_play_blocking_boundary() {
         run(
-            ssx3_ee::s06::f_00253748__generated,
             a_vid_engine_player_play_blocking,
             0x0025_3748,
             256,
@@ -4997,11 +4963,7 @@ mod tests {
     /// `MEM_AllocNamedAlignedHook`: records the eight argument registers (whole) and answers.
     fn fake_alloc_hook(c: &mut Cpu) {
         if c.bus.read32(GATE4) != MAGIC4 {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_hook),
-                ssx3_ee::s06::f_00252f60__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_hook));
         }
         for (i, r) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
             c.bus.write64(LOG4 + 8 * i as u32, c.g[r][0]);
@@ -5011,11 +4973,7 @@ mod tests {
     }
 
     fn arm4(c: &mut Cpu, r: &mut Rng) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252F60),
-            fake_alloc_hook,
-            prev_cell(fake_alloc_hook),
-        );
+        hook(0x0025_2f60, fake_alloc_hook, prev_cell(fake_alloc_hook));
         c.bus.write32(GATE4, MAGIC4);
         let v = r.next_u32();
         c.bus.write32(ANSWER4, v);
@@ -5028,9 +4986,8 @@ mod tests {
     /// through. The fake records the arguments it received, so the alignment is compared.
     #[test]
     fn movie_player_ssx_alloc_mem_boundary() {
-        store_v0!(o, ssx3_ee::s06::f_00253ad0__generated);
         store_v0!(t, a_movie_player_ssx_alloc_mem);
-        run(o, t, 0x0025_3ad0, SEEDS, &|c, r, seed| {
+        run(t, 0x0025_3ad0, SEEDS, &|c, r, seed| {
             arm4(c, r);
             let align = match seed % 6 {
                 0 => 0x3f,
@@ -5061,7 +5018,6 @@ mod tests {
     #[test]
     fn vid_engine_player_static_init_boundary() {
         run(
-            ssx3_ee::s06::f_00253b58__generated,
             a_vid_engine_player_static_init,
             0x0025_3b58,
             90,
@@ -5071,19 +5027,14 @@ mod tests {
 
     #[test]
     fn vd_static_init_boundary() {
-        run(
-            ssx3_ee::s06::f_00254e60__generated,
-            a_vd_static_init,
-            0x0025_4e60,
-            90,
-            &|c, r, seed| colours_fixture(c, r, seed, 0x4d_28b8),
-        );
+        run(a_vd_static_init, 0x0025_4e60, 90, &|c, r, seed| {
+            colours_fixture(c, r, seed, 0x4d_28b8)
+        });
     }
 
     #[test]
     fn vd_sink_base_flush_boundary() {
         run(
-            ssx3_ee::s06::f_00255668__generated,
             a_vd_sink_base_flush_00255668,
             0x0025_5668,
             20,

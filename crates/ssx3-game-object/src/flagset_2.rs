@@ -423,7 +423,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::obj_node::FrameMatrix;
@@ -501,11 +500,7 @@ mod tests {
 
     fn fake_world_obj_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_obj_save),
-                ssx3_ee::s11::f_0034fe90__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_obj_save));
         }
         let stream = c.g[A1][0] as u32;
         let new_vt = c.bus.read32(CFG + CFG_SAVE_MUT_VT);
@@ -519,9 +514,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FE90),
+                0x0034_fe90,
                 fake_world_obj_save,
                 prev_cell(fake_world_obj_save),
             );
@@ -529,20 +523,8 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn old_fence_save(c: &mut Cpu) {
-        ssx3_ee::s11::f_0034d960__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_fence_save(c: &mut Cpu) {
         a_fence_save(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_anim_object_build_matrices(c: &mut Cpu) {
-        ssx3_ee::s11::f_0034dd18__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -562,7 +544,7 @@ mod tests {
     #[test]
     fn fence_save_boundary() {
         const ENTRY: u32 = 0x0034_d960;
-        fakes::boundary(old_fence_save, new_fence_save, 32, &|c, seed| {
+        fakes::boundary(new_fence_save, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = FIX + 0x1000;
             let stream = FIX + 0x2000;
@@ -623,7 +605,6 @@ mod tests {
     fn anim_object_build_matrices_boundary() {
         const ENTRY: u32 = 0x0034_dd18;
         fakes::boundary_mapped(
-            old_anim_object_build_matrices,
             new_anim_object_build_matrices,
             64,
             &|c, seed| {
@@ -756,7 +737,7 @@ mod tests {
 
     fn fake_cull(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_cull), ssx3_ee::s11::f_0034b168__generated);
+            return fall_back(c, prev_cell(fake_cull));
         }
         let n = c.bus.read32(CFG2_CULL_N);
         let answer = c.bus.read64(CFG2_CULL + 8 * (n % 8));
@@ -776,7 +757,7 @@ mod tests {
 
     fn fake_draw(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_draw), ssx3_ee::s11::f_0034c2e0__generated);
+            return fall_back(c, prev_cell(fake_draw));
         }
         let n = c.bus.read32(CFG2_DRAW_N);
         c.bus.write32(CFG2_DRAW_N, n + 1);
@@ -792,25 +773,10 @@ mod tests {
     fn arm2(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B168),
-                fake_cull,
-                prev_cell(fake_cull),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C2E0),
-                fake_draw,
-                prev_cell(fake_draw),
-            );
+            hook(0x0034_b168, fake_cull, prev_cell(fake_cull));
+            hook(0x0034_c2e0, fake_draw, prev_cell(fake_draw));
         });
         c.bus.write32(GATE2, MAGIC2);
-    }
-
-    fn old_fence_render(c: &mut Cpu) {
-        ssx3_ee::s11::f_0034d778__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
     }
 
     fn new_fence_render(c: &mut Cpu) {
@@ -829,7 +795,7 @@ mod tests {
     #[test]
     fn fence_render_boundary() {
         const ENTRY: u32 = 0x0034_d778;
-        fakes::boundary(old_fence_render, new_fence_render, 120, &|c, seed| {
+        fakes::boundary(new_fence_render, 120, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             arm2(c);
             fill(c, &mut r, RF_STATES, 0x80 / 4);

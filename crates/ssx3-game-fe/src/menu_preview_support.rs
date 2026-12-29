@@ -61,7 +61,7 @@ mod tests {
 
     fn fake_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_copy), ssx3_ee::s14::f_003e6574__generated);
+            return fall_back(c, prev_cell(fake_copy));
         }
         assert_eq!(c.bus.read32(COUNT), 0);
         c.bus.write32(COUNT, 1);
@@ -103,11 +103,7 @@ mod tests {
         let mut random = fakes::machine(c, seed, 0x6e13_000f_0037_c808, 0);
         fill(c, &mut random, BASE, 0x200 / 4);
         fill(c, &mut random, OBJECT - 16, (OBJECT_BYTES + 16) / 4);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_copy,
-            prev_cell(fake_copy),
-        );
+        hook(0x003e_6574, fake_copy, prev_cell(fake_copy));
         let graphics = OBJECT + (seed % 4) * 4;
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(COUNT, 0);
@@ -145,10 +141,6 @@ mod tests {
         c.bus.write32(OUTCOME, c.pc);
     }
 
-    fn old_snapshot(c: &mut Cpu) {
-        capture(c, ssx3_ee::s12::f_0037c808__generated);
-    }
-
     fn new_snapshot(c: &mut Cpu) {
         capture(c, snapshot_texture_table_a);
     }
@@ -157,6 +149,6 @@ mod tests {
     // source mutation, callee clobbers, normal return and unwind after copying.
     #[test]
     fn snapshot_texture_table_boundary() {
-        fakes::boundary(old_snapshot, new_snapshot, 32, &setup);
+        fakes::boundary(new_snapshot, 32, &setup);
     }
 }

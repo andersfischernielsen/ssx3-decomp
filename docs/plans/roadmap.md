@@ -43,7 +43,7 @@ Open issues: `../investigation/limitations.md`.
 
 Everything the game executes is statically translated (EE: 13,306 functions, mostly structured Rust, no runtime decode; VU microprograms; the IOP sound, pad and memory-card modules) and the game is playable at full speed: boot, movies, menus, memory-card save/load, every course and mode scripted in `tools/scenarios.py`. 
 
-Runtime misses are recorded in `generated/entries.txt` and translated on the next `recomp-ee`. History: `../archive/` (recompiler, GS/VU/IOP models, build-time split, coverage).
+History: `../archive/` (recompiler, GS/VU/IOP models, build-time split, coverage).
 
 ## Phase 2: "Rust-ify": readable, typed source 🟡
 
@@ -109,12 +109,11 @@ Replace hardware models with host implementations at the game's own interfaces, 
 
 Done when the game runs without the PS2 hardware models (they stay available for verification until then).
 
-## Delete the generated code ⬜
+## Delete the generated code (in progress, `delete-oracle.md`)
 
 Goal (`AGENTS.md`): no PS2 machine emulation in the codebase. Every function runs as a
-typed port; `generated/ee` (13,306 functions) is now only the oracle of the boundary tests,
-reached through the override machinery (`overrides.txt`, `install()`, `f_X` slots,
-`f_X__generated`).
+typed port; `generated/ee` (13,306 functions) is deleted, and the recorded outcomes are what is
+left of the oracle. The override machinery (`install()`, `f_X` slots) goes next.
 
 1. ✅ Port every function. The generated code is no longer the runtime (`no-ee.md`).
 2. ✅ The oracle's future (owner decision, 2026-12-24): **freeze the expected results and
@@ -124,15 +123,17 @@ reached through the override machinery (`overrides.txt`, `install()`, `f_X` slot
    New fixtures can no longer run against the original code, so a struct or signature change
    that needs a new case is checked against the recorded behaviour, the events, the scenarios
    and the replay gate instead.
-3. Record the vectors, switch the tests to them, delete `generated/ee`, the `ssx3-ee`
-   skeleton and the `ee-reference` features.
+3. ✅ Record the vectors, switch the tests to them, delete `generated/ee` and the
+   `ee-reference` features (tag `oracle-final`), then the `ssx3-ee` skeleton: the runtime
+   holds the function table and the slots (`delete-oracle.md`, stage 3).
 4. Remove the slot machinery: ports call each other directly (typed signatures),
-   `call_ptr`/`Callee` and the function table go, `overrides.txt` and the `ocN` staging
-   flow end.
+   `call_ptr`/`Callee` and the function table go.
 5. Delete the PS2 machine layer the generated code needed (`Cpu` register file, guest RAM as
    the game's heap, the VU0/GS/DMA reference models).
 
 Done when no generated EE code and no register-file CPU is left in the repository's build.
+
+The stages: `docs/plans/delete-oracle.md`.
 
 ## Native temporal upscaling ⬜
 
@@ -300,8 +301,7 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
 3. **Cycle accounting.** Gone from the default build: native code charges none, the machine's
    time is `ssx3_ee_rt::Time` (VBlank, EE timers, the native sound tick and the SIF DMA as named
    durations), only the frame driver and the waits move it, and nothing reads charges (#409).
-   `Cpu::cycles` is left for the generated code (oracle runs, `SSX3_CHARGES` with
-   `ee-reference`) and the test harness; the recompiled IOP (`ssx3-iop`, idle in the default
+   `Cpu::cycles` is left for the test harness; the recompiled IOP (`ssx3-iop`, idle in the default
    build) keeps its own counter.
 4. **PS2 arithmetic.** PS2 float rules stay bit-exact where the gate needs them (`VuF32`,
    `FpuF32`). No production code runs a VU0 macro op (#410): the VU0 math is typed, the

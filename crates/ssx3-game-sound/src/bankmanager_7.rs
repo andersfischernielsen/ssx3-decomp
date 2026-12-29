@@ -253,7 +253,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use std::ptr::addr_of_mut;
 
     /// The gate word of the fakes (the real bodies run while it is off).
     const GATE: u32 = DATA + 0x2180;
@@ -333,7 +332,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        fall_back($c, prev_cell($name));
                         return;
                     }
                     $body
@@ -342,7 +341,7 @@ mod tests {
 
             fn arm(c: &mut Cpu) {
                 $(
-                    hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));
                 )*
                 c.bus.write32(GATE, MAGIC);
             }
@@ -441,70 +440,65 @@ mod tests {
     /// varied sign-extended `GetCurrentSongSedValue` answers). 64 seeds cover all modes.
     #[test]
     fn ssx_audio_restart_race_music_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_0028fae0__generated,
-            a_ssx_audio_restart_race_music,
-            64,
-            &|c, seed| {
-                c.pc = 0x0028_fae0;
-                let mut r = mach(c, seed);
-                restart_scene(c, &mut r);
-                let mode = seed % 8;
-                let enabled = mode >= 2;
-                put32(c, ANS + 4 * ID_IS_MUSIC_ENABLED, enabled as u32);
-                let sed_vals = [0u32, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 0x1234_5678];
-                let sed = match seed % 8 {
-                    0 | 1 => r.next_u32(),
-                    _ => sed_vals[(seed / 8) as usize % sed_vals.len()],
-                };
-                put32(c, ANS + 4 * ID_GET_SED, sed);
-                match mode {
-                    0 | 1 => {
-                        // disabled: the remaining answers are irrelevant.
-                        put32(c, SELF + AUDIO_530, r.next_u32());
-                    }
-                    2 => {
-                        // not a transition tag, flag set: keep playing, early return.
-                        put32(c, ANS + 4 * ID_GET_TAG, 0x12);
-                        put32(c, SELF + AUDIO_530, 1 | (r.next_u32() & !1));
-                    }
-                    3 => {
-                        // not a transition tag, flag clear: full restart path.
-                        put32(c, ANS + 4 * ID_GET_TAG, 0x12);
-                        put32(c, SELF + AUDIO_530, 0);
-                    }
-                    4 => {
-                        // song tag 1, 2 or 3: transition, flag value irrelevant.
-                        put32(
-                            c,
-                            ANS + 4 * ID_GET_TAG,
-                            [1u32, 2, 3][(seed / 8) as usize % 3],
-                        );
-                        put32(c, SELF + AUDIO_530, r.next_u32() | 1);
-                    }
-                    5 => {
-                        // Peak transition tag bypasses the flag test.
-                        put32(c, ANS + 4 * ID_GET_TAG, SONG_TAG_PEAK_TRANSITION);
-                        put32(c, SELF + AUDIO_530, 1);
-                    }
-                    6 => {
-                        // other non-transition tags with the flag clear.
-                        put32(
-                            c,
-                            ANS + 4 * ID_GET_TAG,
-                            [0u32, 0xffff_ffff, 4, 0x190][(seed / 8) as usize % 4],
-                        );
-                        put32(c, SELF + AUDIO_530, 0);
-                    }
-                    _ => {
-                        // transition tag with a set flag also proceeds.
-                        put32(c, ANS + 4 * ID_GET_TAG, 2);
-                        put32(c, SELF + AUDIO_530, r.next_u32() | 1);
-                    }
+        fakes::boundary(a_ssx_audio_restart_race_music, 64, &|c, seed| {
+            c.pc = 0x0028_fae0;
+            let mut r = mach(c, seed);
+            restart_scene(c, &mut r);
+            let mode = seed % 8;
+            let enabled = mode >= 2;
+            put32(c, ANS + 4 * ID_IS_MUSIC_ENABLED, enabled as u32);
+            let sed_vals = [0u32, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 0x1234_5678];
+            let sed = match seed % 8 {
+                0 | 1 => r.next_u32(),
+                _ => sed_vals[(seed / 8) as usize % sed_vals.len()],
+            };
+            put32(c, ANS + 4 * ID_GET_SED, sed);
+            match mode {
+                0 | 1 => {
+                    // disabled: the remaining answers are irrelevant.
+                    put32(c, SELF + AUDIO_530, r.next_u32());
                 }
-                set_args(c, &[SELF]);
-            },
-        );
+                2 => {
+                    // not a transition tag, flag set: keep playing, early return.
+                    put32(c, ANS + 4 * ID_GET_TAG, 0x12);
+                    put32(c, SELF + AUDIO_530, 1 | (r.next_u32() & !1));
+                }
+                3 => {
+                    // not a transition tag, flag clear: full restart path.
+                    put32(c, ANS + 4 * ID_GET_TAG, 0x12);
+                    put32(c, SELF + AUDIO_530, 0);
+                }
+                4 => {
+                    // song tag 1, 2 or 3: transition, flag value irrelevant.
+                    put32(
+                        c,
+                        ANS + 4 * ID_GET_TAG,
+                        [1u32, 2, 3][(seed / 8) as usize % 3],
+                    );
+                    put32(c, SELF + AUDIO_530, r.next_u32() | 1);
+                }
+                5 => {
+                    // Peak transition tag bypasses the flag test.
+                    put32(c, ANS + 4 * ID_GET_TAG, SONG_TAG_PEAK_TRANSITION);
+                    put32(c, SELF + AUDIO_530, 1);
+                }
+                6 => {
+                    // other non-transition tags with the flag clear.
+                    put32(
+                        c,
+                        ANS + 4 * ID_GET_TAG,
+                        [0u32, 0xffff_ffff, 4, 0x190][(seed / 8) as usize % 4],
+                    );
+                    put32(c, SELF + AUDIO_530, 0);
+                }
+                _ => {
+                    // transition tag with a set flag also proceeds.
+                    put32(c, ANS + 4 * ID_GET_TAG, 2);
+                    put32(c, SELF + AUDIO_530, r.next_u32() | 1);
+                }
+            }
+            set_args(c, &[SELF]);
+        });
     }
 
     /// Branches: bank entry state 1 (lock, get handle, bank-in-use check, unlock) and other
@@ -512,15 +506,11 @@ mod tests {
     /// answers 0, 1, 2 and -1 (only 1 is in use). Eight table indices and 64 seeds cover them.
     #[test]
     fn snd_bank_man_is_bank_in_use_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s08::f_002b9f08__generated(c);
-            store_v0(c);
-        }
         fn new(c: &mut Cpu) {
             a_snd_bank_man_is_bank_in_use(c);
             store_v0(c);
         }
-        fakes::boundary(old, new, 64, &|c, seed| {
+        fakes::boundary(new, 64, &|c, seed| {
             c.pc = 0x002b_9f08;
             let mut r = mach(c, seed);
             put64(c, RESULT, 0);
@@ -559,16 +549,11 @@ mod tests {
     /// and states 0/2 (returns -1). Six table entries and 48 seeds cover every index.
     #[test]
     fn snd_bank_man_get_bank_handle_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s08::f_002b9f88__generated(c);
-            store_v0(c);
-        }
         fn new(c: &mut Cpu) {
             a_snd_bank_man_get_bank_handle(c);
             store_v0(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             48,
             &|c, seed| {

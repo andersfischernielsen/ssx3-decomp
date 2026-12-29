@@ -920,7 +920,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_game_base::view_man::{CAMERAS, CURRENT_VIEW, GameViewMan, NUM_VIEW};
 
@@ -1016,7 +1015,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1027,7 +1026,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1065,8 +1064,12 @@ mod tests {
         fake_load_matrix s13 OVERRIDE_00395C38 f_00395c38__generated |c| {
             // The real loader, uncounted: the typed side loads the camera matrix by value without
             // a call (`load_matrix_rows`), so the matrix is compared through RAM and this call
-            // (dropped by `render_ui_map`) neither counts nor unwinds.
-            ssx3_ee::s13::f_00395c38__generated(c);
+            // (dropped by `render_ui_map`) neither counts nor unwinds. Its port, the slot's
+            // previous occupant: a replay has no generated body.
+            fall_back(
+                c,
+                prev_cell(fake_load_matrix),
+            );
         };
         fake_end_frame s12 OVERRIDE_00377A10 f_00377a10__generated |c| {
             answer(c, 0);
@@ -1180,12 +1183,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1195,10 +1193,7 @@ mod tests {
     }
 
     macro_rules! pair_nov0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1220,16 +1215,11 @@ mod tests {
     // section, with the sky box pointer mutated by the reset fake and re-read); whole incoming
     // `this` forwarded; unwinds at call indices from the fakes.
 
-    pair!(
-        old_apply_sky,
-        new_apply_sky,
-        ssx3_ee::s05::f_0022de98__generated,
-        a_section_man_apply_sky
-    );
+    pair!(new_apply_sky, a_section_man_apply_sky);
 
     #[test]
     fn section_man_apply_sky_boundary() {
-        fakes::boundary(old_apply_sky, new_apply_sky, 160, &|c, seed| {
+        fakes::boundary(new_apply_sky, 160, &|c, seed| {
             let mut r = probe(c, seed, 0x0022_de98);
             let this = F + 0x4000;
             let owner = F + 0x5000;
@@ -1272,16 +1262,13 @@ mod tests {
     // the generated twin dispatches.
 
     pair_nov0!(
-        old_advance_switch,
         new_advance_switch,
-        ssx3_ee::s05::f_0022d668__generated,
         a_oc436_section_man_advance_event_switch_sync
     );
 
     #[test]
     fn oc436_section_man_advance_event_switch_sync_boundary() {
         fakes::boundary_mapped(
-            old_advance_switch,
             new_advance_switch,
             80,
             &|c, seed| {
@@ -1334,17 +1321,11 @@ mod tests {
     // indices. The real graphics v-table slot implementations are the fake targets; f14..f17,
     // the SetOrtho `a2`, and the clear-colour vector contents are journaled in RAM.
 
-    pair!(
-        old_render_ui,
-        new_render_ui,
-        ssx3_ee::s05::f_0022c830__generated,
-        a_game_module_render_ui
-    );
+    pair!(new_render_ui, a_game_module_render_ui);
 
     #[test]
     fn game_module_render_ui_boundary() {
         fakes::boundary_mapped(
-            old_render_ui,
             new_render_ui,
             160,
             &|c, seed| {
@@ -1487,15 +1468,13 @@ mod tests {
     // whole; the callee returns a noncanonical 64-bit answer, which the adapter leaves in v0.
 
     pair!(
-        old_is_overlay_done,
         new_is_overlay_done,
-        ssx3_ee::s05::f_0022dfd0__generated,
         a_section_man_is_event_switch_overlay_done
     );
 
     #[test]
     fn section_man_is_event_switch_overlay_done_boundary() {
-        fakes::boundary(old_is_overlay_done, new_is_overlay_done, 48, &|c, seed| {
+        fakes::boundary(new_is_overlay_done, 48, &|c, seed| {
             let mut r = probe(c, seed, 0x0022_dfd0);
             let this = F + 0x4000;
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
@@ -1520,16 +1499,11 @@ mod tests {
     // and zero (load event with whole this/location and a2=1, then self+0x1cc = 1 and v0 = 1);
     // whole-register `be` forwarded to the interface call; unwinds at the three calls.
 
-    pair!(
-        old_reload_event,
-        new_reload_event,
-        ssx3_ee::s05::f_0022e118__generated,
-        a_section_man_reload_event_and_restart
-    );
+    pair!(new_reload_event, a_section_man_reload_event_and_restart);
 
     #[test]
     fn section_man_reload_event_and_restart_boundary() {
-        fakes::boundary(old_reload_event, new_reload_event, 96, &|c, seed| {
+        fakes::boundary(new_reload_event, 96, &|c, seed| {
             let mut r = probe(c, seed, 0x0022_e118);
             let this = F + 0x4000;
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
@@ -1551,16 +1525,11 @@ mod tests {
     // load loop; sky sentinel 0x31 skipped vs loaded; transport negative skipped vs loaded;
     // whole incoming `this` forwarded to every call; unwinds in the calls.
 
-    pair_nov0!(
-        old_request_event,
-        new_request_event,
-        ssx3_ee::s05::f_0022cea8__generated,
-        a_oc681_section_man_request_event
-    );
+    pair_nov0!(new_request_event, a_oc681_section_man_request_event);
 
     #[test]
     fn oc681_section_man_request_event_boundary() {
-        fakes::boundary(old_request_event, new_request_event, 140, &|c, seed| {
+        fakes::boundary(new_request_event, 140, &|c, seed| {
             let mut r = probe(c, seed, 0x0022_cea8);
             let this = F + 0x4000;
             let idx = seed % 50;
@@ -1629,16 +1598,11 @@ mod tests {
     // 5 -> 1, unchanged states 1/2/3/4/6/8, and out-of-range 9/negative; QueueSection called with
     // whole incoming `this` and `idx`; the real state jump table is written into the fixture.
 
-    pair_nov0!(
-        old_request_load,
-        new_request_load,
-        ssx3_ee::s05::f_0022d3d8__generated,
-        a_section_man_request_load
-    );
+    pair_nov0!(new_request_load, a_section_man_request_load);
 
     #[test]
     fn section_man_request_load_boundary() {
-        fakes::boundary(old_request_load, new_request_load, 96, &|c, seed| {
+        fakes::boundary(new_request_load, 96, &|c, seed| {
             let mut r = probe(c, seed, 0x0022_d3d8);
             let this = F + 0x4000;
             let idx = seed % 50;
@@ -1688,102 +1652,92 @@ mod tests {
     // call, the re-read app/game fields, and unwinds at the calls. The real submit implementation
     // address and the real mode jump table are used.
 
-    pair_nov0!(
-        old_on_event_trigger,
-        new_on_event_trigger,
-        ssx3_ee::s05::f_0022d6c8__generated,
-        a_section_man_on_event_trigger_2
-    );
+    pair_nov0!(new_on_event_trigger, a_section_man_on_event_trigger_2);
 
     #[test]
     fn section_man_on_event_trigger_2_boundary() {
-        fakes::boundary(
-            old_on_event_trigger,
-            new_on_event_trigger,
-            192,
-            &|c, seed| {
-                let mut r = probe(c, seed, 0x0022_d6c8);
-                let this = F + 0x4000;
-                let app = F + 0x5000;
-                let game = F + 0x6000;
-                let ai = F + 0x7000;
-                let gm_man = F + 0x8000;
-                let race = F + 0x9000;
-                let vt = F + 0xa000;
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+        fakes::boundary(new_on_event_trigger, 192, &|c, seed| {
+            let mut r = probe(c, seed, 0x0022_d6c8);
+            let this = F + 0x4000;
+            let app = F + 0x5000;
+            let game = F + 0x6000;
+            let ai = F + 0x7000;
+            let gm_man = F + 0x8000;
+            let race = F + 0x9000;
+            let vt = F + 0xa000;
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
 
-                let mut game_path = 0u8;
-                let mut flags = 4u8;
-                let mut loc = 5u32;
-                let mut state = 4u32;
-                let mut mode = 6u64;
-                match seed % 16 {
-                    0 => game_path = [1u8, 0x80, 0xff][((seed / 16) % 3) as usize],
-                    1 => flags = [0u8, 1, 5, 0xff][((seed / 16) % 4) as usize],
-                    2 => loc = 14 + ((seed / 16) % 3),
-                    3 => mode = 1,
-                    4 => state = [0u32, 3, 5, 0xffff_ffff][((seed / 16) % 4) as usize],
-                    5 => {}
-                    6 => mode = 0,
-                    7 => mode = 2,
-                    8 => mode = 3,
-                    9 => mode = 4,
-                    10 => mode = 5,
-                    11 => mode = 6,
-                    12 => mode = 7,
-                    13 => mode = 2 | 0x0000_0100_0000_0000,
-                    14 => mode = 1 | 0x0000_0100_0000_0000,
-                    _ => mode = 0xffff_ffff_ffff_ffff,
-                }
-                c.g[A1][0] = mode;
-                c.bus.write8(BENEWRACE_GAME_PATH, game_path);
-                c.bus.write8(BENEWRACE_FLAGS, flags);
-                c.bus.write8(
-                    BENEWRACE_GAME_EVENT,
-                    [0u8, 1, 2, 0x80][((seed / 3) % 4) as usize],
-                );
+            let mut game_path = 0u8;
+            let mut flags = 4u8;
+            let mut loc = 5u32;
+            let mut state = 4u32;
+            let mut mode = 6u64;
+            match seed % 16 {
+                0 => game_path = [1u8, 0x80, 0xff][((seed / 16) % 3) as usize],
+                1 => flags = [0u8, 1, 5, 0xff][((seed / 16) % 4) as usize],
+                2 => loc = 14 + ((seed / 16) % 3),
+                3 => mode = 1,
+                4 => state = [0u32, 3, 5, 0xffff_ffff][((seed / 16) % 4) as usize],
+                5 => {}
+                6 => mode = 0,
+                7 => mode = 2,
+                8 => mode = 3,
+                9 => mode = 4,
+                10 => mode = 5,
+                11 => mode = 6,
+                12 => mode = 7,
+                13 => mode = 2 | 0x0000_0100_0000_0000,
+                14 => mode = 1 | 0x0000_0100_0000_0000,
+                _ => mode = 0xffff_ffff_ffff_ffff,
+            }
+            c.g[A1][0] = mode;
+            c.bus.write8(BENEWRACE_GAME_PATH, game_path);
+            c.bus.write8(BENEWRACE_FLAGS, flags);
+            c.bus.write8(
+                BENEWRACE_GAME_EVENT,
+                [0u8, 1, 2, 0x80][((seed / 3) % 4) as usize],
+            );
 
-                c.bus.write32(GAME_GP.wrapping_sub(GP_APP), app);
-                let game_section = F + 0x4400;
-                let game_loc = if seed % 16 == 5 {
-                    14 + ((seed / 16) % 3)
-                } else {
-                    5
-                };
-                c.bus.write32(app + APP_GAME, game);
-                c.bus.write32(app + APP_GAME_MODE_MAN, gm_man);
-                c.bus.write32(game + GM_CUR_STATE, state);
-                c.bus.write32(game + GM_SECTION_MAN, game_section);
-                c.bus.write32(game + GM_AI, ai);
-                c.bus.write32(this + SM_LOCATION, loc);
-                c.bus.write32(this + SM_OWNER, game);
-                c.bus.write32(game_section + SM_LOCATION, game_loc);
-                c.bus.write32(ai + AI_EVENT_TIMER_TICK, r.next_u32());
+            c.bus.write32(GAME_GP.wrapping_sub(GP_APP), app);
+            let game_section = F + 0x4400;
+            let game_loc = if seed % 16 == 5 {
+                14 + ((seed / 16) % 3)
+            } else {
+                5
+            };
+            c.bus.write32(app + APP_GAME, game);
+            c.bus.write32(app + APP_GAME_MODE_MAN, gm_man);
+            c.bus.write32(game + GM_CUR_STATE, state);
+            c.bus.write32(game + GM_SECTION_MAN, game_section);
+            c.bus.write32(game + GM_AI, ai);
+            c.bus.write32(this + SM_LOCATION, loc);
+            c.bus.write32(this + SM_OWNER, game);
+            c.bus.write32(game_section + SM_LOCATION, game_loc);
+            c.bus.write32(ai + AI_EVENT_TIMER_TICK, r.next_u32());
 
-                let race_ptr = high_bits(&mut r, seed / 3) | race as u64;
-                c.bus.write64(CFG + CFG_BE, full64(&mut r));
-                c.bus.write64(CFG + CFG_IFACE, race_ptr);
-                c.bus.write32(race + 0xc, vt);
-                let delta = (r.next_u32() as i16) & !3i16;
-                c.bus.write16(vt + 8, delta as u16);
-                c.bus.write32(vt + 0xc, BENEWRACE_SUBMIT);
-                put_words(
-                    c,
-                    0x0047_b450,
-                    &[
-                        0x0022_d87c,
-                        0x0022_d87c,
-                        0x0022_d7e4,
-                        0x0022_d804,
-                        0x0022_d824,
-                        0x0022_d844,
-                        0x0022_d864,
-                    ],
-                );
-                if seed % 19 == 18 {
-                    c.bus.write32(CFG + CFG_UNWIND_AT, ((seed / 19) % 9) as u32);
-                }
-            },
-        );
+            let race_ptr = high_bits(&mut r, seed / 3) | race as u64;
+            c.bus.write64(CFG + CFG_BE, full64(&mut r));
+            c.bus.write64(CFG + CFG_IFACE, race_ptr);
+            c.bus.write32(race + 0xc, vt);
+            let delta = (r.next_u32() as i16) & !3i16;
+            c.bus.write16(vt + 8, delta as u16);
+            c.bus.write32(vt + 0xc, BENEWRACE_SUBMIT);
+            put_words(
+                c,
+                0x0047_b450,
+                &[
+                    0x0022_d87c,
+                    0x0022_d87c,
+                    0x0022_d7e4,
+                    0x0022_d804,
+                    0x0022_d824,
+                    0x0022_d844,
+                    0x0022_d864,
+                ],
+            );
+            if seed % 19 == 18 {
+                c.bus.write32(CFG + CFG_UNWIND_AT, ((seed / 19) % 9) as u32);
+            }
+        });
     }
 }

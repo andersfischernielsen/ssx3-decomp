@@ -374,7 +374,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     record($addr);
                     $body
@@ -384,7 +384,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -416,11 +416,6 @@ mod tests {
     }
 
     // --- Rider_GetHeading. -----------------------------------------------------------------
-
-    fn old_heading(c: &mut Cpu) {
-        ssx3_ee::s01::f_00140968__generated(c);
-        store_f0(c);
-    }
 
     fn new_heading(c: &mut Cpu) {
         a_rider_get_heading(c);
@@ -460,21 +455,10 @@ mod tests {
     #[test]
     fn rider_get_heading_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
-        fakes::boundary_mapped(
-            old_heading,
-            new_heading,
-            100,
-            &heading_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_heading, 100, &heading_setup, fakes::kernel_map, &[]);
     }
 
     // --- Rider_SetBoostMode. ---------------------------------------------------------------
-
-    fn old_boost(c: &mut Cpu) {
-        ssx3_ee::s01::f_00140cf0__generated(c);
-    }
 
     fn new_boost(c: &mut Cpu) {
         a_rider_set_boost_mode(c);
@@ -485,7 +469,6 @@ mod tests {
     #[test]
     fn rider_set_boost_mode_boundary() {
         fakes::boundary_mapped(
-            old_boost,
             new_boost,
             60,
             &|c, seed| {
@@ -527,11 +510,7 @@ mod tests {
         ($test:ident, $gen:ident, $adapter:ident, $pc:literal, $layout:expr) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    ssx3_ee::s01::$gen(c);
-                }
                 fakes::boundary_mapped(
-                    old,
                     $adapter,
                     120,
                     &|c, seed| dtor_setup(c, seed, $pc, &$layout),

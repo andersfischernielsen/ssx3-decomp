@@ -907,7 +907,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u64 = $ans;
                     let v = f(c);
@@ -918,7 +918,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1014,9 +1014,8 @@ mod tests {
     /// A scrambled machine at `entry`, the fakes armed, the image loaded (the `.lit4` pool and
     /// the cache globals), the stack window zeroed, the call counter and the mutation reset,
     /// then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1139,19 +1138,14 @@ mod tests {
     // outputs, the worst case and the scratch are compared in RAM.
     #[test]
     fn sphere_tree_collide_triangle_node_boundary() {
-        run(
-            ssx3_ee::s11::f_0032d470__generated,
-            a_sphere_tree_collide_triangle_node,
-            0x0032_d470,
-            &|c, r| {
-                let limits = [0, 1, 2, 3, 4, 5, u32::MAX];
-                let radii = [0.5, 1.0, 2.0, 0.25, -1.0, 0.0, 30.0];
-                let base = node_fixture(c, r, &limits, &[0, 1, 3, 0x10, 0x40], &radii);
-                let depth = pick(r, &[0, 0, 1, 1, 2, 3, 4, u32::MAX, u32::MAX - 1]);
-                let regs = sext(&[SELF, P1, P2, P3, NORM, POS, depth, base]);
-                node_args(c, &regs, OUT_A as u64, OUT_B as u64);
-            },
-        );
+        run(a_sphere_tree_collide_triangle_node, 0x0032_d470, &|c, r| {
+            let limits = [0, 1, 2, 3, 4, 5, u32::MAX];
+            let radii = [0.5, 1.0, 2.0, 0.25, -1.0, 0.0, 30.0];
+            let base = node_fixture(c, r, &limits, &[0, 1, 3, 0x10, 0x40], &radii);
+            let depth = pick(r, &[0, 0, 1, 1, 2, 3, 4, u32::MAX, u32::MAX - 1]);
+            let regs = sext(&[SELF, P1, P2, P3, NORM, POS, depth, base]);
+            node_args(c, &regs, OUT_A as u64, OUT_B as u64);
+        });
     }
 
     /// Whole-register depths: the low word and the upper half of each disagree in sign or
@@ -1198,22 +1192,17 @@ mod tests {
     // upper halves.
     #[test]
     fn sphere_tree_collide_triangle_node_wide_registers_boundary() {
-        run(
-            ssx3_ee::s11::f_0032d470__generated,
-            a_sphere_tree_collide_triangle_node,
-            0x0032_d470,
-            &|c, r| {
-                let limits = [0, 3, 5, 0x7fff_ffff, 0x8000_0000, u32::MAX];
-                let radii = [0.5, 1.0, 2.0, 30.0];
-                let base = node_fixture(c, r, &limits, &[0, 1, 0x10], &radii);
-                let depth = WIDE_DEPTHS[r.next_u32() as usize % WIDE_DEPTHS.len()];
-                let mut regs = widen(r, &[SELF, P1, P2, P3, NORM, POS]);
-                regs.push(depth);
-                regs.push(noncanonical(r, base));
-                let (out_a, out_b) = (noncanonical(r, OUT_A), noncanonical(r, OUT_B));
-                node_args(c, &regs, out_a, out_b);
-            },
-        );
+        run(a_sphere_tree_collide_triangle_node, 0x0032_d470, &|c, r| {
+            let limits = [0, 3, 5, 0x7fff_ffff, 0x8000_0000, u32::MAX];
+            let radii = [0.5, 1.0, 2.0, 30.0];
+            let base = node_fixture(c, r, &limits, &[0, 1, 0x10], &radii);
+            let depth = WIDE_DEPTHS[r.next_u32() as usize % WIDE_DEPTHS.len()];
+            let mut regs = widen(r, &[SELF, P1, P2, P3, NORM, POS]);
+            regs.push(depth);
+            regs.push(noncanonical(r, base));
+            let (out_a, out_b) = (noncanonical(r, OUT_A), noncanonical(r, OUT_B));
+            node_args(c, &regs, out_a, out_b);
+        });
     }
 
     // Branches: the point test missing with a radius of 20 and more above the leaves (the
@@ -1225,59 +1214,54 @@ mod tests {
     // radius, before, on and past the corners, and an edge of length zero or lanes at random.
     #[test]
     fn sphere_tree_collide_triangle_node_edges_boundary() {
-        run(
-            ssx3_ee::s11::f_0032d470__generated,
-            a_sphere_tree_collide_triangle_node,
-            0x0032_d470,
-            &|c, r| {
-                let radii = [30.0, 100.0, 25.0, 20.0, 19.0];
-                let base = node_fixture(c, r, &[3, 4, 5, 0x7fff_ffff], &[0, 0x10], &radii);
-                let scale = pickf(r, &[1.0, 1.0, 0.5, 2.0]);
-                put32(c, SELF + ST_SCALE, scale.to_bits());
-                put32(c, SELF + ST_WORST_CASE, 0x4e6e_6b28);
-                c.bus.write8(BITS + base, 0xff);
-                script_hit(c, 0);
-                let corner = |r: &mut Rng| -> [f32; 4] {
-                    let mut v: [f32; 4] = std::array::from_fn(|_| pickf(r, &[0.0, 1.0, -2.0, 8.0]));
-                    v[3] = 0.0;
-                    v
-                };
-                let edge = |r: &mut Rng| -> [f32; 4] {
-                    let mut v: [f32; 4] =
-                        std::array::from_fn(|_| pickf(r, &[0.0, 10.0, -20.0, 30.0, 5.0]));
-                    v[3] = 0.0;
-                    v
-                };
-                let (p1, e1, e2) = (corner(r), edge(r), edge(r));
-                let p2 = host_add(p1, e1, 1.0);
-                let p3 = host_add(p1, e2, 1.0);
-                let t = pickf(r, &[-0.5, 0.0, 0.3, 0.5, 1.0, 1.5, 2.5]);
-                let h = pickf(
-                    r,
-                    &[0.0, 1.0, 10.0, 24.0, 26.0, 29.0, 31.0, 50.0, 99.0, 101.0],
-                );
-                let mut perp: [f32; 4] = std::array::from_fn(|_| pickf(r, &[0.0, 1.0, -1.0]));
-                perp[3] = 0.0;
-                let (from, along) = match r.next_u32() % 3 {
-                    0 => (p1, e1),
-                    1 => (p1, e2),
-                    _ => (p2, host_add(p3, p2, -1.0)),
-                };
-                let pos: [f32; 4] = if r.next_u32() % 4 == 0 {
-                    std::array::from_fn(|_| pickf(r, &[-60.0, 0.0, 12.0, 70.0]))
-                } else {
-                    host_add(host_add(from, along, t), perp, h)
-                };
-                for (at, q) in [(POS, pos), (P1, p1), (P2, p2), (P3, p3)] {
-                    put_vec(c, at, lanes(q));
-                }
-                let normal = vec_of(r, &[1.0, -1.0, 0.5, 0.0]);
-                put_vec(c, NORM, normal);
-                let depth = pick(r, &[0, 1, 1, 2]);
-                let regs = sext(&[SELF, P1, P2, P3, NORM, POS, depth, base]);
-                node_args(c, &regs, OUT_A as u64, OUT_B as u64);
-            },
-        );
+        run(a_sphere_tree_collide_triangle_node, 0x0032_d470, &|c, r| {
+            let radii = [30.0, 100.0, 25.0, 20.0, 19.0];
+            let base = node_fixture(c, r, &[3, 4, 5, 0x7fff_ffff], &[0, 0x10], &radii);
+            let scale = pickf(r, &[1.0, 1.0, 0.5, 2.0]);
+            put32(c, SELF + ST_SCALE, scale.to_bits());
+            put32(c, SELF + ST_WORST_CASE, 0x4e6e_6b28);
+            c.bus.write8(BITS + base, 0xff);
+            script_hit(c, 0);
+            let corner = |r: &mut Rng| -> [f32; 4] {
+                let mut v: [f32; 4] = std::array::from_fn(|_| pickf(r, &[0.0, 1.0, -2.0, 8.0]));
+                v[3] = 0.0;
+                v
+            };
+            let edge = |r: &mut Rng| -> [f32; 4] {
+                let mut v: [f32; 4] =
+                    std::array::from_fn(|_| pickf(r, &[0.0, 10.0, -20.0, 30.0, 5.0]));
+                v[3] = 0.0;
+                v
+            };
+            let (p1, e1, e2) = (corner(r), edge(r), edge(r));
+            let p2 = host_add(p1, e1, 1.0);
+            let p3 = host_add(p1, e2, 1.0);
+            let t = pickf(r, &[-0.5, 0.0, 0.3, 0.5, 1.0, 1.5, 2.5]);
+            let h = pickf(
+                r,
+                &[0.0, 1.0, 10.0, 24.0, 26.0, 29.0, 31.0, 50.0, 99.0, 101.0],
+            );
+            let mut perp: [f32; 4] = std::array::from_fn(|_| pickf(r, &[0.0, 1.0, -1.0]));
+            perp[3] = 0.0;
+            let (from, along) = match r.next_u32() % 3 {
+                0 => (p1, e1),
+                1 => (p1, e2),
+                _ => (p2, host_add(p3, p2, -1.0)),
+            };
+            let pos: [f32; 4] = if r.next_u32() % 4 == 0 {
+                std::array::from_fn(|_| pickf(r, &[-60.0, 0.0, 12.0, 70.0]))
+            } else {
+                host_add(host_add(from, along, t), perp, h)
+            };
+            for (at, q) in [(POS, pos), (P1, p1), (P2, p2), (P3, p3)] {
+                put_vec(c, at, lanes(q));
+            }
+            let normal = vec_of(r, &[1.0, -1.0, 0.5, 0.0]);
+            put_vec(c, NORM, normal);
+            let depth = pick(r, &[0, 1, 1, 2]);
+            let regs = sext(&[SELF, P1, P2, P3, NORM, POS, depth, base]);
+            node_args(c, &regs, OUT_A as u64, OUT_B as u64);
+        });
     }
 
     // Branches: a leaf (depth limit 0) with the point test hitting, the worst case 100, the
@@ -1287,31 +1271,26 @@ mod tests {
     // worst case last; the second stack argument is read after the first output is stored).
     #[test]
     fn sphere_tree_collide_triangle_node_alias_boundary() {
-        run(
-            ssx3_ee::s11::f_0032d470__generated,
-            a_sphere_tree_collide_triangle_node,
-            0x0032_d470,
-            &|c, r| {
-                let radii = [0.5, 1.0, 2.0, 0.25, 0.0];
-                let base = node_fixture(c, r, &[0], &[0, 4], &radii);
-                put32(c, SELF + ST_WORST_CASE, 0x42c8_0000);
-                script_hit(c, 1);
-                let tuples = [
-                    (OUT_A, OUT_B),
-                    (OUT_A, OUT_B),
-                    (OUT_A, OUT_A),
-                    (SELF + ST_SCALE, OUT_B),
-                    (OUT_A, SELF + ST_SCALE),
-                    (NORM, POS),
-                    (POS, NORM),
-                    (POS, POS),
-                ];
-                let (out_a, out_b) = tuples[r.next_u32() as usize % tuples.len()];
-                let depth = pick(r, &[1, 2, 3]);
-                let regs = sext(&[SELF, P1, P2, P3, NORM, POS, depth, base]);
-                node_args(c, &regs, out_a as u64, out_b as u64);
-            },
-        );
+        run(a_sphere_tree_collide_triangle_node, 0x0032_d470, &|c, r| {
+            let radii = [0.5, 1.0, 2.0, 0.25, 0.0];
+            let base = node_fixture(c, r, &[0], &[0, 4], &radii);
+            put32(c, SELF + ST_WORST_CASE, 0x42c8_0000);
+            script_hit(c, 1);
+            let tuples = [
+                (OUT_A, OUT_B),
+                (OUT_A, OUT_B),
+                (OUT_A, OUT_A),
+                (SELF + ST_SCALE, OUT_B),
+                (OUT_A, SELF + ST_SCALE),
+                (NORM, POS),
+                (POS, NORM),
+                (POS, POS),
+            ];
+            let (out_a, out_b) = tuples[r.next_u32() as usize % tuples.len()];
+            let depth = pick(r, &[1, 2, 3]);
+            let regs = sext(&[SELF, P1, P2, P3, NORM, POS, depth, base]);
+            node_args(c, &regs, out_a as u64, out_b as u64);
+        });
     }
 
     // Branches: above the leaves (limits 3, 4 and -1, depths 0 .. 2, a nonzero mask) with a
@@ -1329,52 +1308,47 @@ mod tests {
     // handed.
     #[test]
     fn sphere_tree_collide_triangle_node_callback_boundary() {
-        run(
-            ssx3_ee::s11::f_0032d470__generated,
-            a_sphere_tree_collide_triangle_node,
-            0x0032_d470,
-            &|c, r| {
-                let radii = [0.5, 1.0, 2.0, 30.0];
-                let limits = [0, 3, 4, u32::MAX];
-                let base = node_fixture(c, r, &limits, &[0, 4, 0x10, 0x40], &radii);
-                fill(c, r, ALT_A, 8);
-                let mask = pick(r, &[0xff, 0x55, 0xaa, 0x0f, 0x24, 0x81, 0x03, 0x80]);
-                c.bus.write8(BITS + base, mask as u8);
-                put32(c, SELF + ST_WORST_CASE, 0x4e6e_6b28);
-                let hit = pick64(r, &[1, 1, 2, 0x1_0000_0000, 0]);
-                script_hit(c, hit);
-                let idx = pick(r, &[0, 0, 1, 2]);
-                let lane = 4 * (r.next_u32() % 4);
-                let word = fpick(r, &[1.0, -1.0, 0.5, 2.0, 0.0]);
-                let entry_sp = crate::difftest::SP;
-                let (at, v) = match r.next_u32() % 15 {
-                    0 => (POS + lane, word),
-                    1 => (P1 + lane, word),
-                    2 => (P2 + lane, word),
-                    3 => (P3 + lane, word),
-                    4 => (NORM + lane, word),
-                    5 => (SELF + ST_WORST_CASE, word),
-                    6 => (SELF + ST_TREE_INFO, INFO2),
-                    7 => (INFO + TI_LEVELS, LEVELS2),
-                    8 => {
-                        let j = r.next_u32() % 8;
-                        let k = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 32, 33]);
-                        (SELF + ST_SORT_ORDER + 4 * j, k)
-                    }
-                    9 => (BITS + base, r.next_u32()),
-                    10 => (SELF + 16 * (r.next_u32() % 8) + lane, word),
-                    11 => (SELF + ST_SCALE, word),
-                    12 | 13 => (entry_sp + ARG_OUT_A, pick(r, &[ALT_A, ALT_B, OUT_B, ALT_A])),
-                    _ => (entry_sp + ARG_OUT_B, pick(r, &[ALT_B, ALT_A, OUT_A, ALT_B])),
-                };
-                put32(c, MUT, idx);
-                put32(c, MUT + 4, at);
-                put32(c, MUT + 8, v);
-                let depth = pick(r, &[1, 1, 2, 0]);
-                let regs = sext(&[SELF, P1, P2, P3, NORM, POS, depth, base]);
-                node_args(c, &regs, OUT_A as u64, OUT_B as u64);
-            },
-        );
+        run(a_sphere_tree_collide_triangle_node, 0x0032_d470, &|c, r| {
+            let radii = [0.5, 1.0, 2.0, 30.0];
+            let limits = [0, 3, 4, u32::MAX];
+            let base = node_fixture(c, r, &limits, &[0, 4, 0x10, 0x40], &radii);
+            fill(c, r, ALT_A, 8);
+            let mask = pick(r, &[0xff, 0x55, 0xaa, 0x0f, 0x24, 0x81, 0x03, 0x80]);
+            c.bus.write8(BITS + base, mask as u8);
+            put32(c, SELF + ST_WORST_CASE, 0x4e6e_6b28);
+            let hit = pick64(r, &[1, 1, 2, 0x1_0000_0000, 0]);
+            script_hit(c, hit);
+            let idx = pick(r, &[0, 0, 1, 2]);
+            let lane = 4 * (r.next_u32() % 4);
+            let word = fpick(r, &[1.0, -1.0, 0.5, 2.0, 0.0]);
+            let entry_sp = crate::difftest::SP;
+            let (at, v) = match r.next_u32() % 15 {
+                0 => (POS + lane, word),
+                1 => (P1 + lane, word),
+                2 => (P2 + lane, word),
+                3 => (P3 + lane, word),
+                4 => (NORM + lane, word),
+                5 => (SELF + ST_WORST_CASE, word),
+                6 => (SELF + ST_TREE_INFO, INFO2),
+                7 => (INFO + TI_LEVELS, LEVELS2),
+                8 => {
+                    let j = r.next_u32() % 8;
+                    let k = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 32, 33]);
+                    (SELF + ST_SORT_ORDER + 4 * j, k)
+                }
+                9 => (BITS + base, r.next_u32()),
+                10 => (SELF + 16 * (r.next_u32() % 8) + lane, word),
+                11 => (SELF + ST_SCALE, word),
+                12 | 13 => (entry_sp + ARG_OUT_A, pick(r, &[ALT_A, ALT_B, OUT_B, ALT_A])),
+                _ => (entry_sp + ARG_OUT_B, pick(r, &[ALT_B, ALT_A, OUT_A, ALT_B])),
+            };
+            put32(c, MUT, idx);
+            put32(c, MUT + 4, at);
+            put32(c, MUT + 8, v);
+            let depth = pick(r, &[1, 1, 2, 0]);
+            let regs = sext(&[SELF, P1, P2, P3, NORM, POS, depth, base]);
+            node_args(c, &regs, OUT_A as u64, OUT_B as u64);
+        });
     }
 
     // --- World_FreeSphereTreeCache. --------------------------------------------------------------
@@ -1440,39 +1414,33 @@ mod tests {
     // table free and the clear use the table read after the last free.
     #[test]
     fn world_free_sphere_tree_cache_boundary() {
-        run(
-            ssx3_ee::s11::f_0032de20__generated,
-            a_world_free_sphere_tree_cache,
-            0x0032_de20,
-            &|c, r| {
-                cache_tables(c, r, &[1, 2, 3]);
-                cache_globals(c, r, true);
-                if r.next_u32() & 1 == 0 {
-                    let idx = pick(r, &[0, 1, 2, 3, 4, 5]);
-                    let small = r.next_u32() & 1 == 0;
-                    let (at, v) = match r.next_u32() % 3 {
-                        0 => (if small { SMALL_NUM } else { BIG_NUM }, pick(r, &COUNTS)),
-                        1 => {
-                            let at = if small { SMALL_BUFFERS } else { BIG_BUFFERS };
-                            (at, pick(r, &[0, TAB_S2, TAB_B2]))
-                        }
-                        _ => {
-                            let table = if small { TAB_S } else { TAB_B };
-                            let entry = table + 4 * (r.next_u32() % 8);
-                            (entry, pick(r, &[0, 0x0100_0040, 0x0100_0050]))
-                        }
-                    };
-                    put32(c, MUT, idx);
-                    put32(c, MUT + 4, at);
-                    put32(c, MUT + 8, v);
-                }
-            },
-        );
+        run(a_world_free_sphere_tree_cache, 0x0032_de20, &|c, r| {
+            cache_tables(c, r, &[1, 2, 3]);
+            cache_globals(c, r, true);
+            if r.next_u32() & 1 == 0 {
+                let idx = pick(r, &[0, 1, 2, 3, 4, 5]);
+                let small = r.next_u32() & 1 == 0;
+                let (at, v) = match r.next_u32() % 3 {
+                    0 => (if small { SMALL_NUM } else { BIG_NUM }, pick(r, &COUNTS)),
+                    1 => {
+                        let at = if small { SMALL_BUFFERS } else { BIG_BUFFERS };
+                        (at, pick(r, &[0, TAB_S2, TAB_B2]))
+                    }
+                    _ => {
+                        let table = if small { TAB_S } else { TAB_B };
+                        let entry = table + 4 * (r.next_u32() % 8);
+                        (entry, pick(r, &[0, 0x0100_0040, 0x0100_0050]))
+                    }
+                };
+                put32(c, MUT, idx);
+                put32(c, MUT + 4, at);
+                put32(c, MUT + 8, v);
+            }
+        });
     }
 
     // --- SphereTreeCache_GetMasks. ---------------------------------------------------------------
 
-    wrapped!(old_masks, ssx3_ee::s11::f_0032df28__generated);
     wrapped!(typed_masks, a_sphere_tree_cache_get_masks);
 
     /// The caches, the big class's depth limit and an info (`INFO3`) with a key from the ids
@@ -1502,7 +1470,7 @@ mod tests {
     // buffer at the slot returned); counts of zero or negative (no search).
     #[test]
     fn sphere_tree_cache_get_masks_boundary() {
-        run(old_masks, typed_masks, 0x0032_df28, &|c, r| {
+        run(typed_masks, 0x0032_df28, &|c, r| {
             let info = masks_fixture(c, r);
             args64(c, &[sx(info)]);
         });
@@ -1515,7 +1483,7 @@ mod tests {
     // word, and the buffer is read at the new next index.
     #[test]
     fn sphere_tree_cache_get_masks_small_alias_boundary() {
-        run(old_masks, typed_masks, 0x0032_df28, &|c, r| {
+        run(typed_masks, 0x0032_df28, &|c, r| {
             masks_fixture(c, r);
             let big_depth = pick(r, &[0, 0x7fff_ffff, 0x7fff_ffff, 0x8000_0000]);
             put32(c, BIG_DEPTH, big_depth);
@@ -1528,7 +1496,7 @@ mod tests {
     // the limit, so the big or the small cache is read for a key that is the big count.
     #[test]
     fn sphere_tree_cache_get_masks_big_alias_boundary() {
-        run(old_masks, typed_masks, 0x0032_df28, &|c, r| {
+        run(typed_masks, 0x0032_df28, &|c, r| {
             masks_fixture(c, r);
             let depth = pick(r, &[0, 2, 5, 0x7fff_ffff]);
             put32(c, BIG_NUM + TI_DEPTH, depth);
@@ -1545,7 +1513,7 @@ mod tests {
     // after it.
     #[test]
     fn sphere_tree_cache_get_masks_callback_boundary() {
-        run(old_masks, typed_masks, 0x0032_df28, &|c, r| {
+        run(typed_masks, 0x0032_df28, &|c, r| {
             let info = masks_fixture(c, r);
             put32(c, info + TI_KEY, 7);
             let depth = pick(r, &[0, 1, 2, 5, 0x7fff_ffff]);
@@ -1579,7 +1547,6 @@ mod tests {
 
     // --- CollSegment_CollideTriangle2Sided. ------------------------------------------------------
 
-    wrapped!(old_segment, ssx3_ee::s11::f_0032e5e8__generated);
     wrapped!(typed_segment, a_coll_segment_collide_triangle_2sided);
 
     // Branches: the direction against the vector (four-lane dot product): not negative (the
@@ -1598,7 +1565,7 @@ mod tests {
     // outputs (it reads no stack argument).
     #[test]
     fn coll_segment_collide_triangle_2sided_boundary() {
-        run(old_segment, typed_segment, 0x0032_e5e8, &|c, r| {
+        run(typed_segment, 0x0032_e5e8, &|c, r| {
             let real = r.next_u32() % 3 == 0;
             put32(c, MODE, if real { 3 } else { 1 });
             fill(c, r, SELF, 0x80);
@@ -1670,7 +1637,6 @@ mod tests {
 
     // --- CollSphere_CollideTriangle. -------------------------------------------------------------
 
-    wrapped!(old_sphere_triangle, ssx3_ee::s11::f_0032fe78__generated);
     wrapped!(typed_sphere_triangle, a_coll_sphere_collide_triangle);
 
     // Branches: the plane distance callee answering 0 (in the low word, upper half too: 64-bit
@@ -1686,68 +1652,62 @@ mod tests {
     // compared through the call log and the RAM.
     #[test]
     fn coll_sphere_collide_triangle_boundary() {
-        run(
-            old_sphere_triangle,
-            typed_sphere_triangle,
-            0x0032_fe78,
-            &|c, r| {
-                put32(c, MODE, 2);
-                let vals = [1.0f32, -1.0, 0.5, 0.0, 2.0, -0.25, 3.0];
-                fill(c, r, SELF, 0x80);
-                let center = vec_of(r, &vals);
-                put_vec(c, SELF + WS_CENTER, center);
-                let radius = fpick(r, &[0.5, 1.0, 2.0, 0.1, 0.0, 4.0]);
-                put32(c, SELF + WS_RADIUS, radius);
-                let plane = vec_of(r, &vals);
-                put_vec(c, PLANE, plane);
-                fill(c, r, OUT_POS, 0x10);
-                for at in [P1, P2, P3] {
-                    fill(c, r, at, 4);
-                }
-                let pd = pick64(
-                    r,
-                    &[
-                        0,
-                        1,
-                        1,
-                        1,
-                        2,
-                        0x1_0000_0000,
-                        0xffff_ffff_0000_0000,
-                        u64::MAX,
-                    ],
-                );
-                let dist = fpick(
-                    r,
-                    &[1.0, -1.0, 0.5, -0.25, 0.0, -0.0, 2.0, -2.0, 1e-30, -1e-30],
-                );
-                let tri = pick64(r, &[0, 1, 1, 2, 0x1_0000_0000, 0xffff_ffff_0000_0000]);
-                let edges = pick64(r, &[0, 1, 1, 2, 0x1_0000_0000, 0xffff_ffff_0000_0000]);
-                put64(c, SCRIPT, pd);
-                put32(c, SCRIPT + 8, dist);
-                put64(c, SCRIPT + 16, tri);
-                put64(c, SCRIPT + 24, edges);
-                let default = (PLANE, OUT_POS, OUT_DIR, OUT_DIST);
-                let tuples = [
-                    default,
-                    default,
-                    default,
-                    (PLANE, PLANE, OUT_DIR, OUT_DIST),
-                    (PLANE, SELF + WS_RADIUS, OUT_DIR, OUT_DIST),
-                    (PLANE, SELF + WS_CENTER, OUT_DIR, OUT_DIST),
-                    (PLANE, OUT_POS, SELF + WS_RADIUS, OUT_DIST),
-                    (PLANE, OUT_POS, OUT_POS, OUT_DIST),
-                    (PLANE, OUT_POS, OUT_DIR, OUT_POS + 4),
-                    (PLANE, SELF + WS_CENTER, PLANE, OUT_DIST),
-                    (SELF + WS_CENTER, OUT_POS, OUT_DIR, OUT_DIST),
-                    (SELF + WS_RADIUS, OUT_POS, OUT_DIR, OUT_DIST),
-                ];
-                let (plane, out_pos, out_dir, out_dist) =
-                    tuples[r.next_u32() as usize % tuples.len()];
-                let lows = [SELF, P1, P2, P3, plane, out_pos, out_dir, out_dist];
-                let regs = regs_of(r, &lows);
-                args64(c, &regs);
-            },
-        );
+        run(typed_sphere_triangle, 0x0032_fe78, &|c, r| {
+            put32(c, MODE, 2);
+            let vals = [1.0f32, -1.0, 0.5, 0.0, 2.0, -0.25, 3.0];
+            fill(c, r, SELF, 0x80);
+            let center = vec_of(r, &vals);
+            put_vec(c, SELF + WS_CENTER, center);
+            let radius = fpick(r, &[0.5, 1.0, 2.0, 0.1, 0.0, 4.0]);
+            put32(c, SELF + WS_RADIUS, radius);
+            let plane = vec_of(r, &vals);
+            put_vec(c, PLANE, plane);
+            fill(c, r, OUT_POS, 0x10);
+            for at in [P1, P2, P3] {
+                fill(c, r, at, 4);
+            }
+            let pd = pick64(
+                r,
+                &[
+                    0,
+                    1,
+                    1,
+                    1,
+                    2,
+                    0x1_0000_0000,
+                    0xffff_ffff_0000_0000,
+                    u64::MAX,
+                ],
+            );
+            let dist = fpick(
+                r,
+                &[1.0, -1.0, 0.5, -0.25, 0.0, -0.0, 2.0, -2.0, 1e-30, -1e-30],
+            );
+            let tri = pick64(r, &[0, 1, 1, 2, 0x1_0000_0000, 0xffff_ffff_0000_0000]);
+            let edges = pick64(r, &[0, 1, 1, 2, 0x1_0000_0000, 0xffff_ffff_0000_0000]);
+            put64(c, SCRIPT, pd);
+            put32(c, SCRIPT + 8, dist);
+            put64(c, SCRIPT + 16, tri);
+            put64(c, SCRIPT + 24, edges);
+            let default = (PLANE, OUT_POS, OUT_DIR, OUT_DIST);
+            let tuples = [
+                default,
+                default,
+                default,
+                (PLANE, PLANE, OUT_DIR, OUT_DIST),
+                (PLANE, SELF + WS_RADIUS, OUT_DIR, OUT_DIST),
+                (PLANE, SELF + WS_CENTER, OUT_DIR, OUT_DIST),
+                (PLANE, OUT_POS, SELF + WS_RADIUS, OUT_DIST),
+                (PLANE, OUT_POS, OUT_POS, OUT_DIST),
+                (PLANE, OUT_POS, OUT_DIR, OUT_POS + 4),
+                (PLANE, SELF + WS_CENTER, PLANE, OUT_DIST),
+                (SELF + WS_CENTER, OUT_POS, OUT_DIR, OUT_DIST),
+                (SELF + WS_RADIUS, OUT_POS, OUT_DIR, OUT_DIST),
+            ];
+            let (plane, out_pos, out_dir, out_dist) = tuples[r.next_u32() as usize % tuples.len()];
+            let lows = [SELF, P1, P2, P3, plane, out_pos, out_dir, out_dist];
+            let regs = regs_of(r, &lows);
+            args64(c, &regs);
+        });
     }
 }

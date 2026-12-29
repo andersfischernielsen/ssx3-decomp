@@ -172,7 +172,7 @@ mod tests {
     use super::*;
     use crate::camera_dispatch::tests::{run, setup};
     use crate::difftest::{DATA, fakes, fill};
-    use crate::ssx3_ee::{s01, s02};
+
     use ssx3_ee_rt::cpu::reg::A0;
 
     const OBJECT: u32 = DATA + 0x5000;
@@ -183,7 +183,6 @@ mod tests {
     macro_rules! check_leaf {
         ($entry:literal, $shard:ident::$old:ident, $typed:ident, $object:expr $(,)?) => {
             fakes::boundary_mapped(
-                |c| run(c, $shard::$old),
                 |c| run(c, $typed),
                 20,
                 &|c, seed| {

@@ -603,10 +603,8 @@ mod tests {
     use super::*;
     use crate::animmodel::{BonePose, SkelMatrices, SkelPoses};
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, put_vec};
-    use ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
     use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const MODEL: u32 = DATA + 0x65_0040;
@@ -863,11 +861,6 @@ mod tests {
     // empty segments and stores over the next bone's input or segment fields.
     #[test]
     fn apply_pose_boundary() {
-        fn old(c: &mut Cpu) {
-            s10::f_00310200__generated(c);
-            journal(c);
-            drop_flags(c);
-        }
         fn typed(c: &mut Cpu) {
             c.hooks.fatal = |_, at, what| panic!("{at:#x}: {what}");
             a_apply_pose(c);
@@ -875,7 +868,6 @@ mod tests {
             drop_flags(c);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             96,
             &|c, seed| {
@@ -900,18 +892,12 @@ mod tests {
     // negative counts.
     #[test]
     fn translate_boundary() {
-        fn old(c: &mut Cpu) {
-            s10::f_00310530__generated(c);
-            journal(c);
-            drop_flags(c);
-        }
         fn typed(c: &mut Cpu) {
             a_translate(c);
             journal(c);
             drop_flags(c);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             96,
             &|c, seed| {
@@ -969,7 +955,7 @@ mod tests {
     static PREV_BUILD: AtomicUsize = AtomicUsize::new(0);
     fn fake_build(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_BUILD, s10::f_00310120__generated);
+            return fakes::fall_back(c, &PREV_BUILD);
         }
         let call = record(c);
         let model = abi::arg(c, 0);
@@ -988,20 +974,12 @@ mod tests {
     // that shrinks the array and changes its base. Unwind on calls 1 and 3.
     #[test]
     fn build_bone_matrices_boundary() {
-        fn old(c: &mut Cpu) {
-            s10::f_003103f0__generated(c);
-            journal(c);
-        }
         fn typed(c: &mut Cpu) {
             a_build_matrices(c);
             journal(c);
         }
-        fakes::hook(
-            addr_of_mut!(s10::OVERRIDE_00310120),
-            fake_build,
-            &PREV_BUILD,
-        );
-        fakes::boundary(old, typed, 64, &|c, seed| {
+        fakes::hook(0x0031_0120, fake_build, &PREV_BUILD);
+        fakes::boundary(typed, 64, &|c, seed| {
             model(c, seed, 0x0031_03f0);
             match seed % 8 {
                 0 => arm(c, 1, 0),
@@ -1032,7 +1010,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_FREE, s10::f_00313c08__generated);
+            return fakes::fall_back(c, &PREV_FREE);
         }
         let call = record(c);
         let node = abi::arg(c, 0);
@@ -1052,7 +1030,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_DELETE, s10::f_00317e50__generated);
+            return fakes::fall_back(c, &PREV_DELETE);
         }
         let call = record(c);
         let node = abi::arg(c, 0);
@@ -1067,21 +1045,13 @@ mod tests {
     // both unmodified and clobbered results, and unwind at either call.
     #[test]
     fn anim_seq_list_remove_boundary() {
-        fn old(c: &mut Cpu) {
-            s10::f_003145f8__generated(c);
-            journal(c);
-        }
         fn typed(c: &mut Cpu) {
             a_remove(c);
             journal(c);
         }
-        fakes::hook(addr_of_mut!(s10::OVERRIDE_00313C08), fake_free, &PREV_FREE);
-        fakes::hook(
-            addr_of_mut!(s10::OVERRIDE_00317E50),
-            fake_delete,
-            &PREV_DELETE,
-        );
-        fakes::boundary(old, typed, 64, &|c, seed| {
+        fakes::hook(0x0031_3c08, fake_free, &PREV_FREE);
+        fakes::hook(0x0031_7e50, fake_delete, &PREV_DELETE);
+        fakes::boundary(typed, 64, &|c, seed| {
             let shape = seed % 10;
             list(c, seed, 0x0031_45f8, shape == 3);
             let target = match shape {
@@ -1114,16 +1084,11 @@ mod tests {
     // disagree with that of its low word.
     #[test]
     fn anim_seq_list_get_at_boundary() {
-        fn old(c: &mut Cpu) {
-            s10::f_00314760__generated(c);
-            journal(c);
-        }
         fn typed(c: &mut Cpu) {
             a_get_at(c);
             journal(c);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             48,
             &|c, seed| {

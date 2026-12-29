@@ -328,7 +328,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`, `ssxapp_5`).
@@ -354,7 +353,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::s10::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $target, ra);
@@ -366,7 +365,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::s10::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::s10::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -443,17 +442,13 @@ mod tests {
         }
     }
 
-    fn old_load(c: &mut Cpu) {
-        keep_result(c, ssx3_ee::s05::f_00226b60__generated);
-    }
-
     fn typed_load(c: &mut Cpu) {
         keep_result(c, a_input_map_load_from_file);
     }
 
     #[test]
     fn input_map_load_from_file_boundary() {
-        fakes::boundary_mapped(old_load, typed_load, 40, &setup, answers, &[]);
+        fakes::boundary_mapped(typed_load, 40, &setup, answers, &[]);
     }
 
     /// Each of the calls unwinds: preprocess, allocate, build, load, free (with data), the 205
@@ -462,14 +457,6 @@ mod tests {
     #[test]
     fn input_map_load_from_file_unwinds() {
         let calls = 6 + BINDING_COUNT as u32;
-        fakes::boundary_mapped_unwinding(
-            old_load,
-            typed_load,
-            3 * calls,
-            calls,
-            &setup,
-            answers,
-            &[],
-        );
+        fakes::boundary_mapped_unwinding(typed_load, 3 * calls, calls, &setup, answers, &[]);
     }
 }

@@ -731,7 +731,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_17`).
@@ -811,7 +810,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32($gate) != $magic {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -820,7 +819,7 @@ mod tests {
             fn $install(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -858,12 +857,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -873,13 +867,12 @@ mod tests {
     }
 
     fn run_case(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = prepare(c, seed, entry);
             fix(c, &mut r, seed);
             arm(c);
@@ -893,48 +886,37 @@ mod tests {
     // placement-new guard `node + 8 == 0` needs an allocation answer of 0xfffffff8 (invalid
     // address) and is not exercised.
 
-    pair!(
-        old_on_connect_reply,
-        new_on_connect_reply,
-        ssx3_ee::s06::f_0025b848__generated,
-        a_lobby_man_on_connect_reply
-    );
+    pair!(new_on_connect_reply, a_lobby_man_on_connect_reply);
 
     #[test]
     fn lobby_man_on_connect_reply_boundary() {
-        run_case(
-            old_on_connect_reply,
-            new_on_connect_reply,
-            0x0025_b848,
-            64,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x120 / 4);
-                fill(c, r, MSG, 0x40 / 4);
-                fill(c, r, HEAD, 0x40 / 4);
-                fill(c, r, TAIL, 0x40 / 4);
-                fill(c, r, NODE_A, 0x40 / 4);
-                fill(c, r, NODE_B, 0x40 / 4);
-                put32(c, OBJ + L_LOBBY_API, API);
-                put32(c, OBJ + L_EVENT_HEAD, HEAD);
-                put32(c, OBJ + L_DISCONNECTED, 0x5a5a_5a5a);
-                put32(c, HEAD, HEAD);
-                put32(c, HEAD + 4, if seed % 3 == 0 { HEAD } else { TAIL });
-                put32(c, TAIL, TAIL);
-                let status = match seed % 6 {
-                    0 | 1 => 0,
-                    2 => 0x2a,
-                    3 => 0xffff_ffff,
-                    4 => 0x8000_0000,
-                    _ => seed.wrapping_mul(0x0101_0101) | 1,
-                };
-                put32(c, MSG + 8, status);
-                put64(c, CFG + CFG_ALLOC_RES, NODE_A as u64);
-                put64(c, CFG + CFG_ALLOC_RES + 8, NODE_B as u64);
-                put64(c, CFG + CFG_SEND_RET, pick_full(r, seed));
-                c.g[A0][0] = 0x1111_2222_0000_0000u64 | OBJ as u64;
-                c.g[A1][0] = 0x3333_4444_0000_0000u64 | MSG as u64;
-            },
-        );
+        run_case(new_on_connect_reply, 0x0025_b848, 64, &|c, r, seed| {
+            fill(c, r, OBJ, 0x120 / 4);
+            fill(c, r, MSG, 0x40 / 4);
+            fill(c, r, HEAD, 0x40 / 4);
+            fill(c, r, TAIL, 0x40 / 4);
+            fill(c, r, NODE_A, 0x40 / 4);
+            fill(c, r, NODE_B, 0x40 / 4);
+            put32(c, OBJ + L_LOBBY_API, API);
+            put32(c, OBJ + L_EVENT_HEAD, HEAD);
+            put32(c, OBJ + L_DISCONNECTED, 0x5a5a_5a5a);
+            put32(c, HEAD, HEAD);
+            put32(c, HEAD + 4, if seed % 3 == 0 { HEAD } else { TAIL });
+            put32(c, TAIL, TAIL);
+            let status = match seed % 6 {
+                0 | 1 => 0,
+                2 => 0x2a,
+                3 => 0xffff_ffff,
+                4 => 0x8000_0000,
+                _ => seed.wrapping_mul(0x0101_0101) | 1,
+            };
+            put32(c, MSG + 8, status);
+            put64(c, CFG + CFG_ALLOC_RES, NODE_A as u64);
+            put64(c, CFG + CFG_ALLOC_RES + 8, NODE_B as u64);
+            put64(c, CFG + CFG_SEND_RET, pick_full(r, seed));
+            c.g[A0][0] = 0x1111_2222_0000_0000u64 | OBJ as u64;
+            c.g[A1][0] = 0x3333_4444_0000_0000u64 | MSG as u64;
+        });
     }
 
     // --- LobbyMan_OnCreateAccountReply. ------------------------------------------------------
@@ -945,16 +927,13 @@ mod tests {
     // of 0xfffffff8 (invalid address) and is not exercised.
 
     pair!(
-        old_on_create_account_reply,
         new_on_create_account_reply,
-        ssx3_ee::s06::f_0025bd30__generated,
         a_lobby_man_on_create_account_reply
     );
 
     #[test]
     fn lobby_man_on_create_account_reply_boundary() {
         run_case(
-            old_on_create_account_reply,
             new_on_create_account_reply,
             0x0025_bd30,
             96,
@@ -1182,6 +1161,12 @@ mod tests {
         };
         match entry {
             0x0025_b9c8 => {
+                // The `sprintf` formats of the opt-ins, the gender and the birth date (game
+                // data): the old body prints them into 16-byte buffers on its stack, which a
+                // format of hash words overruns.
+                crate::difftest::put_c_str(c, 0x004a_3030, "%c%c");
+                crate::difftest::put_c_str(c, 0x004a_3038, "%c");
+                crate::difftest::put_c_str(c, 0x0048_0870, "%04d%02d%02d");
                 c.g[A1][0] = 0x1122_3344_0000_0000 | sx(INFO);
                 put32(c, INFO, name);
                 put32(c, INFO + 4, PASS);
@@ -1241,7 +1226,6 @@ mod tests {
     #[test]
     fn lobby_man_create_account_boundary() {
         fakes::boundary(
-            |c| capture_request(c, ssx3_ee::s06::f_0025b9c8__generated),
             |c| capture_request(c, a_lobby_man_create_account),
             40,
             &|c, seed| setup_request(c, seed, 0x0025_b9c8, 32, 4),
@@ -1251,7 +1235,6 @@ mod tests {
     #[test]
     fn lobby_man_send_lost_by_email_boundary() {
         fakes::boundary(
-            |c| capture_request(c, ssx3_ee::s06::f_0025c1e0__generated),
             |c| capture_request(c, a_lobby_man_send_lost_by_email),
             14,
             &|c, seed| setup_request(c, seed, 0x0025_c1e0, 8, 3),
@@ -1261,7 +1244,6 @@ mod tests {
     #[test]
     fn lobby_man_send_lost_by_name_boundary() {
         fakes::boundary(
-            |c| capture_request(c, ssx3_ee::s06::f_0025c3f8__generated),
             |c| capture_request(c, a_lobby_man_send_lost_by_name),
             14,
             &|c, seed| setup_request(c, seed, 0x0025_c3f8, 8, 3),
@@ -1272,7 +1254,6 @@ mod tests {
     #[test]
     fn lobby_man_login_boundary() {
         fakes::boundary(
-            |c| capture_request(c, ssx3_ee::s06::f_0025c610__generated),
             |c| capture_request(c, a_lobby_man_login),
             136,
             &|c, seed| setup_request(c, seed, 0x0025_c610, 126, 5),
@@ -1286,11 +1267,9 @@ mod tests {
 pub(crate) mod lobby_fixture {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee::{s01, s06, s07, s10, s14, s15};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_ee_rt::funcs::GuestFn;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x2c40;
     const MAGIC: u32 = 0x25aa_e0f7;
@@ -1546,12 +1525,16 @@ pub(crate) mod lobby_fixture {
         ($c:ident, $shard:ident $slot:ident $original:ident, $body:expr) => {{
             fn fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell(fake), $shard::$original);
+                    return fall_back(c, prev_cell(fake));
                 }
                 let body: fn(&mut Cpu) = $body;
                 body(c)
             }
-            hook(addr_of_mut!($shard::$slot), fake, prev_cell(fake));
+            hook(
+                ssx3_game_base::ports::named(stringify!($shard::$slot)),
+                fake,
+                prev_cell(fake),
+            );
         }};
     }
 
@@ -1577,12 +1560,19 @@ pub(crate) mod lobby_fixture {
         ($c:ident, $($shard:ident $slot:ident $original:ident;)*) => {
             $(intercept!($c, $shard $slot $original, |c| {
                 if c.bus.read32(REPLY) == 0 {
-                    $shard::$original(c)
+                    ssx3_game_base::difftest::fakes::deleted_body(c)
                 } else {
-                    produce(c, $shard::$original)
+                    produce(c, ssx3_game_base::difftest::fakes::deleted_body)
                 }
             });)*
         };
+    }
+
+    /// Turn the fixture's fakes off: each hooked slot falls back to what it held before (the
+    /// ports, or `writer_fixture`'s intercepts), for a test of typed code alone. The producers
+    /// would otherwise run their generated bodies, which a replay does not have.
+    pub(crate) fn disarm(c: &mut Cpu) {
+        put32(c, GATE, 0);
     }
 
     /// Have the abort of a game setup run as it is installed. Its send is still recorded.
@@ -1676,21 +1666,21 @@ pub(crate) mod lobby_fixture {
         });
         intercept!(c, s06 OVERRIDE_0025F740 f_0025f740__generated, |c| {
             if c.bus.read32(REAL_ABORT) == 0 {
-                s06::f_0025f740__generated(c)
+                ssx3_game_base::difftest::fakes::deleted_body(c)
             } else {
                 installed(crate::tagsunk_21::TYPED, 0x0025_f740)(c)
             }
         });
         reply_hooks();
         intercept!(c, s06 OVERRIDE_00259288 f_00259288__generated, |c| {
-            fakes::fold(c, s06::f_00259288__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         });
         intercept!(c, s15 OVERRIDE_004139F8 f_004139f8__generated, |c| {
-            fakes::fold(c, s15::f_004139f8__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         });
         intercept!(c, s14 OVERRIDE_003EC7E0 f_003ec7e0__generated, |c| {
             put32(c, IN_FOLD, 1);
-            fakes::fold(c, s14::f_003ec7e0__generated);
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             put32(c, IN_FOLD, 0);
         });
         intercept!(c, s15 OVERRIDE_00417828 f_00417828__generated, |c| {
@@ -1918,7 +1908,6 @@ pub(crate) mod lobby_fixture {
     ) {
         BODIES.with(|b| b.set([old, typed]));
         fakes::boundary_mapped(
-            |c| capture(c, BODIES.with(|b| b.get())[0]),
             |c| capture(c, BODIES.with(|b| b.get())[1]),
             seeds,
             fixture,

@@ -616,7 +616,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -691,11 +690,7 @@ mod tests {
 
     fn fake_apply_impulse(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_apply_impulse),
-                ssx3_ee::s11::f_0035d908__generated,
-            );
+            return fall_back(c, prev_cell(fake_apply_impulse));
         }
         if c.bus.read32(CFG + CFG_MUTATE) != 0 {
             let body = c.g[A0][0] as u32;
@@ -714,11 +709,7 @@ mod tests {
 
     fn fake_set_angular_momentum(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_angular_momentum),
-                ssx3_ee::s11::f_0035cff0__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_angular_momentum));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -726,12 +717,12 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035D908),
+            0x0035_d908,
             fake_apply_impulse,
             prev_cell(fake_apply_impulse),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035CFF0),
+            0x0035_cff0,
             fake_set_angular_momentum,
             prev_cell(fake_set_angular_momentum),
         );
@@ -740,12 +731,6 @@ mod tests {
 
     // --- RollerModifier_MemberCtorStub. ------------------------------------------------------
     // Leaf, no branches. The whole incoming 64-bit a0 (including high garbage) is returned.
-
-    fn old_member_ctor_stub(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035cfe8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_member_ctor_stub(c: &mut Cpu) {
         a_roller_modifier_member_ctor_stub(c);
@@ -756,7 +741,6 @@ mod tests {
     #[test]
     fn roller_modifier_member_ctor_stub_boundary() {
         fakes::boundary_mapped(
-            old_member_ctor_stub,
             new_member_ctor_stub,
             64,
             &|c, seed| {
@@ -781,10 +765,6 @@ mod tests {
     // renormalisation (including edge quaternion lengths), and force/torque pointers alias body
     // fields on some seeds to exercise the old read/write order.
 
-    fn old_integrate(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035d340__generated(c);
-    }
-
     fn new_integrate(c: &mut Cpu) {
         a_roller_modifier_integrate(c);
     }
@@ -792,7 +772,6 @@ mod tests {
     #[test]
     fn roller_modifier_integrate_boundary() {
         fakes::boundary_mapped(
-            old_integrate,
             new_integrate,
             96,
             &|c, seed| {
@@ -846,10 +825,6 @@ mod tests {
     // Leaf, no branches. Edge/mixed body and arm/impulse vectors, plus arm/impulse aliasing body
     // fields (`+0x20`, `+0x30`, `+0x80`) to exercise the re-reads between the two momentum adds.
 
-    fn old_apply_impulse(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035d908__generated(c);
-    }
-
     fn new_apply_impulse(c: &mut Cpu) {
         a_roller_modifier_apply_impulse(c);
     }
@@ -857,7 +832,6 @@ mod tests {
     #[test]
     fn roller_modifier_apply_impulse_boundary() {
         fakes::boundary_mapped(
-            old_apply_impulse,
             new_apply_impulse,
             96,
             &|c, seed| {
@@ -917,10 +891,6 @@ mod tests {
     // mixed edge-float vectors (modes 5..7).  The fake mutates body velocity/angular velocity on
     // modes 1/2 so the post-call recomputation must re-read guest memory.
 
-    fn old_resolve_contact(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035d4a0__generated(c);
-    }
-
     fn new_resolve_contact(c: &mut Cpu) {
         a_roller_modifier_resolve_contact(c);
     }
@@ -928,7 +898,7 @@ mod tests {
     #[test]
     #[allow(unused_assignments)]
     fn roller_modifier_resolve_contact_boundary() {
-        fakes::boundary(old_resolve_contact, new_resolve_contact, 128, &|c, seed| {
+        fakes::boundary(new_resolve_contact, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_d4a0);
             let mode = seed % 8;
             let one = 1.0f32.to_bits();
@@ -1061,17 +1031,13 @@ mod tests {
     // equality at 10), plus edge/mixed body and a1 descriptor floats and whole a1 forwarded to
     // the SetAngularMomentum call (a0..a3 and the untouched f12/f13).
 
-    fn old_init_body(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035dde8__generated(c);
-    }
-
     fn new_init_body(c: &mut Cpu) {
         a_roller_modifier_init_body(c);
     }
 
     #[test]
     fn roller_modifier_init_body_boundary() {
-        fakes::boundary(old_init_body, new_init_body, 96, &|c, seed| {
+        fakes::boundary(new_init_body, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_dde8);
             put32(c, GAME_GP.wrapping_sub(GP_SCALE_5000), 0x459c_4000);
             for i in 0..0xd0 / 4 {

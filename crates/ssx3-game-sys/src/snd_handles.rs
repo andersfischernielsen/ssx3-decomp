@@ -671,7 +671,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, Rng, fill, vectors};
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 400;
@@ -795,15 +795,9 @@ mod tests {
     /// (`effect`), stores the fixture's mutation at the chosen call, clobbers the caller-saved
     /// registers, answers and returns, or unwinds at the chosen call (keeping a snapshot). With
     /// the gate off it runs what the slot held.
-    fn fake_common(
-        c: &mut Cpu,
-        generated: fn(&mut Cpu),
-        prev: &'static AtomicUsize,
-        reads_a0: bool,
-        effect: fn(&mut Cpu),
-    ) {
+    fn fake_common(c: &mut Cpu, prev: &'static AtomicUsize, reads_a0: bool, effect: fn(&mut Cpu)) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev, generated);
+            return fall_back(c, prev);
         }
         let n = c.bus.read32(FAKE_N);
         put32(c, FAKE_N, n + 1);
@@ -846,12 +840,11 @@ mod tests {
     }
 
     macro_rules! gated_fakes {
-        ($(($fake:ident, $generated:ident, $slot:ident, $reads_a0:expr, $effect:expr $(,)?)),* $(,)?) => {
+        ($(($fake:ident, $slot:ident, $reads_a0:expr, $effect:expr $(,)?)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
                     fake_common(
                         c,
-                        ssx3_ee::s13::$generated,
                         prev_cell($fake),
                         $reads_a0,
                         $effect,
@@ -861,8 +854,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    use std::ptr::addr_of_mut;
-                    $(hook(addr_of_mut!(ssx3_ee::s13::$slot), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s13::$slot)), $fake, prev_cell($fake));)*
                 });
                 put32(c, GATE, MAGIC);
             }
@@ -873,69 +865,15 @@ mod tests {
     // which other functions here call by address. `SND_Tick` and the two mutex functions read no
     // argument, the others `a0`.
     gated_fakes!(
-        (
-            fake_tick,
-            f_003b55f0__generated,
-            OVERRIDE_003B55F0,
-            false,
-            count_tick,
-        ),
-        (
-            fake_handle_to_channel,
-            f_003ba6e8__generated,
-            OVERRIDE_003BA6E8,
-            true,
-            no_effect,
-        ),
-        (
-            fake_cents_to_pitch,
-            f_003ba888__generated,
-            OVERRIDE_003BA888,
-            true,
-            no_effect,
-        ),
-        (
-            fake_calc_pitch,
-            f_003ba938__generated,
-            OVERRIDE_003BA938,
-            true,
-            store_pitch,
-        ),
-        (
-            fake_stop_voices,
-            f_003c2440__generated,
-            OVERRIDE_003C2440,
-            true,
-            no_effect,
-        ),
-        (
-            fake_apply_pitch,
-            f_003c25e0__generated,
-            OVERRIDE_003C25E0,
-            true,
-            no_effect,
-        ),
-        (
-            fake_mutex_lock,
-            f_003c3380__generated,
-            OVERRIDE_003C3380,
-            false,
-            no_effect,
-        ),
-        (
-            fake_mutex_unlock,
-            f_003c33e0__generated,
-            OVERRIDE_003C33E0,
-            false,
-            no_effect,
-        ),
-        (
-            fake_apply_pan,
-            f_003c38e0__generated,
-            OVERRIDE_003C38E0,
-            true,
-            no_effect,
-        ),
+        (fake_tick, OVERRIDE_003B55F0, false, count_tick,),
+        (fake_handle_to_channel, OVERRIDE_003BA6E8, true, no_effect,),
+        (fake_cents_to_pitch, OVERRIDE_003BA888, true, no_effect,),
+        (fake_calc_pitch, OVERRIDE_003BA938, true, store_pitch,),
+        (fake_stop_voices, OVERRIDE_003C2440, true, no_effect,),
+        (fake_apply_pitch, OVERRIDE_003C25E0, true, no_effect,),
+        (fake_mutex_lock, OVERRIDE_003C3380, false, no_effect,),
+        (fake_mutex_unlock, OVERRIDE_003C33E0, false, no_effect,),
+        (fake_apply_pan, OVERRIDE_003C38E0, true, no_effect,),
     );
 
     // --- The harness. ---------------------------------------------------------------------------
@@ -966,15 +904,8 @@ mod tests {
         fix(c, &mut r, seed);
     }
 
-    fn run_mapped(
-        entry: u32,
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        fix: &Fix,
-        map: fakes::MapFn,
-    ) {
+    fn run_mapped(entry: u32, typed: fn(&mut Cpu), fix: &Fix, map: fakes::MapFn) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| setup(c, seed, entry, fix),
@@ -983,12 +914,12 @@ mod tests {
         );
     }
 
-    fn run(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &Fix) {
-        run_mapped(entry, old, typed, fix, fakes::kernel_map);
+    fn run(entry: u32, typed: fn(&mut Cpu), fix: &Fix) {
+        run_mapped(entry, typed, fix, fakes::kernel_map);
     }
 
-    /// The typed walks step their cursor in Rust: the old body's calls of
-    /// `SND_NextHandleChannel` (which run for real) are left out of the comparison.
+    /// The typed walks step their cursor in Rust: calls of `SND_NextHandleChannel` (the game's
+    /// bodies made them) are left out of the comparison.
     fn walk_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
         if call[0] == 0x003b_aa00 {
             fakes::Map::Drop(0)
@@ -997,70 +928,36 @@ mod tests {
         }
     }
 
-    /// The old body takes every one of its `n` ways through over the seeds: `way` names the one
-    /// taken from the machine before and after the run.
-    fn covers(
-        entry: u32,
-        old: fn(&mut Cpu),
-        fix: &Fix,
-        n: usize,
-        way: &dyn Fn(&mut Cpu, &mut Cpu) -> usize,
-    ) {
-        let mut seen = vec![0u32; n];
-        for seed in 0..SEEDS {
-            let mut before = crate::difftest::fresh();
-            setup(&mut before, seed, entry, fix);
-            let mut after = crate::difftest::fresh();
-            setup(&mut after, seed, entry, fix);
-            old(&mut after);
-            seen[way(&mut before, &mut after)] += 1;
-        }
-        assert!(seen.iter().all(|&k| k > 0), "ways taken {seen:?}");
-    }
-
-    fn unwound(c: &Cpu) -> bool {
-        c.pc >> 16 == 0xdead
-    }
-
     /// Forced unwinds: for every call index below `calls`, the fake at that index unwinds. Where
-    /// the run reaches it, both bodies must stop there: no later call, nothing stored after it,
-    /// `pc` the unwind address, the same `v0` and the same memory (journal included). `sp` is
-    /// not compared: the old body leaves its frame open, the typed one has none. Every index
-    /// must be reached on some seed.
-    fn unwinds(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &Fix, calls: u32) {
+    /// the run reaches it, the body must stop there: no later call, nothing stored after it, `pc`
+    /// the unwind address; its `v0` and memory (journal included) are the recorded outcome. `sp`
+    /// is not compared. Every index must be reached on some seed.
+    fn unwinds(entry: u32, typed: fn(&mut Cpu), fix: &Fix, calls: u32) {
         let mut reached = vec![0u32; calls as usize];
         for seed in 0..SEEDS / 8 {
             for n in 0..calls {
-                let mut ends = Vec::new();
-                for (side, f) in [("old", old), ("typed", typed)] {
-                    let mut c = crate::difftest::fresh();
-                    setup(&mut c, seed, entry, fix);
-                    put32(&mut c, UNWIND_AT, n);
-                    AT_UNWIND.with(|a| a.borrow_mut().clear());
-                    f(&mut c);
-                    let made = c.bus.read32(FAKE_N);
-                    if made <= n {
-                        continue;
-                    }
-                    let at = format!("{side} seed {seed} unwind at call {n}");
-                    assert_eq!(made, n + 1, "{at}: calls after the unwind");
-                    assert_eq!(c.pc, 0xdead_0000 | n << 4, "{at}: pc");
-                    let then = AT_UNWIND.with(|a| a.take());
-                    let now = snapshot(&mut c);
-                    assert!(then == now, "{at}: stored after it");
-                    ends.push((now, c.g[V0][0]));
+                let mut c = crate::difftest::fresh();
+                setup(&mut c, seed, entry, fix);
+                put32(&mut c, UNWIND_AT, n);
+                AT_UNWIND.with(|a| a.borrow_mut().clear());
+                typed(&mut c);
+                let made = c.bus.read32(FAKE_N);
+                if made <= n {
+                    continue;
                 }
-                match &ends[..] {
-                    [a, b] => {
-                        assert_eq!(a.1, b.1, "seed {seed} unwind at call {n}: v0");
-                        assert!(a.0 == b.0, "seed {seed} unwind at call {n}: memory");
-                        reached[n as usize] += 1;
-                    }
-                    ends => assert!(
-                        ends.is_empty(),
-                        "seed {seed} call {n}: one side only unwound"
-                    ),
+                let at = format!("seed {seed} unwind at call {n}");
+                assert_eq!(made, n + 1, "{at}: calls after the unwind");
+                assert_eq!(c.pc, 0xdead_0000 | n << 4, "{at}: pc");
+                let then = AT_UNWIND.with(|a| a.take());
+                let now = snapshot(&mut c);
+                assert!(then == now, "{at}: stored after it");
+                let mut d = vectors::Digest::default();
+                d.u64(c.g[V0][0]);
+                for &w in &now {
+                    d.u64(w.into());
                 }
+                vectors::check_outcome(seed * calls + n, &d);
+                reached[n as usize] += 1;
             }
         }
         assert!(
@@ -1082,21 +979,15 @@ mod tests {
 
     // --- Driver state. --------------------------------------------------------------------------
 
-    with_v0!(old_is_initialized, ssx3_ee::s13::f_003b5440__generated);
     with_v0!(new_is_initialized, a_is_initialized);
 
     /// The flag byte is signed; the bytes around it are random.
     #[test]
     fn is_initialized_boundary() {
-        run(
-            0x003b_5440,
-            old_is_initialized,
-            new_is_initialized,
-            &|c, r, _| {
-                let v = pick(r, &[0, 1, 0x7f, 0x80, 0xff]);
-                put8(c, STATE + ST_INSTALLED, v);
-            },
-        );
+        run(0x003b_5440, new_is_initialized, &|c, r, _| {
+            let v = pick(r, &[0, 1, 0x7f, 0x80, 0xff]);
+            put8(c, STATE + ST_INSTALLED, v);
+        });
     }
 
     fn service_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1158,7 +1049,6 @@ mod tests {
         c.g[A0][0] = 0;
     }
 
-    with_v0!(old_service, ssx3_ee::s13::f_003b5540__generated);
     with_v0!(new_service, a_service);
 
     /// Reached: driver not running; same rate and new rate (compared as a whole register: a
@@ -1167,49 +1057,29 @@ mod tests {
     /// zero rate.
     #[test]
     fn service_boundary() {
-        let old = ssx3_ee::s13::f_003b5540__generated;
-        run(0x003b_5540, old_service, new_service, &service_fix);
-        covers(0x003b_5540, old, &service_fix, 5, &|before, after| {
-            let ran = after.bus.read32(FAKE_N) as usize;
-            if unwound(after) {
-                4
-            } else if before.bus.read8(STATE + ST_INSTALLED) == 0 {
-                0
-            } else {
-                1 + ran.min(2)
-            }
-        });
-        unwinds(0x003b_5540, old, a_service, &service_fix, 3);
-        unwinds(0x003b_5540, old, a_service, &service_zero_fix, 3);
+        run(0x003b_5540, new_service, &service_fix);
+        unwinds(0x003b_5540, a_service, &service_fix, 3);
+        unwinds(0x003b_5540, a_service, &service_zero_fix, 3);
     }
 
     fn lock_fix(c: &mut Cpu, r: &mut Rng, _seed: u32) {
         maybe_unwind(c, r, 1);
     }
 
-    with_v0!(old_default_lock, ssx3_ee::s13::f_003b5860__generated);
     with_v0!(new_default_lock, a_default_lock);
-    with_v0!(old_default_unlock, ssx3_ee::s13::f_003b5880__generated);
     with_v0!(new_default_unlock, a_default_unlock);
 
     /// One call each; its whole random `v0` comes back.
     #[test]
     fn default_lock_boundary() {
-        run(0x003b_5860, old_default_lock, new_default_lock, &lock_fix);
-        let old = ssx3_ee::s13::f_003b5860__generated;
-        unwinds(0x003b_5860, old, a_default_lock, &lock_fix, 1);
+        run(0x003b_5860, new_default_lock, &lock_fix);
+        unwinds(0x003b_5860, a_default_lock, &lock_fix, 1);
     }
 
     #[test]
     fn default_unlock_boundary() {
-        run(
-            0x003b_5880,
-            old_default_unlock,
-            new_default_unlock,
-            &lock_fix,
-        );
-        let old = ssx3_ee::s13::f_003b5880__generated;
-        unwinds(0x003b_5880, old, a_default_unlock, &lock_fix, 1);
+        run(0x003b_5880, new_default_unlock, &lock_fix);
+        unwinds(0x003b_5880, a_default_unlock, &lock_fix, 1);
     }
 
     // --- Handles. -------------------------------------------------------------------------------
@@ -1257,7 +1127,6 @@ mod tests {
         c.g[A0][0] = a0;
     }
 
-    with_v0!(old_handle_to_channel, ssx3_ee::s13::f_003ba6e8__generated);
     with_v0!(new_handle_to_channel, a_handle_to_channel);
 
     /// Reached: handle 0 and other small ones, negative handle (word, upper word only), channel at, below and past the count
@@ -1265,29 +1134,7 @@ mod tests {
     /// or only the upper word), found.
     #[test]
     fn handle_to_channel_boundary() {
-        run(
-            0x003b_a6e8,
-            old_handle_to_channel,
-            new_handle_to_channel,
-            &handle_fix,
-        );
-        let old = ssx3_ee::s13::f_003ba6e8__generated;
-        covers(0x003b_a6e8, old, &handle_fix, 5, &|before, after| {
-            let a0 = before.g[A0][0];
-            let index = a0 as u32 & 0xff;
-            let count = before.bus.read16(STATE + ST_CHANNEL_COUNT) as i16 as i32;
-            if (after.g[V0][0] as i64) >= 0 {
-                4
-            } else if (a0 as i64) < 0 {
-                0
-            } else if index as i32 >= count {
-                1
-            } else if before.bus.read8(channel(CHANNELS, index) + CH_ALLOCATED) == 0 {
-                2
-            } else {
-                3
-            }
-        });
+        run(0x003b_a6e8, new_handle_to_channel, &handle_fix);
     }
 
     /// Give both tables' channels groups, handles and states that mostly belong to a walk over
@@ -1335,7 +1182,6 @@ mod tests {
         c.g[A1][0] = junk(r, cursor);
     }
 
-    with_v0!(old_next, ssx3_ee::s13::f_003baa00__generated);
     with_v0!(new_next, a_next_handle_channel);
 
     /// Reached: no group with the cursor negative, zero and positive; a group with the cursor at
@@ -1344,24 +1190,7 @@ mod tests {
     /// starts below -1; the cursor inside a channel the walk reads.
     #[test]
     fn next_handle_channel_boundary() {
-        run(0x003b_aa00, old_next, new_next, &next_fix);
-        let old = ssx3_ee::s13::f_003baa00__generated;
-        covers(0x003b_aa00, old, &next_fix, 5, &|before, after| {
-            let first = before.g[A0][0] as u32;
-            let cursor = before.g[A1][0] as u32;
-            let group = before.bus.read8(channel(CHANNELS, first) + CH_GROUP);
-            let steps = after
-                .bus
-                .read32(cursor)
-                .wrapping_sub(before.bus.read32(cursor));
-            match (group, after.g[V0][0]) {
-                (0, 0) => 0,
-                (0, _) => 1,
-                (_, 0) if steps == 1 => 2,
-                (_, 0) => 3,
-                _ => 4,
-            }
-        });
+        run(0x003b_aa00, new_next, &next_fix);
     }
 
     /// The pitch the channels are compared with, in [`walk_fix`].
@@ -1476,7 +1305,6 @@ mod tests {
         };
     }
 
-    with_v0!(old_set_pitch, ssx3_ee::s13::f_003b8790__generated);
     with_v0!(new_set_pitch, a_set_pitch);
 
     /// Reached: errors (whole register), no channel, one channel without a group, several, the
@@ -1485,56 +1313,22 @@ mod tests {
     /// state or a handle between two steps.
     #[test]
     fn set_pitch_boundary() {
-        run_mapped(
-            0x003b_8790,
-            old_set_pitch,
-            new_set_pitch,
-            &set_pitch_fix,
-            walk_map,
-        );
-        let old = ssx3_ee::s13::f_003b8790__generated;
-        covers(0x003b_8790, old, &set_pitch_fix, 7, &|_, after| {
-            let v0 = after.g[V0][0];
-            match after.bus.read32(FAKE_N) {
-                _ if unwound(after) => 0,
-                _ if (v0 as i64) < 0 => 1,
-                1 if v0 == 0 => 2,
-                1 => 3,
-                _ if v0 == 0 => 4,
-                3 => 5,
-                _ => 6,
-            }
-        });
-        unwinds(0x003b_8790, old, a_set_pitch, &set_pitch_fix, 9);
+        run_mapped(0x003b_8790, new_set_pitch, &set_pitch_fix, walk_map);
+        unwinds(0x003b_8790, a_set_pitch, &set_pitch_fix, 9);
     }
 
     fn stop_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
         walk_fix(c, r, seed);
     }
 
-    /// The ways of `SND_Stop` and `SND_SetPan`: unwound, an error, and none, one or several
-    /// channels.
-    fn walk_way(_: &mut Cpu, after: &mut Cpu) -> usize {
-        match after.bus.read32(FAKE_N) {
-            _ if unwound(after) => 0,
-            _ if (after.g[V0][0] as i64) < 0 => 1,
-            1 => 2,
-            2 => 3,
-            _ => 4,
-        }
-    }
-
-    with_v0!(old_stop, ssx3_ee::s13::f_003b89e0__generated);
     with_v0!(new_stop, a_stop);
 
     /// Reached: errors (whole register), no channel, one, several, and the changes a callee makes
     /// between two steps.
     #[test]
     fn stop_boundary() {
-        run_mapped(0x003b_89e0, old_stop, new_stop, &stop_fix, walk_map);
-        let old = ssx3_ee::s13::f_003b89e0__generated;
-        covers(0x003b_89e0, old, &stop_fix, 5, &walk_way);
-        unwinds(0x003b_89e0, old, a_stop, &stop_fix, 5);
+        run_mapped(0x003b_89e0, new_stop, &stop_fix, walk_map);
+        unwinds(0x003b_89e0, a_stop, &stop_fix, 5);
     }
 
     fn set_pan_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1559,23 +1353,14 @@ mod tests {
         c.g[A2][0] = pick(r, &elevations);
     }
 
-    with_v0!(old_set_pan, ssx3_ee::s13::f_003b8c00__generated);
     with_v0!(new_set_pan, a_set_pan);
 
     /// Reached: as [`stop_boundary`], with the elevation at, one below and one above both limits
     /// and outside them by its upper word alone, and azimuth sums past 16 bits.
     #[test]
     fn set_pan_boundary() {
-        run_mapped(
-            0x003b_8c00,
-            old_set_pan,
-            new_set_pan,
-            &set_pan_fix,
-            walk_map,
-        );
-        let old = ssx3_ee::s13::f_003b8c00__generated;
-        covers(0x003b_8c00, old, &set_pan_fix, 5, &walk_way);
-        unwinds(0x003b_8c00, old, a_set_pan, &set_pan_fix, 5);
+        run_mapped(0x003b_8c00, new_set_pan, &set_pan_fix, walk_map);
+        unwinds(0x003b_8c00, a_set_pan, &set_pan_fix, 5);
     }
 
     /// The handle's first channel is channel 0, and the records in front of the table look like
@@ -1593,40 +1378,17 @@ mod tests {
     #[test]
     fn walks_from_channel_0() {
         type Body = fn(&mut Cpu);
-        let walks: [(u32, [Body; 3], &'static Fix); 3] = [
-            (
-                0x003b_8790,
-                [
-                    ssx3_ee::s13::f_003b8790__generated,
-                    old_set_pitch,
-                    new_set_pitch,
-                ],
-                &set_pitch_fix,
-            ),
-            (
-                0x003b_89e0,
-                [ssx3_ee::s13::f_003b89e0__generated, old_stop, new_stop],
-                &stop_fix,
-            ),
-            (
-                0x003b_8c00,
-                [
-                    ssx3_ee::s13::f_003b8c00__generated,
-                    old_set_pan,
-                    new_set_pan,
-                ],
-                &set_pan_fix,
-            ),
+        let walks: [(u32, Body, &'static Fix); 3] = [
+            (0x003b_8790, new_set_pitch, &set_pitch_fix),
+            (0x003b_89e0, new_stop, &stop_fix),
+            (0x003b_8c00, new_set_pan, &set_pan_fix),
         ];
-        for (entry, [body, old, new], fix) in walks {
+        for (entry, new, fix) in walks {
             let fix = move |c: &mut Cpu, r: &mut Rng, seed: u32| {
                 fix(c, r, seed);
                 from_channel_0(c);
             };
-            run_mapped(entry, old, new, &fix, walk_map);
-            covers(entry, body, &fix, 2, &|_, after| {
-                (after.bus.read32(FAKE_N) > 1) as usize
-            });
+            run_mapped(entry, new, &fix, walk_map);
         }
     }
 
@@ -1645,39 +1407,26 @@ mod tests {
         maybe_unwind(c, r, 1);
     }
 
-    with_v0!(old_handle_done, ssx3_ee::s13::f_003b8ab8__generated);
     with_v0!(new_handle_done, a_is_handle_done);
 
     /// The sign of the answer's low word, whatever its upper word holds.
     #[test]
     fn is_handle_done_boundary() {
-        run(
-            0x003b_8ab8,
-            old_handle_done,
-            new_handle_done,
-            &handle_done_fix,
-        );
-        let old = ssx3_ee::s13::f_003b8ab8__generated;
-        unwinds(0x003b_8ab8, old, a_is_handle_done, &handle_done_fix, 1);
+        run(0x003b_8ab8, new_handle_done, &handle_done_fix);
+        unwinds(0x003b_8ab8, a_is_handle_done, &handle_done_fix, 1);
     }
 
-    with_v0!(old_init_play_params, ssx3_ee::s13::f_003ba020__generated);
     with_v0!(new_init_play_params, a_init_play_params);
 
     /// The block and the bytes around it hold random values first, so bytes 6 and 7 and
     /// everything past 0x18 must survive.
     #[test]
     fn init_play_params_boundary() {
-        run(
-            0x003b_a020,
-            old_init_play_params,
-            new_init_play_params,
-            &|c, r, _| {
-                fill(c, r, OPTS, 0x40 / 4);
-                let at = OPTS + pick(r, &[0, 2, 8, 0x12]);
-                c.g[A0][0] = junk(r, at);
-            },
-        );
+        run(0x003b_a020, new_init_play_params, &|c, r, _| {
+            fill(c, r, OPTS, 0x40 / 4);
+            let at = OPTS + pick(r, &[0, 2, 8, 0x12]);
+            c.g[A0][0] = junk(r, at);
+        });
     }
 
     // --- Channels. ------------------------------------------------------------------------------
@@ -1801,7 +1550,6 @@ mod tests {
         c.g[A0][0] = a0;
     }
 
-    with_v0!(old_release, ssx3_ee::s13::f_003ba550__generated);
     with_v0!(new_release, a_channel_release);
 
     /// Reached: no group; the only member left; the last but one with a waiting master (both
@@ -1811,41 +1559,7 @@ mod tests {
     /// negative counts; a table pointer that changes between the stores.
     #[test]
     fn channel_release_boundary() {
-        run(0x003b_a550, old_release, new_release, &release_fix);
-        let old = ssx3_ee::s13::f_003ba550__generated;
-        covers(0x003b_a550, old, &release_fix, 5, &|before, after| {
-            let table = before.bus.read32(STATE + ST_CHANNELS);
-            let ticks = before.bus.read32(STATE + ST_TICKS);
-            let index = before.g[A0][0] as u32;
-            let ch = table.wrapping_add(index.wrapping_mul(CH_SIZE));
-            let group = before.bus.read8(ch + CH_GROUP);
-            let count = before.bus.read16(STATE + ST_CHANNEL_COUNT) as i16 as i32;
-            let mut members = 0;
-            for i in 0..count {
-                let ch = channel(table, i as u32);
-                if before.bus.read8(ch + CH_GROUP) == group
-                    && before.bus.read32(ch + CH_HANDLE) as i32 >= 0
-                    && before.bus.read8(ch + CH_ALLOCATED) != 0
-                {
-                    members += 1;
-                }
-            }
-            let freed = (0..=CHANNEL_MAX)
-                .map(|i| table - CH_SIZE + i * CH_SIZE + CH_RELEASE_TICK)
-                .filter(|&a| before.bus.read32(a) != ticks && after.bus.read32(a) == ticks)
-                .count();
-            if after.g[V0][0] == 2 {
-                0
-            } else if group == 0 {
-                1
-            } else if members == 1 {
-                2
-            } else if freed == 2 {
-                3
-            } else {
-                4
-            }
-        });
+        run(0x003b_a550, new_release, &release_fix);
     }
 
     fn calc_volume_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1890,9 +1604,7 @@ mod tests {
         };
     }
 
-    with_v0!(old_calc_volume_v0, ssx3_ee::s13::f_003ba7b0__generated);
     with_v0!(new_calc_volume_v0, a_channel_calc_volume);
-    with_floats!(old_calc_volume, old_calc_volume_v0);
     with_floats!(new_calc_volume, new_calc_volume_v0);
 
     /// Reached: with and without each of the two tables, by seed digits; volumes in 0..=127 and
@@ -1901,12 +1613,7 @@ mod tests {
     /// `v0`.
     #[test]
     fn channel_calc_volume_boundary() {
-        run(
-            0x003b_a7b0,
-            old_calc_volume,
-            new_calc_volume,
-            &calc_volume_fix,
-        );
+        run(0x003b_a7b0, new_calc_volume, &calc_volume_fix);
     }
 
     fn calc_pitch_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1949,7 +1656,6 @@ mod tests {
         maybe_unwind(c, r, 1);
     }
 
-    with_v0!(old_calc_pitch, ssx3_ee::s13::f_003ba938__generated);
     with_v0!(new_calc_pitch, a_channel_calc_pitch);
 
     /// Reached: a cached factor; none, with no bend, a bend up and down with and without its
@@ -1957,8 +1663,7 @@ mod tests {
     /// the pitch set, the channel table and the cache.
     #[test]
     fn channel_calc_pitch_boundary() {
-        run(0x003b_a938, old_calc_pitch, new_calc_pitch, &calc_pitch_fix);
-        let old = ssx3_ee::s13::f_003ba938__generated;
-        unwinds(0x003b_a938, old, a_channel_calc_pitch, &calc_pitch_fix, 1);
+        run(0x003b_a938, new_calc_pitch, &calc_pitch_fix);
+        unwinds(0x003b_a938, a_channel_calc_pitch, &calc_pitch_fix, 1);
     }
 }

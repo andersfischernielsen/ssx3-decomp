@@ -949,7 +949,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -1023,7 +1022,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 answer(c, 0);
             }
@@ -1067,11 +1066,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let v = c.bus.read32(CFG_ALLOC);
         answer(c, v);
@@ -1079,7 +1074,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor), ssx3_ee::s08::f_002a8c20__generated);
+            return fall_back(c, prev_cell(fake_ctor));
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
@@ -1087,11 +1082,7 @@ mod tests {
 
     fn fake_find_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_instance),
-                ssx3_ee::s08::f_002ad550__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_instance));
         }
         let handle = c.g[A1][0] as u32;
         let v = if handle != 0 && (handle & 1) == 0 {
@@ -1104,11 +1095,7 @@ mod tests {
 
     fn fake_has_bones(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_has_bones),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_has_bones));
         }
         let v = c.bus.read32(CFG_HAS_BONES);
         answer(c, v);
@@ -1116,22 +1103,14 @@ mod tests {
 
     fn fake_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_matrix),
-                ssx3_ee::s01::f_001406c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_matrix));
         }
         answer(c, MATRIX);
     }
 
     fn fake_get_race_man(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_race_man),
-                ssx3_ee::s07::f_0028b1d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_race_man));
         }
         let v = c.bus.read32(CFG_RACE_MAN);
         answer(c, v);
@@ -1140,82 +1119,29 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5B20),
+                0x003b_5b20,
                 fake_spu_mem_set_base,
                 prev_cell(fake_spu_mem_set_base),
             );
+            hook(0x003b_5320, fake_shutdown, prev_cell(fake_shutdown));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x002a_8c20, fake_ctor, prev_cell(fake_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5320),
-                fake_shutdown,
-                prev_cell(fake_shutdown),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A8C20),
-                fake_ctor,
-                prev_cell(fake_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD550),
+                0x002a_d550,
                 fake_find_instance,
                 prev_cell(fake_find_instance),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD5F0),
-                fake_stop_handle,
-                prev_cell(fake_stop_handle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B1D8),
-                fake_get_race_man,
-                prev_cell(fake_get_race_man),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_0029D370),
-                fake_start_loop,
-                prev_cell(fake_start_loop),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_0029D678),
-                fake_stop_loop,
-                prev_cell(fake_stop_loop),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD650),
-                fake_stop_by_bank,
-                prev_cell(fake_stop_by_bank),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_has_bones,
-                prev_cell(fake_has_bones),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_matrix,
-                prev_cell(fake_matrix),
-            );
+            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
+            hook(0x0028_b1d8, fake_get_race_man, prev_cell(fake_get_race_man));
+            hook(0x0029_d370, fake_start_loop, prev_cell(fake_start_loop));
+            hook(0x0029_d678, fake_stop_loop, prev_cell(fake_stop_loop));
+            hook(0x002a_d650, fake_stop_by_bank, prev_cell(fake_stop_by_bank));
+            hook(0x0014_06c0, fake_has_bones, prev_cell(fake_has_bones));
+            hook(0x0014_06c8, fake_matrix, prev_cell(fake_matrix));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1229,14 +1155,8 @@ mod tests {
     }
 
     /// A scrambled machine at `entry`, fakes armed, a fresh result word, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1246,14 +1166,8 @@ mod tests {
         });
     }
 
-    fn run_leaf(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_leaf(typed: fn(&mut Cpu), seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1269,12 +1183,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1290,7 +1199,6 @@ mod tests {
     #[test]
     fn midi_banks_push_play_params_boundary() {
         run(
-            ssx3_ee::s08::f_002a8450__generated,
             a_midi_banks_push_play_params,
             0x002a_8450,
             80,
@@ -1339,17 +1247,12 @@ mod tests {
 
     #[test]
     fn ps2_sound_manager_ctor_boundary() {
-        run_leaf(
-            ssx3_ee::s08::f_002a8c20__generated,
-            a_ps2_sound_manager_ctor,
-            60,
-            &|c, r, seed| {
-                c.pc = 0x002a_8c20;
-                let this = SM + 0x20 * (seed % 4);
-                fill(c, r, this, 0x330 / 4);
-                c.g[A0][0] = sx(this);
-            },
-        );
+        run_leaf(a_ps2_sound_manager_ctor, 60, &|c, r, seed| {
+            c.pc = 0x002a_8c20;
+            let this = SM + 0x20 * (seed % 4);
+            fill(c, r, this, 0x330 / 4);
+            c.g[A0][0] = sx(this);
+        });
     }
 
     // --- PS2SoundManager_dtor. -----------------------------------------------------------------
@@ -1358,22 +1261,16 @@ mod tests {
 
     #[test]
     fn ps2_sound_manager_dtor_boundary() {
-        run(
-            ssx3_ee::s08::f_002a8c50__generated,
-            a_ps2_sound_manager_dtor,
-            0x002a_8c50,
-            60,
-            &|c, r, seed| {
-                fill(c, r, SM, 0x20 / 4);
-                if seed % 2 == 0 {
-                    c.bus.write32(SM + SM_BUFFER, 0);
-                } else {
-                    c.bus.write32(SM + SM_BUFFER, SM_BUF);
-                }
-                let flags: u32 = [0, 1, 2, 3, 0x8000_0000, 0xffff_ffff][(seed % 6) as usize];
-                set_args(c, &[SM, flags, 0, 0]);
-            },
-        );
+        run(a_ps2_sound_manager_dtor, 0x002a_8c50, 60, &|c, r, seed| {
+            fill(c, r, SM, 0x20 / 4);
+            if seed % 2 == 0 {
+                c.bus.write32(SM + SM_BUFFER, 0);
+            } else {
+                c.bus.write32(SM + SM_BUFFER, SM_BUF);
+            }
+            let flags: u32 = [0, 1, 2, 3, 0x8000_0000, 0xffff_ffff][(seed % 6) as usize];
+            set_args(c, &[SM, flags, 0, 0]);
+        });
     }
 
     // --- PS2SoundManager_Shutdown. -------------------------------------------------------------
@@ -1383,7 +1280,6 @@ mod tests {
     #[test]
     fn ps2_sound_manager_shutdown_boundary() {
         run(
-            ssx3_ee::s08::f_002a8f50__generated,
             a_ps2_sound_manager_shutdown,
             0x002a_8f50,
             60,
@@ -1399,19 +1295,14 @@ mod tests {
 
     // --- PS2SoundManager_Create. ---------------------------------------------------------------
 
-    v0_pair!(
-        old_sm_create,
-        new_sm_create,
-        ssx3_ee::s08::f_002a8fa0__generated,
-        a_ps2_sound_manager_create
-    );
+    v0_pair!(new_sm_create, a_ps2_sound_manager_create);
 
     // Branches: one allocation of 0x320 named 0x483168, then the constructor called with its
     // answer; the returned v0 is journaled.
 
     #[test]
     fn ps2_sound_manager_create_boundary() {
-        run(old_sm_create, new_sm_create, 0x002a_8fa0, 40, &|c, r, _| {
+        run(new_sm_create, 0x002a_8fa0, 40, &|c, r, _| {
             let ptr = DATA + 0x20000 + 0x100 * (r.next_u32() % 16);
             c.bus.write32(CFG_ALLOC, ptr);
             set_args(c, &[0, 0, 0, 0]);
@@ -1425,7 +1316,6 @@ mod tests {
     #[test]
     fn ps2_sound_manager_set_spu_mem_base_boundary() {
         run(
-            ssx3_ee::s08::f_002a9250__generated,
             a_ps2_sound_manager_set_spu_mem_base,
             0x002a_9250,
             80,
@@ -1443,33 +1333,22 @@ mod tests {
 
     #[test]
     fn ps2_sound_manager_v07_boundary() {
-        run(
-            ssx3_ee::s08::f_002a9288__generated,
-            a_ps2_sound_manager_v07,
-            0x002a_9288,
-            60,
-            &|c, r, _| {
-                fill(c, r, SM, 0x340 / 4);
-                set_args(c, &[SM, 0, 0, 0]);
-            },
-        );
+        run(a_ps2_sound_manager_v07, 0x002a_9288, 60, &|c, r, _| {
+            fill(c, r, SM, 0x340 / 4);
+            set_args(c, &[SM, 0, 0, 0]);
+        });
     }
 
     // --- PS2SoundManager_PopFreeSpuBlock. ------------------------------------------------------
 
-    v0_pair!(
-        old_sm_pop_block,
-        new_sm_pop_block,
-        ssx3_ee::s08::f_002a92b8__generated,
-        a_ps2_sound_manager_pop_free_spu_block
-    );
+    v0_pair!(new_sm_pop_block, a_ps2_sound_manager_pop_free_spu_block);
 
     // Leaf. Branches: head negative (0xffffffff, 0x80000000) returns 0; head 0..4 pops the
     // free-list head (follows the block's +0x14 link, stores -1 there and the link at +0x310).
 
     #[test]
     fn ps2_sound_manager_pop_free_spu_block_boundary() {
-        run_leaf(old_sm_pop_block, new_sm_pop_block, 120, &|c, r, seed| {
+        run_leaf(new_sm_pop_block, 120, &|c, r, seed| {
             c.pc = 0x002a_92b8;
             let this = SM + 0x20 * (seed % 4);
             fill(c, r, this, 0x340 / 4);
@@ -1494,7 +1373,6 @@ mod tests {
     #[test]
     fn ps2_sound_manager_free_spu_block_boundary() {
         run(
-            ssx3_ee::s08::f_002a92f8__generated,
             a_ps2_sound_manager_free_spu_block,
             0x002a_92f8,
             90,
@@ -1531,7 +1409,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_update_tracked_sounds_boundary() {
         run(
-            ssx3_ee::s08::f_00295208__generated,
             a_ssx_audio_system_update_tracked_sounds,
             0x0029_5208,
             240,
@@ -1620,7 +1497,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_update_object_loops_boundary() {
         run(
-            ssx3_ee::s08::f_00297fa0__generated,
             a_ssx_audio_system_update_object_loops,
             0x0029_7fa0,
             150,
@@ -1705,7 +1581,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_update_race_loop_sfx_boundary() {
         run(
-            ssx3_ee::s08::f_0029d290__generated,
             a_ssx_audio_system_update_race_loop_sfx,
             0x0029_d290,
             160,

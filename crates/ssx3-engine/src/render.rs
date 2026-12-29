@@ -72,8 +72,12 @@ pub(crate) fn install_renderer(
     // The light visibility queries from the native depth (unless a debug
     // switch already forces them).
     if native && ssx3_core::config::var_os("SSX3_DEBUG_LENSFX_VIS").is_none() {
-        let _ = LENSFX_PREVIOUS.set(ssx3_ee::get_override(LENSFX_QUERY).expect("LensFX_v04 slot"));
-        assert!(ssx3_ee::set_override(LENSFX_QUERY, lensfx_query_native));
+        let _ =
+            LENSFX_PREVIOUS.set(ssx3_game_base::ports::get(LENSFX_QUERY).expect("LensFX_v04 slot"));
+        assert!(ssx3_game_base::ports::set(
+            LENSFX_QUERY,
+            lensfx_query_native
+        ));
     }
     ssx3_ps2::frame_sink::set_native(native);
     // Rendering runs on its own thread, next to the game (in the browser,

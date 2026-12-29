@@ -1855,15 +1855,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the dispatchers need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1888,7 +1881,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::s10::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     answer($c, v);
@@ -1898,7 +1891,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::s10::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s10::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1981,9 +1974,8 @@ mod tests {
     /// The allocator, six list inits and the reset.
     #[test]
     fn anim_controller_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003118d0__generated);
         store_v0!(t, a_anim_controller_ctor);
-        run(o, t, 0x0031_18d0, 20, &|c, r, _| {
+        run(t, 0x0031_18d0, 20, &|c, r, _| {
             arm(c);
             fill(c, r, SELF, 0x20);
             args(c, &[SELF]);
@@ -1993,25 +1985,18 @@ mod tests {
     /// Lists present or null (no free), `flags & 1` set or clear (no delete).
     #[test]
     fn anim_controller_dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_00311958__generated,
-            a_anim_controller_dtor,
-            0x0031_1958,
-            40,
-            &|c, r, seed| {
-                arm(c);
-                fill(c, r, SELF, 0x20);
-                put32(c, SELF + AC_LISTS, if seed % 3 == 0 { 0 } else { NEWMEM });
-                args(c, &[SELF, seed % 4]);
-            },
-        );
+        run(a_anim_controller_dtor, 0x0031_1958, 40, &|c, r, seed| {
+            arm(c);
+            fill(c, r, SELF, 0x20);
+            put32(c, SELF + AC_LISTS, if seed % 3 == 0 { 0 } else { NEWMEM });
+            args(c, &[SELF, seed % 4]);
+        });
     }
 
     /// Every layer; the slot store lands in the first words of the controller.
     #[test]
     fn anim_controller_clear_layer_boundary() {
         run(
-            ssx3_ee::s10::f_00311e38__generated,
             a_anim_controller_clear_layer,
             0x0031_1e38,
             60,
@@ -2027,10 +2012,8 @@ mod tests {
     /// No anim (0x207) and an anim of a random bank and clip; random scales.
     #[test]
     fn anim_controller_get_current_anim_length_boundary() {
-        store_f0!(o, ssx3_ee::s10::f_00312790__generated);
         store_f0!(t, a_anim_controller_get_current_anim_length);
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| {
@@ -2057,9 +2040,8 @@ mod tests {
     /// No anim, a trigger in range, out of range (also negative).
     #[test]
     fn anim_controller_get_current_anim_trigger_time_boundary() {
-        store_f0!(o, ssx3_ee::s10::f_00312820__generated);
         store_f0!(t, a_anim_controller_get_current_anim_trigger_time);
-        run(o, t, 0x0031_2820, SEEDS, &|c, r, seed| {
+        run(t, 0x0031_2820, SEEDS, &|c, r, seed| {
             method_table(c, r);
             let idx = if seed % 4 == 0 { NO_ANIM } else { 1 + seed % 5 };
             put32(c, VANS, idx);
@@ -2076,9 +2058,8 @@ mod tests {
     /// The layer's first sequence's ratio (zero and edge lengths included), real `GetAt`.
     #[test]
     fn anim_controller_get_layer_progress_boundary() {
-        store_f0!(o, ssx3_ee::s10::f_00312ab0__generated);
         store_f0!(t, a_anim_controller_get_layer_progress);
-        run(o, t, 0x0031_2ab0, SEEDS, &|c, r, seed| {
+        run(t, 0x0031_2ab0, SEEDS, &|c, r, seed| {
             put32(c, SELF + AC_LISTS, LISTS);
             let layer = seed % 6;
             put32(c, LISTS + 8 * layer, 1);
@@ -2094,7 +2075,6 @@ mod tests {
     #[test]
     fn anim_controller_dispatch_end_events_boundary() {
         run(
-            ssx3_ee::s10::f_00312490__generated,
             a_anim_controller_dispatch_end_events,
             0x0031_2490,
             SEEDS,
@@ -2129,7 +2109,6 @@ mod tests {
     #[test]
     fn anim_controller_transform_roots_boundary() {
         run(
-            ssx3_ee::s10::f_00311bf0__generated,
             a_anim_controller_transform_roots,
             0x0031_1bf0,
             SEEDS,
@@ -2169,9 +2148,8 @@ mod tests {
     /// `Flags64_MoveToSecond` runs for real on the rider's flags, `PlayAnim` is a fake.
     #[test]
     fn rider_anim_clear_flags_and_play_anim_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00312bd0__generated);
         store_v0!(t, a_rider_anim_clear_flags_and_play_anim);
-        run(o, t, 0x0031_2bd0, 60, &|c, r, _| {
+        run(t, 0x0031_2bd0, 60, &|c, r, _| {
             arm(c);
             let rider = DATA + 0x500;
             fill(c, r, rider, 0x60);
@@ -2184,9 +2162,8 @@ mod tests {
     /// time (edge values on some seeds); the copy of the collected blend frame lands in `out`.
     #[test]
     fn anim_controller_sample_anim_pose_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00312660__generated);
         store_v0!(t, a_anim_controller_sample_anim_pose);
-        run(o, t, 0x0031_2660, 80, &|c, r, seed| {
+        run(t, 0x0031_2660, 80, &|c, r, seed| {
             arm(c);
             method_table(c, r);
             let idx = 1 + seed % 5;
@@ -2215,9 +2192,8 @@ mod tests {
     /// A node with zero and non-zero fade target (edge weights); the first sequence's weights.
     #[test]
     fn anim_controller_replace_sequence_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00312b18__generated);
         store_v0!(t, a_anim_controller_replace_sequence);
-        run(o, t, 0x0031_2b18, SEEDS, &|c, r, seed| {
+        run(t, 0x0031_2b18, SEEDS, &|c, r, seed| {
             arm(c);
             fill(c, r, NODE + 0x90, 4);
             put32(c, NODE + NODE_WEIGHT, r.edge_f32());
@@ -2238,9 +2214,8 @@ mod tests {
     /// Entries naming layers 0..7; the layer name table random.
     #[test]
     fn animtable_get_layer_name_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003119f8__generated);
         store_v0!(t, a_animtable_get_layer_name);
-        run(o, t, 0x0031_19f8, 60, &|c, r, seed| {
+        run(t, 0x0031_19f8, 60, &|c, r, seed| {
             arm(c);
             let anim = seed % 6;
             put32(c, ENTRIES + 0x40 * anim + ENTRY_LAYER, seed % 8);
@@ -2340,9 +2315,8 @@ mod tests {
 
     #[test]
     fn anim_controller_play_anim_impl_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00311f00__generated);
         store_v0!(t, a_anim_controller_play_anim_impl);
-        run(o, t, 0x0031_1f00, 400, &|c, r, _| play_fixture(c, r));
+        run(t, 0x0031_1f00, 400, &|c, r, _| play_fixture(c, r));
     }
 
     // --- AnimSequence. ----------------------------------------------------------------------------
@@ -2394,7 +2368,6 @@ mod tests {
     #[test]
     fn anim_sequence_fire_end_triggers_boundary() {
         run(
-            ssx3_ee::s10::f_003139a8__generated,
             a_anim_sequence_fire_end_triggers,
             0x0031_39a8,
             SEEDS,
@@ -2409,7 +2382,6 @@ mod tests {
     #[test]
     fn anim_sequence_fire_triggers_at_time_boundary() {
         run(
-            ssx3_ee::s10::f_00313938__generated,
             a_anim_sequence_fire_triggers_at_time,
             0x0031_3938,
             SEEDS,
@@ -2430,7 +2402,6 @@ mod tests {
     #[test]
     fn anim_sequence_fire_triggers_in_range_boundary() {
         run(
-            ssx3_ee::s10::f_00313868__generated,
             a_anim_sequence_fire_triggers_in_range,
             0x0031_3868,
             SEEDS,
@@ -2451,9 +2422,8 @@ mod tests {
 
     #[test]
     fn anim_sequence_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00313508__generated);
         store_v0!(t, a_anim_sequence_ctor);
-        run(o, t, 0x0031_3508, 40, &|c, r, _| {
+        run(t, 0x0031_3508, 40, &|c, r, _| {
             fill(c, r, SEQ, 0x40);
             fill(c, r, SEQ_BLEND_INIT, 8);
             args(c, &[SEQ, r.next_u32()]);
@@ -2465,9 +2435,8 @@ mod tests {
     /// trigger functions run on a chain.
     #[test]
     fn anim_sequence_advance_track_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003135b0__generated);
         store_v0!(t, a_anim_sequence_advance_track);
-        run(o, t, 0x0031_35b0, 400, &|c, r, seed| {
+        run(t, 0x0031_35b0, 400, &|c, r, seed| {
             trigger_chain(c, r);
             let index = [0u32, 0, 1, 2][seed as usize % 4];
             let base = SEQ + index * SEQ_TRACK_SIZE;
@@ -2506,7 +2475,6 @@ mod tests {
     #[test]
     fn anim_data_base_eval_chan_curves_boundary() {
         run(
-            ssx3_ee::s10::f_00312c20__generated,
             a_anim_data_base_eval_chan_curves,
             0x0031_2c20,
             400,
@@ -2613,7 +2581,6 @@ mod tests {
     #[test]
     fn anim_data_base_decode_chan_cache_boundary() {
         run(
-            ssx3_ee::s10::f_003130a8__generated,
             a_anim_data_base_decode_chan_cache,
             0x0031_30a8,
             300,
@@ -2663,9 +2630,8 @@ mod tests {
     /// Straight-line leaf: the stub's answer.
     #[test]
     fn anim_table_get_anim_name_stub_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00311860__generated);
         store_v0!(t, a_anim_table_get_anim_name_stub);
-        run(o, t, 0x0031_1860, 10, &|c, _, _| {
+        run(t, 0x0031_1860, 10, &|c, _, _| {
             arm(c);
             args(c, &[]);
         });
@@ -2675,9 +2641,8 @@ mod tests {
     /// with `a0 = anim`).
     #[test]
     fn animtable_get_anim_name_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00311a30__generated);
         store_v0!(t, a_animtable_get_anim_name);
-        run(o, t, 0x0031_1a30, 30, &|c, r, _| {
+        run(t, 0x0031_1a30, 30, &|c, r, _| {
             arm(c);
             let (a, b) = (r.next_u32(), r.next_u32());
             args(c, &[a, b]);
@@ -2689,7 +2654,6 @@ mod tests {
     #[test]
     fn animcontroller_set_sequences_user_data_boundary() {
         run(
-            ssx3_ee::s10::f_00311d88__generated,
             a_animcontroller_set_sequences_user_data,
             0x0031_1d88,
             120,
@@ -2717,9 +2681,8 @@ mod tests {
     /// denormal edges, layers 0..7 (user word from the table), random result of `PlayAnimImpl`.
     #[test]
     fn anim_controller_play_anim_direct_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003129e0__generated);
         store_v0!(t, a_anim_controller_play_anim_direct_2);
-        run(o, t, 0x0031_29e0, 200, &|c, r, seed| {
+        run(t, 0x0031_29e0, 200, &|c, r, seed| {
             arm(c);
             fill(c, r, SELF, 0x20);
             put32(c, SELF + AC_LISTS, LISTS);

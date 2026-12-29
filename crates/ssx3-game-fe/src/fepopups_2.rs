@@ -3067,9 +3067,7 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 2).
     const DATA: u32 = 0x0124_0000;
@@ -3268,7 +3266,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -3276,7 +3274,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -3563,7 +3561,7 @@ mod tests {
         if target == MEASURE_TEXT {
             // The typed side measures with the owned `Font_MeasureText` core: the real leaf
             // runs here and is left out of the journal (the font is `font_fixture`).
-            return fakes::fold(c, ee::s12::f_00391fb0__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         if target == USTR_TO_ASCII
             && in_stack(a0 as u32)
@@ -3573,21 +3571,22 @@ mod tests {
             )
         {
             // `AppendQuickMessage` (also under `PressKey` and `HandleInput`) converts the localized text as an owned value.
-            return fakes::fold(c, ee::s14::f_003dcb20__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         if folded(c, target, a0 as u32) {
             // Private text work of the typed side's Rust values: the real producer runs and its
             // whole call subtree is left out of the journal; no call index, no unwind point.
             match target {
-                STR_HASH => fakes::fold(c, ee::s10::f_00317670__generated),
-                STRCAT => fakes::fold(c, ee::s15::f_004162d0__generated),
-                _ => fakes::fold(c, ee::s15::f_00417828__generated),
+                STR_HASH => fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body),
+                STRCAT => fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body),
+                _ => fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body),
             }
             return;
         }
         if target == STRCAT {
-            // Text work the typed side still does through the call: the real body, compared.
-            ee::s15::f_004162d0__generated(c);
+            // Text work the typed side still does through the call: the real body (the slot's
+            // port, so the typed side runs no generated code in replay), compared.
+            fakes::fall_back(c, fakes::prev_cell(fake_004162d0));
             return;
         }
         if target == UI_TEXT_SET_STRING
@@ -3911,6 +3910,29 @@ mod tests {
         }
     }
 
+    /// The rodata strings the key names, labels and layout frames are made of. On hash words
+    /// the old bodies' `sprintf` / `strcat` into their small stack buffers runs on until a NUL
+    /// and overwrites the saved return address (the run then ends at an image word: "Q%d"
+    /// spilled from 0x4a1cd8, the layout frame from 0x4a1cf0, a key suffix from 0x45d588).
+    /// Each string fits the gap to the next one (the suffixes and formats are 8 apart).
+    fn key_strings(c: &mut Cpu) {
+        difftest::put_c_str(c, NAME_PREFIX, "keyboard_");
+        difftest::put_c_str(c, NAME_PREFIX_SHIFTED, "cursor_");
+        difftest::put_c_str(c, NUMBER_FORMAT as u32, "Q%d");
+        for key in 0..KEY_COUNT {
+            if let Some(suffix) = key_suffix(key) {
+                difftest::put_c_str(c, suffix as u32, &format!("K{key}"));
+            }
+        }
+        // The three layout frames `TransitionIn` formats (no conversions).
+        difftest::put_c_str(c, 0x004a_1cd0, "lower");
+        difftest::put_c_str(c, 0x0046_6700, "symbol");
+        difftest::put_c_str(c, 0x004a_1cd8, "upper");
+        for (i, label) in LABELS.into_iter().enumerate() {
+            difftest::put_c_str(c, label, &format!("label{i}"));
+        }
+    }
+
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3602_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
@@ -3942,6 +3964,9 @@ mod tests {
                     difftest::put_c_str(c, suffix as u32, &format!("K{key}"));
                 }
             }
+        }
+        if matches!(entry, 0x001c_d348 | 0x001c_d708 | 0x001c_d9a0 | 0x001c_db98) {
+            key_strings(c);
         }
         install_fakes();
         c.hooks.miss = miss;
@@ -4072,7 +4097,6 @@ mod tests {
             fn $name() {
                 let tweak: fn(&mut Cpu, u32) = $tweak;
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     $seeds,
                     &|c, seed| {
@@ -4090,17 +4114,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    record_return(c);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     record_return(c);
                 }
                 let tweak: fn(&mut Cpu, u32) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -4132,7 +4151,7 @@ mod tests {
     unit_test!(
         keyboard_popup_dtor_boundary,
         0x001c_b138,
-        ee::s04::f_001cb138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_dtor_a,
         40,
         |c, seed| {
@@ -4142,7 +4161,7 @@ mod tests {
     unit_test!(
         keyboard_popup_init_boundary,
         0x001c_b1a0,
-        ee::s04::f_001cb1a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_init_a,
         48,
         |_c, _seed| {}
@@ -4150,7 +4169,7 @@ mod tests {
     unit_test!(
         keyboard_popup_update_boundary,
         0x001c_b208,
-        ee::s04::f_001cb208__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_update_a,
         96,
         |_c, _seed| {}
@@ -4158,7 +4177,7 @@ mod tests {
     unit_test!(
         keyboard_popup_on_widget_action_boundary,
         0x001c_b290,
-        ee::s04::f_001cb290__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_on_widget_action_a,
         54,
         |c, seed| {
@@ -4169,7 +4188,7 @@ mod tests {
     unit_test!(
         keyboard_popup_on_widget_created_boundary,
         0x001c_b2c8,
-        ee::s04::f_001cb2c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_on_widget_created_a,
         120,
         |c, seed| {
@@ -4186,7 +4205,7 @@ mod tests {
     result_test!(
         keyboard_popup_v24_boundary,
         0x001c_b3d0,
-        ee::s04::f_001cb3d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_v24_a,
         48,
         |c, seed| {
@@ -4201,7 +4220,7 @@ mod tests {
     unit_test!(
         keyboard_move_left_boundary,
         0x001c_b500,
-        ee::s04::f_001cb500__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_move_left_a,
         192,
         |c, seed| {
@@ -4212,7 +4231,7 @@ mod tests {
     unit_test!(
         keyboard_move_right_boundary,
         0x001c_b650,
-        ee::s04::f_001cb650__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_move_right_a,
         192,
         |c, seed| {
@@ -4223,7 +4242,7 @@ mod tests {
     unit_test!(
         keyboard_popup_move_up_boundary,
         0x001c_b7f0,
-        ee::s04::f_001cb7f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_move_up_a,
         192,
         |c, seed| {
@@ -4234,7 +4253,7 @@ mod tests {
     unit_test!(
         keyboard_popup_move_down_boundary,
         0x001c_b9b0,
-        ee::s04::f_001cb9b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_move_down_a,
         192,
         |c, seed| {
@@ -4245,7 +4264,7 @@ mod tests {
     result_test!(
         keyboard_popup_move_up_from_top_row_boundary,
         0x001c_bb70,
-        ee::s04::f_001cbb70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_move_up_from_top_row_a,
         140,
         |c, seed| {
@@ -4257,7 +4276,7 @@ mod tests {
     result_test!(
         keyboard_popup_move_down_from_top_row_boundary,
         0x001c_bc48,
-        ee::s04::f_001cbc48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_move_down_from_top_row_a,
         105,
         |c, seed| {
@@ -4269,7 +4288,7 @@ mod tests {
     result_test!(
         keyboard_popup_move_down_from_bottom_row_boundary,
         0x001c_bce8,
-        ee::s04::f_001cbce8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_move_down_from_bottom_row_a,
         120,
         |c, seed| {
@@ -4287,7 +4306,7 @@ mod tests {
     result_test!(
         keyboard_popup_move_up_from_digit_row_boundary,
         0x001c_bdb0,
-        ee::s04::f_001cbdb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_move_up_from_digit_row_a,
         224,
         |c, seed| {
@@ -4304,7 +4323,7 @@ mod tests {
     result_test!(
         keyboard_popup_move_up_from_bottom_row_boundary,
         0x001c_bf20,
-        ee::s04::f_001cbf20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_move_up_from_bottom_row_a,
         100,
         |c, seed| {
@@ -4319,7 +4338,7 @@ mod tests {
     result_test!(
         keyboard_popup_move_down_from_row4_boundary,
         0x001c_bfc0,
-        ee::s04::f_001cbfc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_move_down_from_row4_a,
         140,
         |c, seed| {
@@ -4331,7 +4350,7 @@ mod tests {
     unit_test!(
         keyboard_popup_find_enabled_in_column_from_top_boundary,
         0x001c_c090,
-        ee::s04::f_001cc090__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_find_enabled_in_column_from_top_a,
         56,
         |c, seed| {
@@ -4341,7 +4360,7 @@ mod tests {
     unit_test!(
         keyboard_popup_find_enabled_in_column_from_bottom_boundary,
         0x001c_c0e0,
-        ee::s04::f_001cc0e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_find_enabled_in_column_from_bottom_a,
         112,
         |c, seed| {
@@ -4357,7 +4376,7 @@ mod tests {
     unit_test!(
         keyboard_popup_step_up_to_enabled_key_boundary,
         0x001c_c140,
-        ee::s04::f_001cc140__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_step_up_to_enabled_key_a,
         56,
         |c, seed| {
@@ -4367,7 +4386,7 @@ mod tests {
     unit_test!(
         keyboard_popup_step_down_to_enabled_key_boundary,
         0x001c_c190,
-        ee::s04::f_001cc190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_step_down_to_enabled_key_a,
         56,
         |c, seed| {
@@ -4383,7 +4402,7 @@ mod tests {
     unit_test!(
         keyboard_popup_press_key_boundary,
         0x001c_c1e0,
-        ee::s04::f_001cc1e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_press_key_a,
         2760,
         |c, seed| {
@@ -4403,7 +4422,7 @@ mod tests {
     unit_test!(
         keyboard_popup_insert_char_boundary,
         0x001c_c620,
-        ee::s04::f_001cc620__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_insert_char_a,
         96,
         |c, seed| {
@@ -4430,7 +4449,7 @@ mod tests {
     result_test!(
         keyboard_popup_handle_key_char_boundary,
         0x001c_c6e8,
-        ee::s04::f_001cc6e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_handle_key_char_a,
         150,
         |c, seed| {
@@ -4463,7 +4482,7 @@ mod tests {
     unit_test!(
         keyboard_popup_type_current_key_boundary,
         0x001c_c7c8,
-        ee::s04::f_001cc7c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_type_current_key_a,
         120,
         |_c, _seed| {}
@@ -4471,7 +4490,7 @@ mod tests {
     unit_test!(
         keyboard_popup_refresh_entry_text_boundary,
         0x001c_c848,
-        ee::s04::f_001cc848__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_refresh_entry_text_a,
         96,
         |c, seed| {
@@ -4481,7 +4500,7 @@ mod tests {
     unit_test!(
         keyboard_popup_update_scroll_window_boundary,
         0x001c_c8d8,
-        ee::s04::f_001cc8d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_update_scroll_window_a,
         192,
         |c, seed| {
@@ -4491,7 +4510,7 @@ mod tests {
     unit_test!(
         keyboard_popup_update_cursor_boundary,
         0x001c_cc30,
-        ee::s04::f_001ccc30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_update_cursor_a,
         192,
         |_c, _seed| {}
@@ -4499,7 +4518,7 @@ mod tests {
     unit_test!(
         keyboard_popup_mask_text_boundary,
         0x001c_ce98,
-        ee::s04::f_001cce98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_mask_text_a,
         96,
         |c, seed| {
@@ -4511,7 +4530,7 @@ mod tests {
     unit_test!(
         keyboard_popup_set_static_wide_text_boundary,
         0x001c_cf70,
-        ee::s04::f_001ccf70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_set_static_wide_text_a,
         96,
         |c, seed| {
@@ -4521,7 +4540,7 @@ mod tests {
     unit_test!(
         keyboard_popup_set_static_text_id_boundary,
         0x001c_d020,
-        ee::s04::f_001cd020__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_set_static_text_id_a,
         60,
         |c, seed| {
@@ -4531,7 +4550,7 @@ mod tests {
     unit_test!(
         keyboard_popup_set_min_length_boundary,
         0x001c_d0b0,
-        ee::s04::f_001cd0b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_set_min_length_a,
         40,
         |c, seed| {
@@ -4552,7 +4571,7 @@ mod tests {
     result_test!(
         keyboard_popup_get_key_widget_name_boundary,
         0x001c_d0d8,
-        ee::s04::f_001cd0d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_get_key_widget_name_a,
         300,
         |c, seed| {
@@ -4566,7 +4585,7 @@ mod tests {
     unit_test!(
         keyboard_popup_on_activate_boundary,
         0x001c_d2f0,
-        ee::s04::f_001cd2f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_on_activate_a,
         96,
         |c, seed| {
@@ -4586,7 +4605,7 @@ mod tests {
     result_test!(
         keyboard_popup_transition_in_boundary,
         0x001c_d348,
-        ee::s04::f_001cd348__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_transition_in_a,
         96,
         |c, seed| {
@@ -4596,7 +4615,7 @@ mod tests {
     unit_test!(
         keyboard_popup_refresh_keys_boundary,
         0x001c_d708,
-        ee::s04::f_001cd708__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_refresh_keys_a,
         72,
         |_c, _seed| {}
@@ -4604,7 +4623,7 @@ mod tests {
     unit_test!(
         keyboard_popup_set_special_key_label_boundary,
         0x001c_d9a0,
-        ee::s04::f_001cd9a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_set_special_key_label_a,
         200,
         |c, seed| {
@@ -4620,7 +4639,7 @@ mod tests {
     result_test!(
         keyboard_popup_handle_input_boundary,
         0x001c_db98,
-        ee::s04::f_001cdb98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_handle_input_a,
         4480,
         |c, seed| {
@@ -4640,7 +4659,7 @@ mod tests {
     unit_test!(
         keyboard_popup_build_keys_boundary,
         0x001c_e2a8,
-        ee::s04::f_001ce2a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_build_keys_a,
         48,
         |_c, _seed| {}
@@ -4648,7 +4667,7 @@ mod tests {
     unit_test!(
         keyboard_popup_apply_font_scale_boundary,
         0x001c_e4c8,
-        ee::s04::f_001ce4c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_apply_font_scale_a,
         48,
         |c, seed| {
@@ -4658,7 +4677,7 @@ mod tests {
     unit_test!(
         keyboard_popup_ensure_cursor_on_enabled_key_boundary,
         0x001c_e520,
-        ee::s04::f_001ce520__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_ensure_cursor_on_enabled_key_a,
         96,
         |c, seed| {
@@ -4673,7 +4692,7 @@ mod tests {
     result_test!(
         keyboard_popup_is_key_enabled_boundary,
         0x001c_e560,
-        ee::s04::f_001ce560__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_is_key_enabled_a,
         192,
         |c, seed| {
@@ -4697,7 +4716,7 @@ mod tests {
     unit_test!(
         keyboard_popup_append_quick_message_boundary,
         0x001c_e5e0,
-        ee::s04::f_001ce5e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_append_quick_message_a,
         96,
         |c, seed| {
@@ -4708,7 +4727,7 @@ mod tests {
     result_test!(
         keyboard_popup_ctor_2_boundary,
         0x001d_e288,
-        ee::s04::f_001de288__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_ctor_2_a,
         24,
         |_c, _seed| {}
@@ -4716,7 +4735,7 @@ mod tests {
     result_test!(
         keyboard_popup_transition_out_boundary,
         0x001d_e2d8,
-        ee::s04::f_001de2d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_transition_out_a,
         8,
         |_c, _seed| {}
@@ -4724,7 +4743,7 @@ mod tests {
     result_test!(
         keyboard_popup_get_text_length_boundary,
         0x001d_e2e8,
-        ee::s04::f_001de2e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_get_text_length_a,
         48,
         |_c, _seed| {}
@@ -4732,7 +4751,7 @@ mod tests {
     unit_test!(
         keyboard_popup_set_key_4b_enabled_boundary,
         0x001d_e350,
-        ee::s04::f_001de350__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_set_key_4b_enabled_a,
         40,
         |c, seed| {
@@ -4742,7 +4761,7 @@ mod tests {
     unit_test!(
         keyboard_popup_set_key_1c_enabled_boundary,
         0x001d_e378,
-        ee::s04::f_001de378__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_set_key_1c_enabled_a,
         40,
         |c, seed| {
@@ -4752,7 +4771,7 @@ mod tests {
     unit_test!(
         keyboard_popup_set_key_45_enabled_boundary,
         0x001d_e3a0,
-        ee::s04::f_001de3a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_set_key_45_enabled_a,
         40,
         |c, seed| {
@@ -4762,7 +4781,7 @@ mod tests {
     unit_test!(
         keyboard_popup_set_key_4f_enabled_boundary,
         0x001d_e3c8,
-        ee::s04::f_001de3c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_set_key_4f_enabled_a,
         40,
         |c, seed| {
@@ -4772,7 +4791,7 @@ mod tests {
     unit_test!(
         keyboard_popup_set_key_29_enabled_boundary,
         0x001d_e3f0,
-        ee::s04::f_001de3f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_set_key_29_enabled_a,
         40,
         |c, seed| {
@@ -4782,7 +4801,7 @@ mod tests {
     unit_test!(
         keyboard_popup_set_key_42_enabled_boundary,
         0x001d_e418,
-        ee::s04::f_001de418__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         keyboard_popup_set_key_42_enabled_a,
         40,
         |c, seed| {

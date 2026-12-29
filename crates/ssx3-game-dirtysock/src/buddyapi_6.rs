@@ -1085,7 +1085,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1154,7 +1153,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1165,7 +1164,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1357,14 +1356,8 @@ mod tests {
         }
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1376,14 +1369,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1401,12 +1392,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1419,174 +1405,141 @@ mod tests {
     // Branches: id < 0 (full signed incl. high-bit), id >= 0; stop success/failure (-1, <=-2,
     // high-word values) and unload success/failure; returned err full 64 bits.
 
-    v0_pair!(
-        old_unload_module,
-        new_unload_module,
-        ssx3_ee::s14::f_003f5e90__generated,
-        a_usb_kb_unload_module
-    );
+    v0_pair!(new_unload_module, a_usb_kb_unload_module);
 
     #[test]
     fn usb_kb_unload_module_boundary() {
-        run(
-            old_unload_module,
-            new_unload_module,
-            0x003f_5e90,
-            120,
-            &|c, _r, seed| {
-                reset_state(c);
-                let stops = [
-                    0u64,
-                    1,
-                    u64::MAX,
-                    (-2i64) as u64,
-                    0x8000_0000_0000_0000,
-                    0x0000_0001_0000_0000,
-                ];
-                let unloads = [
-                    0u64,
-                    1,
-                    u64::MAX,
-                    (-5i64) as u64,
-                    0x7fff_ffff_ffff_ffff,
-                    0xffff_ffff_0000_0000,
-                ];
-                set64(c, CFG_STOP, stops[seed as usize % stops.len()]);
-                set64(
-                    c,
-                    CFG_SIF_UNLOAD,
-                    unloads[(seed as usize / 7) % unloads.len()],
-                );
-                let id: u64 = match seed % 6 {
-                    0 => 0,
-                    1 => 5,
-                    2 => u64::MAX,
-                    3 => 0x8000_0000_0000_0000,
-                    4 => 0x0000_0001_0000_0005,
-                    _ => 0xffff_ffff_0000_0000,
-                };
-                let err: u64 = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0x0000_0001_0000_0002,
-                    _ => 0x8000_0000_0000_0001,
-                };
-                c.g[A0][0] = id;
-                c.g[A1][0] = err;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_unload_module, 0x003f_5e90, 120, &|c, _r, seed| {
+            reset_state(c);
+            let stops = [
+                0u64,
+                1,
+                u64::MAX,
+                (-2i64) as u64,
+                0x8000_0000_0000_0000,
+                0x0000_0001_0000_0000,
+            ];
+            let unloads = [
+                0u64,
+                1,
+                u64::MAX,
+                (-5i64) as u64,
+                0x7fff_ffff_ffff_ffff,
+                0xffff_ffff_0000_0000,
+            ];
+            set64(c, CFG_STOP, stops[seed as usize % stops.len()]);
+            set64(
+                c,
+                CFG_SIF_UNLOAD,
+                unloads[(seed as usize / 7) % unloads.len()],
+            );
+            let id: u64 = match seed % 6 {
+                0 => 0,
+                1 => 5,
+                2 => u64::MAX,
+                3 => 0x8000_0000_0000_0000,
+                4 => 0x0000_0001_0000_0005,
+                _ => 0xffff_ffff_0000_0000,
+            };
+            let err: u64 = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 0x0000_0001_0000_0002,
+                _ => 0x8000_0000_0000_0001,
+            };
+            c.g[A0][0] = id;
+            c.g[A1][0] = err;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_RequestInfo. --------------------------------------------------------------------
     // Branches: max <= 0 (skip copy loop), max > 0 (copy connected -> seen, count in a1);
     // get-info result zero (marks busy=1/request=1 and returns 1) or non-zero full 64-bit.
 
-    v0_pair!(
-        old_request_info,
-        new_request_info,
-        ssx3_ee::s14::f_003f5f08__generated,
-        a_usb_kb_request_info
-    );
+    v0_pair!(new_request_info, a_usb_kb_request_info);
 
     #[test]
     fn usb_kb_request_info_boundary() {
-        run(
-            old_request_info,
-            new_request_info,
-            0x003f_5f08,
-            120,
-            &|c, r, seed| {
-                reset_state(c);
-                let max_i: i32 = match seed % 9 {
-                    0 => 0,
-                    1 => -1,
-                    2 => 1,
-                    3 => 2,
-                    4 => 5,
-                    5 => 8,
-                    6 => 9,
-                    7 => -100,
-                    _ => (r.next_u32() % 8 + 1) as i32,
-                };
-                c.bus.write32(USB_KB_STATE + USB_KB_MAX, max_i as u32);
-                for i in 0..8u32 {
-                    c.bus.write8(
-                        USB_KB_STATE + USB_KB_CONNECTED + i,
-                        ((seed + i * 7) & 0xff) as u8,
-                    );
-                    c.bus.write8(
-                        USB_KB_STATE + USB_KB_SEEN + i,
-                        ((seed * 3 + i * 5) & 0xff) as u8,
-                    );
-                }
-                let gi = [
-                    0u64,
-                    1,
-                    u64::MAX,
-                    0x0000_0001_0000_0000,
-                    0x7fff_ffff_ffff_ffff,
-                ];
-                set64(c, CFG_GET_INFO, gi[seed as usize % gi.len()]);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_request_info, 0x003f_5f08, 120, &|c, r, seed| {
+            reset_state(c);
+            let max_i: i32 = match seed % 9 {
+                0 => 0,
+                1 => -1,
+                2 => 1,
+                3 => 2,
+                4 => 5,
+                5 => 8,
+                6 => 9,
+                7 => -100,
+                _ => (r.next_u32() % 8 + 1) as i32,
+            };
+            c.bus.write32(USB_KB_STATE + USB_KB_MAX, max_i as u32);
+            for i in 0..8u32 {
+                c.bus.write8(
+                    USB_KB_STATE + USB_KB_CONNECTED + i,
+                    ((seed + i * 7) & 0xff) as u8,
+                );
+                c.bus.write8(
+                    USB_KB_STATE + USB_KB_SEEN + i,
+                    ((seed * 3 + i * 5) & 0xff) as u8,
+                );
+            }
+            let gi = [
+                0u64,
+                1,
+                u64::MAX,
+                0x0000_0001_0000_0000,
+                0x7fff_ffff_ffff_ffff,
+            ];
+            set64(c, CFG_GET_INFO, gi[seed as usize % gi.len()]);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_SyncInfo. -----------------------------------------------------------------------
     // Branches: sync result != 0 (full 64-bit, no loop/clear) and == 0; max <= 0 vs > 0; per
     // keyboard seen==connected (no callback) and differing (callback with index/status).
 
-    v0_pair!(
-        old_sync_info,
-        new_sync_info,
-        ssx3_ee::s14::f_003f5f88__generated,
-        a_usb_kb_sync_info
-    );
+    v0_pair!(new_sync_info, a_usb_kb_sync_info);
 
     #[test]
     fn usb_kb_sync_info_boundary() {
-        run(
-            old_sync_info,
-            new_sync_info,
-            0x003f_5f88,
-            120,
-            &|c, _r, seed| {
-                reset_state(c);
-                let max_i: i32 = match seed % 7 {
-                    0 => 0,
-                    1 => -1,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 => 8,
-                    _ => 4,
-                };
-                c.bus.write32(USB_KB_STATE + USB_KB_MAX, max_i as u32);
-                for i in 0..8u32 {
-                    let conn = (((seed.wrapping_mul(5).wrapping_add(i * i * 3)) & 1) as u8)
-                        * (if (seed + i) % 3 == 0 { 1 } else { 0 });
-                    c.bus.write8(USB_KB_STATE + USB_KB_CONNECTED + i, conn);
-                    let seen = if (seed + i) % 4 == 0 { conn } else { conn ^ 1 };
-                    c.bus.write8(USB_KB_STATE + USB_KB_SEEN + i, seen);
-                }
-                c.bus
-                    .write32(USB_KB_STATE + USB_KB_CONNECT_CB, USB_KB_DEFAULT_CONNECT_CB);
-                c.bus.write32(USB_KB_STATE + USB_KB_REQUEST, 1);
-                c.bus.write8(USB_KB_STATE + USB_KB_BUSY, 1);
-                let syncs = [0u64, 1, u64::MAX, 0x0000_0001_0000_0000, 2];
-                set64(c, CFG_SYNC, syncs[seed as usize % syncs.len()]);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_sync_info, 0x003f_5f88, 120, &|c, _r, seed| {
+            reset_state(c);
+            let max_i: i32 = match seed % 7 {
+                0 => 0,
+                1 => -1,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                5 => 8,
+                _ => 4,
+            };
+            c.bus.write32(USB_KB_STATE + USB_KB_MAX, max_i as u32);
+            for i in 0..8u32 {
+                let conn = (((seed.wrapping_mul(5).wrapping_add(i * i * 3)) & 1) as u8)
+                    * (if (seed + i) % 3 == 0 { 1 } else { 0 });
+                c.bus.write8(USB_KB_STATE + USB_KB_CONNECTED + i, conn);
+                let seen = if (seed + i) % 4 == 0 { conn } else { conn ^ 1 };
+                c.bus.write8(USB_KB_STATE + USB_KB_SEEN + i, seen);
+            }
+            c.bus
+                .write32(USB_KB_STATE + USB_KB_CONNECT_CB, USB_KB_DEFAULT_CONNECT_CB);
+            c.bus.write32(USB_KB_STATE + USB_KB_REQUEST, 1);
+            c.bus.write8(USB_KB_STATE + USB_KB_BUSY, 1);
+            let syncs = [0u64, 1, u64::MAX, 0x0000_0001_0000_0000, 2];
+            set64(c, CFG_SYNC, syncs[seed as usize % syncs.len()]);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_FindNextReady (leaf). -----------------------------------------------------------
@@ -1594,69 +1547,58 @@ mod tests {
     // fresh byte != 0 (continue) and == 0 (return index; full 64-bit index); none ready (-1);
     // negative/full-64 first values and non-canonical high words.
 
-    v0_pair!(
-        old_find_next_ready,
-        new_find_next_ready,
-        ssx3_ee::s14::f_003f6040__generated,
-        a_usb_kb_find_next_ready
-    );
+    v0_pair!(new_find_next_ready, a_usb_kb_find_next_ready);
 
     #[test]
     fn usb_kb_find_next_ready_boundary() {
-        run_leaf(
-            old_find_next_ready,
-            new_find_next_ready,
-            0x003f_6040,
-            120,
-            &|c, r, seed| {
-                reset_state(c);
-                let max_i: i32 = match seed % 8 {
-                    0 => 0,
-                    1 => -1,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 => 4,
-                    6 => 8,
-                    _ => -5,
+        run_leaf(new_find_next_ready, 0x003f_6040, 120, &|c, r, seed| {
+            reset_state(c);
+            let max_i: i32 = match seed % 8 {
+                0 => 0,
+                1 => -1,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                5 => 4,
+                6 => 8,
+                _ => -5,
+            };
+            c.bus.write32(USB_KB_STATE + USB_KB_MAX, max_i as u32);
+            c.bus.write32(USB_KB_STATE + USB_KB_DATA, KB_DATA);
+            fill(c, r, KB_DATA, 0x120);
+            for i in 0..8u32 {
+                let conn = if (seed.wrapping_mul(3).wrapping_add(i)) % 3 != 0 {
+                    1u8
+                } else {
+                    0u8
                 };
-                c.bus.write32(USB_KB_STATE + USB_KB_MAX, max_i as u32);
-                c.bus.write32(USB_KB_STATE + USB_KB_DATA, KB_DATA);
-                fill(c, r, KB_DATA, 0x120);
-                for i in 0..8u32 {
-                    let conn = if (seed.wrapping_mul(3).wrapping_add(i)) % 3 != 0 {
-                        1u8
-                    } else {
-                        0u8
-                    };
-                    c.bus.write8(USB_KB_STATE + USB_KB_CONNECTED + i, conn);
-                    let fresh = if (seed.wrapping_add(i * 5)) % 4 == 0 {
-                        0u8
-                    } else {
-                        1u8
-                    };
-                    c.bus
-                        .write8(KB_DATA + i * USB_KB_DATA_SIZE + USB_KB_DATA_FRESH, fresh);
-                }
+                c.bus.write8(USB_KB_STATE + USB_KB_CONNECTED + i, conn);
+                let fresh = if (seed.wrapping_add(i * 5)) % 4 == 0 {
+                    0u8
+                } else {
+                    1u8
+                };
                 c.bus
-                    .write8(USB_KB_STATE + USB_KB_CONNECTED.wrapping_sub(1), 0);
-                let firsts = [
-                    0u64,
-                    1,
-                    2,
-                    3,
-                    4,
-                    u64::MAX,
-                    0x0000_0001_0000_0000,
-                    0xffff_ffff_0000_0000,
-                    5,
-                ];
-                c.g[A0][0] = firsts[seed as usize % firsts.len()];
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                    .write8(KB_DATA + i * USB_KB_DATA_SIZE + USB_KB_DATA_FRESH, fresh);
+            }
+            c.bus
+                .write8(USB_KB_STATE + USB_KB_CONNECTED.wrapping_sub(1), 0);
+            let firsts = [
+                0u64,
+                1,
+                2,
+                3,
+                4,
+                u64::MAX,
+                0x0000_0001_0000_0000,
+                0xffff_ffff_0000_0000,
+                5,
+            ];
+            c.g[A0][0] = firsts[seed as usize % firsts.len()];
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_RequestRead. --------------------------------------------------------------------
@@ -1664,123 +1606,101 @@ mod tests {
     // read-port update/prev LED+modifier writes; read result zero (request 2/busy 1, returns 1)
     // and non-zero full 64-bit (returns it).
 
-    v0_pair!(
-        old_request_read,
-        new_request_read,
-        ssx3_ee::s14::f_003f60b8__generated,
-        a_usb_kb_request_read
-    );
+    v0_pair!(new_request_read, a_usb_kb_request_read);
 
     #[test]
     fn usb_kb_request_read_boundary() {
-        run(
-            old_request_read,
-            new_request_read,
-            0x003f_60b8,
-            120,
-            &|c, r, seed| {
-                reset_state(c);
-                c.bus.write32(
-                    USB_KB_STATE + USB_KB_READ_PORT,
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 7,
-                        3 => 0xffff_ffff,
-                        _ => 2,
-                    },
-                );
-                c.bus.write32(USB_KB_STATE + USB_KB_DATA, KB_DATA);
-                fill(c, r, KB_DATA, 0x120);
-                c.bus.write32(USB_KB_STATE + USB_KB_PREV_LED, 0x1111_2222);
-                c.bus.write32(USB_KB_STATE + USB_KB_PREV_MKEY, 0x3333_4444);
-                c.bus.write32(USB_KB_STATE + USB_KB_REQUEST, 0xdead_beef);
-                c.bus.write8(USB_KB_STATE + USB_KB_BUSY, 1);
-                let finds = [
-                    u64::MAX,
-                    0,
-                    1,
-                    2,
-                    3,
-                    0x0000_0001_0000_0002,
-                    0xffff_ffff_ffff_ffff,
-                ];
-                set64(c, CFG_FIND, finds[seed as usize % finds.len()]);
-                let reads = [
-                    0u64,
-                    1,
-                    u64::MAX,
-                    0x0000_0001_0000_0000,
-                    0x7fff_ffff_ffff_ffff,
-                ];
-                set64(c, CFG_READ, reads[(seed as usize / 7) % reads.len()]);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_request_read, 0x003f_60b8, 120, &|c, r, seed| {
+            reset_state(c);
+            c.bus.write32(
+                USB_KB_STATE + USB_KB_READ_PORT,
+                match seed % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 7,
+                    3 => 0xffff_ffff,
+                    _ => 2,
+                },
+            );
+            c.bus.write32(USB_KB_STATE + USB_KB_DATA, KB_DATA);
+            fill(c, r, KB_DATA, 0x120);
+            c.bus.write32(USB_KB_STATE + USB_KB_PREV_LED, 0x1111_2222);
+            c.bus.write32(USB_KB_STATE + USB_KB_PREV_MKEY, 0x3333_4444);
+            c.bus.write32(USB_KB_STATE + USB_KB_REQUEST, 0xdead_beef);
+            c.bus.write8(USB_KB_STATE + USB_KB_BUSY, 1);
+            let finds = [
+                u64::MAX,
+                0,
+                1,
+                2,
+                3,
+                0x0000_0001_0000_0002,
+                0xffff_ffff_ffff_ffff,
+            ];
+            set64(c, CFG_FIND, finds[seed as usize % finds.len()]);
+            let reads = [
+                0u64,
+                1,
+                u64::MAX,
+                0x0000_0001_0000_0000,
+                0x7fff_ffff_ffff_ffff,
+            ];
+            set64(c, CFG_READ, reads[(seed as usize / 7) % reads.len()]);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_SyncRead. -----------------------------------------------------------------------
     // Branches: sync result != 0 (full) vs 0; fresh from length > 0, modifier mismatch, LED
     // mismatch, or no change; fresh write; request/busy clear.
 
-    v0_pair!(
-        old_sync_read,
-        new_sync_read,
-        ssx3_ee::s14::f_003f6138__generated,
-        a_usb_kb_sync_read
-    );
+    v0_pair!(new_sync_read, a_usb_kb_sync_read);
 
     #[test]
     fn usb_kb_sync_read_boundary() {
-        run(
-            old_sync_read,
-            new_sync_read,
-            0x003f_6138,
-            120,
-            &|c, r, seed| {
-                reset_state(c);
-                let port = (seed % 4) as u32;
-                c.bus.write32(USB_KB_STATE + USB_KB_READ_PORT, port);
-                c.bus.write32(USB_KB_STATE + USB_KB_DATA, KB_DATA);
-                fill(c, r, KB_DATA, 0x120);
-                let data = KB_DATA + port * USB_KB_DATA_SIZE;
-                c.bus.write32(USB_KB_STATE + USB_KB_PREV_LED, 0xaaaa_5555);
-                c.bus.write32(USB_KB_STATE + USB_KB_PREV_MKEY, 0x1234_5678);
-                c.bus.write8(data + USB_KB_DATA_FRESH, 0);
-                match seed % 5 {
-                    0 => c.bus.write32(data + USB_KB_DATA_LEN, 1 + (seed % 4)),
-                    1 => {
-                        c.bus.write32(data + USB_KB_DATA_LEN, 0);
-                        c.bus.write32(data + USB_KB_DATA_MKEY, 0x9999_0001);
-                    }
-                    2 => {
-                        c.bus.write32(data + USB_KB_DATA_LEN, 0);
-                        c.bus.write32(data + USB_KB_DATA_MKEY, 0x1234_5678);
-                        c.bus.write32(data + USB_KB_DATA_LED, 0x0000_0001);
-                    }
-                    3 => {
-                        c.bus.write32(data + USB_KB_DATA_LEN, 0);
-                        c.bus.write32(data + USB_KB_DATA_MKEY, 0x1234_5678);
-                        c.bus.write32(data + USB_KB_DATA_LED, 0xaaaa_5555);
-                    }
-                    _ => {
-                        c.bus.write32(data + USB_KB_DATA_LEN, 0xffff_ffff);
-                        c.bus.write32(data + USB_KB_DATA_MKEY, 0);
-                    }
+        run(new_sync_read, 0x003f_6138, 120, &|c, r, seed| {
+            reset_state(c);
+            let port = (seed % 4) as u32;
+            c.bus.write32(USB_KB_STATE + USB_KB_READ_PORT, port);
+            c.bus.write32(USB_KB_STATE + USB_KB_DATA, KB_DATA);
+            fill(c, r, KB_DATA, 0x120);
+            let data = KB_DATA + port * USB_KB_DATA_SIZE;
+            c.bus.write32(USB_KB_STATE + USB_KB_PREV_LED, 0xaaaa_5555);
+            c.bus.write32(USB_KB_STATE + USB_KB_PREV_MKEY, 0x1234_5678);
+            c.bus.write8(data + USB_KB_DATA_FRESH, 0);
+            match seed % 5 {
+                0 => c.bus.write32(data + USB_KB_DATA_LEN, 1 + (seed % 4)),
+                1 => {
+                    c.bus.write32(data + USB_KB_DATA_LEN, 0);
+                    c.bus.write32(data + USB_KB_DATA_MKEY, 0x9999_0001);
                 }
-                c.bus.write32(USB_KB_STATE + USB_KB_REQUEST, 2);
-                c.bus.write8(USB_KB_STATE + USB_KB_BUSY, 1);
-                let syncs = [0u64, 1, u64::MAX, 0x0000_0001_0000_0000];
-                set64(c, CFG_SYNC, syncs[seed as usize % syncs.len()]);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                2 => {
+                    c.bus.write32(data + USB_KB_DATA_LEN, 0);
+                    c.bus.write32(data + USB_KB_DATA_MKEY, 0x1234_5678);
+                    c.bus.write32(data + USB_KB_DATA_LED, 0x0000_0001);
+                }
+                3 => {
+                    c.bus.write32(data + USB_KB_DATA_LEN, 0);
+                    c.bus.write32(data + USB_KB_DATA_MKEY, 0x1234_5678);
+                    c.bus.write32(data + USB_KB_DATA_LED, 0xaaaa_5555);
+                }
+                _ => {
+                    c.bus.write32(data + USB_KB_DATA_LEN, 0xffff_ffff);
+                    c.bus.write32(data + USB_KB_DATA_MKEY, 0);
+                }
+            }
+            c.bus.write32(USB_KB_STATE + USB_KB_REQUEST, 2);
+            c.bus.write8(USB_KB_STATE + USB_KB_BUSY, 1);
+            let syncs = [0u64, 1, u64::MAX, 0x0000_0001_0000_0000];
+            set64(c, CFG_SYNC, syncs[seed as usize % syncs.len()]);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_Init. ---------------------------------------------------------------------------
@@ -1789,16 +1709,11 @@ mod tests {
     // loop over connected/seen/fresh; data/callbacks default vs provided (incl. high-word-only
     // non-zero); RequestInfo and SyncInfo loop (one extra round for some seeds).
 
-    v0_pair!(
-        old_init,
-        new_init,
-        ssx3_ee::s14::f_003f61d0__generated,
-        a_usb_kb_init
-    );
+    v0_pair!(new_init, a_usb_kb_init);
 
     #[test]
     fn usb_kb_init_boundary() {
-        run(old_init, new_init, 0x003f_61d0, 120, &|c, r, seed| {
+        run(new_init, 0x003f_61d0, 120, &|c, r, seed| {
             reset_state(c);
             let max0: i32 = match seed % 8 {
                 0 => 0,
@@ -1875,142 +1790,109 @@ mod tests {
     // Branches: two module id words (sign-extended lw) fed to unload; two scripted unload
     // results or-ed with full 64 bits.
 
-    v0_pair!(
-        old_shutdown,
-        new_shutdown,
-        ssx3_ee::s14::f_003f62f8__generated,
-        a_usb_kb_shutdown
-    );
+    v0_pair!(new_shutdown, a_usb_kb_shutdown);
 
     #[test]
     fn usb_kb_shutdown_boundary() {
-        run(
-            old_shutdown,
-            new_shutdown,
-            0x003f_62f8,
-            120,
-            &|c, _r, seed| {
-                reset_state(c);
-                c.bus.write32(
-                    USB_KB_STATE + USB_KB_USBD_ID,
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 0xffff_ffff,
-                        2 => 1,
-                        3 => 0x8000_0000,
-                        _ => seed.wrapping_mul(0x0101_0101),
-                    },
-                );
-                c.bus.write32(
-                    USB_KB_STATE + USB_KB_USBKB_ID,
-                    match seed % 4 {
-                        0 => 0,
-                        1 => 0xffff_ffff,
-                        2 => 7,
-                        _ => 0x8000_0001,
-                    },
-                );
-                let pairs: [[u64; 2]; 5] = [
-                    [1, 0],
-                    [0, 2],
-                    [1, 2],
-                    [0, 0],
-                    [0x0000_0001_0000_0000, 0x8000_0000_0000_0000],
-                ];
-                let p = pairs[seed as usize % 5];
-                c.bus.write64(CFG + CFG_UNLOAD_SCRIPT, p[0]);
-                c.bus.write64(CFG + CFG_UNLOAD_SCRIPT + 8, p[1]);
-                c.bus.write64(CFG + CFG_UNLOAD_SCRIPT + 16, 0);
-                c.bus.write64(CFG + CFG_UNLOAD_SCRIPT + 24, 0);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_shutdown, 0x003f_62f8, 120, &|c, _r, seed| {
+            reset_state(c);
+            c.bus.write32(
+                USB_KB_STATE + USB_KB_USBD_ID,
+                match seed % 5 {
+                    0 => 0,
+                    1 => 0xffff_ffff,
+                    2 => 1,
+                    3 => 0x8000_0000,
+                    _ => seed.wrapping_mul(0x0101_0101),
+                },
+            );
+            c.bus.write32(
+                USB_KB_STATE + USB_KB_USBKB_ID,
+                match seed % 4 {
+                    0 => 0,
+                    1 => 0xffff_ffff,
+                    2 => 7,
+                    _ => 0x8000_0001,
+                },
+            );
+            let pairs: [[u64; 2]; 5] = [
+                [1, 0],
+                [0, 2],
+                [1, 2],
+                [0, 0],
+                [0x0000_0001_0000_0000, 0x8000_0000_0000_0000],
+            ];
+            let p = pairs[seed as usize % 5];
+            c.bus.write64(CFG + CFG_UNLOAD_SCRIPT, p[0]);
+            c.bus.write64(CFG + CFG_UNLOAD_SCRIPT + 8, p[1]);
+            c.bus.write64(CFG + CFG_UNLOAD_SCRIPT + 16, 0);
+            c.bus.write64(CFG + CFG_UNLOAD_SCRIPT + 24, 0);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_GetMaxKeyboards (leaf). ---------------------------------------------------------
 
-    v0_pair!(
-        old_get_max,
-        new_get_max,
-        ssx3_ee::s14::f_003f6348__generated,
-        a_usb_kb_get_max_keyboards
-    );
+    v0_pair!(new_get_max, a_usb_kb_get_max_keyboards);
 
     #[test]
     fn usb_kb_get_max_keyboards_boundary() {
-        run_leaf(
-            old_get_max,
-            new_get_max,
-            0x003f_6348,
-            120,
-            &|c, _r, seed| {
-                reset_state(c);
-                let vals = [0u32, 1, 8, 9, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff];
-                c.bus
-                    .write32(USB_KB_STATE + USB_KB_MAX, vals[seed as usize % vals.len()]);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(new_get_max, 0x003f_6348, 120, &|c, _r, seed| {
+            reset_state(c);
+            let vals = [0u32, 1, 8, 9, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff];
+            c.bus
+                .write32(USB_KB_STATE + USB_KB_MAX, vals[seed as usize % vals.len()]);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_DefaultConnectCb. ---------------------------------------------------------------
     // Branches: status == 0 (no calls, v0 left untouched) vs non-zero (incl. high-word-only);
     // LED status/mode results zero (sync) or non-zero full; final code-type return full 64 bits.
 
-    v0_pair!(
-        old_default_cb,
-        new_default_cb,
-        ssx3_ee::s14::f_003f6358__generated,
-        a_usb_kb_default_connect_cb
-    );
+    v0_pair!(new_default_cb, a_usb_kb_default_connect_cb);
 
     #[test]
     fn usb_kb_default_connect_cb_boundary() {
-        run(
-            old_default_cb,
-            new_default_cb,
-            0x003f_6358,
-            120,
-            &|c, _r, seed| {
-                reset_state(c);
-                let keyboard: u64 = match seed % 4 {
-                    0 => 0,
-                    1 => 4,
-                    2 => 0x0000_0001_0000_0004,
-                    _ => 0xffff_ffff_ffff_fff8,
-                };
-                let status: u64 = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => 0x0000_0001_0000_0000,
-                    4 => 0,
-                    _ => 2,
-                };
-                let leds = [0u64, 1, u64::MAX, 0x0000_0001_0000_0000];
-                set64(c, CFG_LED_STATUS, leds[seed as usize % 4]);
-                set64(c, CFG_LED_MODE, leds[(seed as usize / 3) % 4]);
-                set64(c, CFG_SYNC, leds[(seed as usize / 5) % 4]);
-                let ct = [
-                    0u64,
-                    1,
-                    u64::MAX,
-                    0x1234_5678_9abc_def0,
-                    0x0000_0001_0000_0000,
-                ];
-                set64(c, CFG_CODE_TYPE, ct[seed as usize % 5]);
-                c.g[A0][0] = keyboard;
-                c.g[A1][0] = status;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_default_cb, 0x003f_6358, 120, &|c, _r, seed| {
+            reset_state(c);
+            let keyboard: u64 = match seed % 4 {
+                0 => 0,
+                1 => 4,
+                2 => 0x0000_0001_0000_0004,
+                _ => 0xffff_ffff_ffff_fff8,
+            };
+            let status: u64 = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => u64::MAX,
+                3 => 0x0000_0001_0000_0000,
+                4 => 0,
+                _ => 2,
+            };
+            let leds = [0u64, 1, u64::MAX, 0x0000_0001_0000_0000];
+            set64(c, CFG_LED_STATUS, leds[seed as usize % 4]);
+            set64(c, CFG_LED_MODE, leds[(seed as usize / 3) % 4]);
+            set64(c, CFG_SYNC, leds[(seed as usize / 5) % 4]);
+            let ct = [
+                0u64,
+                1,
+                u64::MAX,
+                0x1234_5678_9abc_def0,
+                0x0000_0001_0000_0000,
+            ];
+            set64(c, CFG_CODE_TYPE, ct[seed as usize % 5]);
+            c.g[A0][0] = keyboard;
+            c.g[A1][0] = status;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_Update. -------------------------------------------------------------------------
@@ -2018,16 +1900,11 @@ mod tests {
     // vs non-zero; hold callback(1) zero/non-zero; hold callback(0) zero/non-zero; poll count
     // vs period (<= and >, signed full); RequestInfo/RequestRead return full 64-bit values.
 
-    v0_pair!(
-        old_update,
-        new_update,
-        ssx3_ee::s14::f_003f63f0__generated,
-        a_usb_kb_update
-    );
+    v0_pair!(new_update, a_usb_kb_update);
 
     #[test]
     fn usb_kb_update_boundary() {
-        run(old_update, new_update, 0x003f_63f0, 120, &|c, _r, seed| {
+        run(new_update, 0x003f_63f0, 120, &|c, _r, seed| {
             reset_state(c);
             let reqs = [0u32, 1, 2, 3, 4, 0xffff_ffff];
             let req = reqs[seed as usize % reqs.len()];
@@ -2087,174 +1964,130 @@ mod tests {
     // --- UsbKb_GetData (leaf). -----------------------------------------------------------------
     // Branches: fresh byte == 1 (clears it, returns entry pointer) vs other values (returns 0).
 
-    v0_pair!(
-        old_get_data,
-        new_get_data,
-        ssx3_ee::s14::f_003f64e0__generated,
-        a_usb_kb_get_data
-    );
+    v0_pair!(new_get_data, a_usb_kb_get_data);
 
     #[test]
     fn usb_kb_get_data_boundary() {
-        run_leaf(
-            old_get_data,
-            new_get_data,
-            0x003f_64e0,
-            120,
-            &|c, r, seed| {
-                reset_state(c);
-                c.bus.write32(USB_KB_STATE + USB_KB_DATA, KB_DATA);
-                fill(c, r, KB_DATA, 0x120);
-                for i in 0..8u32 {
-                    let fresh = match (seed + i) % 5 {
-                        0 => 0u8,
-                        1 => 1u8,
-                        2 => 1u8,
-                        3 => 2u8,
-                        _ => 0xffu8,
-                    };
-                    c.bus
-                        .write8(KB_DATA + i * USB_KB_DATA_SIZE + USB_KB_DATA_FRESH, fresh);
-                }
-                let kb = if seed % 11 == 0 {
-                    0x0000_0001_0000_0003u64
-                } else {
-                    (seed % 8) as u64
+        run_leaf(new_get_data, 0x003f_64e0, 120, &|c, r, seed| {
+            reset_state(c);
+            c.bus.write32(USB_KB_STATE + USB_KB_DATA, KB_DATA);
+            fill(c, r, KB_DATA, 0x120);
+            for i in 0..8u32 {
+                let fresh = match (seed + i) % 5 {
+                    0 => 0u8,
+                    1 => 1u8,
+                    2 => 1u8,
+                    3 => 2u8,
+                    _ => 0xffu8,
                 };
-                c.g[A0][0] = kb;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                c.bus
+                    .write8(KB_DATA + i * USB_KB_DATA_SIZE + USB_KB_DATA_FRESH, fresh);
+            }
+            let kb = if seed % 11 == 0 {
+                0x0000_0001_0000_0003u64
+            } else {
+                (seed % 8) as u64
+            };
+            c.g[A0][0] = kb;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_IsConnected (leaf). -------------------------------------------------------------
     // Branches: status byte zero/non-zero; keyboard low32 including non-canonical high word and
     // wrapping -1.
 
-    v0_pair!(
-        old_is_connected,
-        new_is_connected,
-        ssx3_ee::s14::f_003f6520__generated,
-        a_usb_kb_is_connected
-    );
+    v0_pair!(new_is_connected, a_usb_kb_is_connected);
 
     #[test]
     fn usb_kb_is_connected_boundary() {
-        run_leaf(
-            old_is_connected,
-            new_is_connected,
-            0x003f_6520,
-            120,
-            &|c, _r, seed| {
-                reset_state(c);
-                for i in 0..8u32 {
-                    let v = match (seed + i) % 4 {
-                        0 => 0u8,
-                        1 => 1u8,
-                        2 => 2u8,
-                        _ => 0xffu8,
-                    };
-                    c.bus.write8(USB_KB_STATE + USB_KB_CONNECTED + i, v);
-                }
-                let kb = match seed % 5 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 7,
-                    3 => 0x0000_0001_0000_0003,
-                    _ => 0xffff_ffff_ffff_ffff,
+        run_leaf(new_is_connected, 0x003f_6520, 120, &|c, _r, seed| {
+            reset_state(c);
+            for i in 0..8u32 {
+                let v = match (seed + i) % 4 {
+                    0 => 0u8,
+                    1 => 1u8,
+                    2 => 2u8,
+                    _ => 0xffu8,
                 };
-                c.g[A0][0] = kb;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                c.bus.write8(USB_KB_STATE + USB_KB_CONNECTED + i, v);
+            }
+            let kb = match seed % 5 {
+                0 => 0u64,
+                1 => 1,
+                2 => 7,
+                3 => 0x0000_0001_0000_0003,
+                _ => 0xffff_ffff_ffff_ffff,
+            };
+            c.g[A0][0] = kb;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_AnyConnected. -------------------------------------------------------------------
     // Branches: max <= 0 (including full-64 negative) returns 0 after update; connected at an
     // index (returns 1), none (returns 0); update call then per-index getmax/isconnected calls.
 
-    v0_pair!(
-        old_any_connected,
-        new_any_connected,
-        ssx3_ee::s14::f_003f6538__generated,
-        a_usb_kb_any_connected
-    );
+    v0_pair!(new_any_connected, a_usb_kb_any_connected);
 
     #[test]
     fn usb_kb_any_connected_boundary() {
-        run(
-            old_any_connected,
-            new_any_connected,
-            0x003f_6538,
-            120,
-            &|c, _r, seed| {
-                reset_state(c);
-                let maxes = [0u64, 1, 2, 3, 4, 5, u64::MAX, 0x8000_0000_0000_0000];
-                set64(c, CFG_MAX, maxes[seed as usize % maxes.len()]);
-                let masks = [0u32, 0xffff_ffff, 1, 2, 4, 0x15, 0x2a, 0x0f];
-                set32(c, CFG_ISCONN_MASK, masks[(seed as usize / 3) % masks.len()]);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_any_connected, 0x003f_6538, 120, &|c, _r, seed| {
+            reset_state(c);
+            let maxes = [0u64, 1, 2, 3, 4, 5, u64::MAX, 0x8000_0000_0000_0000];
+            set64(c, CFG_MAX, maxes[seed as usize % maxes.len()]);
+            let masks = [0u32, 0xffff_ffff, 1, 2, 4, 0x15, 0x2a, 0x0f];
+            set32(c, CFG_ISCONN_MASK, masks[(seed as usize / 3) % masks.len()]);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_GetKeypadEntry (leaf). ----------------------------------------------------------
 
-    v0_pair!(
-        old_keypad_entry,
-        new_keypad_entry,
-        ssx3_ee::s14::f_003f65a0__generated,
-        a_usb_kb_get_keypad_entry
-    );
+    v0_pair!(new_keypad_entry, a_usb_kb_get_keypad_entry);
 
     #[test]
     fn usb_kb_get_keypad_entry_boundary() {
-        run_leaf(
-            old_keypad_entry,
-            new_keypad_entry,
-            0x003f_65a0,
-            120,
-            &|c, _r, seed| {
-                reset_state(c);
-                let usages: [u64; 24] = [
-                    0x2e,
-                    0x2f,
-                    0x35,
-                    0x2d,
-                    0x36,
-                    0x87,
-                    0x88,
-                    0x8b,
-                    0x86,
-                    0x8c,
-                    0,
-                    1,
-                    0x54,
-                    0x63,
-                    0x64,
-                    0xffff_ffff,
-                    0x8000_002e,
-                    0x0000_0001_0000_002e,
-                    0x2e,
-                    0x35,
-                    0x87,
-                    0x8b,
-                    0x100,
-                    0xffff_ffff_ffff_ffff,
-                ];
-                c.g[A0][0] = usages[seed as usize % usages.len()];
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(new_keypad_entry, 0x003f_65a0, 120, &|c, _r, seed| {
+            reset_state(c);
+            let usages: [u64; 24] = [
+                0x2e,
+                0x2f,
+                0x35,
+                0x2d,
+                0x36,
+                0x87,
+                0x88,
+                0x8b,
+                0x86,
+                0x8c,
+                0,
+                1,
+                0x54,
+                0x63,
+                0x64,
+                0xffff_ffff,
+                0x8000_002e,
+                0x0000_0001_0000_002e,
+                0x2e,
+                0x35,
+                0x87,
+                0x8b,
+                0x100,
+                0xffff_ffff_ffff_ffff,
+            ];
+            c.g[A0][0] = usages[seed as usize % usages.len()];
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_LookupKeyChar. ------------------------------------------------------------------
@@ -2262,16 +2095,11 @@ mod tests {
     // layout 0 (common table) vs non-zero (incl. high-word-only full); alternate table call;
     // output byte read from the table.
 
-    v0_pair!(
-        old_lookup,
-        new_lookup,
-        ssx3_ee::s14::f_003f65f8__generated,
-        a_usb_kb_lookup_key_char
-    );
+    v0_pair!(new_lookup, a_usb_kb_lookup_key_char);
 
     #[test]
     fn usb_kb_lookup_key_char_boundary() {
-        run(old_lookup, new_lookup, 0x003f_65f8, 120, &|c, r, seed| {
+        run(new_lookup, 0x003f_65f8, 120, &|c, r, seed| {
             reset_state(c);
             setup_tables(c, seed);
             fill(c, r, KB_DATA, 0x120);
@@ -2319,16 +2147,11 @@ mod tests {
     // LED num-lock lit/unlit; table character; conversion result <256 signed vs >=256 (incl.
     // negative and high-word-only values), returning the function's v0.
 
-    v0_pair!(
-        old_convert,
-        new_convert,
-        ssx3_ee::s14::f_003f6670__generated,
-        a_usb_kb_convert_raw_code
-    );
+    v0_pair!(new_convert, a_usb_kb_convert_raw_code);
 
     #[test]
     fn usb_kb_convert_raw_code_boundary() {
-        run(old_convert, new_convert, 0x003f_6670, 120, &|c, r, seed| {
+        run(new_convert, 0x003f_6670, 120, &|c, r, seed| {
             reset_state(c);
             setup_tables(c, seed);
             fill(c, r, KB_DATA, 0x120);
@@ -2388,162 +2211,129 @@ mod tests {
     // Branches: every modifier key arm, generic/non-modifier keys, full-64 key values with a
     // high word; masked value written only when found (sw low32).
 
-    v0_pair!(
-        old_check_mod,
-        new_check_mod,
-        ssx3_ee::s14::f_003f6700__generated,
-        a_usb_kb_check_modifier_key
-    );
+    v0_pair!(new_check_mod, a_usb_kb_check_modifier_key);
 
     #[test]
     fn usb_kb_check_modifier_key_boundary() {
-        run_leaf(
-            old_check_mod,
-            new_check_mod,
-            0x003f_6700,
-            120,
-            &|c, _r, seed| {
-                reset_state(c);
-                let down = MISC + 0x40;
-                c.bus.write32(down, 0xdead_beef);
-                let keys: [u64; 24] = [
-                    0xa0,
-                    0x12,
-                    0x10,
-                    0x11,
-                    0x5b,
-                    0x5c,
-                    0xa1,
-                    0xa2,
-                    0xa3,
-                    0xa4,
-                    0xa5,
-                    0,
-                    0x13,
-                    0x5a,
-                    0x5d,
-                    0x9f,
-                    0xa6,
-                    0xffff_ffff,
-                    0x0000_0001_0000_00a0,
-                    0xffff_ffff_ffff_fff8,
-                    0x1,
-                    0x14,
-                    0x90,
-                    0xa0,
-                ];
-                let key = keys[seed as usize % keys.len()];
-                let mkey: u64 = match seed % 5 {
-                    0 => 0,
-                    1 => 0xffff_ffff_ffff_00ff,
-                    2 => 0x1234_5678_9abc_def0,
-                    3 => (seed as u64).wrapping_mul(0x0101_0101_0101_0101),
-                    _ => 0x0000_0001_0000_0002,
-                };
-                c.g[A0][0] = mkey;
-                c.g[A1][0] = key;
-                c.g[A2][0] = down as u64;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(new_check_mod, 0x003f_6700, 120, &|c, _r, seed| {
+            reset_state(c);
+            let down = MISC + 0x40;
+            c.bus.write32(down, 0xdead_beef);
+            let keys: [u64; 24] = [
+                0xa0,
+                0x12,
+                0x10,
+                0x11,
+                0x5b,
+                0x5c,
+                0xa1,
+                0xa2,
+                0xa3,
+                0xa4,
+                0xa5,
+                0,
+                0x13,
+                0x5a,
+                0x5d,
+                0x9f,
+                0xa6,
+                0xffff_ffff,
+                0x0000_0001_0000_00a0,
+                0xffff_ffff_ffff_fff8,
+                0x1,
+                0x14,
+                0x90,
+                0xa0,
+            ];
+            let key = keys[seed as usize % keys.len()];
+            let mkey: u64 = match seed % 5 {
+                0 => 0,
+                1 => 0xffff_ffff_ffff_00ff,
+                2 => 0x1234_5678_9abc_def0,
+                3 => (seed as u64).wrapping_mul(0x0101_0101_0101_0101),
+                _ => 0x0000_0001_0000_0002,
+            };
+            c.g[A0][0] = mkey;
+            c.g[A1][0] = key;
+            c.g[A2][0] = down as u64;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_CheckLedKey (leaf). -------------------------------------------------------------
 
-    v0_pair!(
-        old_check_led,
-        new_check_led,
-        ssx3_ee::s14::f_003f67e0__generated,
-        a_usb_kb_check_led_key
-    );
+    v0_pair!(new_check_led, a_usb_kb_check_led_key);
 
     #[test]
     fn usb_kb_check_led_key_boundary() {
-        run_leaf(
-            old_check_led,
-            new_check_led,
-            0x003f_67e0,
-            120,
-            &|c, _r, seed| {
-                reset_state(c);
-                let down = MISC + 0x40;
-                c.bus.write32(down, 0xdead_beef);
-                let keys: [u64; 18] = [
-                    0x90,
-                    0x14,
-                    0x91,
-                    0,
-                    1,
-                    0x13,
-                    0x15,
-                    0x8f,
-                    0x92,
-                    0xffff_ffff,
-                    0x0000_0001_0000_0090,
-                    0xffff_ffff_ffff_fff8,
-                    0x14,
-                    0x90,
-                    0x91,
-                    0x0000_0000_0000_0014,
-                    0x100,
-                    0x90,
-                ];
-                let key = keys[seed as usize % keys.len()];
-                let led: u64 = match seed % 5 {
-                    0 => 0,
-                    1 => 0xffff_ffff_ffff_00ff,
-                    2 => 0x1234_5678_9abc_def0,
-                    3 => (seed as u64).wrapping_mul(0x0101_0101_0101_0101),
-                    _ => 0x0000_0001_0000_0002,
-                };
-                c.g[A0][0] = led;
-                c.g[A1][0] = key;
-                c.g[A2][0] = down as u64;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(new_check_led, 0x003f_67e0, 120, &|c, _r, seed| {
+            reset_state(c);
+            let down = MISC + 0x40;
+            c.bus.write32(down, 0xdead_beef);
+            let keys: [u64; 18] = [
+                0x90,
+                0x14,
+                0x91,
+                0,
+                1,
+                0x13,
+                0x15,
+                0x8f,
+                0x92,
+                0xffff_ffff,
+                0x0000_0001_0000_0090,
+                0xffff_ffff_ffff_fff8,
+                0x14,
+                0x90,
+                0x91,
+                0x0000_0000_0000_0014,
+                0x100,
+                0x90,
+            ];
+            let key = keys[seed as usize % keys.len()];
+            let led: u64 = match seed % 5 {
+                0 => 0,
+                1 => 0xffff_ffff_ffff_00ff,
+                2 => 0x1234_5678_9abc_def0,
+                3 => (seed as u64).wrapping_mul(0x0101_0101_0101_0101),
+                _ => 0x0000_0001_0000_0002,
+            };
+            c.g[A0][0] = led;
+            c.g[A1][0] = key;
+            c.g[A2][0] = down as u64;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- UsbKb_TranslateKey. -------------------------------------------------------------------
     // Branches: index shift into the key-code array; both calls receive the same pair pointer,
     // data, arrangement and key code; return value is the gp-relative pair pointer.
 
-    v0_pair!(
-        old_translate,
-        new_translate,
-        ssx3_ee::s14::f_003f68f0__generated,
-        a_usb_kb_translate_key
-    );
+    v0_pair!(new_translate, a_usb_kb_translate_key);
 
     #[test]
     fn usb_kb_translate_key_boundary() {
-        run(
-            old_translate,
-            new_translate,
-            0x003f_68f0,
-            120,
-            &|c, r, seed| {
-                reset_state(c);
-                fill(c, r, KB_DATA, 0x120);
-                let data = KB_DATA;
-                let index = (seed % 8) as u32;
-                let keycode = match seed % 5 {
-                    0 => 0u16,
-                    1 => 0x41,
-                    2 => 0xff,
-                    3 => 0x100,
-                    _ => (0x30 + (seed % 20)) as u16,
-                };
-                c.bus.write16(data + USB_KB_DATA_KEYS + index * 2, keycode);
-                set32(c, CFG_LOOKUP_CHAR, seed.wrapping_mul(7) & 0xff);
-                set32(c, CFG_RAW_CHAR, seed.wrapping_mul(11) & 0xff);
-                let arr = (seed % 3) as u32;
-                c.g[A0][0] = sx(data);
-                c.g[A1][0] = sx(arr);
-                c.g[A2][0] = sx(index);
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_translate, 0x003f_68f0, 120, &|c, r, seed| {
+            reset_state(c);
+            fill(c, r, KB_DATA, 0x120);
+            let data = KB_DATA;
+            let index = (seed % 8) as u32;
+            let keycode = match seed % 5 {
+                0 => 0u16,
+                1 => 0x41,
+                2 => 0xff,
+                3 => 0x100,
+                _ => (0x30 + (seed % 20)) as u16,
+            };
+            c.bus.write16(data + USB_KB_DATA_KEYS + index * 2, keycode);
+            set32(c, CFG_LOOKUP_CHAR, seed.wrapping_mul(7) & 0xff);
+            set32(c, CFG_RAW_CHAR, seed.wrapping_mul(11) & 0xff);
+            let arr = (seed % 3) as u32;
+            c.g[A0][0] = sx(data);
+            c.g[A1][0] = sx(arr);
+            c.g[A2][0] = sx(index);
+            c.g[A3][0] = 0;
+        });
     }
 }
 
@@ -2552,12 +2342,14 @@ mod keyboard_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::login_fakes::*;
-    use crate::ssx3_ee::s14;
 
     /// The longest directory that leaves room for `USBKB.IRX`, and for `USBD.IRX`.
     const LONGEST: usize = 0xff - 9;
 
     fn load_modules(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        // The modules' file names, which the synthetic image does not hold.
+        put_text(c, USB_KB_USBD_IRX, b"USBD.IRX");
+        put_text(c, USB_KB_USBKB_IRX, b"USBKB.IRX");
         let length = [1, 0x20, LONGEST, 0, LONGEST + 1, 0x300][seed as usize / 6];
         let dir = text(c, 0, &letters(length));
         let with = text(c, 1, &b"maxkbd=2"[..seed as usize % 3 * 4]);
@@ -2579,7 +2371,6 @@ mod keyboard_tests {
         const LOAD: u32 = SCE_SIF_LOAD_MODULE;
         Row {
             entry: 0x003f_5da8,
-            old: s14::f_003f5da8__generated,
             table: TYPED,
             seeds,
             fixture: load_modules,
@@ -2670,7 +2461,6 @@ mod keyboard_tests {
     fn usb_kb_is_key_down_boundary() {
         check(Row {
             entry: 0x003f_6838,
-            old: s14::f_003f6838__generated,
             table: TYPED,
             seeds: 198,
             fixture: is_key_down,

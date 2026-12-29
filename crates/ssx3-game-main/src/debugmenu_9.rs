@@ -782,7 +782,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::V0;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `debugmenu_9`).
@@ -855,11 +854,7 @@ mod tests {
 
     fn fake_page_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_page_ctor),
-                ssx3_ee::s09::f_002caa58__generated,
-            );
+            return fall_back(c, prev_cell(fake_page_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0])]);
@@ -871,11 +866,7 @@ mod tests {
 
     fn fake_label_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_label_ctor),
-                ssx3_ee::s09::f_002cd2a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_label_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -887,11 +878,7 @@ mod tests {
 
     fn fake_spacer_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spacer_ctor),
-                ssx3_ee::s09::f_002cd350__generated,
-            );
+            return fall_back(c, prev_cell(fake_spacer_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -903,11 +890,7 @@ mod tests {
 
     fn fake_int_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_int_ctor),
-                ssx3_ee::s09::f_002cd8f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_int_ctor));
         }
         let n = next_call(c);
         record(
@@ -930,11 +913,7 @@ mod tests {
 
     fn fake_float_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_float_ctor),
-                ssx3_ee::s09::f_002cdce8__generated,
-            );
+            return fall_back(c, prev_cell(fake_float_ctor));
         }
         let n = next_call(c);
         record(
@@ -957,11 +936,7 @@ mod tests {
 
     fn fake_argb_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_argb_ctor),
-                ssx3_ee::s09::f_002d02b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_argb_ctor));
         }
         let n = next_call(c);
         record(
@@ -982,11 +957,7 @@ mod tests {
 
     fn fake_add_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_item),
-                ssx3_ee::s09::f_002cbcc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_item));
         }
         let n = next_call(c);
         record(
@@ -1007,53 +978,19 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA58),
-                fake_page_ctor,
-                prev_cell(fake_page_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD2A0),
-                fake_label_ctor,
-                prev_cell(fake_label_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD350),
-                fake_spacer_ctor,
-                prev_cell(fake_spacer_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD8F8),
-                fake_int_ctor,
-                prev_cell(fake_int_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CDCE8),
-                fake_float_ctor,
-                prev_cell(fake_float_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D02B0),
-                fake_argb_ctor,
-                prev_cell(fake_argb_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CBCC8),
-                fake_add_item,
-                prev_cell(fake_add_item),
-            );
+            hook(0x002c_aa58, fake_page_ctor, prev_cell(fake_page_ctor));
+            hook(0x002c_d2a0, fake_label_ctor, prev_cell(fake_label_ctor));
+            hook(0x002c_d350, fake_spacer_ctor, prev_cell(fake_spacer_ctor));
+            hook(0x002c_d8f8, fake_int_ctor, prev_cell(fake_int_ctor));
+            hook(0x002c_dce8, fake_float_ctor, prev_cell(fake_float_ctor));
+            hook(0x002d_02b0, fake_argb_ctor, prev_cell(fake_argb_ctor));
+            hook(0x002c_bcc8, fake_add_item, prev_cell(fake_add_item));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1065,7 +1002,6 @@ mod tests {
     /// Run the boundary over `seeds` base fixtures, each once for the normal path and once
     /// unwinding at every one of the `calls` call sites in turn.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         calls: u32,
@@ -1073,7 +1009,7 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         let total = seeds * (calls + 1);
-        fakes::boundary(old, typed, total, &|c, n| {
+        fakes::boundary(typed, total, &|c, n| {
             let (seed, unwind_at) = (n / (calls + 1), n % (calls + 1));
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
@@ -1103,23 +1039,11 @@ mod tests {
     // in the old body. Whole incoming `this` (with noncanonical upper words) is forwarded to
     // the page constructor and every addItem and returned in v0.
 
-    pair!(
-        old_flags_menu_ctor,
-        new_flags_menu_ctor,
-        ssx3_ee::s06::f_0024b6d0__generated,
-        a_flags_menu_ctor
-    );
+    pair!(new_flags_menu_ctor, a_flags_menu_ctor);
 
     #[test]
     fn flags_menu_ctor_boundary() {
-        run(
-            old_flags_menu_ctor,
-            new_flags_menu_ctor,
-            0x0024_b6d0,
-            9,
-            8,
-            &|_, _, _| {},
-        );
+        run(new_flags_menu_ctor, 0x0024_b6d0, 9, 8, &|_, _, _| {});
     }
 
     // --- PowerUpFXTogglesMenu_ctor. -----------------------------------------------------------
@@ -1130,16 +1054,13 @@ mod tests {
     // the page constructor and every addItem and returned in v0.
 
     pair!(
-        old_power_up_fx_toggles_menu_ctor,
         new_power_up_fx_toggles_menu_ctor,
-        ssx3_ee::s06::f_0024b7d0__generated,
         a_power_up_fx_toggles_menu_ctor
     );
 
     #[test]
     fn power_up_fx_toggles_menu_ctor_boundary() {
         run(
-            old_power_up_fx_toggles_menu_ctor,
             new_power_up_fx_toggles_menu_ctor,
             0x0024_b7d0,
             35,
@@ -1156,17 +1077,11 @@ mod tests {
     // words) is forwarded to the page constructor and every addItem and returned in v0; the
     // flake-size float item's minimum comes from the seeded gp-relative `.lit4` word.
 
-    pair!(
-        old_snowfall_toggles_menu_ctor,
-        new_snowfall_toggles_menu_ctor,
-        ssx3_ee::s06::f_0024bbe8__generated,
-        a_snowfall_toggles_menu_ctor
-    );
+    pair!(new_snowfall_toggles_menu_ctor, a_snowfall_toggles_menu_ctor);
 
     #[test]
     fn snowfall_toggles_menu_ctor_boundary() {
         run(
-            old_snowfall_toggles_menu_ctor,
             new_snowfall_toggles_menu_ctor,
             0x0024_bbe8,
             29,
@@ -1184,22 +1099,10 @@ mod tests {
     // in the old body. Whole incoming `this` (with noncanonical upper words) is forwarded to
     // the page constructor and every addItem and returned in v0.
 
-    pair!(
-        old_tube_menu_ctor,
-        new_tube_menu_ctor,
-        ssx3_ee::s06::f_0024cca0__generated,
-        a_tube_menu_ctor
-    );
+    pair!(new_tube_menu_ctor, a_tube_menu_ctor);
 
     #[test]
     fn tube_menu_ctor_boundary() {
-        run(
-            old_tube_menu_ctor,
-            new_tube_menu_ctor,
-            0x0024_cca0,
-            17,
-            8,
-            &|_, _, _| {},
-        );
+        run(new_tube_menu_ctor, 0x0024_cca0, 17, 8, &|_, _, _| {});
     }
 }

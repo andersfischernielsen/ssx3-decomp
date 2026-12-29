@@ -57,7 +57,6 @@ mod tests {
     #[test]
     fn sample_1d_boundary() {
         fakes::boundary_mapped(
-            |c| keep_result(c, ssx3_ee::s09::f_002d18b0__generated),
             |c| keep_result(c, a_sample_1d),
             600,
             &|c, seed| {

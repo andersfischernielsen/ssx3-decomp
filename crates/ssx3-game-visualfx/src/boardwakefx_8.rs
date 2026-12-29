@@ -700,11 +700,9 @@ mod tests {
     const RIDER_SIDE_AXIS: u32 = 0x3b0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardwakefx_8`).
@@ -799,11 +797,6 @@ mod tests {
     // and z; rate 60 and 30; density/speed/colour reads of both records; the heading sine/cos
     // table index and the four LCG seed writes.
 
-    fn old_snow_box(c: &mut Cpu) {
-        c.release_object(BOX);
-        ssx3_ee::s09::f_002e4f50__generated(c);
-    }
-
     fn new_snow_box(c: &mut Cpu) {
         a_snow_box_update(c);
     }
@@ -811,7 +804,6 @@ mod tests {
     #[test]
     fn snow_box_update_boundary() {
         fakes::boundary_mapped(
-            old_snow_box,
             new_snow_box,
             144,
             &|c, seed| {
@@ -951,11 +943,7 @@ mod tests {
 
     fn fake_spawn_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spawn_at),
-                ssx3_ee::s12::f_003717c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spawn_at));
         }
         c.bus.write64(JOURNAL + 0x00, c.g[T0][0]);
         c.bus.write64(JOURNAL + 0x08, c.g[A0][0]);
@@ -981,11 +969,7 @@ mod tests {
 
     fn fake_get_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_velocity),
-                ssx3_ee::s01::f_00140910__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_velocity));
         }
         let this = c.g[A0][0] as u32;
         if c.bus.read32(CFG + CFG_MUTATE) != 0 {
@@ -1015,21 +999,9 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
-                fake_spawn_at,
-                prev_cell(fake_spawn_at),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140910),
-                fake_get_velocity,
-                prev_cell(fake_get_velocity),
-            );
+            hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
+            hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
         });
-    }
-
-    fn old_emitter7(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e1a80__generated(c);
     }
 
     fn new_emitter7(c: &mut Cpu) {
@@ -1039,7 +1011,7 @@ mod tests {
     #[test]
     fn dynamic_spray_fx_update_emitter7_boundary() {
         arm();
-        fakes::boundary(old_emitter7, new_emitter7, 160, &|c, seed| {
+        fakes::boundary(new_emitter7, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_EMITTER7);
             let f = |x: f32| x.to_bits();
             let gp = GAME_GP;

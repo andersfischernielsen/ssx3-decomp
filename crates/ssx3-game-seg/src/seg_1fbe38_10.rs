@@ -828,7 +828,6 @@ mod tests {
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1171,11 +1170,7 @@ mod tests {
 
     fn fake_mission_command(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mission_command),
-                ssx3_ee::s10::f_0030a868__generated,
-            );
+            return fall_back(c, prev_cell(fake_mission_command));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1183,11 +1178,7 @@ mod tests {
 
     fn fake_process_command(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_process_command),
-                ssx3_ee::s10::f_0030a728__generated,
-            );
+            return fall_back(c, prev_cell(fake_process_command));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1195,11 +1186,7 @@ mod tests {
 
     fn fake_get_event_arg(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_event_arg),
-                ssx3_ee::s10::f_0030af08__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_event_arg));
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -1211,11 +1198,7 @@ mod tests {
 
     fn fake_rider_dispatch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_dispatch),
-                ssx3_ee::s00::f_00122ee8__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_dispatch));
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -1234,24 +1217,23 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A868),
+                0x0030_a868,
                 fake_mission_command,
                 prev_cell(fake_mission_command),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A728),
+                0x0030_a728,
                 fake_process_command,
                 prev_cell(fake_process_command),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030AF08),
+                0x0030_af08,
                 fake_get_event_arg,
                 prev_cell(fake_get_event_arg),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00122EE8),
+                0x0012_2ee8,
                 fake_rider_dispatch,
                 prev_cell(fake_rider_dispatch),
             );
@@ -1260,12 +1242,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1281,40 +1258,25 @@ mod tests {
     // (expected kind 2, record kind != 2); nil copy to an aligned out slot with high junk in
     // a0.
 
-    pair!(
-        old_mission_stop_process,
-        new_mission_stop_process,
-        ssx3_ee::s10::f_00302bd8__generated,
-        a_wscript_fn_mission_stop_process
-    );
+    pair!(new_mission_stop_process, a_wscript_fn_mission_stop_process);
 
     #[test]
     fn wscript_fn_mission_stop_process_boundary() {
-        fakes::boundary(
-            old_mission_stop_process,
-            new_mission_stop_process,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_2bd8, 0x0030_2bd8);
-                seed_basic_call(c, &mut r, seed, &MISSION_STOP_PROCESS);
-            },
-        );
+        fakes::boundary(new_mission_stop_process, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_2bd8, 0x0030_2bd8);
+            seed_basic_call(c, &mut r, seed, &MISSION_STOP_PROCESS);
+        });
     }
 
     // --- WScriptFn_StopProcess. -----------------------------------------------------------------
     // Branches: static init/no-init, parameter count 0/negative/positive, fill int/float paths,
     // ProcessCommand with mode 0, nil copy and whole 64-bit returned out pointer.
 
-    pair!(
-        old_stop_process,
-        new_stop_process,
-        ssx3_ee::s10::f_00302ce8__generated,
-        a_wscript_fn_stop_process
-    );
+    pair!(new_stop_process, a_wscript_fn_stop_process);
 
     #[test]
     fn wscript_fn_stop_process_boundary() {
-        fakes::boundary(old_stop_process, new_stop_process, 80, &|c, seed| {
+        fakes::boundary(new_stop_process, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_2ce8, 0x0030_2ce8);
             seed_basic_call(c, &mut r, seed, &STOP_PROCESS);
         });
@@ -1324,16 +1286,11 @@ mod tests {
     // Branches: static init/no-init, parameter count 0/negative/positive, fill int/float paths,
     // ProcessCommand with mode 2, nil copy and whole 64-bit returned out pointer.
 
-    pair!(
-        old_next_task,
-        new_next_task,
-        ssx3_ee::s10::f_00302df0__generated,
-        a_wscript_fn_next_task
-    );
+    pair!(new_next_task, a_wscript_fn_next_task);
 
     #[test]
     fn wscript_fn_next_task_boundary() {
-        fakes::boundary(old_next_task, new_next_task, 80, &|c, seed| {
+        fakes::boundary(new_next_task, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_2df0, 0x0030_2df0);
             seed_basic_call(c, &mut r, seed, &NEXT_TASK);
         });
@@ -1348,30 +1305,20 @@ mod tests {
     // RIDER_ZERO (dispatch returns 0); whole 64-bit self high junk. The table-entry self-restart
     // branch is unreachable with a terminating fixture (the old body loops to its entry).
 
-    pair!(
-        old_is_rider_in_state,
-        new_is_rider_in_state,
-        ssx3_ee::s10::f_00302ef8__generated,
-        a_wscript_fn_is_rider_in_state
-    );
+    pair!(new_is_rider_in_state, a_wscript_fn_is_rider_in_state);
 
     #[test]
     fn wscript_fn_is_rider_in_state_boundary() {
-        fakes::boundary(
-            old_is_rider_in_state,
-            new_is_rider_in_state,
-            220,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_2ef8, 0x0030_2ef8);
-                seed_query_fixture(
-                    c,
-                    &mut r,
-                    seed,
-                    &RIDER_ACTION_QUERY,
-                    &RIDER_ACTION_TABLE_WORDS,
-                );
-            },
-        );
+        fakes::boundary(new_is_rider_in_state, 220, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_2ef8, 0x0030_2ef8);
+            seed_query_fixture(
+                c,
+                &mut r,
+                seed,
+                &RIDER_ACTION_QUERY,
+                &RIDER_ACTION_TABLE_WORDS,
+            );
+        });
     }
 
     // --- WScriptFn_GetRiderSpeedScaled. ---------------------------------------------------------
@@ -1381,52 +1328,40 @@ mod tests {
     // 64-bit self forwarded to castFloat.
 
     pair!(
-        old_get_rider_speed_scaled,
         new_get_rider_speed_scaled,
-        ssx3_ee::s10::f_003032c0__generated,
         a_wscript_fn_get_rider_speed_scaled
     );
 
     #[test]
     fn wscript_fn_get_rider_speed_scaled_boundary() {
-        fakes::boundary(
-            old_get_rider_speed_scaled,
-            new_get_rider_speed_scaled,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_32c0, 0x0030_32c0);
-                seed_manager(c, &mut r, seed);
-                seed_riders(c, &mut r, true);
-                let rider = match seed % 4 {
-                    0 => 0,
-                    1 => RIDER_HI,
-                    _ => RIDER,
-                };
-                seed_world_chain(c, &mut r, seed, rider);
-                seed_speed(c, &mut r, seed);
-                let timer = r.edge_f32();
-                put32(c, APP + APP_TIMER_PERIOD, timer);
-                let self_full = seed_self(c, &mut r, seed);
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-                c.g[A0][0] = self_full;
-            },
-        );
+        fakes::boundary(new_get_rider_speed_scaled, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_32c0, 0x0030_32c0);
+            seed_manager(c, &mut r, seed);
+            seed_riders(c, &mut r, true);
+            let rider = match seed % 4 {
+                0 => 0,
+                1 => RIDER_HI,
+                _ => RIDER,
+            };
+            seed_world_chain(c, &mut r, seed, rider);
+            seed_speed(c, &mut r, seed);
+            let timer = r.edge_f32();
+            put32(c, APP + APP_TIMER_PERIOD, timer);
+            let self_full = seed_self(c, &mut r, seed);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+            c.g[A0][0] = self_full;
+        });
     }
 
     // --- WScriptFn_GetRiderSpeed. ---------------------------------------------------------------
     // Branches: rider null vs nonzero, vtable delta extremes/misaligned, edge float velocity
     // vectors; whole 64-bit self forwarded to castFloat.
 
-    pair!(
-        old_get_rider_speed,
-        new_get_rider_speed,
-        ssx3_ee::s10::f_00303380__generated,
-        a_wscript_fn_get_rider_speed
-    );
+    pair!(new_get_rider_speed, a_wscript_fn_get_rider_speed);
 
     #[test]
     fn wscript_fn_get_rider_speed_boundary() {
-        fakes::boundary(old_get_rider_speed, new_get_rider_speed, 80, &|c, seed| {
+        fakes::boundary(new_get_rider_speed, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_3380, 0x0030_3380);
             seed_manager(c, &mut r, seed);
             seed_riders(c, &mut r, true);
@@ -1447,16 +1382,11 @@ mod tests {
     // Branches: no current instance (manager+0x290 null -> -1) and an instance with a random
     // id; whole 64-bit self high junk stored/returned.
 
-    pair!(
-        old_get_self_handle,
-        new_get_self_handle,
-        ssx3_ee::s10::f_00303430__generated,
-        a_wscript_fn_get_self_handle
-    );
+    pair!(new_get_self_handle, a_wscript_fn_get_self_handle);
 
     #[test]
     fn wscript_fn_get_self_handle_boundary() {
-        fakes::boundary(old_get_self_handle, new_get_self_handle, 64, &|c, seed| {
+        fakes::boundary(new_get_self_handle, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_3430, 0x0030_3430);
             seed_manager(c, &mut r, seed);
             fill(c, &mut r, INST, 0x100 / 4);
@@ -1475,42 +1405,32 @@ mod tests {
     // negative index) and at/above count (-1); signed 64-bit count/index compare; whole 64-bit
     // self high junk.
 
-    pair!(
-        old_get_current_task_id,
-        new_get_current_task_id,
-        ssx3_ee::s10::f_00303490__generated,
-        a_wscript_fn_get_current_task_id
-    );
+    pair!(new_get_current_task_id, a_wscript_fn_get_current_task_id);
 
     #[test]
     fn wscript_fn_get_current_task_id_boundary() {
-        fakes::boundary(
-            old_get_current_task_id,
-            new_get_current_task_id,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_3490, 0x0030_3490);
-                seed_manager(c, &mut r, seed);
-                fill(c, &mut r, PROC, 0x100 / 4);
-                fill(c, &mut r, TASKS - 0x100, 0x300 / 4);
-                put32(c, PROC + PROCESS_TASKS, TASKS);
-                let (num, running) = match seed % 6 {
-                    0 => (0, 0),
-                    1 => (1, 0),
-                    2 => (4, 2),
-                    3 => (4, 4),
-                    4 => (4, -1),
-                    _ => (-1, 0),
-                };
-                put32(c, PROC + PROCESS_NUM_TASKS, num as u32);
-                put32(c, PROC + PROCESS_RUNNING_TASK, running as u32);
-                let process = if seed % 5 == 0 { 0 } else { PROC };
-                put32(c, MANAGER + MANAGER_CURRENT_PROCESS, process);
-                let self_full = seed_self(c, &mut r, seed);
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-                c.g[A0][0] = self_full;
-            },
-        );
+        fakes::boundary(new_get_current_task_id, 72, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_3490, 0x0030_3490);
+            seed_manager(c, &mut r, seed);
+            fill(c, &mut r, PROC, 0x100 / 4);
+            fill(c, &mut r, TASKS - 0x100, 0x300 / 4);
+            put32(c, PROC + PROCESS_TASKS, TASKS);
+            let (num, running) = match seed % 6 {
+                0 => (0, 0),
+                1 => (1, 0),
+                2 => (4, 2),
+                3 => (4, 4),
+                4 => (4, -1),
+                _ => (-1, 0),
+            };
+            put32(c, PROC + PROCESS_NUM_TASKS, num as u32);
+            put32(c, PROC + PROCESS_RUNNING_TASK, running as u32);
+            let process = if seed % 5 == 0 { 0 } else { PROC };
+            put32(c, MANAGER + MANAGER_CURRENT_PROCESS, process);
+            let self_full = seed_self(c, &mut r, seed);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+            c.g[A0][0] = self_full;
+        });
     }
 
     // --- WScriptFn_GetRiderStateInfo. -----------------------------------------------------------
@@ -1518,35 +1438,25 @@ mod tests {
     // non-zero int (handler spline id), or a whole-64 non-zero result with clear low word
     // (RIDER_HI); handler/spline pointer chain.
 
-    pair!(
-        old_get_rider_state_info,
-        new_get_rider_state_info,
-        ssx3_ee::s10::f_003034f8__generated,
-        a_wscript_fn_get_rider_state_info
-    );
+    pair!(new_get_rider_state_info, a_wscript_fn_get_rider_state_info);
 
     #[test]
     fn wscript_fn_get_rider_state_info_boundary() {
-        fakes::boundary(
-            old_get_rider_state_info,
-            new_get_rider_state_info,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_34f8, 0x0030_34f8);
-                seed_manager(c, &mut r, seed);
-                seed_riders(c, &mut r, false);
-                let rider = match seed % 4 {
-                    0 => 0,
-                    1 => RIDER_ZERO,
-                    2 => RIDER_HI,
-                    _ => RIDER,
-                };
-                seed_world_chain(c, &mut r, seed, rider);
-                let self_full = seed_self(c, &mut r, seed);
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-                c.g[A0][0] = self_full;
-            },
-        );
+        fakes::boundary(new_get_rider_state_info, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_34f8, 0x0030_34f8);
+            seed_manager(c, &mut r, seed);
+            seed_riders(c, &mut r, false);
+            let rider = match seed % 4 {
+                0 => 0,
+                1 => RIDER_ZERO,
+                2 => RIDER_HI,
+                _ => RIDER,
+            };
+            seed_world_chain(c, &mut r, seed, rider);
+            let self_full = seed_self(c, &mut r, seed);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+            c.g[A0][0] = self_full;
+        });
     }
 
     // --- WScriptFn_GetEventArg. -----------------------------------------------------------------
@@ -1554,16 +1464,11 @@ mod tests {
     // positive high-word count; int and float fill paths; GetEventArg result low word stored in
     // self with type 1 and whole 64-bit self returned.
 
-    pair!(
-        old_get_event_arg,
-        new_get_event_arg,
-        ssx3_ee::s10::f_003036b0__generated,
-        a_wscript_fn_get_event_arg
-    );
+    pair!(new_get_event_arg, a_wscript_fn_get_event_arg);
 
     #[test]
     fn wscript_fn_get_event_arg_boundary() {
-        fakes::boundary(old_get_event_arg, new_get_event_arg, 80, &|c, seed| {
+        fakes::boundary(new_get_event_arg, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_36b0, 0x0030_36b0);
             let _ = seed_basic_call(c, &mut r, seed, &EVENT_ARG);
         });
@@ -1576,29 +1481,19 @@ mod tests {
     // and RIDER_ZERO (dispatch returns 0); whole 64-bit self high junk. The table-entry
     // self-restart branch is unreachable with a terminating fixture.
 
-    pair!(
-        old_is_rider_in_state_2,
-        new_is_rider_in_state_2,
-        ssx3_ee::s10::f_003037b0__generated,
-        a_wscript_fn_is_rider_in_state_2
-    );
+    pair!(new_is_rider_in_state_2, a_wscript_fn_is_rider_in_state_2);
 
     #[test]
     fn wscript_fn_is_rider_in_state_2_boundary() {
-        fakes::boundary(
-            old_is_rider_in_state_2,
-            new_is_rider_in_state_2,
-            220,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_37b0, 0x0030_37b0);
-                seed_query_fixture(
-                    c,
-                    &mut r,
-                    seed,
-                    &RIDER_METRIC_QUERY,
-                    &RIDER_METRIC_TABLE_WORDS,
-                );
-            },
-        );
+        fakes::boundary(new_is_rider_in_state_2, 220, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_37b0, 0x0030_37b0);
+            seed_query_fixture(
+                c,
+                &mut r,
+                seed,
+                &RIDER_METRIC_QUERY,
+                &RIDER_METRIC_TABLE_WORDS,
+            );
+        });
     }
 }

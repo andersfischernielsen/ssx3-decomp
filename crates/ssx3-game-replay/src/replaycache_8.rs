@@ -818,7 +818,6 @@ mod tests {
         FREE_FRAME_LIST_AT, HIGHLIGHTS, Replay, ReplayFrame, ReplayFrameList, ReplayHighlight,
         highlight_addr,
     };
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     // A `ScriptPlayerEntity`: the system header, the channel players, the playing flag and the
@@ -969,15 +968,8 @@ mod tests {
         fakes::fake_call(c, target);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1033,7 +1025,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1041,35 +1033,35 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gate_fakes! {
-        (fk_start, PV_START, INSEQ_INSTANCE_START, ssx3_ee::s07::OVERRIDE_00274830, ssx3_ee::s07::f_00274830__generated),
-        (fk_update, PV_UPDATE, INSEQ_INSTANCE_UPDATE, ssx3_ee::s07::OVERRIDE_00274A30, ssx3_ee::s07::f_00274a30__generated),
-        (fk_get_instance, PV_GET_INSTANCE, INSEQ_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_00272CC0, ssx3_ee::s07::f_00272cc0__generated),
-        (fk_run_to_end, PV_RUN_TO_END, INSEQ_INSTANCE_RUN_TO_END, ssx3_ee::s07::OVERRIDE_00274868, ssx3_ee::s07::f_00274868__generated),
-        (fk_block_size, PV_BLOCK_SIZE, INSEQ_BLOCK_GET_SIZE, ssx3_ee::s07::OVERRIDE_002743C0, ssx3_ee::s07::f_002743c0__generated),
-        (fk_free_snapshot, PV_FREE_SNAPSHOT, REPLAY_FREE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_00270238, ssx3_ee::s07::f_00270238__generated),
-        (fk_find_snapshot, PV_FIND_SNAPSHOT, REPLAY_FIND_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E448, ssx3_ee::s07::f_0026e448__generated),
-        (fk_run_list_seek, PV_RUN_LIST_SEEK, RUN_LIST_SEEK, ssx3_ee::s07::OVERRIDE_0026D4D8, ssx3_ee::s07::f_0026d4d8__generated),
-        (fk_restore_snapshot, PV_RESTORE_SNAPSHOT, REPLAY_RESTORE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026DB88, ssx3_ee::s07::f_0026db88__generated),
-        (fk_seek_to_snapshot, PV_SEEK_TO_SNAPSHOT, REPLAY_SEEK_TO_SNAPSHOT, ssx3_ee::s07::OVERRIDE_002702F8, ssx3_ee::s07::f_002702f8__generated),
-        (fk_step_frame, PV_STEP_FRAME, REPLAY_STEP_FRAME, ssx3_ee::s07::OVERRIDE_002703F0, ssx3_ee::s07::f_002703f0__generated),
-        (fk_set_state, PV_SET_STATE, REPLAY_SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_ee::s07::f_0026f4a0__generated),
-        (fk_chase_clear, PV_CHASE_CLEAR, CHASE_CLEAR_OVERRIDE, ssx3_ee::s01::OVERRIDE_001620D0, ssx3_ee::s01::f_001620d0__generated),
-        (fk_views_update, PV_VIEWS_UPDATE, GAME_VIEWS_UPDATE, ssx3_ee::s05::OVERRIDE_0022E840, ssx3_ee::s05::f_0022e840__generated),
-        (fk_find_rider, PV_FIND_RIDER, REPLAY_FIND_RIDER_INDEX, ssx3_ee::s07::OVERRIDE_00270730, ssx3_ee::s07::f_00270730__generated),
-        (fk_empty_hook, PV_EMPTY_HOOK, REPLAY_EMPTY_RIDER_HOOK, ssx3_ee::s07::OVERRIDE_002705A8, ssx3_ee::s07::f_002705a8__generated),
-        (fk_begin_highlight, PV_BEGIN_HIGHLIGHT, REPLAY_BEGIN_HIGHLIGHT, ssx3_ee::s07::OVERRIDE_00270B88, ssx3_ee::s07::f_00270b88__generated),
-        (fk_list_clear, PV_LIST_CLEAR, SNAPSHOT_LIST_CLEAR, ssx3_ee::s07::OVERRIDE_0026E5C0, ssx3_ee::s07::f_0026e5c0__generated),
-        (fk_alloc_snapshot, PV_ALLOC_SNAPSHOT, REPLAY_ALLOC_SNAPSHOT, ssx3_ee::s07::OVERRIDE_00270130, ssx3_ee::s07::f_00270130__generated),
-        (fk_snapshot_read, PV_SNAPSHOT_READ, SNAPSHOT_READ, ssx3_ee::s07::OVERRIDE_0026D678, ssx3_ee::s07::f_0026d678__generated),
-        (fk_push_back, PV_PUSH_BACK, SNAPSHOT_LIST_PUSH_BACK, ssx3_ee::s07::OVERRIDE_0026E5D0, ssx3_ee::s07::f_0026e5d0__generated),
-        (fk_cache_read, PV_CACHE_READ, REPLAY_CACHE_READ, ssx3_ee::s07::OVERRIDE_0026D558, ssx3_ee::s07::f_0026d558__generated),
+        (fk_start, PV_START, INSEQ_INSTANCE_START, ssx3_ee::s07::OVERRIDE_00274830, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_update, PV_UPDATE, INSEQ_INSTANCE_UPDATE, ssx3_ee::s07::OVERRIDE_00274A30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_instance, PV_GET_INSTANCE, INSEQ_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_00272CC0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_run_to_end, PV_RUN_TO_END, INSEQ_INSTANCE_RUN_TO_END, ssx3_ee::s07::OVERRIDE_00274868, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_block_size, PV_BLOCK_SIZE, INSEQ_BLOCK_GET_SIZE, ssx3_ee::s07::OVERRIDE_002743C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_free_snapshot, PV_FREE_SNAPSHOT, REPLAY_FREE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_00270238, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_find_snapshot, PV_FIND_SNAPSHOT, REPLAY_FIND_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026E448, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_run_list_seek, PV_RUN_LIST_SEEK, RUN_LIST_SEEK, ssx3_ee::s07::OVERRIDE_0026D4D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_restore_snapshot, PV_RESTORE_SNAPSHOT, REPLAY_RESTORE_SNAPSHOT, ssx3_ee::s07::OVERRIDE_0026DB88, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_seek_to_snapshot, PV_SEEK_TO_SNAPSHOT, REPLAY_SEEK_TO_SNAPSHOT, ssx3_ee::s07::OVERRIDE_002702F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_step_frame, PV_STEP_FRAME, REPLAY_STEP_FRAME, ssx3_ee::s07::OVERRIDE_002703F0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_state, PV_SET_STATE, REPLAY_SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_chase_clear, PV_CHASE_CLEAR, CHASE_CLEAR_OVERRIDE, ssx3_ee::s01::OVERRIDE_001620D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_views_update, PV_VIEWS_UPDATE, GAME_VIEWS_UPDATE, ssx3_ee::s05::OVERRIDE_0022E840, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_find_rider, PV_FIND_RIDER, REPLAY_FIND_RIDER_INDEX, ssx3_ee::s07::OVERRIDE_00270730, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_empty_hook, PV_EMPTY_HOOK, REPLAY_EMPTY_RIDER_HOOK, ssx3_ee::s07::OVERRIDE_002705A8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_begin_highlight, PV_BEGIN_HIGHLIGHT, REPLAY_BEGIN_HIGHLIGHT, ssx3_ee::s07::OVERRIDE_00270B88, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_clear, PV_LIST_CLEAR, SNAPSHOT_LIST_CLEAR, ssx3_ee::s07::OVERRIDE_0026E5C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_alloc_snapshot, PV_ALLOC_SNAPSHOT, REPLAY_ALLOC_SNAPSHOT, ssx3_ee::s07::OVERRIDE_00270130, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_snapshot_read, PV_SNAPSHOT_READ, SNAPSHOT_READ, ssx3_ee::s07::OVERRIDE_0026D678, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_push_back, PV_PUSH_BACK, SNAPSHOT_LIST_PUSH_BACK, ssx3_ee::s07::OVERRIDE_0026E5D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_cache_read, PV_CACHE_READ, REPLAY_CACHE_READ, ssx3_ee::s07::OVERRIDE_0026D558, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------
@@ -1103,8 +1095,7 @@ mod tests {
     #[test]
     fn in_seq_instance_restart_boundary() {
         store_v0!(t, a_instance_restart);
-        store_v0!(o, ssx3_ee::s07::f_00274810__generated);
-        run(o, t, 0x0027_4810, SEEDS, &|c, r, _| {
+        run(t, 0x0027_4810, SEEDS, &|c, r, _| {
             arm(c);
             fill(c, r, THIS, 0x20);
             maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
@@ -1116,26 +1107,19 @@ mod tests {
     /// loop script and flag.
     #[test]
     fn in_seq_instance_run_to_end_boundary() {
-        run(
-            ssx3_ee::s07::f_00274868__generated,
-            a_instance_run_to_end,
-            0x0027_4868,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, THIS, 0x20);
-                let flag = r.next_u32();
-                maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
-                args(c, &[THIS, flag]);
-            },
-        );
+        run(a_instance_run_to_end, 0x0027_4868, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, THIS, 0x20);
+            let flag = r.next_u32();
+            maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
+            args(c, &[THIS, flag]);
+        });
     }
 
     #[test]
     fn in_seq_instance_get_data_boundary() {
         store_v0!(t, a_instance_get_data);
-        store_v0!(o, ssx3_ee::s07::f_00274c58__generated);
-        run(o, t, 0x0027_4c58, SEEDS, &|c, r, _| {
+        run(t, 0x0027_4c58, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
             maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
             args(c, &[THIS]);
@@ -1145,8 +1129,7 @@ mod tests {
     #[test]
     fn in_seq_instance_get_owner_boundary() {
         store_v0!(t, a_instance_get_owner);
-        store_v0!(o, ssx3_ee::s07::f_00274c60__generated);
-        run(o, t, 0x0027_4c60, SEEDS, &|c, r, _| {
+        run(t, 0x0027_4c60, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
             maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
             args(c, &[THIS]);
@@ -1156,8 +1139,7 @@ mod tests {
     #[test]
     fn in_seq_get_channel_count_boundary() {
         store_v0!(t, a_get_channel_count);
-        store_v0!(o, ssx3_ee::s07::f_00274c68__generated);
-        run(o, t, 0x0027_4c68, SEEDS, &|c, r, _| {
+        run(t, 0x0027_4c68, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
             args(c, &[THIS]);
         });
@@ -1167,8 +1149,7 @@ mod tests {
     #[test]
     fn in_seq_find_channel_data_boundary() {
         store_v0!(t, a_find_channel_data);
-        store_v0!(o, ssx3_ee::s07::f_00274d90__generated);
-        run(o, t, 0x0027_4d90, SEEDS, &|c, r, seed| {
+        run(t, 0x0027_4d90, SEEDS, &|c, r, seed| {
             arm(c);
             fill(c, r, THIS, 0x20);
             args(c, &[THIS, seed % 5]);
@@ -1181,8 +1162,7 @@ mod tests {
     #[test]
     fn replay_find_weakest_highlight_boundary() {
         store_v0!(t, a_find_weakest_highlight);
-        store_v0!(o, ssx3_ee::s07::f_00270c58__generated);
-        run(o, t, 0x0027_0c58, 400, &|c, r, seed| {
+        run(t, 0x0027_0c58, 400, &|c, r, seed| {
             fill(c, r, THIS + 0x3a0, 0x20);
             let len = seed % 7;
             let values = [
@@ -1233,17 +1213,11 @@ mod tests {
 
     #[test]
     fn in_seq_run_to_end_boundary() {
-        run(
-            ssx3_ee::s07::f_00272aa0__generated,
-            a_run_to_end,
-            0x0027_2aa0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let (a, b, d) = (r.next_u32(), r.next_u32(), r.next_u32());
-                args(c, &[a, b, d]);
-            },
-        );
+        run(a_run_to_end, 0x0027_2aa0, SEEDS, &|c, r, _| {
+            arm(c);
+            let (a, b, d) = (r.next_u32(), r.next_u32(), r.next_u32());
+            args(c, &[a, b, d]);
+        });
     }
 
     /// An entity not playing; playing with 0 to 3 channels (records of 8, 16 or 32 payload
@@ -1252,8 +1226,7 @@ mod tests {
     #[test]
     fn in_seq_channel_restart_boundary() {
         store_v0!(t, a_channel_restart);
-        store_v0!(o, ssx3_ee::s07::f_00273f68__generated);
-        run(o, t, 0x0027_3f68, 300, &|c, r, seed| {
+        run(t, 0x0027_3f68, 300, &|c, r, seed| {
             fill(c, r, THIS, 0x20);
             let count = seed % 4;
             let playing = pick(r, &[0, 1, 1, 1]);
@@ -1299,7 +1272,6 @@ mod tests {
     #[test]
     fn replay_recycle_oldest_snapshot_boundary() {
         run(
-            ssx3_ee::s07::f_002701a0__generated,
             a_recycle_oldest_snapshot,
             0x0027_01a0,
             400,
@@ -1339,91 +1311,79 @@ mod tests {
     /// looping or not.
     #[test]
     fn replay_step_frame_boundary() {
-        run(
-            ssx3_ee::s07::f_002703f0__generated,
-            a_step_frame,
-            0x0027_03f0,
-            600,
-            &|c, r, seed| {
-                arm(c);
-                world_with(c, r, 1);
-                fill(c, r, THIS, 0x1a0);
-                for snap in [SNAP_A, SNAP_B] {
-                    fill(c, r, snap, 0x20);
-                    let next = pick(r, &[SNAP_A, SNAP_B, SNAP_B, 0]);
-                    put32(c, snap + N_NEXT_FRAME, next);
-                    let tick = pick(r, &[0, 1, 77, 0xffff_ffff]);
-                    put32(c, snap + N_TICK, tick);
-                }
-                let found = pick(r, &[SNAP_A, SNAP_B]);
-                put32(c, ANS_SNAP, found);
-                let frame = pick(r, &[SNAP_A, SNAP_B, 0]);
-                put32(c, THIS + R_PLAYBACK_FRAME, frame);
-                let tail = pick(r, &[SNAP_A, SNAP_B, 0, found]);
-                put32(c, THIS + R_TAIL, tail);
-                for i in 0..2 {
-                    let cache = pick(r, &[0, THIS + 0x700]);
-                    put32(c, THIS + R_CACHES + 4 * i, cache);
-                }
-                let ticks = [0, 1, 5, 9, 0xffff_fffe, 0x7fff_ffff];
-                let tick = pick(r, &ticks);
-                let end = pick(r, &ticks);
-                put32(c, THIS + R_PLAYBACK_TICK, tick);
-                put32(c, THIS + R_RECORD_TICK, end);
-                let looping = pick(r, &[0, 1, 7]);
-                put32(c, THIS + R_AUTO_REPLAY, looping);
-                let reset = [0, 1, 2][seed as usize % 3];
-                if seed % 2 == 0 {
-                    hold_replay(c, THIS, &[SNAP_A, SNAP_B]);
-                }
-                // Half the seeds: the view manager is typed (its block stale).
-                if (seed / 2) % 2 == 1 {
-                    hold_live::<ssx3_game_base::view_man::GameViewMan>(c, VIEWS);
-                }
-                args(c, &[THIS, reset]);
-            },
-        );
+        run(a_step_frame, 0x0027_03f0, 600, &|c, r, seed| {
+            arm(c);
+            world_with(c, r, 1);
+            fill(c, r, THIS, 0x1a0);
+            for snap in [SNAP_A, SNAP_B] {
+                fill(c, r, snap, 0x20);
+                let next = pick(r, &[SNAP_A, SNAP_B, SNAP_B, 0]);
+                put32(c, snap + N_NEXT_FRAME, next);
+                let tick = pick(r, &[0, 1, 77, 0xffff_ffff]);
+                put32(c, snap + N_TICK, tick);
+            }
+            let found = pick(r, &[SNAP_A, SNAP_B]);
+            put32(c, ANS_SNAP, found);
+            let frame = pick(r, &[SNAP_A, SNAP_B, 0]);
+            put32(c, THIS + R_PLAYBACK_FRAME, frame);
+            let tail = pick(r, &[SNAP_A, SNAP_B, 0, found]);
+            put32(c, THIS + R_TAIL, tail);
+            for i in 0..2 {
+                let cache = pick(r, &[0, THIS + 0x700]);
+                put32(c, THIS + R_CACHES + 4 * i, cache);
+            }
+            let ticks = [0, 1, 5, 9, 0xffff_fffe, 0x7fff_ffff];
+            let tick = pick(r, &ticks);
+            let end = pick(r, &ticks);
+            put32(c, THIS + R_PLAYBACK_TICK, tick);
+            put32(c, THIS + R_RECORD_TICK, end);
+            let looping = pick(r, &[0, 1, 7]);
+            put32(c, THIS + R_AUTO_REPLAY, looping);
+            let reset = [0, 1, 2][seed as usize % 3];
+            if seed % 2 == 0 {
+                hold_replay(c, THIS, &[SNAP_A, SNAP_B]);
+            }
+            // Half the seeds: the view manager is typed (its block stale).
+            if (seed / 2) % 2 == 1 {
+                hold_live::<ssx3_game_base::view_man::GameViewMan>(c, VIEWS);
+            }
+            args(c, &[THIS, reset]);
+        });
     }
 
     /// One of the five busy words set (or none), the rider unknown (negative index) or known,
     /// every kind (0, 1, others) and every player 0..3, whose rider is live.
     #[test]
     fn replay_on_rider_event_boundary() {
-        run(
-            ssx3_ee::s07::f_002709d8__generated,
-            a_on_rider_event,
-            0x0027_09d8,
-            600,
-            &|c, r, seed| {
-                arm(c);
-                world_with(c, r, 1);
-                fill(c, r, THIS, 0x1a0);
-                let words = [
-                    R_AUTO_REPLAY,
-                    R_INSTANT_REPLAY,
-                    R_REPLAY_ERROR,
-                    R_END_REPLAY,
-                    R_STATE,
-                ];
-                for w in words {
-                    put32(c, THIS + w, 0);
-                }
-                let which = r.next_u32() % 10;
-                if let Some(&w) = words.get(which as usize) {
-                    let word = r.next_u32() | 1;
-                    put32(c, THIS + w, word);
-                }
-                let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
-                put32(c, ANS_RIDER, index);
-                let player = seed % 4;
-                let kind = pick(r, &[0, 0, 1, 1, 2, 0xffff_ffff]);
-                if seed % 2 == 0 {
-                    hold_replay(c, THIS, &[]);
-                }
-                hold_live::<Rider>(c, OBJS + 0x800 * player);
-                args(c, &[THIS, player, kind]);
-            },
-        );
+        run(a_on_rider_event, 0x0027_09d8, 600, &|c, r, seed| {
+            arm(c);
+            world_with(c, r, 1);
+            fill(c, r, THIS, 0x1a0);
+            let words = [
+                R_AUTO_REPLAY,
+                R_INSTANT_REPLAY,
+                R_REPLAY_ERROR,
+                R_END_REPLAY,
+                R_STATE,
+            ];
+            for w in words {
+                put32(c, THIS + w, 0);
+            }
+            let which = r.next_u32() % 10;
+            if let Some(&w) = words.get(which as usize) {
+                let word = r.next_u32() | 1;
+                put32(c, THIS + w, word);
+            }
+            let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
+            put32(c, ANS_RIDER, index);
+            let player = seed % 4;
+            let kind = pick(r, &[0, 0, 1, 1, 2, 0xffff_ffff]);
+            if seed % 2 == 0 {
+                hold_replay(c, THIS, &[]);
+            }
+            hold_live::<Rider>(c, OBJS + 0x800 * player);
+            args(c, &[THIS, player, kind]);
+        });
     }
 
     /// The mode equal to the world's rider count (0 to 3, or negative) or not; 0 to 3 saved
@@ -1432,8 +1392,7 @@ mod tests {
     #[test]
     fn replay_load_saved_boundary() {
         store_v0!(t, a_load_saved);
-        store_v0!(o, ssx3_ee::s07::f_00271758__generated);
-        run(o, t, 0x0027_1758, 600, &|c, r, seed| {
+        run(t, 0x0027_1758, 600, &|c, r, seed| {
             arm(c);
             fill(c, r, THIS, 0x1a0);
             fill(c, r, SAVE, 0x20);
@@ -1463,24 +1422,17 @@ mod tests {
 
     #[test]
     fn in_seq_curve_track_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_00272680__generated,
-            a_curve_track_stop,
-            0x0027_2680,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, THIS, 0x20);
-                maybe_stale::<ScriptChannelSpline>(c, r, THIS);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_curve_track_stop, 0x0027_2680, SEEDS, &|c, r, _| {
+            fill(c, r, THIS, 0x20);
+            maybe_stale::<ScriptChannelSpline>(c, r, THIS);
+            args(c, &[THIS]);
+        });
     }
 
     #[test]
     fn in_seq_curve_track_get_value_ptr_boundary() {
         store_v0!(t, a_curve_track_get_value_ptr);
-        store_v0!(o, ssx3_ee::s07::f_002752f0__generated);
-        run(o, t, 0x0027_52f0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_52f0, SEEDS, &|c, r, _| {
             let word = r.next_u32() & !3;
             let this = pick(r, &[THIS, 0xffff_fff0, 0, word]);
             args(c, &[this]);
@@ -1490,8 +1442,7 @@ mod tests {
     #[test]
     fn in_seq_curve_track_v05_boundary() {
         store_v0!(t, a_curve_track_v05);
-        store_v0!(o, ssx3_ee::s07::f_002752f8__generated);
-        run(o, t, 0x0027_52f8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_52f8, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
             maybe_stale::<ScriptChannelSpline>(c, r, THIS);
             args(c, &[THIS]);
@@ -1501,8 +1452,7 @@ mod tests {
     #[test]
     fn in_seq_curve_track_get_next_event_time_boundary() {
         store_v0!(t, a_curve_track_get_next_event_time);
-        store_v0!(o, ssx3_ee::s07::f_00275300__generated);
-        run(o, t, 0x0027_5300, 8, &|c, r, _| {
+        run(t, 0x0027_5300, 8, &|c, r, _| {
             let a = r.next_u32();
             args(c, &[a]);
         });
@@ -1511,8 +1461,7 @@ mod tests {
     #[test]
     fn in_seq_curve_track_get_type_boundary() {
         store_v0!(t, a_curve_track_get_type);
-        store_v0!(o, ssx3_ee::s07::f_00275308__generated);
-        run(o, t, 0x0027_5308, 8, &|c, r, _| {
+        run(t, 0x0027_5308, 8, &|c, r, _| {
             let a = r.next_u32();
             args(c, &[a]);
         });
@@ -1521,8 +1470,7 @@ mod tests {
     #[test]
     fn in_seq_curve_track_get_channel_boundary() {
         store_v0!(t, a_curve_track_get_channel);
-        store_v0!(o, ssx3_ee::s07::f_00275310__generated);
-        run(o, t, 0x0027_5310, SEEDS, &|c, r, _| {
+        run(t, 0x0027_5310, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
             maybe_stale::<ScriptChannelSpline>(c, r, THIS);
             args(c, &[THIS]);
@@ -1533,8 +1481,7 @@ mod tests {
     #[test]
     fn in_seq_curve_track_is_started_boundary() {
         store_v0!(t, a_curve_track_is_started);
-        store_v0!(o, ssx3_ee::s07::f_00275318__generated);
-        run(o, t, 0x0027_5318, SEEDS, &|c, r, _| {
+        run(t, 0x0027_5318, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
             let word = pick(r, &[0, 1, 0x8000_0000, 0xffff_ffff, 0x7fff_ffff]);
             put32(c, THIS + CT_STARTED, word);

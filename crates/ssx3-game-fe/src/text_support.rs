@@ -393,9 +393,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f05c;
@@ -547,33 +545,13 @@ mod tests {
 
     // Only the old-body oracle needs to materialize a Rust input value for its
     // legacy pointer ABI. Neither native setter nor native name walks use this.
-    fn legacy_bytes_adapter(
-        c: &mut Cpu,
-        this: u64,
-        bytes: &[u8],
-        body: fn(&mut Cpu, u64, u64) -> Flow,
-    ) -> Flow {
-        let length = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-        let capacity = u32::try_from(length).unwrap().checked_add(16).unwrap() & !15;
-        let (stack, ra) = (c.g[SP][0], c.g[RA][0]);
-        let input = sx((stack as u32).wrapping_sub(capacity));
-        c.g[SP][0] = input;
-        for (i, &byte) in bytes[..length].iter().enumerate() {
-            c.sb(field(input, i as u32), u64::from(byte));
-        }
-        c.sb(field(input, length as u32), 0);
-        body(c, this, input)?;
-        c.g[SP][0] = stack;
-        c.g[RA][0] = ra;
-        Ok(())
-    }
 
     macro_rules! fake {
         ($name:ident, $previous:ident, $generated:path, $body:expr) => {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -583,7 +561,7 @@ mod tests {
     fake!(
         dirty,
         PREV_DIRTY,
-        ee::s13::f_003a4a08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, DIRTY, 2);
             if c.bus.read32(FLAGS) & CHANGE_TABLE != 0 {
@@ -594,7 +572,7 @@ mod tests {
     fake!(
         style,
         PREV_STYLE,
-        ee::s13::f_003a5e88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, STYLE, 2);
             if c.bus.read32(FLAGS) & CHANGE_ASCII != 0 {
@@ -606,7 +584,7 @@ mod tests {
     fake!(
         refresh,
         PREV_REFRESH,
-        ee::s13::f_003a0528__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, REFRESH, 1);
             if c.bus.read32(FLAGS) & CHANGE_TEXT != 0 {
@@ -618,7 +596,7 @@ mod tests {
     fake!(
         font,
         PREV_FONT,
-        ee::s13::f_003a04f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, GET_FONT, 1);
             c.g[V0][0] = c.bus.read64(FONT_ANSWER);
@@ -631,7 +609,7 @@ mod tests {
     fake!(
         get_string,
         PREV_GET_STRING,
-        ee::s02::f_00195eb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, GET_STRING, 2);
             c.g[V0][0] = c.bus.read64(STRING_ANSWER);
@@ -640,7 +618,7 @@ mod tests {
     fake!(
         scroll_string,
         PREV_SCROLL_STRING,
-        ee::s13::f_003a1d30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SCROLL_SET_WIDE_STRING, 2);
             c.bus.write32(SELF + OBJECT_VTABLE, TABLE2);
@@ -649,7 +627,7 @@ mod tests {
     fake!(
         free,
         PREV_FREE,
-        ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FREE, 1);
             let n = c.bus.read32(FREE_INDEX);
@@ -669,10 +647,10 @@ mod tests {
     fake!(
         wide_length,
         PREV_WIDE_LENGTH,
-        ee::s14::f_003dbca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             if c.bus.read32(FLAGS) & COMPOSE_TEXT != 0 {
-                return ee::s14::f_003dbca0__generated(c);
+                return ssx3_game_base::difftest::fakes::deleted_body(c);
             }
             let args = record(c, WIDE_LENGTH, 1);
             let bytes = wide_bytes(c, args[0]);
@@ -686,7 +664,7 @@ mod tests {
     fake!(
         allocate,
         PREV_ALLOCATE,
-        ee::s10::f_00317e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, ALLOCATE, 4);
             let flags = c.bus.read32(FLAGS);
@@ -707,10 +685,10 @@ mod tests {
     fake!(
         copy_wide,
         PREV_COPY_WIDE,
-        ee::s14::f_003dbe20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             if c.bus.read32(FLAGS) & COMPOSE_TEXT != 0 {
-                return ee::s14::f_003dbe20__generated(c);
+                return ssx3_game_base::difftest::fakes::deleted_body(c);
             }
             let args = record(c, WIDE_COPY, 2);
             let bytes = wide_bytes(c, args[1]);
@@ -723,7 +701,7 @@ mod tests {
     fake!(
         first,
         PREV_FIRST,
-        ee::s13::f_00397840__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, LIST_FIRST, 1);
             c.g[V0][0] = c.bus.read64(FIRST_ANSWER);
@@ -732,10 +710,10 @@ mod tests {
     fake!(
         hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             if c.bus.read32(FLAGS) & COMPOSE_HASH != 0 {
-                return ee::s10::f_00317670__generated(c);
+                return ssx3_game_base::difftest::fakes::deleted_body(c);
             }
             let args = record(c, HASH, 1);
             let bytes = ascii_bytes(c, args[0]);
@@ -746,7 +724,7 @@ mod tests {
     fake!(
         find,
         PREV_FIND,
-        ee::s13::f_0039d860__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_OBJECT, 2);
             let n = c.bus.read32(FIND_INDEX);
@@ -765,7 +743,7 @@ mod tests {
     fake!(
         sentinel,
         PREV_SENTINEL,
-        ee::s13::f_00397718__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, IS_SENTINEL, 1);
             c.g[V0][0] = if args[0] as u32 == SENTINEL {
@@ -778,7 +756,7 @@ mod tests {
     fake!(
         show,
         PREV_SHOW,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SHOW, 2);
         }
@@ -786,10 +764,10 @@ mod tests {
     fake!(
         ascii_length,
         PREV_ASCII_LENGTH,
-        ee::s15::f_00416810__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             if c.bus.read32(FLAGS) & OWNED_INPUT != 0 {
-                return ee::s15::f_00416810__generated(c);
+                return ssx3_game_base::difftest::fakes::deleted_body(c);
             }
             let args = record(c, ASCII_LENGTH, 1);
             let bytes = ascii_bytes(c, args[0]);
@@ -809,31 +787,31 @@ mod tests {
     fake!(
         ascii_to_wide,
         PREV_ASCII_TO_WIDE,
-        ee::s13::f_00397ad8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s13::f_00397ad8__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
     fake!(
         set_wide,
         PREV_SET_WIDE,
-        ee::s13::f_003a0eb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s13::f_003a0eb0__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
     fake!(
         copy_wide_n,
         PREV_COPY_WIDE_N,
-        ee::s14::f_003dbe40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s14::f_003dbe40__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
     fake!(
         free_text,
         PREV_FREE_TEXT,
-        ee::s13::f_003a0b38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, FREE_TEXT, 1);
             c.bus.write32(field(args[0], TEXT_WIDE_STRING), 0);
@@ -845,7 +823,7 @@ mod tests {
     fake!(
         count_lines,
         PREV_COUNT_LINES,
-        ee::s13::f_003a0b90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, COUNT_LINES, 1);
             let text = c.bus.read32(field(args[0], TEXT_WIDE_STRING));
@@ -859,25 +837,25 @@ mod tests {
     fake!(
         composed_ascii,
         PREV_COMPOSED_ASCII,
-        ee::s13::f_003a0c70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s13::f_003a0c70__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
     fake!(
         composed_measure,
         PREV_COMPOSED_MEASURE,
-        ee::s12::f_003921f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s12::f_003921f0__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
     fake!(
         composed_hash_elf,
         PREV_COMPOSED_HASH_ELF,
-        ee::s10::f_00317618__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s10::f_00317618__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
 
@@ -920,7 +898,11 @@ mod tests {
         c.pc = entry;
         macro_rules! hook {
             ($slot:path, $fake:ident, $previous:ident) => {
-                fakes::hook(addr_of_mut!($slot), $fake, &$previous);
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    &$previous,
+                );
             };
         }
         hook!(ee::s13::OVERRIDE_003A4A08, dirty, PREV_DIRTY);
@@ -1023,12 +1005,7 @@ mod tests {
     #[test]
     fn set_text_id_boundary() {
         // Low-word id stores, whole incoming pointers, signed vtable adjustments and unwind.
-        fakes::boundary(
-            ee::s13::f_003a1000__generated,
-            set_text_id_a,
-            32,
-            &|c, seed| setup(c, seed, 0x003a_1000),
-        );
+        fakes::boundary(set_text_id_a, 32, &|c, seed| setup(c, seed, 0x003a_1000));
     }
 
     #[test]
@@ -1037,7 +1014,6 @@ mod tests {
         // Null fonts/strings take the three-word fallback; an empty string measures shadows.
         // Output can alias the object's scale fields.
         fakes::boundary_mapped(
-            ee::s13::f_003a1030__generated,
             get_text_size_a,
             120,
             &|c, seed| {
@@ -1083,59 +1059,42 @@ mod tests {
     fn scroll_set_text_id_boundary() {
         // No locale, missing/present and noncanonical whole-register strings; live vtable
         // replacement by SetWideString and unwinds at lookup, copy and dirty notification.
-        fakes::boundary(
-            ee::s13::f_003a1f18__generated,
-            scroll_set_text_id_a,
-            64,
-            &|c, seed| {
-                setup(c, seed, 0x003a_1f18);
-                if seed % 4 == 0 {
-                    c.bus.write32(OWNER + LOCALE_OWNER_TABLE, 0);
-                }
-                if seed % 4 == 1 {
-                    c.bus.write64(STRING_ANSWER, 0);
-                }
-            },
-        );
+        fakes::boundary(scroll_set_text_id_a, 64, &|c, seed| {
+            setup(c, seed, 0x003a_1f18);
+            if seed % 4 == 0 {
+                c.bus.write32(OWNER + LOCALE_OWNER_TABLE, 0);
+            }
+            if seed % 4 == 1 {
+                c.bus.write64(STRING_ANSWER, 0);
+            }
+        });
     }
 
     #[test]
     fn scroll_clear_lines_boundary() {
         // Null/empty arrays, null/present elements, and a free callback replacing the array,
         // shrinking the count or clearing the final pointer. Every free may unwind.
-        fakes::boundary(
-            ee::s13::f_003a18c0__generated,
-            scroll_clear_lines_a,
-            100,
-            &|c, seed| {
-                setup(c, seed, 0x003a_18c0);
-                let mode = seed % 5;
-                c.bus
-                    .write32(SELF + SCROLL_LINES, if mode == 0 { 0 } else { LINES });
-                c.bus
-                    .write16(SELF + SCROLL_LINE_COUNT, if mode == 1 { 0 } else { 3 });
-                c.bus.write16(SELF + SCROLL_FIRST_LINE, 0xfedc);
-                c.bus.write32(LINES, WIDE);
-                c.bus.write32(LINES + 4, 0);
-                c.bus.write32(LINES + 8, COPY);
-                c.bus.write32(LINES2 + 4, ASCII);
-                c.bus.write32(
-                    FLAGS,
-                    match mode {
-                        3 => CHANGE_LINES,
-                        4 => CLEAR_LINES,
-                        _ => 0,
-                    },
-                );
-            },
-        );
-    }
-
-    fn old_list(c: &mut Cpu) {
-        ee::s13::f_0039a568__generated(c);
-        if c.pc == c.g[RA][0] as u32 {
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
+        fakes::boundary(scroll_clear_lines_a, 100, &|c, seed| {
+            setup(c, seed, 0x003a_18c0);
+            let mode = seed % 5;
+            c.bus
+                .write32(SELF + SCROLL_LINES, if mode == 0 { 0 } else { LINES });
+            c.bus
+                .write16(SELF + SCROLL_LINE_COUNT, if mode == 1 { 0 } else { 3 });
+            c.bus.write16(SELF + SCROLL_FIRST_LINE, 0xfedc);
+            c.bus.write32(LINES, WIDE);
+            c.bus.write32(LINES + 4, 0);
+            c.bus.write32(LINES + 8, COPY);
+            c.bus.write32(LINES2 + 4, ASCII);
+            c.bus.write32(
+                FLAGS,
+                match mode {
+                    3 => CHANGE_LINES,
+                    4 => CLEAR_LINES,
+                    _ => 0,
+                },
+            );
+        });
     }
 
     fn new_list(c: &mut Cpu) {
@@ -1149,7 +1108,7 @@ mod tests {
     fn list_box_add_item_str_id_boundary() {
         // Absent locale/string; index byte wrap; id writes alias index 32's count byte.
         // Callees mutate that count, return whole-register pointers, and clobber arguments.
-        fakes::boundary(old_list, new_list, 160, &|c, seed| {
+        fakes::boundary(new_list, 160, &|c, seed| {
             setup(c, seed, 0x0039_a568);
             let index = [0, 1, 31, 32, 255][seed as usize % 5];
             c.bus.write8(SELF + LIST_ENTRY_COUNT, index);
@@ -1179,36 +1138,6 @@ mod tests {
         c.bus.write32(FLAGS, CHANGE_SEARCH);
         // The second screen is reached only by re-reading the changed link after FindObject.
         c.bus.write32(NODE + NODE_NEXT, SENTINEL);
-    }
-
-    fn state_bytes_old(c: &mut Cpu, body: fn(&mut Cpu, u64, u64) -> Flow) {
-        let this = abi::arg64(c, 0);
-        let bytes = ascii_bytes(c, abi::arg64(c, 1));
-        let ra = c.g[RA][0];
-        if legacy_bytes_adapter(c, this, &bytes, body).is_ok() {
-            c.g[RA][0] = ra;
-            abi::ret(c);
-        }
-    }
-
-    fn old_hide_bytes(c: &mut Cpu) {
-        state_bytes_old(c, |c, this, name| {
-            c.g[A0][0] = this;
-            c.g[A1][0] = name;
-            c.g[RA][0] = u64::from(JOB_RA);
-            ee::s13::f_0039e8b8__generated(c);
-            crate::call::returned(c, JOB_RA)
-        });
-    }
-
-    fn old_show_bytes(c: &mut Cpu) {
-        state_bytes_old(c, |c, this, name| {
-            c.g[A0][0] = this;
-            c.g[A1][0] = name;
-            c.g[RA][0] = u64::from(JOB_RA);
-            ee::s13::f_0039e948__generated(c);
-            crate::call::returned(c, JOB_RA)
-        });
     }
 
     fn state_bytes_new(c: &mut Cpu, visible: bool) {
@@ -1253,16 +1182,12 @@ mod tests {
     #[test]
     fn state_hide_object_boundary() {
         // Empty list, first/second match and sentinel exhaustion; live links/name mutation.
-        fakes::boundary(
-            ee::s13::f_0039e8b8__generated,
-            state_hide_object_a,
-            120,
-            &|c, seed| state_setup(c, seed, 0x0039_e8b8),
-        );
+        fakes::boundary(state_hide_object_a, 120, &|c, seed| {
+            state_setup(c, seed, 0x0039_e8b8)
+        });
         // The real old hash consumes an adapter-owned copy of the value. Only that now-
         // internal hash call disappears; FindObject and visibility journals remain whole.
         fakes::boundary_mapped(
-            old_hide_bytes,
             new_hide_bytes,
             72,
             &|c, seed| state_bytes_setup(c, seed, 0x0039_e8b8),
@@ -1274,14 +1199,10 @@ mod tests {
     #[test]
     fn state_show_object_boundary() {
         // Same walk as Hide, with visible=true, including full-width name/hash/object results.
-        fakes::boundary(
-            ee::s13::f_0039e948__generated,
-            state_show_object_a,
-            120,
-            &|c, seed| state_setup(c, seed, 0x0039_e948),
-        );
+        fakes::boundary(state_show_object_a, 120, &|c, seed| {
+            state_setup(c, seed, 0x0039_e948)
+        });
         fakes::boundary_mapped(
-            old_show_bytes,
             new_show_bytes,
             72,
             &|c, seed| state_bytes_setup(c, seed, 0x0039_e948),
@@ -1331,27 +1252,6 @@ mod tests {
         }
     }
 
-    fn bytes_old(c: &mut Cpu, clear_id: bool) {
-        let this = abi::arg64(c, 0);
-        let bytes = ascii_bytes(c, abi::arg64(c, 1));
-        if clear_id {
-            c.sw(field(this, TEXT_ID), 0);
-        }
-        let ra = c.g[RA][0];
-        if legacy_bytes_adapter(c, this, &bytes, |c, this, text| {
-            c.g[A0][0] = this;
-            c.g[A1][0] = text;
-            c.g[RA][0] = u64::from(JOB_RA);
-            ee::s13::f_003a0c70__generated(c);
-            crate::call::returned(c, JOB_RA)
-        })
-        .is_ok()
-        {
-            c.g[RA][0] = ra;
-            abi::ret(c);
-        }
-    }
-
     fn bytes_new(c: &mut Cpu, clear_id: bool) {
         let this = abi::arg64(c, 0);
         let mut bytes = ascii_bytes(c, abi::arg64(c, 1));
@@ -1373,16 +1273,8 @@ mod tests {
         }
     }
 
-    fn old_string_bytes(c: &mut Cpu) {
-        bytes_old(c, true);
-    }
-
     fn new_string_bytes(c: &mut Cpu) {
         bytes_new(c, true);
-    }
-
-    fn old_ascii_bytes(c: &mut Cpu) {
-        bytes_old(c, false);
     }
 
     fn new_ascii_bytes(c: &mut Cpu) {
@@ -1408,7 +1300,6 @@ mod tests {
         // Keep dirty/style/free/allocation/line-count journals unchanged.
         // Empty/one/two/high bytes, 510/511 cutoff, text-id alias, and every callee unwind.
         fakes::boundary_mapped(
-            ee::s13::f_003a0c50__generated,
             set_string_a,
             120,
             &|c, seed| ascii_setup(c, seed, 0x003a_0c50),
@@ -1416,7 +1307,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_string_bytes,
             new_string_bytes,
             60,
             &|c, seed| bytes_setup(c, seed, 0x003a_0c50),
@@ -1431,7 +1321,6 @@ mod tests {
         // A strlen callback can change the input before conversion; owned input stays owned.
         // The signed addiu length comparison also accepts wrapped/negative fake results.
         fakes::boundary_mapped(
-            ee::s13::f_003a0c70__generated,
             set_ascii_string_a,
             160,
             &|c, seed| {
@@ -1454,7 +1343,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_ascii_bytes,
             new_ascii_bytes,
             60,
             &|c, seed| bytes_setup(c, seed, 0x003a_0c70),

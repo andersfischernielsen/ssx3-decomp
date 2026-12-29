@@ -644,7 +644,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -778,7 +777,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -788,7 +787,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -937,7 +936,6 @@ mod tests {
     #[test]
     fn ssxaudio_avalanche_update_stub_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_0029e560__generated,
             a_ssxaudio_avalanche_update_stub,
             120,
             &|c, seed| {
@@ -1043,7 +1041,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_wipeout_impact_sfx_boundary() {
         fakes::boundary(
-            ssx3_ee::s08::f_0029e590__generated,
             a_ssx_audio_system_play_wipeout_impact_sfx,
             160,
             &|c, seed| {
@@ -1093,7 +1090,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_wipeout_slide_sfx_boundary() {
         fakes::boundary(
-            ssx3_ee::s08::f_0029e970__generated,
             a_ssx_audio_system_play_wipeout_slide_sfx,
             160,
             &|c, seed| {
@@ -1131,194 +1127,189 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_rider_say2082_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029ff80__generated,
-            a_ssx_audio_system_rider_say2082,
-            192,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0029_ff80, 0xff80);
-                fill(c, &mut r, RIDER_2082, 0x900 / 4);
-                fill(c, &mut r, VT_2082, 0x60 / 4);
-                fill(c, &mut r, TRACK_INFO, 0x10 / 4);
-                put32(c, RIDER_2082 + RIDER_AUDIO, VT_2082);
-                let d1 = (r.next_u32() as i16 as i32) as i16;
-                let d2 = (r.next_u32() as i16 as i32) as i16;
-                c.bus.write16(VT_2082 + 0x48, d1 as u16);
-                put32(c, VT_2082 + 0x4c, FAKE_VT_A);
-                c.bus.write16(VT_2082 + 0x28, d2 as u16);
-                put32(c, VT_2082 + 0x2c, FAKE_VT_B);
-                put32(c, GAME_GP + GP_RADIUS, r.edge_f32());
-                put32(c, GAME_GP + GP_POST_HOOK, POST_HOOK);
+        fakes::boundary(a_ssx_audio_system_rider_say2082, 192, &|c, seed| {
+            let mut r = base(c, seed, 0x0029_ff80, 0xff80);
+            fill(c, &mut r, RIDER_2082, 0x900 / 4);
+            fill(c, &mut r, VT_2082, 0x60 / 4);
+            fill(c, &mut r, TRACK_INFO, 0x10 / 4);
+            put32(c, RIDER_2082 + RIDER_AUDIO, VT_2082);
+            let d1 = (r.next_u32() as i16 as i32) as i16;
+            let d2 = (r.next_u32() as i16 as i32) as i16;
+            c.bus.write16(VT_2082 + 0x48, d1 as u16);
+            put32(c, VT_2082 + 0x4c, FAKE_VT_A);
+            c.bus.write16(VT_2082 + 0x28, d2 as u16);
+            put32(c, VT_2082 + 0x2c, FAKE_VT_B);
+            put32(c, GAME_GP + GP_RADIUS, r.edge_f32());
+            put32(c, GAME_GP + GP_POST_HOOK, POST_HOOK);
 
-                let mut sys64 = SYS_2082 as u64;
-                let mut rider64 = RIDER_2082 as u64;
-                let mut alt = 0u64;
-                let mut vol = 1u64;
-                let mut replay = 0u64;
-                let mut progress = (-1.25f32).to_bits();
-                let mut local = 1u32;
-                let mut vta = 0u64;
-                let mut find_rider = rider64;
-                let mut mask: u64 = 0x1234_5678_9abc_def0;
-                let mut vtb: u64 = 0x0000_0002_00c1_0000;
-                let mut view_ret = 0u64;
-                let be64: u64 = ((0x1100u64 + seed as u64) << 32) | (DATA + 0x2c200) as u64;
-                let iface64: u64 = ((0x2200u64 + seed as u64) << 32) | (DATA + 0x2c300) as u64;
-                let info64: u64 = ((0x3300u64 + seed as u64) << 32) | TRACK_INFO as u64;
-                let mut cat = 1u64;
-                let mut ch = 0x0bad_f00d_1234_5678u64;
-                let mut ctx = 1u64;
-                let mut id = 0xfeed_face_8765_4321u64;
+            let mut sys64 = SYS_2082 as u64;
+            let mut rider64 = RIDER_2082 as u64;
+            let mut alt = 0u64;
+            let mut vol = 1u64;
+            let mut replay = 0u64;
+            let mut progress = (-1.25f32).to_bits();
+            let mut local = 1u32;
+            let mut vta = 0u64;
+            let mut find_rider = rider64;
+            let mut mask: u64 = 0x1234_5678_9abc_def0;
+            let mut vtb: u64 = 0x0000_0002_00c1_0000;
+            let mut view_ret = 0u64;
+            let be64: u64 = ((0x1100u64 + seed as u64) << 32) | (DATA + 0x2c200) as u64;
+            let iface64: u64 = ((0x2200u64 + seed as u64) << 32) | (DATA + 0x2c300) as u64;
+            let info64: u64 = ((0x3300u64 + seed as u64) << 32) | TRACK_INFO as u64;
+            let mut cat = 1u64;
+            let mut ch = 0x0bad_f00d_1234_5678u64;
+            let mut ctx = 1u64;
+            let mut id = 0xfeed_face_8765_4321u64;
 
-                match seed % 64 {
-                    0 => vol = 0,
-                    1 => vol = 0x0000_0001_0000_0000,
-                    2 => replay = 1,
-                    3 => replay = 0x0000_0003_0000_0000,
-                    4 => progress = 1.0f32.to_bits(),
-                    5 => progress = 0.0f32.to_bits(),
-                    6 => progress = 0x8000_0000,
-                    7 => {
-                        vta = 0x0000_0002_0000_0001;
-                        find_rider = rider64 + 0x40;
-                    }
-                    8 => {
-                        vta = 0;
-                        local = 0;
-                        find_rider = rider64 ^ 0x0000_0001_0000_0000;
-                    }
-                    9 => {
-                        vta = 1;
-                        find_rider = rider64;
-                    }
-                    10 => {
-                        vta = 1;
-                        rider64 = ((0x1400u64 + seed as u64) << 32) | RIDER_2082 as u64;
-                        find_rider = rider64;
-                    }
-                    11 => {
-                        vta = 0;
-                        local = 1;
-                    }
-                    12 => vtb = 0x1234_5678_9abc_def0,
-                    13 => view_ret = 0xffff_ffff_ffff_ffff,
-                    14 => view_ret = 0x0000_0000_ffff_ffff,
-                    15 => view_ret = 0xffff_ffff_0000_0000,
-                    16 => {
-                        alt = 0;
-                        cat = 1;
-                    }
-                    17 => {
-                        alt = 0;
-                        cat = 2;
-                    }
-                    18 => {
-                        alt = 0;
-                        cat = 3;
-                    }
-                    19 => {
-                        alt = 1;
-                        cat = 1;
-                    }
-                    20 => {
-                        alt = 1;
-                        cat = 2;
-                    }
-                    21 => {
-                        alt = 1;
-                        cat = 3;
-                    }
-                    22 => {
-                        alt = 0x0000_0001_0000_0000;
-                        cat = 2;
-                    }
-                    23 => {
-                        alt = 0x0000_0002_0000_0000;
-                        cat = 0x0000_0001_0000_0001;
-                    }
-                    24 => {
-                        alt = 1;
-                        cat = 0x0000_0001_0000_0002;
-                    }
-                    25 => ctx = 0,
-                    26 => ctx = 0x0000_0001_0000_0000,
-                    27 => ctx = 1,
-                    28 => {
-                        rider64 = ((0x1500u64 + seed as u64) << 32) | RIDER_2082 as u64;
-                        find_rider = rider64;
-                        mask = 0x0000_0007_89ab_cdef;
-                        id = 0x0000_0009_8765_4321;
-                        ch = 0x0000_000b_1234_5678;
-                        vtb = 0x0000_000a_dead_beef;
-                        ctx = 0x0000_0001_0000_0000;
-                        alt = 0;
-                        cat = 2;
-                    }
-                    29 => {
-                        sys64 = ((0x1600u64 + seed as u64) << 32) | SYS_2082 as u64;
-                    }
-                    30 => progress = 0x7f7f_ffff,
-                    31 => progress = 0xff7f_ffff,
-                    32 => progress = 0x0000_0001,
-                    33 => progress = 0x8000_0001,
-                    34 => {
-                        progress = (-0.5f32).to_bits();
-                        alt = 0;
-                        cat = 2;
-                    }
-                    35 => {
-                        progress = (-2.0f32).to_bits();
-                        alt = 1;
-                        cat = 1;
-                    }
-                    _ => {
-                        alt = match (seed / 2) % 4 {
-                            0 => 0,
-                            1 => 1,
-                            2 => ((seed as u64) << 32) | 2,
-                            _ => 0,
-                        };
-                        cat = match (seed / 3) % 5 {
-                            0 => 1,
-                            1 => 2,
-                            2 => 0,
-                            3 => 0x0000_0003_0000_0001,
-                            _ => 0x0000_0001_0000_0002,
-                        };
-                        vta = ((seed / 4 % 2) as u64) << 32 | (seed % 3) as u64;
-                        local = if (seed / 5) % 2 == 0 { 0 } else { 1 };
-                        if vta != 0 || local == 0 {
-                            find_rider = rider64;
-                        }
-                        progress = if (seed / 7) % 5 == 0 {
-                            0.0f32.to_bits()
-                        } else {
-                            (-0.25 - (seed % 9) as f32).to_bits()
-                        };
-                    }
+            match seed % 64 {
+                0 => vol = 0,
+                1 => vol = 0x0000_0001_0000_0000,
+                2 => replay = 1,
+                3 => replay = 0x0000_0003_0000_0000,
+                4 => progress = 1.0f32.to_bits(),
+                5 => progress = 0.0f32.to_bits(),
+                6 => progress = 0x8000_0000,
+                7 => {
+                    vta = 0x0000_0002_0000_0001;
+                    find_rider = rider64 + 0x40;
                 }
-                put32(c, RIDER_2082 + RIDER_PROGRESS, progress);
-                put32(c, RIDER_2082 + RIDER_LOCAL, local);
-                put64(c, CFG + CFG_VOL64, vol);
-                put64(c, CFG + CFG_REPLAY64, replay);
-                put64(c, CFG + CFG_VTA64, vta);
-                put64(c, CFG + CFG_VTB64, vtb);
-                put64(c, CFG + CFG_RIDER64, find_rider);
-                put64(c, CFG + CFG_MASK64, mask);
-                put64(c, CFG + CFG_VIEW64, view_ret);
-                put64(c, CFG + CFG_BE64, be64);
-                put64(c, CFG + CFG_IFACE64, iface64);
-                put64(c, CFG + CFG_INFO64, info64);
-                put64(c, CFG + CFG_CAT64, cat);
-                put64(c, CFG + CFG_CHAR64, ch);
-                put64(c, CFG + CFG_CTX64, ctx);
-                put64(c, CFG + CFG_ID64, id);
-                c.g[A0][0] = sys64;
-                c.g[A1][0] = rider64;
-                c.g[A2][0] = alt;
-                c.g[A3][0] = 0;
-            },
-        );
+                8 => {
+                    vta = 0;
+                    local = 0;
+                    find_rider = rider64 ^ 0x0000_0001_0000_0000;
+                }
+                9 => {
+                    vta = 1;
+                    find_rider = rider64;
+                }
+                10 => {
+                    vta = 1;
+                    rider64 = ((0x1400u64 + seed as u64) << 32) | RIDER_2082 as u64;
+                    find_rider = rider64;
+                }
+                11 => {
+                    vta = 0;
+                    local = 1;
+                }
+                12 => vtb = 0x1234_5678_9abc_def0,
+                13 => view_ret = 0xffff_ffff_ffff_ffff,
+                14 => view_ret = 0x0000_0000_ffff_ffff,
+                15 => view_ret = 0xffff_ffff_0000_0000,
+                16 => {
+                    alt = 0;
+                    cat = 1;
+                }
+                17 => {
+                    alt = 0;
+                    cat = 2;
+                }
+                18 => {
+                    alt = 0;
+                    cat = 3;
+                }
+                19 => {
+                    alt = 1;
+                    cat = 1;
+                }
+                20 => {
+                    alt = 1;
+                    cat = 2;
+                }
+                21 => {
+                    alt = 1;
+                    cat = 3;
+                }
+                22 => {
+                    alt = 0x0000_0001_0000_0000;
+                    cat = 2;
+                }
+                23 => {
+                    alt = 0x0000_0002_0000_0000;
+                    cat = 0x0000_0001_0000_0001;
+                }
+                24 => {
+                    alt = 1;
+                    cat = 0x0000_0001_0000_0002;
+                }
+                25 => ctx = 0,
+                26 => ctx = 0x0000_0001_0000_0000,
+                27 => ctx = 1,
+                28 => {
+                    rider64 = ((0x1500u64 + seed as u64) << 32) | RIDER_2082 as u64;
+                    find_rider = rider64;
+                    mask = 0x0000_0007_89ab_cdef;
+                    id = 0x0000_0009_8765_4321;
+                    ch = 0x0000_000b_1234_5678;
+                    vtb = 0x0000_000a_dead_beef;
+                    ctx = 0x0000_0001_0000_0000;
+                    alt = 0;
+                    cat = 2;
+                }
+                29 => {
+                    sys64 = ((0x1600u64 + seed as u64) << 32) | SYS_2082 as u64;
+                }
+                30 => progress = 0x7f7f_ffff,
+                31 => progress = 0xff7f_ffff,
+                32 => progress = 0x0000_0001,
+                33 => progress = 0x8000_0001,
+                34 => {
+                    progress = (-0.5f32).to_bits();
+                    alt = 0;
+                    cat = 2;
+                }
+                35 => {
+                    progress = (-2.0f32).to_bits();
+                    alt = 1;
+                    cat = 1;
+                }
+                _ => {
+                    alt = match (seed / 2) % 4 {
+                        0 => 0,
+                        1 => 1,
+                        2 => ((seed as u64) << 32) | 2,
+                        _ => 0,
+                    };
+                    cat = match (seed / 3) % 5 {
+                        0 => 1,
+                        1 => 2,
+                        2 => 0,
+                        3 => 0x0000_0003_0000_0001,
+                        _ => 0x0000_0001_0000_0002,
+                    };
+                    vta = ((seed / 4 % 2) as u64) << 32 | (seed % 3) as u64;
+                    local = if (seed / 5) % 2 == 0 { 0 } else { 1 };
+                    if vta != 0 || local == 0 {
+                        find_rider = rider64;
+                    }
+                    progress = if (seed / 7) % 5 == 0 {
+                        0.0f32.to_bits()
+                    } else {
+                        (-0.25 - (seed % 9) as f32).to_bits()
+                    };
+                }
+            }
+            put32(c, RIDER_2082 + RIDER_PROGRESS, progress);
+            put32(c, RIDER_2082 + RIDER_LOCAL, local);
+            put64(c, CFG + CFG_VOL64, vol);
+            put64(c, CFG + CFG_REPLAY64, replay);
+            put64(c, CFG + CFG_VTA64, vta);
+            put64(c, CFG + CFG_VTB64, vtb);
+            put64(c, CFG + CFG_RIDER64, find_rider);
+            put64(c, CFG + CFG_MASK64, mask);
+            put64(c, CFG + CFG_VIEW64, view_ret);
+            put64(c, CFG + CFG_BE64, be64);
+            put64(c, CFG + CFG_IFACE64, iface64);
+            put64(c, CFG + CFG_INFO64, info64);
+            put64(c, CFG + CFG_CAT64, cat);
+            put64(c, CFG + CFG_CHAR64, ch);
+            put64(c, CFG + CFG_CTX64, ctx);
+            put64(c, CFG + CFG_ID64, id);
+            c.g[A0][0] = sys64;
+            c.g[A1][0] = rider64;
+            c.g[A2][0] = alt;
+            c.g[A3][0] = 0;
+        });
     }
 }
 
@@ -1327,9 +1318,8 @@ mod value_tests {
     use super::*;
     use crate::audio_fakes::{self, AUDIO, LISTENER_POSITION};
     use crate::difftest::{Rng, fill};
-    use crate::driver_fakes::{self, OBJECT, Returns, Row, Script, pick, pointer, rand64, record};
+    use crate::driver_fakes::{self, OBJECT, Row, Script, pick, pointer, rand64, record};
     use crate::sound_state::adopt_stale;
-    use crate::ssx3_ee;
 
     const RACES: [u32; 2] = [OBJECT + 0x1000, OBJECT + 0x1100];
     const INST: u32 = OBJECT + 0x1200;
@@ -1379,18 +1369,11 @@ mod value_tests {
         adopt_stale::<BankMonitorInstance>(c, INST);
     }
 
-    fn old_avalanche_sound_callback(c: &mut Cpu) {
-        c.release_object(INST);
-        ssx3_ee::s08::f_0029e4a0__generated(c);
-    }
-
     #[test]
     fn ssxaudio_avalanche_sound_callback_boundary() {
         let row = Row {
             entry: 0x0029_e4a0,
-            old: old_avalanche_sound_callback,
             table: TYPED,
-            returns: Returns::Nothing,
             seeds: 2000,
             unwind_seeds: 60,
             fixture: callback_fixture,

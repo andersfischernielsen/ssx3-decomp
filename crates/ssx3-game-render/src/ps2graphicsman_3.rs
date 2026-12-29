@@ -585,9 +585,7 @@ mod tests {
     use crate::difftest::SP as STACK_TOP;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row
     /// `ps2graphicsman_3`).
@@ -619,11 +617,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEMSET, ra);
@@ -631,11 +625,7 @@ mod tests {
 
     fn fake_ea_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_memset),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_memset));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEMSET, ra);
@@ -643,11 +633,7 @@ mod tests {
 
     fn fake_ea_memcopy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_memcopy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_memcopy));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEMCOPY, ra);
@@ -655,11 +641,7 @@ mod tests {
 
     fn fake_evict(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_evict),
-                ssx3_ee::s12::f_00369098__generated,
-            );
+            return fall_back(c, prev_cell(fake_evict));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_MAN_EVICT_TEXTURE, ra);
@@ -667,11 +649,7 @@ mod tests {
 
     fn fake_emit_path3(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emit_path3),
-                ssx3_ee::s12::f_00368138__generated,
-            );
+            return fall_back(c, prev_cell(fake_emit_path3));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_MAN_EMIT_PATH3_WINDOW, ra);
@@ -689,31 +667,11 @@ mod tests {
     }
 
     fn install_fakes() {
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-            fake_ea_memset,
-            prev_cell(fake_ea_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_ea_memcopy,
-            prev_cell(fake_ea_memcopy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00369098),
-            fake_evict,
-            prev_cell(fake_evict),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00368138),
-            fake_emit_path3,
-            prev_cell(fake_emit_path3),
-        );
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+        hook(0x003e_6448, fake_ea_memset, prev_cell(fake_ea_memset));
+        hook(0x003e_6574, fake_ea_memcopy, prev_cell(fake_ea_memcopy));
+        hook(0x0036_9098, fake_evict, prev_cell(fake_evict));
+        hook(0x0036_8138, fake_emit_path3, prev_cell(fake_emit_path3));
     }
 
     // --- GraphicsMan_ctor. --------------------------------------------------------------------
@@ -722,11 +680,6 @@ mod tests {
     const CTOR_ZERO_VECTOR: u32 = 0x004a_5960;
     const CTOR_DEFAULT_STATE: u32 = 0x0050_1420;
     const CTOR_NO_TEXTURE_PAIR: u32 = 0x004a_5a10;
-
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s12::f_003691f8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_ctor(c: &mut Cpu) {
         a_graphics_man_ctor(c);
@@ -744,7 +697,6 @@ mod tests {
     fn graphics_man_ctor_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             48,
             &|c, seed| {
@@ -764,18 +716,8 @@ mod tests {
 
     // --- TexMan_DestroyNBTexInfoArray / TexMan_DestroyBTexInfoArray. --------------------------
 
-    fn old_destroy_nb(c: &mut Cpu) {
-        ssx3_ee::s12::f_00367230__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_destroy_nb(c: &mut Cpu) {
         a_tex_man_destroy_nb_tex_info_array(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
-    fn old_destroy_b(c: &mut Cpu) {
-        ssx3_ee::s12::f_00367310__generated(c);
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
@@ -789,7 +731,6 @@ mod tests {
     #[test]
     fn tex_man_destroy_nb_tex_info_array_boundary() {
         fakes::boundary_mapped(
-            old_destroy_nb,
             new_destroy_nb,
             16,
             &|c, seed| {
@@ -805,7 +746,6 @@ mod tests {
     #[test]
     fn texman_destroy_btexinfo_array_boundary() {
         fakes::boundary_mapped(
-            old_destroy_b,
             new_destroy_b,
             16,
             &|c, seed| {
@@ -823,11 +763,6 @@ mod tests {
     const UPD_MAN: u32 = FIX + 0x1000;
     const UPD_REC: u32 = FIX + 0x2000;
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s12::f_00367d20__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_update(c: &mut Cpu) {
         a_texman_update_texture_data(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -844,7 +779,6 @@ mod tests {
     fn texman_update_texture_data_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_update,
             new_update,
             60,
             &|c, seed| {
@@ -906,11 +840,6 @@ mod tests {
     const IMG_D: u32 = FIX + 0x4000;
     const IMG_PKT: u32 = FIX + 0x10000;
 
-    fn old_upload(c: &mut Cpu) {
-        ssx3_ee::s12::f_00368170__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_upload(c: &mut Cpu) {
         a_tex_man_emit_image_upload(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -931,7 +860,6 @@ mod tests {
     fn tex_man_emit_image_upload_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_upload,
             new_upload,
             72,
             &|c, seed| {

@@ -224,15 +224,11 @@ pub fn call_rpc_packets(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::difftest::events::driven;
-
-    use crate::difftest::fakes::machine;
 
     use crate::difftest::DATA;
 
     use crate::difftest::put_words;
 
-    use ssx3_ee as ee;
     use ssx3_ee_rt::Cpu;
 
     /// Free SIF RPC packet table at 0x52d680 so BIND_RPC and CALL_RPC can
@@ -305,11 +301,6 @@ pub(crate) mod tests {
         sif_packet_setup(c, seed);
     }
 
-    driven!(
-        sce_sif_init_iop_heap_gen_driven,
-        ee::s15::f_0042ab18__generated
-    );
-
     /// `sceFsInit`: SIF init, handlers, bind spin, fd semaphore, init RPC.
     #[allow(dead_code)]
     pub(crate) fn fs_init_setup(c: &mut Cpu, seed: u32) {
@@ -318,89 +309,5 @@ pub(crate) mod tests {
         c.bus.write32(SIF_RPC_INITIALISED, (seed % 5 != 0) as u32);
         c.bus
             .write32(FS_CLIENT + 0x24, if seed % 4 < 2 { 0 } else { 0x1_0000 });
-    }
-
-    use crate::difftest::fresh;
-    use crate::difftest::run_generated;
-
-    pub(crate) use crate::game::lib::eafile::tests::oc813_cd_init_setup;
-
-    pub(crate) use crate::game::lib::eafile::tests::oc813_hook_all;
-
-    pub(crate) use crate::game::lib::eafile::tests::OC813_BIND_LEFT;
-    pub(crate) use crate::game::lib::eafile::tests::OC813_BIND_RES;
-    pub(crate) use crate::game::lib::eafile::tests::OC813_CALL_RES;
-
-    pub(crate) use crate::game::lib::eafile::tests::OC813_DINTR_VAL;
-
-    pub(crate) use crate::game::lib::eafile::tests::OC813_GATE;
-
-    pub(crate) use crate::game::lib::eafile::tests::OC813_MAGIC;
-
-    pub(crate) use crate::game::lib::eafile::tests::OC813_SEEDS;
-
-    /// The fixture reaches the early outs, the directory-list and root-scan
-    /// branches and the full init: many distinct cycle totals.
-    #[test]
-    fn ea_file_cd_init_paths() {
-        let mut seen = std::collections::BTreeSet::new();
-        for seed in 0..OC813_SEEDS {
-            let mut c = fresh();
-            oc813_cd_init_setup(&mut c, seed);
-            let before = c.cycles;
-            run_generated(&mut c, ee::s14::f_003e4040__generated);
-            seen.insert(c.cycles - before);
-        }
-        assert!(
-            seen.len() >= 12,
-            "only {} distinct paths: {seen:?}",
-            seen.len()
-        );
-    }
-
-    /// `sceFsInit`: brings up SIF RPC, binds the fs RPC server (retrying
-    /// while the server word is 0), clears the fd table, creates the fd
-    /// semaphore and asks the IOP for its version (`sceSifCallRpc`).
-    pub(crate) fn oc813_fs_init_setup(c: &mut Cpu, seed: u32) {
-        machine(c, seed, 813_002, 12);
-        oc813_hook_all();
-        c.bus.write32(OC813_GATE, OC813_MAGIC);
-        c.pc = 0x0042_7a90;
-        // sceSifInitRpc already done (its flag), so the real callee is short.
-        c.bus.write32(0x0045_5180, 1);
-        c.bus.write32(OC813_DINTR_VAL, seed & 1);
-        let case = (seed >> 1) % 5;
-        c.bus
-            .write32(OC813_BIND_RES, if case == 2 { u32::MAX } else { 0 });
-        c.bus.write32(OC813_BIND_LEFT, (case == 4) as u32);
-        c.bus
-            .write32(OC813_CALL_RES, if case == 3 { u32::MAX } else { 0 });
-        // The IOP's reply (uncached alias of 0x52e340): version word at +4.
-        put_words(
-            c,
-            0x0052_e340,
-            &[
-                seed.wrapping_mul(0x9e37_79b9),
-                if case == 0 { 2 } else { 3 },
-            ],
-        );
-        c.bus.write32(0x0045_5218, 5 + seed % 3);
-    }
-
-    #[test]
-    fn sce_fs_init_paths() {
-        let mut seen = std::collections::BTreeSet::new();
-        for seed in 0..40 {
-            let mut c = fresh();
-            oc813_fs_init_setup(&mut c, seed);
-            let before = c.cycles;
-            run_generated(&mut c, ee::s15::f_00427a90__generated);
-            seen.insert(c.cycles - before);
-        }
-        assert!(
-            seen.len() >= 6,
-            "only {} distinct paths: {seen:?}",
-            seen.len()
-        );
     }
 }

@@ -1051,15 +1051,11 @@ mod tests {
     /// test adapter), `$v0` whether the result is compared.
     macro_rules! bt {
         ($gen:path, $typed:path, $v0:expr, $seeds:expr, $setup:expr) => {{
-            fn old(c: &mut Cpu) {
-                $gen(c);
-                dump(c, $v0);
-            }
             fn new(c: &mut Cpu) {
                 $typed(c);
                 dump(c, $v0);
             }
-            fakes::boundary_mapped(old, new, $seeds, $setup, unit_map, &[]);
+            fakes::boundary_mapped(new, $seeds, $setup, unit_map, &[]);
         }};
     }
 
@@ -1121,11 +1117,7 @@ mod tests {
 
     fn fake_vu0_get_state(c: &mut Cpu) {
         if c.bus.read32(STATE_GATE) != STATE_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_vu0_get_state),
-                ssx3_ee::s15::f_003fe7d8__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_vu0_get_state));
         }
         c.g[V0][0] = c.bus.read32(FORCED_STATE) as u64;
         ret(c);
@@ -1133,11 +1125,7 @@ mod tests {
 
     fn fake_vu1_get_state(c: &mut Cpu) {
         if c.bus.read32(STATE_GATE) != STATE_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_vu1_get_state),
-                ssx3_ee::s15::f_003fed08__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_vu1_get_state));
         }
         c.g[V0][0] = c.bus.read32(FORCED_STATE) as u64;
         ret(c);
@@ -1145,12 +1133,12 @@ mod tests {
 
     fn forced_vu_state(c: &mut Cpu, state: Option<u32>) {
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FE7D8),
+            0x003f_e7d8,
             fake_vu0_get_state,
             fakes::prev_cell(fake_vu0_get_state),
         );
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FED08),
+            0x003f_ed08,
             fake_vu1_get_state,
             fakes::prev_cell(fake_vu1_get_state),
         );
@@ -1203,7 +1191,7 @@ mod tests {
     #[test]
     fn vif0_get_state() {
         bt!(
-            ssx3_ee::s15::f_003ff160__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             libdev_vif0_get_state_a,
             true,
             60,
@@ -1219,7 +1207,7 @@ mod tests {
     #[test]
     fn vif0_continue() {
         bt!(
-            ssx3_ee::s15::f_003ff0f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vif0_continue_a,
             true,
             60,
@@ -1235,7 +1223,7 @@ mod tests {
     #[test]
     fn vif0_get_cnd() {
         bt!(
-            ssx3_ee::s15::f_003ff1b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vif0_get_cnd_a,
             true,
             SEEDS,
@@ -1267,7 +1255,7 @@ mod tests {
     #[test]
     fn vif0_pause() {
         bt!(
-            ssx3_ee::s15::f_003ff088__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vif0_pause_a,
             true,
             SEEDS,
@@ -1288,7 +1276,7 @@ mod tests {
             with_ops(c, sce_dev_vif0_reset_a, &[Hardware::ResetVif0]);
         }
         bt!(
-            ssx3_ee::s15::f_003ff060__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             typed,
             false,
             10,
@@ -1306,7 +1294,7 @@ mod tests {
     #[test]
     fn vu0_get_state() {
         bt!(
-            ssx3_ee::s15::f_003fe7d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             libdev_vu0_get_state_a,
             true,
             12,
@@ -1320,7 +1308,7 @@ mod tests {
     #[test]
     fn vu0_is_running() {
         bt!(
-            ssx3_ee::s15::f_003fe678__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             libdev_vu0_is_running_a,
             true,
             12,
@@ -1377,7 +1365,7 @@ mod tests {
     #[test]
     fn vu0_continue() {
         bt!(
-            ssx3_ee::s15::f_003fe708__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             vu0_continue_f,
             true,
             SEEDS,
@@ -1396,7 +1384,7 @@ mod tests {
     #[test]
     fn vu0_exec() {
         bt!(
-            ssx3_ee::s15::f_003fe818__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vu0_exec_a,
             false,
             60,
@@ -1416,7 +1404,7 @@ mod tests {
     #[test]
     fn vu0_get_cnd() {
         bt!(
-            ssx3_ee::s15::f_003fe838__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vu0_get_cnd_a,
             true,
             100,
@@ -1431,7 +1419,7 @@ mod tests {
     #[test]
     fn vu0_get_tpc() {
         bt!(
-            ssx3_ee::s15::f_003fe828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vu0_get_tpc_a,
             true,
             12,
@@ -1447,7 +1435,7 @@ mod tests {
     fn vu0_pause() {
         const ARMS: [u32; 3] = [VU0_ARM_BREAK, VU0_ARM_YES, VU0_ARM_NO];
         bt!(
-            ssx3_ee::s15::f_003fe6a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             vu0_pause_f,
             true,
             SEEDS,
@@ -1470,7 +1458,7 @@ mod tests {
     #[test]
     fn vu0_put_cnd() {
         bt!(
-            ssx3_ee::s15::f_003fe998__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vu0_put_cnd_a,
             true,
             100,
@@ -1486,7 +1474,7 @@ mod tests {
     #[test]
     fn vu0_reset() {
         bt!(
-            ssx3_ee::s15::f_003fe690__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vu0_reset_a,
             false,
             8,
@@ -1503,7 +1491,7 @@ mod tests {
     fn vu1_get_reg() {
         const REGS: [u32; 8] = [0, 0x400, 0x420, 0x430, 0x431, 0x437, 0x43a, 0xffff];
         bt!(
-            ssx3_ee::s15::f_003feb78__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             libdev_vu1_get_reg_a,
             true,
             64,
@@ -1524,7 +1512,7 @@ mod tests {
     fn vu1_put_reg() {
         const REGS: [u32; 8] = [0, 1, 0x42, 0x3ff, 0x400, 0x420, 0x430, 0x437];
         bt!(
-            ssx3_ee::s15::f_003feb38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             libdev_vu1_put_reg_a,
             false,
             64,
@@ -1540,7 +1528,7 @@ mod tests {
     #[test]
     fn vu1_get_state() {
         bt!(
-            ssx3_ee::s15::f_003fed08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             libdev_vu1_get_state_a,
             true,
             12,
@@ -1554,7 +1542,7 @@ mod tests {
     #[test]
     fn vu1_is_running() {
         bt!(
-            ssx3_ee::s15::f_003feb08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             libdev_vu1_is_running_a,
             true,
             12,
@@ -1569,7 +1557,7 @@ mod tests {
     #[test]
     fn vu1_continue() {
         bt!(
-            ssx3_ee::s15::f_003fec38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             vu1_continue_f,
             true,
             SEEDS,
@@ -1587,7 +1575,7 @@ mod tests {
     #[test]
     fn vu1_exec() {
         bt!(
-            ssx3_ee::s15::f_003fed50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vu1_exec_a,
             false,
             60,
@@ -1606,7 +1594,7 @@ mod tests {
     #[test]
     fn vu1_get_cnd() {
         bt!(
-            ssx3_ee::s15::f_003fed88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vu1_get_cnd_a,
             true,
             100,
@@ -1624,7 +1612,7 @@ mod tests {
     #[test]
     fn vu1_get_tpc() {
         bt!(
-            ssx3_ee::s15::f_003fed60__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vu1_get_tpc_a,
             true,
             16,
@@ -1641,7 +1629,7 @@ mod tests {
     fn vu1_pause() {
         const ARMS: [u32; 3] = [VU1_ARM_BREAK, VU1_ARM_YES, VU1_ARM_NO];
         bt!(
-            ssx3_ee::s15::f_003febd8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             vu1_pause_f,
             true,
             SEEDS,
@@ -1665,7 +1653,7 @@ mod tests {
     #[test]
     fn vu1_put_cnd() {
         bt!(
-            ssx3_ee::s15::f_003fef18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vu1_put_cnd_a,
             true,
             100,
@@ -1681,7 +1669,7 @@ mod tests {
     #[test]
     fn vu1_reset() {
         bt!(
-            ssx3_ee::s15::f_003febc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_dev_vu1_reset_a,
             false,
             8,
@@ -1700,7 +1688,7 @@ mod tests {
     #[test]
     fn gs_reset_graph() {
         bt!(
-            ssx3_ee::s15::f_003fd910__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_gs_reset_graph_a,
             false,
             SEEDS,
@@ -1736,7 +1724,7 @@ mod tests {
             with_ops(c, sce_gs_reset_path_a, &[Hardware::ResetPath]);
         }
         bt!(
-            ssx3_ee::s15::f_003fdab0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             typed,
             false,
             40,
@@ -1757,7 +1745,7 @@ mod tests {
     #[test]
     fn gs_sync_path() {
         bt!(
-            ssx3_ee::s15::f_003fdb18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_gs_sync_path_a,
             true,
             SEEDS,
@@ -1793,7 +1781,7 @@ mod tests {
     #[test]
     fn gs_sync_path_timeout() {
         bt!(
-            ssx3_ee::s15::f_003fdb18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             sce_gs_sync_path_a,
             true,
             8,

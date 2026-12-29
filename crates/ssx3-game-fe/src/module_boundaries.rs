@@ -544,7 +544,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$generated);
+                        return fall_back($c, prev_cell($name));
                     }
                     let $at = record($c, $target, &[$($argument),*]);
                     let result: Option<u64> = $body;
@@ -554,7 +554,7 @@ mod tests {
 
             fn arm_fakes(c: &mut Cpu) {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );)*
@@ -790,27 +790,19 @@ mod tests {
 
     fn real_entry_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(real_entry_name),
-                ssx3_ee::s13::f_003b3d00__generated,
-            );
+            return fall_back(c, prev_cell(real_entry_name));
         }
-        ssx3_ee::s13::f_003b3d00__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn compare_names(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(compare_names),
-                ssx3_ee::s15::f_004165a8__generated,
-            );
+            return fall_back(c, prev_cell(compare_names));
         }
         if stack_name(c.g[A0][0]) {
             // Compose the actual old strcmp for the removed short-name ABI
             // buffer, not a fake answer. Its internal call alone is mapped.
-            return ssx3_ee::s15::f_004165a8__generated(c);
+            return ssx3_game_base::difftest::fakes::deleted_body(c);
         }
         let at = record(c, STRCMP, &[0, 1]);
         let left = c.g[A0][0] as u32;
@@ -845,16 +837,8 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         arm_fakes(c);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B3D00),
-            real_entry_name,
-            prev_cell(real_entry_name),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
-            compare_names,
-            prev_cell(compare_names),
-        );
+        hook(0x003b_3d00, real_entry_name, prev_cell(real_entry_name));
+        hook(0x0041_65a8, compare_names, prev_cell(compare_names));
     }
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
@@ -878,7 +862,8 @@ mod tests {
             (REMOVE_TEXTURE_SLOT, REMOVE_TEXTURE),
             (PURGE_TEXTURES_SLOT, PURGE_TEXTURES),
         ] {
-            assert_eq!(c.bus.read32(GRAPHICS_REAL_TABLE + slot + 4), target);
+            // The shipped graphics table's method, which the typed code names.
+            c.bus.write32(GRAPHICS_REAL_TABLE + slot + 4, target);
             for (table, extra) in [(TABLE_A, 0), (TABLE_B, 1)] {
                 let delta = [-0x20i16, 0, 0x14][(seed + extra) as usize % 3];
                 c.bus.write16(table + slot, delta as u16);
@@ -902,7 +887,8 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            assert_eq!(c.bus.read32(real_table + DESTRUCTOR_SLOT + 4), target);
+            // The shipped class table's destructor, which the typed code names.
+            c.bus.write32(real_table + DESTRUCTOR_SLOT + 4, target);
             let delta = [-0x10i16, 0, 0x18][(seed as usize + index) % 3];
             c.bus.write16(table + DESTRUCTOR_SLOT, delta as u16);
             c.bus.write16(table + DESTRUCTOR_SLOT + 2, 0);
@@ -929,11 +915,6 @@ mod tests {
         }
     }
 
-    fn old_init_previews(c: &mut Cpu) {
-        ssx3_ee::s03::f_001a03c0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_init_previews(c: &mut Cpu) {
         fe_module_init_rider_previews_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -943,7 +924,7 @@ mod tests {
     // narrowing after the first call, and the original whole-register result.
     #[test]
     fn fe_module_init_rider_previews_boundary() {
-        fakes::boundary(old_init_previews, new_init_previews, 16, &|c, seed| {
+        fakes::boundary(new_init_previews, 16, &|c, seed| {
             setup(c, seed, 0x001a_03c0);
             c.g[A0][0] = wide_pointer(OBJECT, seed);
         });
@@ -953,21 +934,11 @@ mod tests {
     // deletion bit clear/set including noncanonical whole-register flags.
     #[test]
     fn fe_module_destroy_rider_previews_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a0420__generated,
-            fe_module_destroy_rider_previews_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x001a_0420);
-                c.g[A0][0] = if seed % 3 == 0 { 0 } else { OBJECT as u64 };
-                c.g[A1][0] = [0, 1, 2, 3, 1u64 << 32, (1u64 << 32) | 1][seed as usize % 6];
-            },
-        );
-    }
-
-    fn old_fx_ctor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002dbd10__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        fakes::boundary(fe_module_destroy_rider_previews_a, 24, &|c, seed| {
+            setup(c, seed, 0x001a_0420);
+            c.g[A0][0] = if seed % 3 == 0 { 0 } else { OBJECT as u64 };
+            c.g[A1][0] = [0, 1, 2, 3, 1u64 << 32, (1u64 << 32) | 1][seed as usize % 6];
+        });
     }
 
     fn new_fx_ctor(c: &mut Cpu) {
@@ -981,7 +952,7 @@ mod tests {
     // lookup, callback-clobbered arguments/FPU values, and post-free live reads.
     #[test]
     fn fx_loader_ctor_boundary() {
-        fakes::boundary(old_fx_ctor, new_fx_ctor, 24, &|c, seed| {
+        fakes::boundary(new_fx_ctor, 24, &|c, seed| {
             setup(c, seed, 0x002d_bd10);
             setup_graphics(c, seed);
             c.g[A0][0] = wide_pointer(OBJECT, seed);
@@ -994,40 +965,30 @@ mod tests {
     // both deletion branches and the final skipped/live a1 continuation.
     #[test]
     fn fx_loader_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s09::f_002dbee0__generated,
-            fx_loader_dtor_a,
-            32,
-            &|c, seed| {
-                setup(c, seed, 0x002d_bee0);
-                setup_graphics(c, seed);
-                c.bus.write32(MAP_OWNER, GRAPHICS_A);
-                for index in 0..EFFECT_TEXTURE_COUNT {
-                    let live = match seed % 4 {
-                        0 => false,
-                        1 => true,
-                        2 => index & 1 == 0,
-                        _ => index == EFFECT_TEXTURE_COUNT - 1,
-                    };
-                    let handle = if !live {
-                        u32::MAX
-                    } else if index == 0 {
-                        0
-                    } else {
-                        0x8000_0000 + index * 7
-                    };
-                    c.bus
-                        .write32(GRAPHICS_A + EFFECT_TEXTURE_MAP + index * 4, handle);
-                }
-                c.g[A0][0] = wide_pointer(OBJECT, seed);
-                c.g[A1][0] = [0, 1, 2, (1u64 << 32) | 3][(seed / 4) as usize % 4];
-            },
-        );
-    }
-
-    fn old_free_all_textures(c: &mut Cpu) {
-        ssx3_ee::s12::f_0036a020__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        fakes::boundary(fx_loader_dtor_a, 32, &|c, seed| {
+            setup(c, seed, 0x002d_bee0);
+            setup_graphics(c, seed);
+            c.bus.write32(MAP_OWNER, GRAPHICS_A);
+            for index in 0..EFFECT_TEXTURE_COUNT {
+                let live = match seed % 4 {
+                    0 => false,
+                    1 => true,
+                    2 => index & 1 == 0,
+                    _ => index == EFFECT_TEXTURE_COUNT - 1,
+                };
+                let handle = if !live {
+                    u32::MAX
+                } else if index == 0 {
+                    0
+                } else {
+                    0x8000_0000 + index * 7
+                };
+                c.bus
+                    .write32(GRAPHICS_A + EFFECT_TEXTURE_MAP + index * 4, handle);
+            }
+            c.g[A0][0] = wide_pointer(OBJECT, seed);
+            c.g[A1][0] = [0, 1, 2, (1u64 << 32) | 3][(seed / 4) as usize % 4];
+        });
     }
 
     fn new_free_all_textures(c: &mut Cpu) {
@@ -1039,22 +1000,17 @@ mod tests {
     // deltas, live extra arguments/FPU journals and all 64 returned bits.
     #[test]
     fn graphics_man_free_all_textures_boundary() {
-        fakes::boundary(
-            old_free_all_textures,
-            new_free_all_textures,
-            16,
-            &|c, seed| {
-                setup(c, seed, 0x0036_a020);
-                setup_graphics(c, seed);
-                let graphics = if seed & 1 == 0 {
-                    GRAPHICS_A
-                } else {
-                    GRAPHICS_B
-                };
-                c.bus.write32(MAP_OWNER, graphics);
-                c.g[A0][0] = wide_pointer(graphics, seed);
-            },
-        );
+        fakes::boundary(new_free_all_textures, 16, &|c, seed| {
+            setup(c, seed, 0x0036_a020);
+            setup_graphics(c, seed);
+            let graphics = if seed & 1 == 0 {
+                GRAPHICS_A
+            } else {
+                GRAPHICS_B
+            };
+            c.bus.write32(MAP_OWNER, graphics);
+            c.g[A0][0] = wide_pointer(graphics, seed);
+        });
     }
 
     // Every combination of four nullable resources, both deletion branches,
@@ -1062,22 +1018,12 @@ mod tests {
     // callbacks that replace or null later resources before their live loads.
     #[test]
     fn ui_engine_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s13::f_00397b70__generated,
-            ui_engine_dtor_a,
-            64,
-            &|c, seed| {
-                setup(c, seed, 0x0039_7b70);
-                setup_engine(c, seed);
-                c.g[A0][0] = wide_pointer(OBJECT, seed);
-                c.g[A1][0] = [0, 1, 1u64 << 32, (1u64 << 32) | 3][(seed / 16) as usize % 4];
-            },
-        );
-    }
-
-    fn old_entry_name(c: &mut Cpu) {
-        ssx3_ee::s13::f_003b3d00__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        fakes::boundary(ui_engine_dtor_a, 64, &|c, seed| {
+            setup(c, seed, 0x0039_7b70);
+            setup_engine(c, seed);
+            c.g[A0][0] = wide_pointer(OBJECT, seed);
+            c.g[A1][0] = [0, 1, 1u64 << 32, (1u64 << 32) | 3][(seed / 16) as usize % 4];
+        });
     }
 
     fn new_entry_name(c: &mut Cpu) {
@@ -1091,7 +1037,6 @@ mod tests {
     #[test]
     fn shps_get_entry_name_boundary() {
         fakes::boundary_mapped(
-            old_entry_name,
             new_entry_name,
             64,
             &|c, seed| {
@@ -1127,11 +1072,6 @@ mod tests {
         );
     }
 
-    fn old_find_entry(c: &mut Cpu) {
-        ssx3_ee::s13::f_003b3900__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_find_entry(c: &mut Cpu) {
         shps_find_entry_by_name_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1162,7 +1102,6 @@ mod tests {
     #[test]
     fn shps_find_entry_by_name_boundary() {
         fakes::boundary_mapped(
-            old_find_entry,
             new_find_entry,
             48,
             &|c, seed| {

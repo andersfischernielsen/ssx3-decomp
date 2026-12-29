@@ -286,7 +286,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -372,12 +371,6 @@ mod tests {
         r
     }
 
-    fn old_ieee754_rem_pio2f(c: &mut Cpu) {
-        ssx3_ee::s15::f_0040e878__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ieee754_rem_pio2f(c: &mut Cpu) {
         a_ieee754_rem_pio2f(c);
         let v = c.g[V0][0];
@@ -386,24 +379,19 @@ mod tests {
 
     #[test]
     fn ieee754_rem_pio2f_boundary() {
-        boundary(
-            old_ieee754_rem_pio2f,
-            new_ieee754_rem_pio2f,
-            CASES.len() as u32,
-            &|c, seed| {
-                let mut r = prepare(c, seed);
-                let x = CASES[seed as usize % CASES.len()];
-                let y = Y_SLOT + 4 * (seed % 8);
-                fill(c, &mut r, Y_SLOT, 0x20);
-                c.f[12] = x;
-                c.f[13] = r.next_u32();
-                // The pointer is the low word; the high half is stale (s1 keeps it, stores use
-                // the low word). a1-a3 are zero so the audit does not pair ignored fabsf lanes.
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | y as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        boundary(new_ieee754_rem_pio2f, CASES.len() as u32, &|c, seed| {
+            let mut r = prepare(c, seed);
+            let x = CASES[seed as usize % CASES.len()];
+            let y = Y_SLOT + 4 * (seed % 8);
+            fill(c, &mut r, Y_SLOT, 0x20);
+            c.f[12] = x;
+            c.f[13] = r.next_u32();
+            // The pointer is the low word; the high half is stale (s1 keeps it, stores use
+            // the low word). a1-a3 are zero so the audit does not pair ignored fabsf lanes.
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | y as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 }

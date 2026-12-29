@@ -274,7 +274,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::input::Input;
@@ -371,11 +370,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         note(c, J_DELETE, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = c.bus.read64(CFG_RET);
@@ -403,11 +398,7 @@ mod tests {
 
     fn fake_input_float(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_input_float),
-                ssx3_ee::s10::f_00321010__generated,
-            );
+            return fall_back(c, prev_cell(fake_input_float));
         }
         let vals = input_args(c);
         note(c, J_FLOAT, &vals);
@@ -418,11 +409,7 @@ mod tests {
 
     fn fake_input_bool(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_input_bool),
-                ssx3_ee::s10::f_00321188__generated,
-            );
+            return fall_back(c, prev_cell(fake_input_bool));
         }
         let vals = input_args(c);
         note(c, J_BOOL, &vals);
@@ -432,24 +419,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321010),
-                fake_input_float,
-                prev_cell(fake_input_float),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321188),
-                fake_input_bool,
-                prev_cell(fake_input_bool),
-            );
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0032_1010, fake_input_float, prev_cell(fake_input_float));
+            hook(0x0032_1188, fake_input_bool, prev_cell(fake_input_bool));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -468,12 +442,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -484,14 +453,7 @@ mod tests {
 
     /// Like [`pair`], also publishing the returned `f0` at `RESULT + 8`.
     macro_rules! pair_vf {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let f = c.f[0];
-                c.bus.write64(RESULT, v);
-                c.bus.write32(RESULT + 8, f);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -522,16 +484,11 @@ mod tests {
     // and the callee's whole `v0` returned); high pointer bits on `this`; even/odd and
     // high-bit-only/noncanonical flags.
 
-    pair!(
-        old_v01,
-        new_v01,
-        ssx3_ee::s10::f_00320ad8__generated,
-        a_ps2_exec_man_v01
-    );
+    pair!(new_v01, a_ps2_exec_man_v01);
 
     #[test]
     fn ps2_exec_man_v01_boundary() {
-        fakes::boundary(old_v01, new_v01, 64, &|c, seed| {
+        fakes::boundary(new_v01, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_V01);
             fill(c, &mut r, OBJ, 0x20 / 4);
             put64(c, CFG_RET, full64(&mut r));
@@ -549,17 +506,11 @@ mod tests {
     // 0x7fffffff, powers of two, powers of two with a low bit, 0x80000001 and random words cover
     // every shift/sign combination; incoming high pointer bits and all other registers ignored.
 
-    pair!(
-        old_ceil_log2,
-        new_ceil_log2,
-        ssx3_ee::s10::f_00320b68__generated,
-        a_math_ceil_log2
-    );
+    pair!(new_ceil_log2, a_math_ceil_log2);
 
     #[test]
     fn math_ceil_log2_boundary() {
         fakes::boundary_mapped(
-            old_ceil_log2,
             new_ceil_log2,
             256,
             &|c, seed| {
@@ -596,16 +547,11 @@ mod tests {
     // and the callee's whole `v0` returned); high pointer bits on `this`; even/odd and
     // high-bit-only/noncanonical flags.
 
-    pair!(
-        old_base_dtor,
-        new_base_dtor,
-        ssx3_ee::s10::f_00320920__generated,
-        a_exec_man_base_dtor
-    );
+    pair!(new_base_dtor, a_exec_man_base_dtor);
 
     #[test]
     fn exec_man_base_dtor_boundary() {
-        fakes::boundary(old_base_dtor, new_base_dtor, 64, &|c, seed| {
+        fakes::boundary(new_base_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_BASE_DTOR);
             fill(c, &mut r, OBJ, 0x20 / 4);
             put64(c, CFG_RET, full64(&mut r));
@@ -622,17 +568,11 @@ mod tests {
     // No branches; straight-line leaf with no calls and no memory writes; `v0` and `f0` are the
     // untouched incoming values.
 
-    pair!(
-        old_v11,
-        new_v11,
-        ssx3_ee::s10::f_00320950__generated,
-        a_exec_man_base_v11_00320950
-    );
+    pair!(new_v11, a_exec_man_base_v11_00320950);
 
     #[test]
     fn exec_man_base_v11_00320950_boundary() {
         fakes::boundary_mapped(
-            old_v11,
             new_v11,
             64,
             &|c, seed| {
@@ -655,17 +595,11 @@ mod tests {
     // No branches; straight-line leaf with no calls and no memory writes; `v0` and `f0` are the
     // untouched incoming values.
 
-    pair!(
-        old_v12,
-        new_v12,
-        ssx3_ee::s10::f_00320958__generated,
-        a_exec_man_base_v12_00320958
-    );
+    pair!(new_v12, a_exec_man_base_v12_00320958);
 
     #[test]
     fn exec_man_base_v12_00320958_boundary() {
         fakes::boundary_mapped(
-            old_v12,
             new_v12,
             64,
             &|c, seed| {
@@ -690,16 +624,11 @@ mod tests {
     // `f12`..`f19`; the fake journals all twelve arguments and answers varied whole `v0` and `f0`
     // which the wrapper publishes at `RESULT`/`RESULT+8`.
 
-    pair_vf!(
-        old_float_args,
-        new_float_args,
-        ssx3_ee::s10::f_00320c18__generated,
-        a_input_binding_eval_float_args
-    );
+    pair_vf!(new_float_args, a_input_binding_eval_float_args);
 
     #[test]
     fn input_binding_eval_float_args_boundary() {
-        fakes::boundary(old_float_args, new_float_args, 64, &|c, seed| {
+        fakes::boundary(new_float_args, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FLOAT_ARGS);
             fill(c, &mut r, BINDING, 4);
             let pad = match seed % 4 {
@@ -740,16 +669,11 @@ mod tests {
     // `f12`..`f19`; the fake journals all twelve arguments and answers varied whole `v0` and `f0`
     // which the wrapper publishes at `RESULT`/`RESULT+8`.
 
-    pair_vf!(
-        old_bool_args,
-        new_bool_args,
-        ssx3_ee::s10::f_00320c70__generated,
-        a_input_binding_eval_bool_args
-    );
+    pair_vf!(new_bool_args, a_input_binding_eval_bool_args);
 
     #[test]
     fn input_binding_eval_bool_args_boundary() {
-        fakes::boundary(old_bool_args, new_bool_args, 64, &|c, seed| {
+        fakes::boundary(new_bool_args, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_BOOL_ARGS);
             fill(c, &mut r, BINDING, 4);
             let pad = match seed % 4 {

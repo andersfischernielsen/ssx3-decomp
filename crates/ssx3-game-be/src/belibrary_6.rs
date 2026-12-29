@@ -752,7 +752,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `belibrary_6`).
@@ -830,7 +829,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -839,7 +838,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -904,12 +903,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -925,17 +919,11 @@ mod tests {
     // equal/mismatch-continue/break (whole 64-bit key compare including high-only bits and
     // negative keys). Not reached: event unwind (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_count_children,
-        new_count_children,
-        ssx3_ee::s01::f_0014d4c8__generated,
-        a_bolts_count_children
-    );
+    pair!(new_count_children, a_bolts_count_children);
 
     #[test]
     fn bolts_count_children_boundary() {
         fakes::boundary_mapped(
-            old_count_children,
             new_count_children,
             120,
             &|c, seed| {
@@ -1032,17 +1020,11 @@ mod tests {
     // (no match), multi-match out advance and recursive count/out advance, high bits in self/group/
     // out forwarded whole. Not reached: event unwind (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_collect_by_group,
-        new_collect_by_group,
-        ssx3_ee::s01::f_0014d7e8__generated,
-        a_bolts_collect_by_group
-    );
+    pair!(new_collect_by_group, a_bolts_collect_by_group);
 
     #[test]
     fn bolts_collect_by_group_boundary() {
         fakes::boundary_mapped(
-            old_collect_by_group,
             new_collect_by_group,
             128,
             &|c, seed| {
@@ -1129,17 +1111,11 @@ mod tests {
     // (count cleared to zero, first cleared then incremented with reloaded first/count/entries).
     // Not reached: event unwind (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_find_table2_by_flag,
-        new_find_table2_by_flag,
-        ssx3_ee::s01::f_0014db40__generated,
-        a_bolts_find_table2_entries_by_flag
-    );
+    pair!(new_find_table2_by_flag, a_bolts_find_table2_entries_by_flag);
 
     #[test]
     fn bolts_find_table2_entries_by_flag_boundary() {
         fakes::boundary_mapped(
-            old_find_table2_by_flag,
             new_find_table2_by_flag,
             240,
             &|c, seed| {
@@ -1254,93 +1230,83 @@ mod tests {
     // keys, plus unwind out of operator new and out of each memset position. Not reached: event
     // unwind (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_build_child_tables,
-        new_build_child_tables,
-        ssx3_ee::s01::f_0014c068__generated,
-        a_bolts_build_child_tables
-    );
+    pair!(new_build_child_tables, a_bolts_build_child_tables);
 
     #[test]
     fn bolts_build_child_tables_boundary() {
-        fakes::boundary(
-            old_build_child_tables,
-            new_build_child_tables,
-            240,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x14c068, 0);
-                clear_cfg(c);
-                arm(c);
-                c.pc = 0x0014_c068;
-                let kb = match seed % 10 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 5,
-                    5 => 8,
-                    6 => 4,
-                    7 => 1,
-                    8 => 7,
-                    _ => 6,
-                };
-                put32(c, GAME_GP.wrapping_sub(GP_BOLTS_COUNT), kb);
-                let ptr = if seed % 4 == 0 {
-                    0xdead_beef_0000_0000u64 | ALLOC as u64
-                } else if seed % 4 == 1 {
-                    0xffff_ffff_0000_0000u64 | ALLOC as u64
+        fakes::boundary(new_build_child_tables, 240, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x14c068, 0);
+            clear_cfg(c);
+            arm(c);
+            c.pc = 0x0014_c068;
+            let kb = match seed % 10 {
+                0 => 0u32,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 5,
+                5 => 8,
+                6 => 4,
+                7 => 1,
+                8 => 7,
+                _ => 6,
+            };
+            put32(c, GAME_GP.wrapping_sub(GP_BOLTS_COUNT), kb);
+            let ptr = if seed % 4 == 0 {
+                0xdead_beef_0000_0000u64 | ALLOC as u64
+            } else if seed % 4 == 1 {
+                0xffff_ffff_0000_0000u64 | ALLOC as u64
+            } else {
+                ALLOC as u64
+            };
+            put32(c, CFG + CFG_NEW_LO, ptr as u32);
+            put32(c, CFG + CFG_NEW_HI, (ptr >> 32) as u32);
+            let unwind = if seed % 7 == 6 {
+                (seed / 7) % 92
+            } else {
+                NEVER
+            };
+            put32(c, CFG + CFG_UNWIND_AT, unwind);
+            put32(c, DB + DB_ENTRIES, ENTRIES);
+            let n = match seed % 8 {
+                0 => 0i32,
+                1 => -2,
+                2 => 1,
+                3 => 2,
+                4 => 5,
+                5 => 8,
+                6 => 3,
+                _ => 6,
+            };
+            put32(c, DB + DB_COUNT, n as u32);
+            put32(c, DB + DB_BUF, r.next_u32());
+            for i in 0..(0x400u32 / 4) {
+                put32(c, ENTRIES + 4 * i, r.next_u32());
+            }
+            for i in 0..(0x1000u32 / 4) {
+                put32(c, ALLOC + 4 * i, r.next_u32());
+            }
+            let kb_key = kb as i16;
+            let keys: [i16; 8] = [-1, kb_key, 1, 2, 2, 0, 3, -1];
+            for i in 0..8u32 {
+                let e = ENTRIES + BOLT_STRIDE * i;
+                let group = ((seed as u32 + i * 7) % 30) as u8;
+                put8(c, e + BOLT_GROUP, group);
+                let slot = if kb > 0 {
+                    (r.next_u32() % kb) as u16
                 } else {
-                    ALLOC as u64
+                    (r.next_u32() % 3) as u16
                 };
-                put32(c, CFG + CFG_NEW_LO, ptr as u32);
-                put32(c, CFG + CFG_NEW_HI, (ptr >> 32) as u32);
-                let unwind = if seed % 7 == 6 {
-                    (seed / 7) % 92
+                put16(c, e + BOLT_SLOT, slot);
+                let key = if i == 1 {
+                    kb_key
                 } else {
-                    NEVER
+                    keys[((i + seed / 8) % 8) as usize]
                 };
-                put32(c, CFG + CFG_UNWIND_AT, unwind);
-                put32(c, DB + DB_ENTRIES, ENTRIES);
-                let n = match seed % 8 {
-                    0 => 0i32,
-                    1 => -2,
-                    2 => 1,
-                    3 => 2,
-                    4 => 5,
-                    5 => 8,
-                    6 => 3,
-                    _ => 6,
-                };
-                put32(c, DB + DB_COUNT, n as u32);
-                put32(c, DB + DB_BUF, r.next_u32());
-                for i in 0..(0x400u32 / 4) {
-                    put32(c, ENTRIES + 4 * i, r.next_u32());
-                }
-                for i in 0..(0x1000u32 / 4) {
-                    put32(c, ALLOC + 4 * i, r.next_u32());
-                }
-                let kb_key = kb as i16;
-                let keys: [i16; 8] = [-1, kb_key, 1, 2, 2, 0, 3, -1];
-                for i in 0..8u32 {
-                    let e = ENTRIES + BOLT_STRIDE * i;
-                    let group = ((seed as u32 + i * 7) % 30) as u8;
-                    put8(c, e + BOLT_GROUP, group);
-                    let slot = if kb > 0 {
-                        (r.next_u32() % kb) as u16
-                    } else {
-                        (r.next_u32() % 3) as u16
-                    };
-                    put16(c, e + BOLT_SLOT, slot);
-                    let key = if i == 1 {
-                        kb_key
-                    } else {
-                        keys[((i + seed / 8) % 8) as usize]
-                    };
-                    put16(c, e + BOLT_KEY, key as u16);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | DB as u64;
-            },
-        );
+                put16(c, e + BOLT_KEY, key as u16);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | DB as u64;
+        });
     }
 
     // --- Bolt field setters. --------------------------------------------------------------------
@@ -1384,56 +1350,31 @@ mod tests {
         c.g[A3][0] = high_bits(&mut r, seed + 3) | (0x1234u64 + seed as u64);
     }
 
-    pair!(
-        old_set_bolt_field10,
-        new_set_bolt_field10,
-        ssx3_ee::s01::f_0014c548__generated,
-        a_bolts_set_bolt_field10
-    );
+    pair!(new_set_bolt_field10, a_bolts_set_bolt_field10);
 
     #[test]
     fn bolts_set_bolt_field10_boundary() {
-        fakes::boundary(
-            old_set_bolt_field10,
-            new_set_bolt_field10,
-            120,
-            &|c, seed| {
-                setup_bolt_field(c, seed, 0x0014_c548);
-            },
-        );
+        fakes::boundary(new_set_bolt_field10, 120, &|c, seed| {
+            setup_bolt_field(c, seed, 0x0014_c548);
+        });
     }
 
-    pair!(
-        old_set_bolt_field1,
-        new_set_bolt_field1,
-        ssx3_ee::s01::f_0014c590__generated,
-        a_bolts_set_bolt_field1
-    );
+    pair!(new_set_bolt_field1, a_bolts_set_bolt_field1);
 
     #[test]
     fn bolts_set_bolt_field1_boundary() {
-        fakes::boundary(old_set_bolt_field1, new_set_bolt_field1, 120, &|c, seed| {
+        fakes::boundary(new_set_bolt_field1, 120, &|c, seed| {
             setup_bolt_field(c, seed, 0x0014_c590);
         });
     }
 
-    pair!(
-        old_set_bolt_field_0c,
-        new_set_bolt_field_0c,
-        ssx3_ee::s01::f_0014c5d8__generated,
-        a_bolts_set_bolt_field_0c
-    );
+    pair!(new_set_bolt_field_0c, a_bolts_set_bolt_field_0c);
 
     #[test]
     fn bolts_set_bolt_field_0c_boundary() {
-        fakes::boundary(
-            old_set_bolt_field_0c,
-            new_set_bolt_field_0c,
-            120,
-            &|c, seed| {
-                setup_bolt_field(c, seed, 0x0014_c5d8);
-            },
-        );
+        fakes::boundary(new_set_bolt_field_0c, 120, &|c, seed| {
+            setup_bolt_field(c, seed, 0x0014_c5d8);
+        });
     }
 
     // --- Bolts_FindTable2Entries_Wrapper. -------------------------------------------------------
@@ -1442,38 +1383,31 @@ mod tests {
     // callee call. Not reached: none.
 
     pair!(
-        old_find_table2_entries_wrapper,
         new_find_table2_entries_wrapper,
-        ssx3_ee::s01::f_0014daa0__generated,
         a_bolts_find_table2_entries_wrapper
     );
 
     #[test]
     fn bolts_find_table2_entries_wrapper_boundary() {
-        fakes::boundary(
-            old_find_table2_entries_wrapper,
-            new_find_table2_entries_wrapper,
-            96,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x14daa0, 0);
-                clear_cfg(c);
-                arm(c);
-                c.pc = 0x0014_daa0;
-                let lo = r.next_u32();
-                let hi = r.next_u32();
-                put32(c, CFG + CFG_T2_LO, lo);
-                put32(c, CFG + CFG_T2_HI, hi);
-                put32(
-                    c,
-                    CFG + CFG_UNWIND_AT,
-                    if seed % 8 == 7 { 0 } else { NEVER },
-                );
-                c.g[A0][0] = high_bits(&mut r, seed) | DB as u64;
-                c.g[A1][0] = high_bits(&mut r, seed + 1) | (seed % 4) as u64;
-                c.g[A2][0] = high_bits(&mut r, seed + 2) | (seed % 5) as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_find_table2_entries_wrapper, 96, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x14daa0, 0);
+            clear_cfg(c);
+            arm(c);
+            c.pc = 0x0014_daa0;
+            let lo = r.next_u32();
+            let hi = r.next_u32();
+            put32(c, CFG + CFG_T2_LO, lo);
+            put32(c, CFG + CFG_T2_HI, hi);
+            put32(
+                c,
+                CFG + CFG_UNWIND_AT,
+                if seed % 8 == 7 { 0 } else { NEVER },
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | DB as u64;
+            c.g[A1][0] = high_bits(&mut r, seed + 1) | (seed % 4) as u64;
+            c.g[A2][0] = high_bits(&mut r, seed + 2) | (seed % 5) as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- Bolts_FindTable2Entries. ---------------------------------------------------------------
@@ -1485,17 +1419,11 @@ mod tests {
     // the first field while entries are read through the reloaded entries pointer). Not reached:
     // event unwind (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_find_table2_entries,
-        new_find_table2_entries,
-        ssx3_ee::s01::f_0014dac0__generated,
-        a_bolts_find_table2_entries
-    );
+    pair!(new_find_table2_entries, a_bolts_find_table2_entries);
 
     #[test]
     fn bolts_find_table2_entries_boundary() {
         fakes::boundary_mapped(
-            old_find_table2_entries,
             new_find_table2_entries,
             240,
             &|c, seed| {

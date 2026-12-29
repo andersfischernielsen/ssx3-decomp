@@ -957,11 +957,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintreward_5`).
@@ -1058,7 +1056,7 @@ mod tests {
         ($name:ident, $c:ident, $shard:ident, $gen:ident, $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 if check_unwind($c) {
                     return;
@@ -1217,131 +1215,107 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0014_bdb8, fake_bolts_get_db, prev_cell(fake_bolts_get_db));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014BDB8),
-                fake_bolts_get_db,
-                prev_cell(fake_bolts_get_db),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D988),
+                0x0014_d988,
                 fake_bolts_get_char_bolt_count,
                 prev_cell(fake_bolts_get_char_bolt_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D998),
+                0x0014_d998,
                 fake_bolts_get_char_bolts,
                 prev_cell(fake_bolts_get_char_bolts),
             );
+            hook(0x0031_77f0, fake_bx_rand, prev_cell(fake_bx_rand));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
-                fake_bx_rand,
-                prev_cell(fake_bx_rand),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
+                0x0014_a0e0,
                 fake_get_rider_profile,
                 prev_cell(fake_get_rider_profile),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_rider_character,
                 prev_cell(fake_get_rider_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+                0x0014_dc80,
                 fake_library_get_instance,
                 prev_cell(fake_library_get_instance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_library_get_interface,
                 prev_cell(fake_library_get_interface),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001573F0),
+                0x0015_73f0,
                 fake_reward_set_bit,
                 prev_cell(fake_reward_set_bit),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A478),
+                0x0015_a478,
                 fake_get_rewards_file,
                 prev_cell(fake_get_rewards_file),
             );
+            hook(0x0015_0b48, fake_spend_money, prev_cell(fake_spend_money));
+            hook(0x0015_0928, fake_get_money, prev_cell(fake_get_money));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150B48),
-                fake_spend_money,
-                prev_cell(fake_spend_money),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150928),
-                fake_get_money,
-                prev_cell(fake_get_money),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001509C0),
+                0x0015_09c0,
                 fake_get_total_earned,
                 prev_cell(fake_get_total_earned),
             );
+            hook(0x0015_0a90, fake_add_money, prev_cell(fake_add_money));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150A90),
-                fake_add_money,
-                prev_cell(fake_add_money),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158BE0),
+                0x0015_8be0,
                 fake_get_next_points_threshold,
                 prev_cell(fake_get_next_points_threshold),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157BF0),
+                0x0015_7bf0,
                 fake_is_peak_goal_complete,
                 prev_cell(fake_is_peak_goal_complete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00159170),
+                0x0015_9170,
                 fake_grant_medal_reward,
                 prev_cell(fake_grant_medal_reward),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001589B0),
+                0x0015_89b0,
                 fake_get_collectible_tier,
                 prev_cell(fake_get_collectible_tier),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158A50),
+                0x0015_8a50,
                 fake_get_mission_tier,
                 prev_cell(fake_get_mission_tier),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158910),
+                0x0015_8910,
                 fake_get_event_best_place,
                 prev_cell(fake_get_event_best_place),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00156A60),
+                0x0015_6a60,
                 fake_is_better_place,
                 prev_cell(fake_is_better_place),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015AD58),
+                0x0015_ad58,
                 fake_rewards_file_load,
                 prev_cell(fake_rewards_file_load),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157210),
+                0x0015_7210,
                 fake_get_reward_type_count,
                 prev_cell(fake_get_reward_type_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157518),
+                0x0015_7518,
                 fake_count_unlocked,
                 prev_cell(fake_count_unlocked),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00159818),
-                fake_add_points,
-                prev_cell(fake_add_points),
-            );
+            hook(0x0015_9818, fake_add_points, prev_cell(fake_add_points));
         });
     }
 
@@ -1360,13 +1334,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                if c.pc == c.g[RA][0] as u32 {
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
-            }
+        ($new:ident, $adm:expr) => {
             fn $new(c: &mut Cpu) {
                 ($adm)(c);
                 if c.pc == c.g[RA][0] as u32 {
@@ -1452,16 +1420,11 @@ mod tests {
     // the second `count <= 0` check (the count was already tested before the first loop), and
     // event back-edge delivery (the 60 Hz fixtures never make an event due).
 
-    pair!(
-        old_flag800,
-        new_flag800,
-        ssx3_ee::s01::f_00156ee0__generated,
-        a_be_reward_int_pick_random_bolt_flag800
-    );
+    pair!(new_flag800, a_be_reward_int_pick_random_bolt_flag800);
 
     #[test]
     fn be_reward_int_pick_random_bolt_flag800_boundary() {
-        fakes::boundary(old_flag800, new_flag800, 32, &|c, seed| {
+        fakes::boundary(new_flag800, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_6ee0);
             let profile = (seed % 3) as u32;
             let char_low = 1 + (seed / 3) % 4;
@@ -1530,12 +1493,7 @@ mod tests {
     // at call positions 0..4. Not reached: event back-edge delivery (the 60 Hz fixtures never
     // make an event due).
 
-    pair!(
-        old_peak_gold,
-        new_peak_gold,
-        ssx3_ee::s01::f_00157920__generated,
-        a_be_reward_int_is_peak_gold_complete
-    );
+    pair!(new_peak_gold, a_be_reward_int_is_peak_gold_complete);
 
     fn write_medals_entry(c: &mut Cpu, tier: u32, row: u32, col: u32, track: u8, kind: u8) {
         let at = MEDALS_INFO
@@ -1548,7 +1506,7 @@ mod tests {
 
     #[test]
     fn be_reward_int_is_peak_gold_complete_boundary() {
-        fakes::boundary(old_peak_gold, new_peak_gold, 48, &|c, seed| {
+        fakes::boundary(new_peak_gold, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_7920);
             let scenario = seed % 10;
             let tier_low = (seed % 3) as u32;
@@ -1657,16 +1615,11 @@ mod tests {
     // price; price <= 0 (no multiply) and > 0 (* 10); callee unwind at call positions 0..5.
     // Not reached: event checks (none in this function).
 
-    pair!(
-        old_unlock_video,
-        new_unlock_video,
-        ssx3_ee::s01::f_00158470__generated,
-        a_be_reward_int_unlock_video
-    );
+    pair!(new_unlock_video, a_be_reward_int_unlock_video);
 
     #[test]
     fn be_reward_int_unlock_video_boundary() {
-        fakes::boundary(old_unlock_video, new_unlock_video, 48, &|c, seed| {
+        fakes::boundary(new_unlock_video, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_8470);
             let profile = high_bits(&mut r, seed + 1) | (1 + seed % 4) as u64;
             let character = high_bits(&mut r, seed + 2) | (1 + (seed / 4) % 8) as u64;
@@ -1738,16 +1691,11 @@ mod tests {
     // event checks (none) and a biased negative index's far-before-table read (fixture keeps
     // the index at 10..14, the only reachable game cases).
 
-    pair!(
-        old_unlock_rider,
-        new_unlock_rider,
-        ssx3_ee::s01::f_00158618__generated,
-        a_be_reward_int_unlock_rider_item
-    );
+    pair!(new_unlock_rider, a_be_reward_int_unlock_rider_item);
 
     #[test]
     fn be_reward_int_unlock_rider_item_boundary() {
-        fakes::boundary(old_unlock_rider, new_unlock_rider, 48, &|c, seed| {
+        fakes::boundary(new_unlock_rider, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_8618);
             let profile = high_bits(&mut r, seed + 1) | (1 + seed % 4) as u64;
             let character = high_bits(&mut r, seed + 2) | (1 + (seed / 4) % 8) as u64;
@@ -1817,52 +1765,42 @@ mod tests {
     // lanes forwarded to AddPoints, whole AddPoints `v0` returned, callee unwind at each of the
     // three call positions 0..2. Not reached: none (no other branches).
 
-    pair!(
-        old_add_points_rider,
-        new_add_points_rider,
-        ssx3_ee::s01::f_001597b0__generated,
-        a_be_reward_int_add_points_for_rider
-    );
+    pair!(new_add_points_rider, a_be_reward_int_add_points_for_rider);
 
     #[test]
     fn be_reward_int_add_points_for_rider_boundary() {
-        fakes::boundary(
-            old_add_points_rider,
-            new_add_points_rider,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_97b0);
-                put_cfg64(
-                    c,
-                    CFG_PROFILE,
-                    high_bits(&mut r, seed + 1) | (seed % 4 + 1) as u64,
-                );
-                put_cfg64(
-                    c,
-                    CFG_CHARACTER,
-                    high_bits(&mut r, seed + 2) | (seed / 4 % 8 + 1) as u64,
-                );
-                put_cfg64(
-                    c,
-                    CFG_ADD_POINTS_RET,
-                    high_bits(&mut r, seed + 3) | (0x300 + seed) as u64,
-                );
-                put32(
-                    c,
-                    CFG_UNWIND,
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 2,
-                        _ => u32::MAX,
-                    },
-                );
-                c.g[A0][0] = high_bits(&mut r, seed + 4) | (F + 0x900) as u64;
-                c.g[A1][0] = high_bits(&mut r, seed + 5) | (seed % 8 + 1) as u64;
-                c.g[A2][0] = high_bits(&mut r, seed + 6) | (seed as u64 * 37);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_add_points_rider, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_97b0);
+            put_cfg64(
+                c,
+                CFG_PROFILE,
+                high_bits(&mut r, seed + 1) | (seed % 4 + 1) as u64,
+            );
+            put_cfg64(
+                c,
+                CFG_CHARACTER,
+                high_bits(&mut r, seed + 2) | (seed / 4 % 8 + 1) as u64,
+            );
+            put_cfg64(
+                c,
+                CFG_ADD_POINTS_RET,
+                high_bits(&mut r, seed + 3) | (0x300 + seed) as u64,
+            );
+            put32(
+                c,
+                CFG_UNWIND,
+                match seed % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    _ => u32::MAX,
+                },
+            );
+            c.g[A0][0] = high_bits(&mut r, seed + 4) | (F + 0x900) as u64;
+            c.g[A1][0] = high_bits(&mut r, seed + 5) | (seed % 8 + 1) as u64;
+            c.g[A2][0] = high_bits(&mut r, seed + 6) | (seed as u64 * 37);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 6. BERewardInt_AddPoints. -------------------------------------------------------------
@@ -1874,16 +1812,11 @@ mod tests {
     // non-canonical AddMoney `v0` returned on the early path and 0 on the big path; callee unwind
     // at call positions 0..6. Not reached: event back-edge delivery (60 Hz fixtures).
 
-    pair!(
-        old_add_points,
-        new_add_points,
-        ssx3_ee::s01::f_00159818__generated,
-        a_be_reward_int_add_points
-    );
+    pair!(new_add_points, a_be_reward_int_add_points);
 
     #[test]
     fn be_reward_int_add_points_boundary() {
-        fakes::boundary(old_add_points, new_add_points, 48, &|c, seed| {
+        fakes::boundary(new_add_points, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_9818);
             let scenario = seed % 12;
             let threshold_word: u32;
@@ -1971,11 +1904,6 @@ mod tests {
     // exhaustion through 4 rows and i through 3 tiers returning -1; match at first/middle/last
     // entry. Not reached: event back-edge delivery (60 Hz fixtures) and integer wrap of j.
 
-    fn old_find_tier(c: &mut Cpu) {
-        ssx3_ee::s01::f_0015a3b8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_find_tier(c: &mut Cpu) {
         a_be_reward_int_find_requirement_tier(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1984,7 +1912,6 @@ mod tests {
     #[test]
     fn be_reward_int_find_requirement_tier_boundary() {
         fakes::boundary_mapped(
-            old_find_tier,
             new_find_tier,
             64,
             &|c, seed| {
@@ -2056,16 +1983,11 @@ mod tests {
     // Branches reached: the single RewardsFile_Load call with the object pointer and flag 1,
     // its whole 64-bit answer returned, and callee unwind at call position 0. Not reached: none.
 
-    pair!(
-        old_load_rewards,
-        new_load_rewards,
-        ssx3_ee::s01::f_00156a10__generated,
-        a_be_reward_int_load_rewards_file
-    );
+    pair!(new_load_rewards, a_be_reward_int_load_rewards_file);
 
     #[test]
     fn be_reward_int_load_rewards_file_boundary() {
-        fakes::boundary(old_load_rewards, new_load_rewards, 16, &|c, seed| {
+        fakes::boundary(new_load_rewards, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_6a10);
             put_cfg64(
                 c,
@@ -2085,16 +2007,11 @@ mod tests {
     // ids); callee unwind at call positions 0..4. Not reached: the second `count <= 0` check,
     // event back-edge unwinds (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_pick_bolt,
-        new_pick_bolt,
-        ssx3_ee::s01::f_00156c70__generated,
-        a_be_reward_int_pick_random_bolt
-    );
+    pair!(new_pick_bolt, a_be_reward_int_pick_random_bolt);
 
     #[test]
     fn be_reward_int_pick_random_bolt_boundary() {
-        fakes::boundary(old_pick_bolt, new_pick_bolt, 48, &|c, seed| {
+        fakes::boundary(new_pick_bolt, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_6c70);
             let profile = (seed % 3) as u32;
             let char_low = 1 + (seed / 3) % 4;
@@ -2171,12 +2088,7 @@ mod tests {
     // 2^28 bytes of bits) and event back-edge delivery (the 60 Hz fixtures never make an event
     // due).
 
-    pair!(
-        old_locked_reward,
-        new_locked_reward,
-        ssx3_ee::s01::f_00157080__generated,
-        a_be_reward_int_pick_random_locked_reward
-    );
+    pair!(new_locked_reward, a_be_reward_int_pick_random_locked_reward);
 
     const LOCKED_TABLE: [u32; 5] = [
         LOCKED_CASE_COLLECT,
@@ -2188,7 +2100,7 @@ mod tests {
 
     #[test]
     fn be_reward_int_pick_random_locked_reward_boundary() {
-        fakes::boundary(old_locked_reward, new_locked_reward, 48, &|c, seed| {
+        fakes::boundary(new_locked_reward, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_7080);
             let profile = seed % 3;
             let char_low = 1 + (seed / 3) % 4;

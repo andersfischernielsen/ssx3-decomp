@@ -962,7 +962,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row `quadtree_6`).
@@ -1073,11 +1072,7 @@ mod tests {
 
     fn fake_ustr_n_cmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ustr_n_cmp),
-                ssx3_ee::s14::f_003dbdd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_ustr_n_cmp));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1104,11 +1099,7 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_sprintf));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1121,11 +1112,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s06::f_002523a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         let a0 = c.g[A0][0];
         note(c, J_MEMFREE, &[a0]);
@@ -1136,11 +1123,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         note(c, J_NEW, &args);
@@ -1151,11 +1134,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_copy));
         }
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0]];
         note(c, J_MEMCOPY, &args);
@@ -1166,11 +1145,7 @@ mod tests {
 
     fn fake_timer_gettick(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_timer_gettick),
-                ssx3_ee::s14::f_003e4e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_timer_gettick));
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         c.g[V1][0] = 0;
@@ -1179,11 +1154,7 @@ mod tests {
 
     fn fake_game_link_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_link_alloc),
-                ssx3_ee::s08::f_002c28c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_link_alloc));
         }
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0]];
         note(c, J_ALLOC, &args);
@@ -1202,11 +1173,7 @@ mod tests {
 
     fn fake_game_link_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_link_free),
-                ssx3_ee::s08::f_002c28f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_link_free));
         }
         let a0 = c.g[A0][0];
         note(c, J_FREE, &[a0]);
@@ -1220,11 +1187,7 @@ mod tests {
 
     fn fake_mutex_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_lock),
-                ssx3_ee::s14::f_003e5700__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_lock));
         }
         let a0 = c.g[A0][0];
         note(c, J_LOCK, &[a0]);
@@ -1238,11 +1201,7 @@ mod tests {
 
     fn fake_mutex_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_unlock),
-                ssx3_ee::s14::f_003e5760__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_unlock));
         }
         let a0 = c.g[A0][0];
         note(c, J_LOCK, &[a0]);
@@ -1256,11 +1215,7 @@ mod tests {
 
     fn fake_resize_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_resize_block),
-                ssx3_ee::s10::f_00319bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_resize_block));
         }
         let args = [c.g[A0][0], c.g[A1][0]];
         note(c, J_RESIZE, &args);
@@ -1274,11 +1229,7 @@ mod tests {
 
     fn fake_thread_createparam(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_thread_createparam),
-                ssx3_ee::s14::f_003e50c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_thread_createparam));
         }
         let args = [
             c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0],
@@ -1296,11 +1247,7 @@ mod tests {
 
     fn fake_thread_yield(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_thread_yield),
-                ssx3_ee::s14::f_003e5398__generated,
-            );
+            return fall_back(c, prev_cell(fake_thread_yield));
         }
         let args = [
             c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0], c.g[T2][0],
@@ -1314,11 +1261,7 @@ mod tests {
 
     fn fake_mutex_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_create),
-                ssx3_ee::s14::f_003e5698__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_create));
         }
         let a0 = c.g[A0][0];
         note(c, J_MUTEX, &[a0]);
@@ -1328,79 +1271,38 @@ mod tests {
     }
 
     fn install() {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x003d_bdd0, fake_ustr_n_cmp, prev_cell(fake_ustr_n_cmp));
+            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
+            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DBDD0),
-                fake_ustr_n_cmp,
-                prev_cell(fake_ustr_n_cmp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-                prev_cell(fake_sprintf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002523A8),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E4E98),
+                0x003e_4e98,
                 fake_timer_gettick,
                 prev_cell(fake_timer_gettick),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C28C0),
+                0x002c_28c0,
                 fake_game_link_alloc,
                 prev_cell(fake_game_link_alloc),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C28F8),
+                0x002c_28f8,
                 fake_game_link_free,
                 prev_cell(fake_game_link_free),
             );
+            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
+            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
+            hook(0x0031_9bd8, fake_resize_block, prev_cell(fake_resize_block));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-                fake_mutex_lock,
-                prev_cell(fake_mutex_lock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-                fake_mutex_unlock,
-                prev_cell(fake_mutex_unlock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319BD8),
-                fake_resize_block,
-                prev_cell(fake_resize_block),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E50C8),
+                0x003e_50c8,
                 fake_thread_createparam,
                 prev_cell(fake_thread_createparam),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5398),
-                fake_thread_yield,
-                prev_cell(fake_thread_yield),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5698),
-                fake_mutex_create,
-                prev_cell(fake_mutex_create),
-            );
+            hook(0x003e_5398, fake_thread_yield, prev_cell(fake_thread_yield));
+            hook(0x003e_5698, fake_mutex_create, prev_cell(fake_mutex_create));
         });
     }
 
@@ -1415,12 +1317,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:path) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1430,10 +1327,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:path) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1445,16 +1339,11 @@ mod tests {
     // (mismatch and needle longer than haystack), whole incoming pointer lanes on the first
     // call, then sign-extended pointer/index increments.
 
-    pair_u64!(
-        old_find,
-        new_find,
-        ssx3_ee::s14::f_003dbd18__generated,
-        a_u_str_find
-    );
+    pair_u64!(new_find, a_u_str_find);
 
     #[test]
     fn u_str_find_boundary() {
-        fakes::boundary(old_find, new_find, 64, &|c, seed| {
+        fakes::boundary(new_find, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FIND);
             let shape = seed % 8;
             let (hay, needle) = match shape {
@@ -1484,16 +1373,11 @@ mod tests {
     // Branches: equal, first difference, late difference, prefix, empty strings, whole 64-bit
     // pointer lanes forwarded to UStr_NCmp with max 0x7fffffff.
 
-    pair_u64!(
-        old_cmp,
-        new_cmp,
-        ssx3_ee::s14::f_003dbdb0__generated,
-        a_u_str_cmp
-    );
+    pair_u64!(new_cmp, a_u_str_cmp);
 
     #[test]
     fn u_str_cmp_boundary() {
-        fakes::boundary(old_cmp, new_cmp, 48, &|c, seed| {
+        fakes::boundary(new_cmp, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CMP);
             let mode = seed % 6;
             let (a, b) = match mode {
@@ -1521,17 +1405,11 @@ mod tests {
     // lhs/rhs; empty strings; max boundary one past/at the difference; noncanonical pointers and
     // max lanes. The event-due unwind path is not reached by this 60 Hz fixture.
 
-    pair_u64!(
-        old_ncmp,
-        new_ncmp,
-        ssx3_ee::s14::f_003dbdd0__generated,
-        a_u_str_n_cmp
-    );
+    pair_u64!(new_ncmp, a_u_str_n_cmp);
 
     #[test]
     fn u_str_n_cmp_boundary() {
         fakes::boundary_mapped(
-            old_ncmp,
             new_ncmp,
             96,
             &|c, seed| {
@@ -1576,16 +1454,11 @@ mod tests {
     // Branches: empty source, short/medium copies, destination prefill, whole incoming pointer
     // lanes forwarded to UStr_NCpy with max 0x7fffffff.
 
-    pair_u64!(
-        old_cpy,
-        new_cpy,
-        ssx3_ee::s14::f_003dbe20__generated,
-        a_u_str_cpy
-    );
+    pair_u64!(new_cpy, a_u_str_cpy);
 
     #[test]
     fn u_str_cpy_boundary() {
-        fakes::boundary(old_cpy, new_cpy, 48, &|c, seed| {
+        fakes::boundary(new_cpy, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CPY);
             let len = seed % 20;
             let s: Vec<u16> = (0..len)
@@ -1606,17 +1479,11 @@ mod tests {
     // Leaf (boundary_mapped). Branches: max zero/negative (nothing copied), empty source, max
     // shorter than / equal to / longer than source, NUL terminator written, whole max compare.
 
-    pair_u64!(
-        old_ncpy,
-        new_ncpy,
-        ssx3_ee::s14::f_003dbe40__generated,
-        a_u_str_n_cpy
-    );
+    pair_u64!(new_ncpy, a_u_str_n_cpy);
 
     #[test]
     fn u_str_n_cpy_boundary() {
         fakes::boundary_mapped(
-            old_ncpy,
             new_ncpy,
             64,
             &|c, seed| {
@@ -1649,17 +1516,11 @@ mod tests {
     // Leaf (boundary_mapped). Branches: empty source, short/long strings, high bytes, terminator,
     // whole 64-bit destination/source lanes.
 
-    pair_u64!(
-        old_from_ascii,
-        new_from_ascii,
-        ssx3_ee::s14::f_003dbe90__generated,
-        a_u_str_from_ascii
-    );
+    pair_u64!(new_from_ascii, a_u_str_from_ascii);
 
     #[test]
     fn u_str_from_ascii_boundary() {
         fakes::boundary_mapped(
-            old_from_ascii,
             new_from_ascii,
             48,
             &|c, seed| {
@@ -1691,16 +1552,11 @@ mod tests {
     // Branches: empty format, literal text, %1/%2 substitution, both mixed, %x copied, trailing
     // `%`, incoming a3 ignored and cleared; real UStr_SubstituteArgs/UStr_Cpy/UStr_Len run.
 
-    pair_u64!(
-        old_sub_wrap,
-        new_sub_wrap,
-        ssx3_ee::s14::f_003dbed0__generated,
-        a_u_str_substitute_args_wrapper
-    );
+    pair_u64!(new_sub_wrap, a_u_str_substitute_args_wrapper);
 
     #[test]
     fn u_str_substitute_args_wrapper_boundary() {
-        fakes::boundary(old_sub_wrap, new_sub_wrap, 40, &|c, seed| {
+        fakes::boundary(new_sub_wrap, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SUB_WRAP);
             let fmts = [
                 "score ",
@@ -1730,16 +1586,11 @@ mod tests {
     // Branches: empty format, literal text, %1/%2 substitution, mixed, other %x copied, trailing
     // `%`; whole incoming destination/argument lanes and real UStr_Cpy/UStr_Len calls.
 
-    pair_u64!(
-        old_sub,
-        new_sub,
-        ssx3_ee::s14::f_003dbef0__generated,
-        a_u_str_substitute_args
-    );
+    pair_u64!(new_sub, a_u_str_substitute_args);
 
     #[test]
     fn u_str_substitute_args_boundary() {
-        fakes::boundary(old_sub, new_sub, 48, &|c, seed| {
+        fakes::boundary(new_sub, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SUB);
             let fmts = [
                 "score ",
@@ -1770,17 +1621,11 @@ mod tests {
     // single/multi-digit values, 32-bit max/sign-bit/random values, backwards writing into the
     // pre-filled destination, digits table read.
 
-    pair_u64!(
-        old_fmt_uint,
-        new_fmt_uint,
-        ssx3_ee::s14::f_003dbfd8__generated,
-        a_u_str_format_u_int
-    );
+    pair_u64!(new_fmt_uint, a_u_str_format_u_int);
 
     #[test]
     fn u_str_format_u_int_boundary() {
         fakes::boundary_mapped(
-            old_fmt_uint,
             new_fmt_uint,
             64,
             &|c, seed| {
@@ -1818,16 +1663,11 @@ mod tests {
     // (positive high word keeps the whole lane; negative sign-extends the negated low word);
     // forwards all four lanes to UStr_FormatUInt.
 
-    pair_u64!(
-        old_fmt_int,
-        new_fmt_int,
-        ssx3_ee::s14::f_003dc038__generated,
-        a_u_str_format_int
-    );
+    pair_u64!(new_fmt_int, a_u_str_format_int);
 
     #[test]
     fn u_str_format_int_boundary() {
-        fakes::boundary(old_fmt_int, new_fmt_int, 48, &|c, seed| {
+        fakes::boundary(new_fmt_int, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FMT_INT);
             put_digits(c);
             let value: u64 = match seed % 8 {
@@ -1856,17 +1696,11 @@ mod tests {
     // invalid digit (upper-case/letter), lone backslash, `\x` NUL, backslash not followed by x,
     // trailing backslash/x, high bytes; terminator written.
 
-    pair_u64!(
-        old_from_esc,
-        new_from_esc,
-        ssx3_ee::s14::f_003dca40__generated,
-        a_u_str_from_escaped_ascii
-    );
+    pair_u64!(new_from_esc, a_u_str_from_escaped_ascii);
 
     #[test]
     fn u_str_from_escaped_ascii_boundary() {
         fakes::boundary_mapped(
-            old_from_esc,
             new_from_esc,
             64,
             &|c, seed| {
@@ -1913,16 +1747,11 @@ mod tests {
     // lone backslash and backslash not followed by x (byte copy); destination byte prefill; the
     // gated sprintf fake journals each call's destination/format/unit.
 
-    pair_u64!(
-        old_to_esc,
-        new_to_esc,
-        ssx3_ee::s14::f_003dcb20__generated,
-        a_u_str_to_escaped_ascii
-    );
+    pair_u64!(new_to_esc, a_u_str_to_escaped_ascii);
 
     #[test]
     fn u_str_to_escaped_ascii_boundary() {
-        fakes::boundary(old_to_esc, new_to_esc, 48, &|c, seed| {
+        fakes::boundary(new_to_esc, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_TO_ESC);
             let srcs: &[&[u16]] = &[
                 &[0x41, 0x42, 0x43],
@@ -1950,16 +1779,11 @@ mod tests {
     // Branches: none; whole v0 from TIMER_gettick passes back (zero/high-bit/negative values).
     // Argument registers are zeroed so the ignored incoming lanes are not part of the fixture.
 
-    pair_u64!(
-        old_get_ticks,
-        new_get_ticks,
-        ssx3_ee::s08::f_002c28a0__generated,
-        a_game_link_get_ticks
-    );
+    pair_u64!(new_get_ticks, a_game_link_get_ticks);
 
     #[test]
     fn game_link_get_ticks_boundary() {
-        fakes::boundary(old_get_ticks, new_get_ticks, 32, &|c, seed| {
+        fakes::boundary(new_get_ticks, 32, &|c, seed| {
             let _r = prepare(c, seed, ENTRY_GET_TICKS);
             put64(
                 c,
@@ -1982,16 +1806,11 @@ mod tests {
     // forwarded to operator new; whole high-bit answer returned; operator new fake journals all
     // four lanes.
 
-    pair_u64!(
-        old_alloc,
-        new_alloc,
-        ssx3_ee::s08::f_002c28c0__generated,
-        a_game_link_alloc
-    );
+    pair_u64!(new_alloc, a_game_link_alloc);
 
     #[test]
     fn game_link_alloc_boundary() {
-        fakes::boundary(old_alloc, new_alloc, 32, &|c, seed| {
+        fakes::boundary(new_alloc, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_ALLOC);
             put64(
                 c,
@@ -2019,16 +1838,11 @@ mod tests {
     // Branches: MEM_Free answer 0 / positive / high-bit / negative all map to 0 or 1; whole
     // incoming pointer lane forwarded to MEM_Free.
 
-    pair_u64!(
-        old_free,
-        new_free,
-        ssx3_ee::s08::f_002c28f8__generated,
-        a_game_link_free
-    );
+    pair_u64!(new_free, a_game_link_free);
 
     #[test]
     fn game_link_free_boundary() {
-        fakes::boundary(old_free, new_free, 32, &|c, seed| {
+        fakes::boundary(new_free, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FREE);
             put64(
                 c,
@@ -2046,16 +1860,11 @@ mod tests {
     // Branches: none; all three whole incoming lanes forwarded to EA_MemCopy and the whole dst
     // lane returned.
 
-    pair_u64!(
-        old_mem_copy,
-        new_mem_copy,
-        ssx3_ee::s08::f_002c2918__generated,
-        a_game_link_mem_copy
-    );
+    pair_u64!(new_mem_copy, a_game_link_mem_copy);
 
     #[test]
     fn game_link_mem_copy_boundary() {
-        fakes::boundary(old_mem_copy, new_mem_copy, 32, &|c, seed| {
+        fakes::boundary(new_mem_copy, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_MEM_COPY);
             c.g[A0][0] = high_bits(&mut r, seed) | DST as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 3) | SRC as u64;
@@ -2069,16 +1878,11 @@ mod tests {
     // returns 0; nonzero size locks/resizes/unlocks; whole 64-bit block/size compares; high-bit
     // returns from alloc and resize.
 
-    pair_u64!(
-        old_realloc,
-        new_realloc,
-        ssx3_ee::s08::f_002c2940__generated,
-        a_game_link_realloc
-    );
+    pair_u64!(new_realloc, a_game_link_realloc);
 
     #[test]
     fn game_link_realloc_boundary() {
-        fakes::boundary(old_realloc, new_realloc, 64, &|c, seed| {
+        fakes::boundary(new_realloc, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_REALLOC);
             put64(c, CFG_ALLOC_RET, 0xdead_beef_0000_2000);
             put64(c, CFG_ALLOC_N, 0);
@@ -2112,16 +1916,11 @@ mod tests {
     // first allocation returned with high bits, low-word stores/loads, sign-extended free args,
     // T0/T1 arguments (journaled by the gated fake).
 
-    pair_u64!(
-        old_create_thread,
-        new_create_thread,
-        ssx3_ee::s08::f_002c29d0__generated,
-        a_game_link_create_thread
-    );
+    pair_u64!(new_create_thread, a_game_link_create_thread);
 
     #[test]
     fn game_link_create_thread_boundary() {
-        fakes::boundary(old_create_thread, new_create_thread, 48, &|c, seed| {
+        fakes::boundary(new_create_thread, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CREATE_THREAD);
             let thread_low = (F + 0x400) as u64;
             let thread: u64 = match seed % 4 {
@@ -2157,16 +1956,11 @@ mod tests {
     // Branches: self null, *self zero, *self nonzero (low/high/negative) with stack freed and
     // low word cleared, then self freed; whole self lane forwarded.
 
-    pair_void!(
-        old_destroy_thread,
-        new_destroy_thread,
-        ssx3_ee::s08::f_002c2aa8__generated,
-        a_game_link_destroy_thread
-    );
+    pair_void!(new_destroy_thread, a_game_link_destroy_thread);
 
     #[test]
     fn game_link_destroy_thread_boundary() {
-        fakes::boundary(old_destroy_thread, new_destroy_thread, 32, &|c, seed| {
+        fakes::boundary(new_destroy_thread, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_DESTROY_THREAD);
             let this = if seed % 8 == 0 {
                 0
@@ -2193,16 +1987,11 @@ mod tests {
     // Branches: none (tail wrapper); all eight incoming argument lanes and the whole callee v0
     // reach THREAD_yield / the caller; the gated fake journals all eight lanes to RAM.
 
-    pair_u64!(
-        old_yield,
-        new_yield,
-        ssx3_ee::s08::f_002c2b08__generated,
-        a_game_link_yield
-    );
+    pair_u64!(new_yield, a_game_link_yield);
 
     #[test]
     fn game_link_yield_boundary() {
-        fakes::boundary(old_yield, new_yield, 32, &|c, seed| {
+        fakes::boundary(new_yield, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_YIELD);
             put64(c, CFG_RET, full64(&mut r));
             for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
@@ -2216,16 +2005,11 @@ mod tests {
     // Branches: none; GameLink_Alloc returns null/normal/high-bit pointer, whole pointer passed
     // to MUTEX_create and returned whole.
 
-    pair_u64!(
-        old_create_mutex,
-        new_create_mutex,
-        ssx3_ee::s08::f_002c2b28__generated,
-        a_game_link_create_mutex
-    );
+    pair_u64!(new_create_mutex, a_game_link_create_mutex);
 
     #[test]
     fn game_link_create_mutex_boundary() {
-        fakes::boundary(old_create_mutex, new_create_mutex, 32, &|c, seed| {
+        fakes::boundary(new_create_mutex, 32, &|c, seed| {
             let _r = prepare(c, seed, ENTRY_CREATE_MUTEX);
             put64(
                 c,

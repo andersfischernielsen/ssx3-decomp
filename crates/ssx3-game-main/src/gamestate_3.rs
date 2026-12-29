@@ -741,7 +741,6 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -942,7 +941,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -951,7 +950,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1173,15 +1172,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                let ret_addr = c.g[RA][0] as u32;
-                ($oldf)(c);
-                if c.pc == ret_addr {
-                    let v = c.g[V0][0];
-                    c.bus.write64(RESULT, v);
-                }
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 let ret_addr = c.g[RA][0] as u32;
                 $adm(c);
@@ -1193,84 +1184,31 @@ mod tests {
         };
     }
 
+    pair!(new_countdown_enter, a_game_state_countdown_enter);
+    pair!(new_reset_overlay_enter, a_game_state_reset_overlay_enter);
+    pair!(new_reset_exit, a_game_state_reset_exit);
+    pair!(new_results_enter, a_game_state_results_enter);
+    pair!(new_countdown_load_state, a_game_state_countdown_load_state);
+    pair!(new_race_load_state, a_game_state_race_load_state);
     pair!(
-        old_countdown_enter,
-        new_countdown_enter,
-        ssx3_ee::s06::f_00234ad0__generated,
-        a_game_state_countdown_enter
-    );
-    pair!(
-        old_reset_overlay_enter,
-        new_reset_overlay_enter,
-        ssx3_ee::s06::f_00234f40__generated,
-        a_game_state_reset_overlay_enter
-    );
-    pair!(
-        old_reset_exit,
-        new_reset_exit,
-        ssx3_ee::s06::f_00235868__generated,
-        a_game_state_reset_exit
-    );
-    pair!(
-        old_results_enter,
-        new_results_enter,
-        ssx3_ee::s06::f_00236da0__generated,
-        a_game_state_results_enter
-    );
-    pair!(
-        old_countdown_load_state,
-        new_countdown_load_state,
-        ssx3_ee::s06::f_00234e00__generated,
-        a_game_state_countdown_load_state
-    );
-    pair!(
-        old_race_load_state,
-        new_race_load_state,
-        ssx3_ee::s06::f_00234ed8__generated,
-        a_game_state_race_load_state
-    );
-    pair!(
-        old_warp_to_event_load_state,
         new_warp_to_event_load_state,
-        ssx3_ee::s06::f_002361e8__generated,
         a_game_state_warp_to_event_load_state
     );
     pair!(
-        old_event_switch_load_load_state,
         new_event_switch_load_load_state,
-        ssx3_ee::s06::f_00236b18__generated,
         a_game_state_event_switch_load_load_state
     );
+    pair!(new_reset_ai_load_state, a_game_state_reset_ai_load_state);
     pair!(
-        old_reset_ai_load_state,
-        new_reset_ai_load_state,
-        ssx3_ee::s06::f_00236b90__generated,
-        a_game_state_reset_ai_load_state
-    );
-    pair!(
-        old_pre_race_menu_load_state,
         new_pre_race_menu_load_state,
-        ssx3_ee::s06::f_00236d80__generated,
         a_game_state_pre_race_menu_load_state
     );
+    pair!(new_results_load_state, a_game_state_results_load_state);
     pair!(
-        old_results_load_state,
-        new_results_load_state,
-        ssx3_ee::s06::f_00236ee8__generated,
-        a_game_state_results_load_state
-    );
-    pair!(
-        old_finish_cinematic_load_state,
         new_finish_cinematic_load_state,
-        ssx3_ee::s06::f_00236fc8__generated,
         a_game_state_finish_cinematic_load_state
     );
-    pair!(
-        old_input_sync_add_remote_pad,
-        new_input_sync_add_remote_pad,
-        ssx3_ee::s06::f_00237280__generated,
-        a_input_sync_add_remote_pad
-    );
+    pair!(new_input_sync_add_remote_pad, a_input_sync_add_remote_pad);
 
     // --- GameStateCountdown_Enter. ------------------------------------------------------------
     // Branches reached: comm present/absent; netplay flag clear/set; mode byte 4, 5, 6 (GotoNext
@@ -1281,7 +1219,7 @@ mod tests {
 
     #[test]
     fn game_state_countdown_enter_boundary() {
-        fakes::boundary(old_countdown_enter, new_countdown_enter, 112, &|c, seed| {
+        fakes::boundary(new_countdown_enter, 112, &|c, seed| {
             let mut r = prepare(c, seed, 0x0023_4ad0);
             seed_returns(c, &mut r, seed);
             put32(c, GAME_GP.wrapping_sub(GP_GAME), GAME);
@@ -1323,63 +1261,58 @@ mod tests {
 
     #[test]
     fn game_state_reset_overlay_enter_boundary() {
-        fakes::boundary(
-            old_reset_overlay_enter,
-            new_reset_overlay_enter,
-            84,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_4f40);
-                seed_returns(c, &mut r, seed);
-                put32(c, GAME_GP.wrapping_sub(GP_GAME), GAME);
-                put32(c, GAME + GM_REPLAY, REPLAY);
-                put32(c, GAME + GM_AI, AI);
-                put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
-                put32(c, APP + APP_GAME, GAME);
-                put32(c, GAME + GM_SECTION_MAN, SECTION);
-                put32(c, GAME_GP.wrapping_sub(GP_ENGINE), ENGINE);
-                put32(
-                    c,
-                    SECTION + SECTION_EVENT_INDEX,
-                    [0xffff_ffffu32, 0, 13, 14, 15, 16, 17][((seed / 2) % 7) as usize],
-                );
-                c.bus.write8(
-                    RACE_SETTINGS.wrapping_add(RACE_NETWORK),
-                    [0u8, 1, 0x80][(seed % 3) as usize],
-                );
-                put32(c, AI + AI_PLAYER0, PLAYER);
-                put32(c, PLAYER + PLAYER_RIDER, RIDER);
-                put32(c, RIDER + RIDER_VTABLE, VTABLE);
-                put16(
-                    c,
-                    VTABLE + RIDER_SLOT7_DELTA,
-                    [0u16, 8, (-8i16) as u16, 0x7fff, 0x8000][((seed / 10) % 5) as usize],
-                );
-                put32(c, VTABLE + RIDER_SLOT7_FN, FAKE);
-                put64(
-                    c,
-                    CFG + CFG_RET_145D38,
-                    [
-                        0u64,
-                        1,
-                        0x1_0000_0000,
-                        0xffff_ffff_0000_0000,
-                        0xdead_beef_0000_0001,
-                    ][((seed / 14) % 5) as usize],
-                );
-                put32(
-                    c,
-                    CFG + CFG_UNWIND_AT,
-                    if seed % 7 == 0 {
-                        (seed / 7) % 12
-                    } else {
-                        u32::MAX
-                    },
-                );
-                c.g[A0][0] = high_word(&mut r, seed) | SELF as u64;
-                // Half the seeds: the player's rider word is a live typed virtual-base pointer.
-                maybe_stale::<VbPtr>(c, &mut r, PLAYER + PLAYER_RIDER);
-            },
-        );
+        fakes::boundary(new_reset_overlay_enter, 84, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_4f40);
+            seed_returns(c, &mut r, seed);
+            put32(c, GAME_GP.wrapping_sub(GP_GAME), GAME);
+            put32(c, GAME + GM_REPLAY, REPLAY);
+            put32(c, GAME + GM_AI, AI);
+            put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
+            put32(c, APP + APP_GAME, GAME);
+            put32(c, GAME + GM_SECTION_MAN, SECTION);
+            put32(c, GAME_GP.wrapping_sub(GP_ENGINE), ENGINE);
+            put32(
+                c,
+                SECTION + SECTION_EVENT_INDEX,
+                [0xffff_ffffu32, 0, 13, 14, 15, 16, 17][((seed / 2) % 7) as usize],
+            );
+            c.bus.write8(
+                RACE_SETTINGS.wrapping_add(RACE_NETWORK),
+                [0u8, 1, 0x80][(seed % 3) as usize],
+            );
+            put32(c, AI + AI_PLAYER0, PLAYER);
+            put32(c, PLAYER + PLAYER_RIDER, RIDER);
+            put32(c, RIDER + RIDER_VTABLE, VTABLE);
+            put16(
+                c,
+                VTABLE + RIDER_SLOT7_DELTA,
+                [0u16, 8, (-8i16) as u16, 0x7fff, 0x8000][((seed / 10) % 5) as usize],
+            );
+            put32(c, VTABLE + RIDER_SLOT7_FN, FAKE);
+            put64(
+                c,
+                CFG + CFG_RET_145D38,
+                [
+                    0u64,
+                    1,
+                    0x1_0000_0000,
+                    0xffff_ffff_0000_0000,
+                    0xdead_beef_0000_0001,
+                ][((seed / 14) % 5) as usize],
+            );
+            put32(
+                c,
+                CFG + CFG_UNWIND_AT,
+                if seed % 7 == 0 {
+                    (seed / 7) % 12
+                } else {
+                    u32::MAX
+                },
+            );
+            c.g[A0][0] = high_word(&mut r, seed) | SELF as u64;
+            // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+            maybe_stale::<VbPtr>(c, &mut r, PLAYER + PLAYER_RIDER);
+        });
     }
 
     // --- GameStateReset_Exit. -----------------------------------------------------------------
@@ -1391,7 +1324,7 @@ mod tests {
 
     #[test]
     fn game_state_reset_exit_boundary() {
-        fakes::boundary(old_reset_exit, new_reset_exit, 84, &|c, seed| {
+        fakes::boundary(new_reset_exit, 84, &|c, seed| {
             let mut r = prepare(c, seed, 0x0023_5868);
             seed_returns(c, &mut r, seed);
             put32(c, GAME_GP.wrapping_sub(GP_GAME), GAME);
@@ -1470,7 +1403,7 @@ mod tests {
 
     #[test]
     fn game_state_results_enter_boundary() {
-        fakes::boundary(old_results_enter, new_results_enter, 70, &|c, seed| {
+        fakes::boundary(new_results_enter, 70, &|c, seed| {
             let mut r = prepare(c, seed, 0x0023_6da0);
             seed_returns(c, &mut r, seed);
             put32(c, GAME_GP.wrapping_sub(GP_ENGINE), ENGINE);
@@ -1513,7 +1446,7 @@ mod tests {
         ($name:ident, $old:ident, $new:ident, $entry:expr) => {
             #[test]
             fn $name() {
-                fakes::boundary($old, $new, 16, &|c, seed| {
+                fakes::boundary($new, 16, &|c, seed| {
                     load_state_setup(c, seed, $entry);
                 });
             }
@@ -1578,31 +1511,26 @@ mod tests {
 
     #[test]
     fn input_sync_add_remote_pad_boundary() {
-        fakes::boundary(
-            old_input_sync_add_remote_pad,
-            new_input_sync_add_remote_pad,
-            42,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_7280);
-                seed_returns(c, &mut r, seed);
-                let latency: i32 = [-1, 0, 1, 2, 3][(seed % 5) as usize];
-                let count = (seed / 5) % 4;
-                fill(c, &mut r, INPUTSYNC, 0x80 / 4);
-                put32(c, INPUTSYNC + SYNC_SEND_LIMIT, r.next_u32());
-                put32(c, INPUTSYNC + SYNC_LATENCY, latency as u32);
-                put32(c, INPUTSYNC + SYNC_NUMSYNCEDPADS, count);
-                put32(
-                    c,
-                    CFG + CFG_UNWIND_AT,
-                    if seed % 7 == 0 {
-                        (seed / 7) % 8
-                    } else {
-                        u32::MAX
-                    },
-                );
-                c.g[A0][0] = high_word(&mut r, seed) | INPUTSYNC as u64;
-                c.g[A1][0] = high_word(&mut r, seed.wrapping_add(5)) | (F + 0x6500) as u64;
-            },
-        );
+        fakes::boundary(new_input_sync_add_remote_pad, 42, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_7280);
+            seed_returns(c, &mut r, seed);
+            let latency: i32 = [-1, 0, 1, 2, 3][(seed % 5) as usize];
+            let count = (seed / 5) % 4;
+            fill(c, &mut r, INPUTSYNC, 0x80 / 4);
+            put32(c, INPUTSYNC + SYNC_SEND_LIMIT, r.next_u32());
+            put32(c, INPUTSYNC + SYNC_LATENCY, latency as u32);
+            put32(c, INPUTSYNC + SYNC_NUMSYNCEDPADS, count);
+            put32(
+                c,
+                CFG + CFG_UNWIND_AT,
+                if seed % 7 == 0 {
+                    (seed / 7) % 8
+                } else {
+                    u32::MAX
+                },
+            );
+            c.g[A0][0] = high_word(&mut r, seed) | INPUTSYNC as u64;
+            c.g[A1][0] = high_word(&mut r, seed.wrapping_add(5)) | (F + 0x6500) as u64;
+        });
     }
 }

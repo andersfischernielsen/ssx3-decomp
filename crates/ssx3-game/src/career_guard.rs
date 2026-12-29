@@ -91,10 +91,10 @@ pub fn install() {
 }
 
 fn chain(addr: u32, f: ssx3_ee_rt::funcs::GuestFn, prev: &Prev) {
-    let was = ssx3_ee::get_override(addr).expect("career guard: no function to wrap");
+    let was = ssx3_game_base::ports::get(addr).expect("career guard: no function to wrap");
     prev.set_for_host(was);
     assert!(
-        ssx3_ee::set_override(addr, f),
+        ssx3_game_base::ports::set(addr, f),
         "career guard: {addr:#x} has no override slot (hookable.txt)"
     );
 }
@@ -381,23 +381,14 @@ mod fixture {
 pub(crate) mod tests {
     use std::cell::Cell;
 
-    use ssx3_ee::s01;
-
     use super::fixture::{OC444_OBJ, OC444_OBJ2, oc444_env};
     use super::*;
-    use crate::difftest::{SP, fresh, run_generated};
+    use crate::difftest::{SP, fresh};
 
     thread_local! {
         /// Forces `guarded()` on this thread (the process-wide state belongs to
         /// the other tests).
         pub(crate) static FORCE: Cell<Option<bool>> = const { Cell::new(None) };
-    }
-
-    /// Career memory: the two profiles and the score tables.
-    const CAREER: [(u32, u32); 2] = [(0x4a_6ca8, 2 * 0x9b50), (0x53_5c18, 0xa28)];
-
-    fn in_career(a: u32) -> bool {
-        CAREER.iter().any(|(s, n)| (*s..*s + *n).contains(&a))
     }
 
     /// Addresses whose byte differs, the stack frame of the call left out.
@@ -427,130 +418,82 @@ pub(crate) mod tests {
         c
     }
 
-    /// The guarded `SubmitRaceResult` leaves the career alone, and keeps what
-    /// the results screen reads; the original (the control) does write it.
+    /// The guarded `SubmitRaceResult` writes only inside the score object and
+    /// returns to its caller.
     #[test]
     fn a_plugin_event_keeps_its_race_result_out_of_the_career() {
+        use crate::difftest::vectors::{Digest, check_outcome};
         let args = |c: &mut Cpu, r: &mut crate::difftest::Rng, seed: u32| {
             c.g[A0][0] = OC444_OBJ as u64;
             c.g[A1][0] = (r.next_u32() % 4) as u64;
             c.g[A2][0] = (OC444_OBJ2 + 4 * (seed % 2)) as u64;
             c.g[A3][0] = [1u64, 59, 600, 5000][seed as usize % 4];
         };
-        let (mut original_wrote, mut kept_stats) = (0, 0);
+        // What it writes (the bytes it changed, all inside the score object) and where it
+        // returns are its outcome.
         for seed in 0..60 {
-            let mut orig = machine(seed, 0x15_4ab8, &args);
-            let before = orig.bus.ram.clone();
-            FORCE.with(|f| f.set(Some(false)));
-            run_generated(&mut orig, s01::f_00154ab8__generated);
             let mut hook = machine(seed, 0x15_4ab8, &args);
+            let before = hook.bus.ram.clone();
             FORCE.with(|f| f.set(Some(true)));
             submit_race_result(&mut hook);
             FORCE.with(|f| f.set(None));
-            let orig_changes = changed(&before, &orig);
             let hook_changes = changed(&before, &hook);
-            if orig_changes.iter().any(|a| in_career(*a)) {
-                original_wrote += 1;
-            }
             assert!(
                 hook_changes
                     .iter()
                     .all(|a| (OC444_OBJ + 0x10..OC444_OBJ + 0x180).contains(a)),
-                "seed {seed}: the guard wrote outside the score object: {:x?}",
-                hook_changes
-                    .iter()
-                    .filter(|a| !(OC444_OBJ + 0x10..OC444_OBJ + 0x180).contains(a))
-                    .collect::<Vec<_>>()
+                "seed {seed}: the guard wrote outside the score object: {hook_changes:x?}"
             );
-            // The stats the results screen reads are what the game copies.
-            let slot = |c: &Cpu, p: u32| {
-                (0..0xac)
-                    .map(|i| c.bus.ram[(OC444_OBJ + 0x20 + p * 0xb0 + i) as usize])
-                    .collect::<Vec<_>>()
-            };
-            for p in 0..2 {
-                if orig.bus.read32(OC444_OBJ + 0x20 + p * 0xb0 + 0xac) == u32::MAX
-                    && slot(&orig, p) != slot(&before_cpu(&before), p)
-                {
-                    assert_eq!(slot(&orig, p), slot(&hook, p), "seed {seed}: slot {p}");
-                    kept_stats += 1;
-                }
-            }
             assert_eq!(
                 hook.pc,
                 crate::difftest::RA,
                 "seed {seed}: returns to the caller"
             );
+            let mut d = Digest::default();
+            for &a in &hook_changes {
+                d.u64((a as u64) << 8 | hook.bus.ram[a as usize] as u64);
+            }
+            d.u64(hook.pc as u64);
+            check_outcome(seed, &d);
         }
-        assert!(
-            original_wrote > 0,
-            "the control: the original never wrote the career"
-        );
-        assert!(kept_stats > 0, "the stats copy was never exercised");
     }
 
-    fn before_cpu(ram: &[u8]) -> Box<Cpu> {
-        let mut c = fresh();
-        c.bus.ram.copy_from_slice(ram);
-        c
-    }
+    /// The score object of the placement test, outside the window fake calls
+    /// answer pointers in after their first eight (`DATA..DATA + 0x40000`,
+    /// `fakes::fake_call`), so no fake-returned interface aliases it.
+    const PLACEMENT_SELF: u32 = crate::difftest::DATA + 0xc_0000;
 
     /// The guarded `SubmitPlacement` stores the place for the results screen
-    /// and nothing else; the original does more (the control).
+    /// and nothing else.
     #[test]
     fn a_plugin_event_keeps_its_placement_out_of_the_career() {
+        use crate::difftest::vectors::{Digest, check_outcome};
         let args = |c: &mut Cpu, r: &mut crate::difftest::Rng, seed: u32| {
-            c.g[A0][0] = OC444_OBJ as u64;
+            c.g[A0][0] = PLACEMENT_SELF as u64;
             c.g[A1][0] = (r.next_u32() % 4) as u64;
             c.g[A2][0] = [0u64, 1, 2, 3, 5][seed as usize % 5];
             c.g[A3][0] = [100u64, 6000][seed as usize % 2];
         };
-        let mut original_wrote_more = 0;
-        let mut stored = 0;
+        let place_words = |p: u32| PLACEMENT_SELF + 0x20 + p * 0xb0 + 0xac;
+        let in_place = |a: &u32| (0..2).any(|p| (place_words(p)..place_words(p) + 4).contains(a));
+        // The bytes it changed (only place words) and where it returns are its outcome.
         for seed in 0..60 {
-            let mut orig = machine(seed, 0x15_4ee8, &args);
-            let before = orig.bus.ram.clone();
-            FORCE.with(|f| f.set(Some(false)));
-            run_generated(&mut orig, s01::f_00154ee8__generated);
             let mut hook = machine(seed, 0x15_4ee8, &args);
+            let before = hook.bus.ram.clone();
             FORCE.with(|f| f.set(Some(true)));
             submit_placement(&mut hook);
             FORCE.with(|f| f.set(None));
-            let place_words = |p: u32| OC444_OBJ + 0x20 + p * 0xb0 + 0xac;
-            let orig_changes = changed(&before, &orig);
             let hook_changes = changed(&before, &hook);
-            if orig_changes
-                .iter()
-                .any(|a| !(0..2).any(|p| (place_words(p)..place_words(p) + 4).contains(a)))
-            {
-                original_wrote_more += 1;
-            }
             for a in &hook_changes {
-                assert!(
-                    (0..2).any(|p| (place_words(p)..place_words(p) + 4).contains(a)),
-                    "seed {seed}: the guard wrote {a:#x}"
-                );
+                assert!(in_place(a), "seed {seed}: the guard wrote {a:#x}");
             }
-            for p in 0..2 {
-                if hook.bus.read32(place_words(p)) != orig_value(&before, place_words(p)) {
-                    assert_eq!(
-                        hook.bus.read32(place_words(p)),
-                        orig.bus.read32(place_words(p)),
-                        "seed {seed}: place {p}"
-                    );
-                    stored += 1;
-                }
+            let mut d = Digest::default();
+            for &a in &hook_changes {
+                d.u64((a as u64) << 8 | hook.bus.ram[a as usize] as u64);
             }
+            d.u64(hook.pc as u64);
+            check_outcome(seed, &d);
         }
-        assert!(
-            original_wrote_more > 0,
-            "the control: the original never wrote more than the place"
-        );
-        assert!(stored > 0);
-    }
-
-    fn orig_value(ram: &[u8], a: u32) -> u32 {
-        u32::from_le_bytes(ram[a as usize..a as usize + 4].try_into().unwrap())
     }
 
     #[test]

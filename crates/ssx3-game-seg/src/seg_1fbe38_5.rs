@@ -632,7 +632,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -725,7 +724,7 @@ mod tests {
         ($name:ident, $addr:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if !gated(c) {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -736,38 +735,34 @@ mod tests {
     gated_fake!(
         fake_add_collect_items,
         WSCRIPT_MAN_ADD_COLLECT_ITEMS,
-        ssx3_ee::s10::f_0030bac8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_define_collect_set,
         WSCRIPT_MAN_DEFINE_COLLECT_SET,
-        ssx3_ee::s10::f_0030b928__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_ctor_delta,
         0x0035_9228,
-        ssx3_ee::s11::f_00359228__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_ctor_combo,
         0x0035_8c80,
-        ssx3_ee::s11::f_00358c80__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_ctor_conveyor,
         0x0034_3010,
-        ssx3_ee::s11::f_00343010__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// AttachModifier: nonzero answer is high-half-only (`0x1_0000_0000`) so the caller's
     /// whole-64-bit `v0` test is exercised.
     fn fake_attach_modifier(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_attach_modifier),
-                ssx3_ee::s10::f_002fae38__generated,
-            );
+            return fall_back(c, prev_cell(fake_attach_modifier));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WORLD_OBJ_FACTORY_ATTACH_MODIFIER, ra);
@@ -784,11 +779,7 @@ mod tests {
     /// complete `v0` on to the constructor is checked.
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEM_ALLOC_NAMED, ra);
@@ -800,39 +791,26 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030BAC8),
+                0x0030_bac8,
                 fake_add_collect_items,
                 prev_cell(fake_add_collect_items),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B928),
+                0x0030_b928,
                 fake_define_collect_set,
                 prev_cell(fake_define_collect_set),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FAE38),
+                0x002f_ae38,
                 fake_attach_modifier,
                 prev_cell(fake_attach_modifier),
             );
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0035_9228, fake_ctor_delta, prev_cell(fake_ctor_delta));
+            hook(0x0035_8c80, fake_ctor_combo, prev_cell(fake_ctor_combo));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00359228),
-                fake_ctor_delta,
-                prev_cell(fake_ctor_delta),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00358C80),
-                fake_ctor_combo,
-                prev_cell(fake_ctor_combo),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00343010),
+                0x0034_3010,
                 fake_ctor_conveyor,
                 prev_cell(fake_ctor_conveyor),
             );
@@ -1054,12 +1032,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1079,16 +1052,11 @@ mod tests {
     // memory is zero, so the null-instance read takes the no-call path); the event back-edge
     // branch (60 Hz fixtures charge too few cycles for an event to be due).
 
-    pair!(
-        old_object_slot36,
-        new_object_slot36,
-        ssx3_ee::s10::f_002ff9a8__generated,
-        a_w_script_fn_object_slot36
-    );
+    pair!(new_object_slot36, a_w_script_fn_object_slot36);
 
     #[test]
     fn w_script_fn_object_slot36_boundary() {
-        fakes::boundary(old_object_slot36, new_object_slot36, 140, &|c, seed| {
+        fakes::boundary(new_object_slot36, 140, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_f9a8, 0x002f_f9a8);
             let (out_full, count, params_full) = seed_script(
                 c,
@@ -1115,36 +1083,26 @@ mod tests {
     // guest stack scratch; nil copy and whole-64-bit returned out. Not reached: the event
     // back-edge branch (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_add_collect_items,
-        new_add_collect_items,
-        ssx3_ee::s10::f_00300f50__generated,
-        a_w_script_fn_add_collect_items
-    );
+    pair!(new_add_collect_items, a_w_script_fn_add_collect_items);
 
     #[test]
     fn w_script_fn_add_collect_items_boundary() {
-        fakes::boundary(
-            old_add_collect_items,
-            new_add_collect_items,
-            140,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_0f50, 0x0030_0f50);
-                let (out_full, count, params_full) = seed_script(
-                    c,
-                    &mut r,
-                    seed,
-                    COLLECT_ITEMS_DEFAULTS,
-                    COLLECT_ITEMS_WORDS as u32,
-                    COLLECT_ITEMS_FLAG_GP,
-                    COLLECT_ITEMS_TYPES,
-                    false,
-                );
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = params_full;
-            },
-        );
+        fakes::boundary(new_add_collect_items, 140, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_0f50, 0x0030_0f50);
+            let (out_full, count, params_full) = seed_script(
+                c,
+                &mut r,
+                seed,
+                COLLECT_ITEMS_DEFAULTS,
+                COLLECT_ITEMS_WORDS as u32,
+                COLLECT_ITEMS_FLAG_GP,
+                COLLECT_ITEMS_TYPES,
+                false,
+            );
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = params_full;
+        });
     }
 
     // --- WScriptFn_DefineCollectSet. ------------------------------------------------------------
@@ -1155,36 +1113,26 @@ mod tests {
     // WScriptMan_DefineCollectSet(manager, poolId, poolSize); nil copy and whole-64-bit returned
     // out. Not reached: the event back-edge branch (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_define_collect_set,
-        new_define_collect_set,
-        ssx3_ee::s10::f_00300e28__generated,
-        a_w_script_fn_define_collect_set
-    );
+    pair!(new_define_collect_set, a_w_script_fn_define_collect_set);
 
     #[test]
     fn w_script_fn_define_collect_set_boundary() {
-        fakes::boundary(
-            old_define_collect_set,
-            new_define_collect_set,
-            140,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_0e28, 0x0030_0e28);
-                let (out_full, count, params_full) = seed_script(
-                    c,
-                    &mut r,
-                    seed,
-                    COLLECT_SET_DEFAULTS,
-                    3,
-                    COLLECT_SET_FLAG_GP,
-                    GAME_GP + COLLECT_SET_TYPES_GP,
-                    true,
-                );
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = params_full;
-            },
-        );
+        fakes::boundary(new_define_collect_set, 140, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_0e28, 0x0030_0e28);
+            let (out_full, count, params_full) = seed_script(
+                c,
+                &mut r,
+                seed,
+                COLLECT_SET_DEFAULTS,
+                3,
+                COLLECT_SET_FLAG_GP,
+                GAME_GP + COLLECT_SET_TYPES_GP,
+                true,
+            );
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = params_full;
+        });
     }
 
     // --- WorldObjFactory_AnimDelta. -------------------------------------------------------------
@@ -1197,16 +1145,11 @@ mod tests {
     // the 0x359228 constructor with `(block, 1, object, buf)`; nil copy and whole-64-bit returned
     // out. Not reached: the event back-edge branch (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_anim_delta,
-        new_anim_delta,
-        ssx3_ee::s10::f_002fb060__generated,
-        a_world_obj_factory_anim_delta
-    );
+    pair!(new_anim_delta, a_world_obj_factory_anim_delta);
 
     #[test]
     fn world_obj_factory_anim_delta_boundary() {
-        fakes::boundary(old_anim_delta, new_anim_delta, 140, &|c, seed| {
+        fakes::boundary(new_anim_delta, 140, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_b060, 0x002f_b060);
             let (out_full, count, params_full) = seed_factory(c, &mut r, seed, &ANIM_DELTA_SITE);
             c.g[A0][0] = out_full;
@@ -1223,16 +1166,11 @@ mod tests {
     // allocation and constructor 0x358c80; nil copy and whole-64-bit returned out. Not reached:
     // the event back-edge branch (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_anim_combo,
-        new_anim_combo,
-        ssx3_ee::s10::f_002fb270__generated,
-        a_world_obj_factory_anim_combo
-    );
+    pair!(new_anim_combo, a_world_obj_factory_anim_combo);
 
     #[test]
     fn world_obj_factory_anim_combo_boundary() {
-        fakes::boundary(old_anim_combo, new_anim_combo, 140, &|c, seed| {
+        fakes::boundary(new_anim_combo, 140, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_b270, 0x002f_b270);
             let (out_full, count, params_full) = seed_factory(c, &mut r, seed, &ANIM_COMBO_SITE);
             c.g[A0][0] = out_full;
@@ -1249,16 +1187,11 @@ mod tests {
     // constructor 0x343010; nil copy and whole-64-bit returned out. Not reached: the event
     // back-edge branch (60 Hz fixtures never make an event due).
 
-    pair!(
-        old_conveyor,
-        new_conveyor,
-        ssx3_ee::s10::f_002fb6b8__generated,
-        a_world_obj_factory_conveyor
-    );
+    pair!(new_conveyor, a_world_obj_factory_conveyor);
 
     #[test]
     fn world_obj_factory_conveyor_boundary() {
-        fakes::boundary(old_conveyor, new_conveyor, 140, &|c, seed| {
+        fakes::boundary(new_conveyor, 140, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_b6b8, 0x002f_b6b8);
             let (out_full, count, params_full) = seed_factory(c, &mut r, seed, &CONVEYOR_SITE);
             c.g[A0][0] = out_full;

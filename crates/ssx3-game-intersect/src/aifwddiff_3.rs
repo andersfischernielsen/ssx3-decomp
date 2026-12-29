@@ -966,7 +966,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -975,7 +975,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -995,25 +995,18 @@ mod tests {
 
     /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed,
     /// then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_mapped(old, typed, entry, fakes::kernel_map, fix)
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_mapped(typed, entry, fakes::kernel_map, fix)
     }
 
     /// [`run`] with a map of the old body's calls.
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         map: fakes::MapFn,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1038,9 +1031,7 @@ mod tests {
         };
     }
 
-    wrapped_v0!(old_parse_header, ssx3_ee::s10::f_00327da8__generated);
     wrapped_v0!(new_parse_header, a_chunk_resolve_parse_header);
-    wrapped_v0!(old_collide, ssx3_ee::s10::f_00327f18__generated);
     wrapped_v0!(new_collide, a_rider_sphere_tree_collide);
 
     // --- SpatialHash_Insert. ---------------------------------------------------------------
@@ -1064,7 +1055,6 @@ mod tests {
     #[test]
     fn spatial_hash_insert_boundary() {
         run_mapped(
-            ssx3_ee::s10::f_00328c20__generated,
             a_spatial_hash_insert,
             0x0032_8c20,
             insert_map,
@@ -1152,34 +1142,29 @@ mod tests {
     // page and huge (the result wraps); the memory copies run as a fake that copies bytes.
     #[test]
     fn chunk_resolve_parse_header_boundary() {
-        run(
-            old_parse_header,
-            new_parse_header,
-            0x0032_7da8,
-            &|c, r, seed| {
-                fill(c, r, TREE, 0x80);
-                fill(c, r, BUF, 0x40);
-                put32(c, BUF, pick(r, &[0, 4, 0x10, 0x24, 0x1000, 0xffff_fff0]));
-                put32(
-                    c,
-                    BUF + 4,
-                    pick(r, &[0, 4, 0x10, 0x24, 0x1000, 0xffff_fff0]),
-                );
-                put32(c, BUF + 8, if seed % 2 == 0 { 0 } else { r.next_u32() | 1 });
-                put32(c, BUF + 0xc, pick(r, &[0, 1, 3, 0x10, 0xffff_ffff]));
-                let w = r.next_u32();
-                // The buffer: none (0), a doubleword whose low word is 0 but not the whole (the
-                // old body goes on, and reads from guest address 0), else the block in RAM.
-                let buf = match seed % 7 {
-                    0 => 0,
-                    1 => ((w | 1) as u64) << 32,
-                    _ => reg(r, BUF, w & 1 != 0),
-                };
-                let this = reg(r, TREE, w & 2 != 0);
-                let ctx = sx(r.next_u32());
-                args64(c, &[this, buf, ctx]);
-            },
-        );
+        run(new_parse_header, 0x0032_7da8, &|c, r, seed| {
+            fill(c, r, TREE, 0x80);
+            fill(c, r, BUF, 0x40);
+            put32(c, BUF, pick(r, &[0, 4, 0x10, 0x24, 0x1000, 0xffff_fff0]));
+            put32(
+                c,
+                BUF + 4,
+                pick(r, &[0, 4, 0x10, 0x24, 0x1000, 0xffff_fff0]),
+            );
+            put32(c, BUF + 8, if seed % 2 == 0 { 0 } else { r.next_u32() | 1 });
+            put32(c, BUF + 0xc, pick(r, &[0, 1, 3, 0x10, 0xffff_ffff]));
+            let w = r.next_u32();
+            // The buffer: none (0), a doubleword whose low word is 0 but not the whole (the
+            // old body goes on, and reads from guest address 0), else the block in RAM.
+            let buf = match seed % 7 {
+                0 => 0,
+                1 => ((w | 1) as u64) << 32,
+                _ => reg(r, BUF, w & 1 != 0),
+            };
+            let this = reg(r, TREE, w & 2 != 0);
+            let ctx = sx(r.next_u32());
+            args64(c, &[this, buf, ctx]);
+        });
     }
 
     // --- AIFwdDiffCache_Init. --------------------------------------------------------------
@@ -1195,39 +1180,34 @@ mod tests {
     // constructor loop more than `MAX_ENTRIES` times halt, so they are not seeds.
     #[test]
     fn ai_fwd_diff_cache_init_boundary() {
-        run(
-            ssx3_ee::s10::f_00327890__generated,
-            a_cache_init,
-            0x0032_7890,
-            &|c, r, seed| {
-                fill(c, r, ENTRIES - 0x1d00, 0x2600);
-                fill(c, r, BUCKETS, 0x20);
-                fill(c, r, TREE, 8);
-                let n = [
-                    0,
-                    1,
-                    2,
-                    3,
-                    4,
-                    0x1_0000_0003,
-                    0xffff_ffff_0000_0002,
-                    0x8000_0000_0000_0001,
-                    0x2_0000_0004,
-                    0xffff_fffe_0000_0001,
-                ][(seed % 10) as usize];
-                let (h0, h1) = (r.next_u32(), r.next_u32());
-                let (h0, h1) = ((h0 & 0x7fff_fffe) | 1, (h1 & 0x7fff_fffe) | 1);
-                let (hi0, hi1) = match seed / 10 % 3 {
-                    0 => (0, 0),
-                    1 => (h0, 0),
-                    _ => (h0, h1),
-                };
-                put32(c, HI_NEW, hi0);
-                put32(c, HI_NEW + 4, hi1);
-                let this = reg(r, TREE, seed / 30 % 2 == 1);
-                args64(c, &[this, n]);
-            },
-        );
+        run(a_cache_init, 0x0032_7890, &|c, r, seed| {
+            fill(c, r, ENTRIES - 0x1d00, 0x2600);
+            fill(c, r, BUCKETS, 0x20);
+            fill(c, r, TREE, 8);
+            let n = [
+                0,
+                1,
+                2,
+                3,
+                4,
+                0x1_0000_0003,
+                0xffff_ffff_0000_0002,
+                0x8000_0000_0000_0001,
+                0x2_0000_0004,
+                0xffff_fffe_0000_0001,
+            ][(seed % 10) as usize];
+            let (h0, h1) = (r.next_u32(), r.next_u32());
+            let (h0, h1) = ((h0 & 0x7fff_fffe) | 1, (h1 & 0x7fff_fffe) | 1);
+            let (hi0, hi1) = match seed / 10 % 3 {
+                0 => (0, 0),
+                1 => (h0, 0),
+                _ => (h0, h1),
+            };
+            put32(c, HI_NEW, hi0);
+            put32(c, HI_NEW + 4, hi1);
+            let this = reg(r, TREE, seed / 30 % 2 == 1);
+            args64(c, &[this, n]);
+        });
     }
 
     // --- RiderSphereTree_CollideSphereTree. ------------------------------------------------
@@ -1242,7 +1222,7 @@ mod tests {
     // of each node call (`a0`, `t1`, `t2` whole) show them handed on unchanged.
     #[test]
     fn rider_sphere_tree_collide_boundary() {
-        run(old_collide, new_collide, 0x0032_7f18, &|c, r, seed| {
+        run(new_collide, 0x0032_7f18, &|c, r, seed| {
             fill(c, r, TREE, 0x60);
             fill(c, r, BLOCK, 0x20);
             fill(c, r, BUF, 0x40);
@@ -1280,25 +1260,20 @@ mod tests {
     // shows it handed on unchanged, with `t0` 0).
     #[test]
     fn sphere_tree_walk_levels_boundary() {
-        run(
-            ssx3_ee::s10::f_00328170__generated,
-            a_sphere_tree_walk_levels,
-            0x0032_8170,
-            &|c, r, seed| {
-                fill(c, r, TREE, 0x60);
-                fill(c, r, BLOCK, 0x20);
-                put32(c, TREE + TREE_BLOCK, BLOCK);
-                put32(
-                    c,
-                    BLOCK + BLK_FLAG,
-                    if seed % 2 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                put32(c, BLOCK + BLK_COUNT, r.next_u32() % 8);
-                let w = r.next_u32();
-                let this = reg(r, TREE, w & 1 != 0);
-                args64(c, &[this]);
-            },
-        );
+        run(a_sphere_tree_walk_levels, 0x0032_8170, &|c, r, seed| {
+            fill(c, r, TREE, 0x60);
+            fill(c, r, BLOCK, 0x20);
+            put32(c, TREE + TREE_BLOCK, BLOCK);
+            put32(
+                c,
+                BLOCK + BLK_FLAG,
+                if seed % 2 == 0 { 0 } else { r.next_u32() | 1 },
+            );
+            put32(c, BLOCK + BLK_COUNT, r.next_u32() % 8);
+            let w = r.next_u32();
+            let this = reg(r, TREE, w & 1 != 0);
+            args64(c, &[this]);
+        });
     }
 
     // --- SphereTree_WalkLevelsRecursive. ---------------------------------------------------
@@ -1321,7 +1296,6 @@ mod tests {
     #[test]
     fn sphere_tree_walk_levels_recursive_boundary() {
         run(
-            ssx3_ee::s10::f_003281d0__generated,
             a_sphere_tree_walk_levels_recursive,
             0x0032_81d0,
             &|c, r, seed| {

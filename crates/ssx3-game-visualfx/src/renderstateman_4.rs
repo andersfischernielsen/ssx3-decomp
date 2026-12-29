@@ -493,7 +493,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, fill, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `renderstateman_4`).
@@ -537,11 +536,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0031_7e50, ra);
@@ -550,9 +545,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
@@ -561,11 +555,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:path, $a:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $a:ident) => {
             fn $new(c: &mut Cpu) {
                 $a(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -615,12 +605,7 @@ mod tests {
         c.g[A1][0] = flags;
     }
 
-    pair_u64!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s09::f_002f0820__generated,
-        a_ps2_visual_effects_man_dtor
-    );
+    pair_u64!(new_dtor, a_ps2_visual_effects_man_dtor);
 
     /// Branches: owned-object masks none, all, one, and random subsets; `flags & 1` off/on;
     /// whole-register `this`/`flags` high words; null vs non-null object skips; the deleting
@@ -630,7 +615,6 @@ mod tests {
     #[test]
     fn ps2_visual_effects_man_dtor_boundary() {
         fakes::boundary_mapped(
-            old_dtor,
             new_dtor,
             96,
             &|c, seed| {
@@ -659,12 +643,7 @@ mod tests {
         c.g[A1][0] = priority;
     }
 
-    pair_u64!(
-        old_static_init,
-        new_static_init,
-        ssx3_ee::s08::f_002bafb0__generated,
-        a_world_painter_static_init
-    );
+    pair_u64!(new_static_init, a_world_painter_static_init);
 
     /// Branches: priority other than `0xffff` (skipped), default priority with zero
     /// `initialize` (skipped), default priority with `initialize` set (writes the header and
@@ -674,7 +653,6 @@ mod tests {
     #[test]
     fn world_painter_static_init_boundary() {
         fakes::boundary_mapped(
-            old_static_init,
             new_static_init,
             96,
             &|c, seed| {
@@ -693,19 +671,13 @@ mod tests {
         fill(c, &mut r, GAME_GP.wrapping_add(0x21e0), 0x100 / 4);
     }
 
-    pair_u64!(
-        old_global_ctors,
-        new_global_ctors,
-        ssx3_ee::s08::f_002bb0e0__generated,
-        a_world_painter_global_ctors
-    );
+    pair_u64!(new_global_ctors, a_world_painter_global_ctors);
 
     /// One path: calls `WorldPainter_StaticInit(1, 0xffff)` by address and returns its whole
     /// `v0`; no branches, no unwind path.
     #[test]
     fn world_painter_global_ctors_boundary() {
         fakes::boundary_mapped(
-            old_global_ctors,
             new_global_ctors,
             64,
             &|c, seed| {
@@ -805,12 +777,7 @@ mod tests {
         c.g[T1][0] = full_ptr(&mut r, VEC1);
     }
 
-    pair_u64!(
-        old_debug_draw,
-        new_debug_draw,
-        ssx3_ee::s08::f_002bb928__generated,
-        a_world_painter_debug_draw_node
-    );
+    pair_u64!(new_debug_draw, a_world_painter_debug_draw_node);
 
     /// Branches: top-level leaf node (two virtual calls and five box vectors at
     /// `out+0x20+0x30*i`), and top-level inner node (VU0 add/div/mul half-centre split on the
@@ -821,7 +788,6 @@ mod tests {
     #[test]
     fn world_painter_debug_draw_node_boundary() {
         fakes::boundary_mapped(
-            old_debug_draw,
             new_debug_draw,
             96,
             &|c, seed| {

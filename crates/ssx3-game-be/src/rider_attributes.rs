@@ -193,13 +193,13 @@ mod tests {
         ($($name:ident $slot:ident $body:ident $address:literal;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s01::$body);
+                    return fall_back(c, prev_cell($name));
                 }
                 callee(c, $address)
             })*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::s01::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s01::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -233,7 +233,7 @@ mod tests {
 
     /// Every value with every attribute level and with every maximum (zero included), then the
     /// sharing answers, then each call unwinding.
-    fn check(old: GuestFn, typed: GuestFn, entry: u32, calls: u32) {
+    fn check(typed: GuestFn, entry: u32, calls: u32) {
         const VALUES: [u64; 8] = [
             0,
             1,
@@ -276,7 +276,6 @@ mod tests {
         };
         let run = |seeds, stop| {
             fakes::boundary_mapped(
-                old,
                 typed,
                 seeds,
                 &|c, seed| setup(c, seed, stop),
@@ -295,10 +294,6 @@ mod tests {
             $(#[test]
             fn $name() {
                 check(
-                    |c| {
-                        ssx3_ee::s01::$old(c);
-                        journal(c)
-                    },
                     |c| {
                         installed($address)(c);
                         journal(c)

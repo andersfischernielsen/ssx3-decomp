@@ -298,7 +298,6 @@ mod tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -407,12 +406,6 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn old_huff_decode_stream(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c76c0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_huff_decode_stream(c: &mut Cpu) {
         a_huff_decode_stream(c);
         let v = c.g[V0][0];
@@ -433,7 +426,6 @@ mod tests {
     fn huff_decode_stream_boundary() {
         const ENTRY: u32 = 0x002c_76c0;
         boundary_mapped(
-            old_huff_decode_stream,
             new_huff_decode_stream,
             64,
             &|c, seed| {

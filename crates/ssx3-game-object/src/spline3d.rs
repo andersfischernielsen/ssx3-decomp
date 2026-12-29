@@ -256,7 +256,6 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -323,12 +322,11 @@ mod tests {
         }
     }
 
-    /// `LoadPath`'s callee, the typed one on both sides as in the game: the generated one would
-    /// read the block of a live cursor.
+    /// `LoadPath`'s callee, the typed one as in the game.
     fn typed_get_path_length(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             let prev = prev_cell(typed_get_path_length);
-            return fall_back(c, prev, ssx3_ee::s11::f_003454e8__generated);
+            return fall_back(c, prev);
         }
         a_spline_modifier_get_path_length(c);
         // It answers in f0; the tests store v0, where each caller has its own leftover.
@@ -337,7 +335,7 @@ mod tests {
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003454E8),
+            0x0034_54e8,
             typed_get_path_length,
             prev_cell(typed_get_path_length),
         );
@@ -350,12 +348,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -365,12 +358,6 @@ mod tests {
     }
 
     // --- The cursor as a live object. ---------------------------------------------------------
-
-    /// The old bodies work on the block: they get the live cursor's words.
-    fn released(c: &mut Cpu, body: GuestFn) {
-        c.release_object(SELF);
-        body(c);
-    }
 
     /// While the stream runs, the block shows the cursor's id and index (the window).
     fn assert_window(c: &mut Cpu, at: u32) {
@@ -418,17 +405,12 @@ mod tests {
     // positive (1..4); `SplineModifier_GetPathLength`'s own segment walk; the loop's event check
     // is not due at 60 Hz. Whole 64-bit `self`/`stream` lanes are forwarded.
 
-    pair!(
-        old_load_path,
-        new_load_path,
-        |c: &mut Cpu| released(c, ssx3_ee::s11::f_00345570__generated),
-        a_spline_modifier_load_path
-    );
+    pair!(new_load_path, a_spline_modifier_load_path);
 
     #[test]
     fn spline_modifier_load_path_boundary() {
         for live in [false, true] {
-            fakes::boundary(old_load_path, new_load_path, 160, &|c, seed| {
+            fakes::boundary(new_load_path, 160, &|c, seed| {
                 let mut r = prepare(c, seed, 0x0034_5570);
 
                 // The stream's `v02` slot (`+0x10` delta, `+0x14` fn) is a fake.
@@ -542,17 +524,12 @@ mod tests {
     // Straight line (no branches): the stream's `WriteBytes` slot call with the signed delta,
     // whole `self`/`stream` lanes (`a3` keeps the stream), and the `self` buffer.
 
-    pair!(
-        old_save_path,
-        new_save_path,
-        |c: &mut Cpu| released(c, ssx3_ee::s11::f_00345538__generated),
-        a_spline_modifier_save_path
-    );
+    pair!(new_save_path, a_spline_modifier_save_path);
 
     #[test]
     fn spline_modifier_save_path_boundary() {
         for live in [false, true] {
-            fakes::boundary(old_save_path, new_save_path, 64, &|c, seed| {
+            fakes::boundary(new_save_path, 64, &|c, seed| {
                 let mut r = prepare(c, seed, 0x0034_5538);
                 put32(c, STREAM, VT);
                 put16(c, VT + 0x08, delta_for(seed, &mut r) as u16);
@@ -578,12 +555,6 @@ mod tests {
     // segment count signed -1, 0, 1 (no walk) and 2, 3, 5, 8 (walk to the last segment); edge
     // floats for the PS2 `add.s` at the end; the loop's event check is not due at 60 Hz.
 
-    fn old_get_path_length(c: &mut Cpu) {
-        released(c, ssx3_ee::s11::f_003454e8__generated);
-        let v = c.f[0];
-        c.bus.write32(RESULT, v);
-    }
-
     fn new_get_path_length(c: &mut Cpu) {
         a_spline_modifier_get_path_length(c);
         let v = c.f[0];
@@ -593,7 +564,6 @@ mod tests {
     #[test]
     fn spline_modifier_get_path_length_boundary() {
         fakes::boundary_mapped(
-            old_get_path_length,
             new_get_path_length,
             120,
             &|c, seed| {
@@ -656,7 +626,6 @@ mod tests {
     #[test]
     fn spline_modifier_is_node_visible_boundary() {
         fakes::boundary_mapped(
-            old_is_node_visible,
             new_is_node_visible,
             120,
             &|c, seed| {
@@ -678,10 +647,5 @@ mod tests {
         );
     }
 
-    pair!(
-        old_is_node_visible,
-        new_is_node_visible,
-        ssx3_ee::s11::f_00345638__generated,
-        a_spline_modifier_is_node_visible
-    );
+    pair!(new_is_node_visible, a_spline_modifier_is_node_visible);
 }

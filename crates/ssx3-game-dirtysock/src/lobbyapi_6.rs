@@ -947,7 +947,6 @@ mod update_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::lobby_fakes::{CONNECTED, PACKET_CALLBACK, *};
-    use crate::ssx3_ee::s14;
 
     const API: u32 = LOBBY;
     const NOW: u32 = 0x10_0000;
@@ -1010,7 +1009,6 @@ mod update_tests {
     fn update(seeds: u32, fixture: Fixture, exits: Exits) -> Row {
         Row {
             entry: 0x003e_95c8,
-            old: s14::f_003e95c8__generated,
             table: TYPED,
             seeds,
             fixture,
@@ -1122,6 +1120,7 @@ mod update_tests {
 
     fn login(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         online(c, r, s);
+        crate::tags::data::lobby_data(c);
         packets(c, s, LOGIN[seed as usize % LOGIN.len()]);
         let variant = seed / LOGIN.len() as u32;
         let state = match variant {
@@ -1267,6 +1266,7 @@ mod update_tests {
 
     fn news(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         online(c, r, s);
+        crate::tags::data::lobby_data(c);
         packets(c, s, NEWS[seed as usize % NEWS.len()]);
         let variant = seed / NEWS.len() as u32;
         // Whether the lists have the entry already, and where.
@@ -1482,6 +1482,7 @@ mod update_tests {
         ];
         fn room(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
             online(c, r, s);
+            crate::tags::data::lobby_data(c);
             packets(c, s, &[(b"+rom", 0, ROOMS[seed as usize].0)]);
             s.always(HASH_FIND, if seed == 3 { sx(NODE) } else { 0 });
             put_text(c, OBJECT + 0x5c, b"123456789ms");

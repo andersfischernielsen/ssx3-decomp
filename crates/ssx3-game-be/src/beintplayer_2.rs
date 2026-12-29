@@ -853,10 +853,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintplayer_2`).
@@ -958,11 +956,7 @@ mod tests {
 
     fn fake_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_profile),
-                ssx3_ee::s01::f_0014a0e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_profile));
         }
         if check_unwind(c) {
             return;
@@ -973,11 +967,7 @@ mod tests {
 
     fn fake_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_character),
-                ssx3_ee::s01::f_0014a080__generated,
-            );
+            return fall_back(c, prev_cell(fake_character));
         }
         if check_unwind(c) {
             return;
@@ -988,7 +978,7 @@ mod tests {
 
     fn fake_slot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_slot), ssx3_ee::s01::f_00147798__generated);
+            return fall_back(c, prev_cell(fake_slot));
         }
         if check_unwind(c) {
             return;
@@ -999,11 +989,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         if check_unwind(c) {
             return;
@@ -1020,7 +1006,7 @@ mod tests {
         ($name:ident, $value:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 if check_unwind(c) {
                     return;
@@ -1034,44 +1020,44 @@ mod tests {
     void_target_fake!(
         fake_set_attrib0,
         0xD000_0000 ^ 0x0014_83a0,
-        ssx3_ee::s01::f_001483a0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib1,
         0xD000_0000 ^ 0x0014_8470,
-        ssx3_ee::s01::f_00148470__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib2,
         0xD000_0000 ^ 0x0014_8540,
-        ssx3_ee::s01::f_00148540__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib3,
         0xD000_0000 ^ 0x0014_8610,
-        ssx3_ee::s01::f_00148610__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib4,
         0xD000_0000 ^ 0x0014_86e0,
-        ssx3_ee::s01::f_001486e0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib5,
         0xD000_0000 ^ 0x0014_87b0,
-        ssx3_ee::s01::f_001487b0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib6,
         0xD000_0000 ^ 0x0014_8880,
-        ssx3_ee::s01::f_00148880__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     macro_rules! getter_fake {
         ($name:ident, $slot:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 if check_unwind(c) {
                     return;
@@ -1083,114 +1069,65 @@ mod tests {
         };
     }
 
-    getter_fake!(fake_get_attrib1, 0u32, ssx3_ee::s01::f_001484e0__generated);
-    getter_fake!(fake_get_attrib3, 1u32, ssx3_ee::s01::f_00148680__generated);
-    getter_fake!(fake_get_attrib0, 2u32, ssx3_ee::s01::f_00148410__generated);
-    getter_fake!(fake_get_attrib4, 3u32, ssx3_ee::s01::f_00148750__generated);
-    getter_fake!(fake_get_attrib5, 4u32, ssx3_ee::s01::f_00148820__generated);
-    getter_fake!(fake_get_attrib6, 5u32, ssx3_ee::s01::f_001488f0__generated);
-    getter_fake!(fake_get_attrib2, 6u32, ssx3_ee::s01::f_001485b0__generated);
+    getter_fake!(
+        fake_get_attrib1,
+        0u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib3,
+        1u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib0,
+        2u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib4,
+        3u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib5,
+        4u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib6,
+        5u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib2,
+        6u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn arm() {
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
-            fake_profile,
-            prev_cell(fake_profile),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
-            fake_character,
-            prev_cell(fake_character),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147798),
-            fake_slot,
-            prev_cell(fake_slot),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001483A0),
-            fake_set_attrib0,
-            prev_cell(fake_set_attrib0),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148470),
-            fake_set_attrib1,
-            prev_cell(fake_set_attrib1),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148540),
-            fake_set_attrib2,
-            prev_cell(fake_set_attrib2),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148610),
-            fake_set_attrib3,
-            prev_cell(fake_set_attrib3),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001486E0),
-            fake_set_attrib4,
-            prev_cell(fake_set_attrib4),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001487B0),
-            fake_set_attrib5,
-            prev_cell(fake_set_attrib5),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148880),
-            fake_set_attrib6,
-            prev_cell(fake_set_attrib6),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001484E0),
-            fake_get_attrib1,
-            prev_cell(fake_get_attrib1),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148680),
-            fake_get_attrib3,
-            prev_cell(fake_get_attrib3),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148410),
-            fake_get_attrib0,
-            prev_cell(fake_get_attrib0),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148750),
-            fake_get_attrib4,
-            prev_cell(fake_get_attrib4),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148820),
-            fake_get_attrib5,
-            prev_cell(fake_get_attrib5),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001488F0),
-            fake_get_attrib6,
-            prev_cell(fake_get_attrib6),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001485B0),
-            fake_get_attrib2,
-            prev_cell(fake_get_attrib2),
-        );
+        hook(0x0014_a0e0, fake_profile, prev_cell(fake_profile));
+        hook(0x0014_a080, fake_character, prev_cell(fake_character));
+        hook(0x0014_7798, fake_slot, prev_cell(fake_slot));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0014_83a0, fake_set_attrib0, prev_cell(fake_set_attrib0));
+        hook(0x0014_8470, fake_set_attrib1, prev_cell(fake_set_attrib1));
+        hook(0x0014_8540, fake_set_attrib2, prev_cell(fake_set_attrib2));
+        hook(0x0014_8610, fake_set_attrib3, prev_cell(fake_set_attrib3));
+        hook(0x0014_86e0, fake_set_attrib4, prev_cell(fake_set_attrib4));
+        hook(0x0014_87b0, fake_set_attrib5, prev_cell(fake_set_attrib5));
+        hook(0x0014_8880, fake_set_attrib6, prev_cell(fake_set_attrib6));
+        hook(0x0014_84e0, fake_get_attrib1, prev_cell(fake_get_attrib1));
+        hook(0x0014_8680, fake_get_attrib3, prev_cell(fake_get_attrib3));
+        hook(0x0014_8410, fake_get_attrib0, prev_cell(fake_get_attrib0));
+        hook(0x0014_8750, fake_get_attrib4, prev_cell(fake_get_attrib4));
+        hook(0x0014_8820, fake_get_attrib5, prev_cell(fake_get_attrib5));
+        hook(0x0014_88f0, fake_get_attrib6, prev_cell(fake_get_attrib6));
+        hook(0x0014_85b0, fake_get_attrib2, prev_cell(fake_get_attrib2));
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1204,16 +1141,11 @@ mod tests {
     // signed character byte read at the slot record (0, 1, 0x7f, 0x80, 0xff, random) with
     // arbitrary profile values and high halves.
 
-    pair_v0!(
-        old_get_inbox,
-        new_get_inbox,
-        ssx3_ee::s01::f_00147908__generated,
-        a_be_new_player_int_get_inbox
-    );
+    pair_v0!(new_get_inbox, a_be_new_player_int_get_inbox);
 
     #[test]
     fn be_new_player_int_get_inbox_boundary() {
-        fakes::boundary(old_get_inbox, new_get_inbox, 32, &|c, seed| {
+        fakes::boundary(new_get_inbox, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_7908);
             let slot = ((seed / 2) % 4) as u64;
             let profile = match (seed / 8) % 4 {
@@ -1250,16 +1182,11 @@ mod tests {
     // whole-64-bit bit >= 0 test (including nonzero high words with small low words), the
     // arithmetic word-index shift and low-word mask, and the flag word hit/miss.
 
-    pair_v0!(
-        old_message_flag,
-        new_message_flag,
-        ssx3_ee::s01::f_00147980__generated,
-        a_benew_player_int_is_message_flag_set
-    );
+    pair_v0!(new_message_flag, a_benew_player_int_is_message_flag_set);
 
     #[test]
     fn benew_player_int_is_message_flag_set_boundary() {
-        fakes::boundary(old_message_flag, new_message_flag, 32, &|c, seed| {
+        fakes::boundary(new_message_flag, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_7980);
             let slot = ((seed / 2) % 4) as u32;
             let profile = ((seed / 4) % 3) as u32;
@@ -1308,12 +1235,7 @@ mod tests {
     // test (zero, low-only, high-only, all ones, random), and the signed halfword load at
     // +0x280 / +0x284.
 
-    pair_v0!(
-        old_difficulty,
-        new_difficulty,
-        ssx3_ee::s01::f_00147cb8__generated,
-        a_be_new_player_int_get_difficulty
-    );
+    pair_v0!(new_difficulty, a_be_new_player_int_get_difficulty);
 
     fn edge_halfword(r: &mut Rng, k: u32) -> u16 {
         match k % 9 {
@@ -1331,7 +1253,7 @@ mod tests {
 
     #[test]
     fn be_new_player_int_get_difficulty_boundary() {
-        fakes::boundary(old_difficulty, new_difficulty, 32, &|c, seed| {
+        fakes::boundary(new_difficulty, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_7cb8);
             let character = ((seed / 2) % 4) as u32;
             put_cfg64(c, CFG_CHARACTER, high_bits(&mut r, seed) | character as u64);
@@ -1391,42 +1313,22 @@ mod tests {
         r
     }
 
-    pair_v0!(
-        old_raise_difficulty,
-        new_raise_difficulty,
-        ssx3_ee::s01::f_00147d20__generated,
-        a_benewplayerint_raise_difficulty
-    );
+    pair_v0!(new_raise_difficulty, a_benewplayerint_raise_difficulty);
 
     #[test]
     fn benewplayerint_raise_difficulty_boundary() {
-        fakes::boundary(
-            old_raise_difficulty,
-            new_raise_difficulty,
-            96,
-            &|c, seed| {
-                let _ = difficulty_fixture(c, seed, 0x0014_7d20);
-            },
-        );
+        fakes::boundary(new_raise_difficulty, 96, &|c, seed| {
+            let _ = difficulty_fixture(c, seed, 0x0014_7d20);
+        });
     }
 
-    pair_v0!(
-        old_lower_difficulty,
-        new_lower_difficulty,
-        ssx3_ee::s01::f_00147e18__generated,
-        a_benewplayerint_lower_difficulty
-    );
+    pair_v0!(new_lower_difficulty, a_benewplayerint_lower_difficulty);
 
     #[test]
     fn benewplayerint_lower_difficulty_boundary() {
-        fakes::boundary(
-            old_lower_difficulty,
-            new_lower_difficulty,
-            96,
-            &|c, seed| {
-                let _ = difficulty_fixture(c, seed, 0x0014_7e18);
-            },
-        );
+        fakes::boundary(new_lower_difficulty, 96, &|c, seed| {
+            let _ = difficulty_fixture(c, seed, 0x0014_7e18);
+        });
     }
 
     // --- BECharInt_Commit / Reset. -------------------------------------------------------------
@@ -1435,17 +1337,11 @@ mod tests {
     // destinations (swl/swr preserving adjacent bytes), and the final third-pointer v0.
     // Not reached: the back-edge event delivery (events are off in the test machine).
 
-    pair_v0!(
-        old_commit,
-        new_commit,
-        ssx3_ee::s01::f_00147fd8__generated,
-        a_be_char_int_commit
-    );
+    pair_v0!(new_commit, a_be_char_int_commit);
 
     #[test]
     fn be_char_int_commit_boundary() {
         fakes::boundary_mapped(
-            old_commit,
             new_commit,
             16,
             &|c, seed| {
@@ -1461,17 +1357,11 @@ mod tests {
         );
     }
 
-    pair_v0!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s01::f_00148098__generated,
-        a_be_char_int_reset
-    );
+    pair_v0!(new_reset, a_be_char_int_reset);
 
     #[test]
     fn be_char_int_reset_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             16,
             &|c, seed| {
@@ -1521,12 +1411,12 @@ mod tests {
     }
 
     macro_rules! set_attrib_test {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident, $boundary:ident, $entry:expr) => {
-            pair_v0!($old, $new, $oldf, $adm);
+        ($new:ident, $adm:ident, $boundary:ident, $entry:expr) => {
+            pair_v0!($new, $adm);
 
             #[test]
             fn $boundary() {
-                fakes::boundary($old, $new, 32, &|c, seed| {
+                fakes::boundary($new, 32, &|c, seed| {
                     let _ = set_attrib_fixture(c, seed, $entry);
                 });
             }
@@ -1534,57 +1424,43 @@ mod tests {
     }
 
     set_attrib_test!(
-        old_set_attrib0,
         new_set_attrib0,
-        ssx3_ee::s01::f_001483a0__generated,
         a_be_char_int_set_attrib0,
         be_char_int_set_attrib0_boundary,
         0x0014_83a0
     );
     set_attrib_test!(
-        old_set_attrib1,
         new_set_attrib1,
-        ssx3_ee::s01::f_00148470__generated,
         a_be_char_int_set_attrib1,
         be_char_int_set_attrib1_boundary,
         0x0014_8470
     );
     set_attrib_test!(
-        old_set_attrib2,
         new_set_attrib2,
-        ssx3_ee::s01::f_00148540__generated,
         a_be_char_int_set_attrib2,
         be_char_int_set_attrib2_boundary,
         0x0014_8540
     );
     set_attrib_test!(
-        old_set_attrib3,
         new_set_attrib3,
-        ssx3_ee::s01::f_00148610__generated,
         a_be_char_int_set_attrib3,
         be_char_int_set_attrib3_boundary,
         0x0014_8610
     );
     set_attrib_test!(
-        old_set_attrib4,
         new_set_attrib4,
-        ssx3_ee::s01::f_001486e0__generated,
         a_be_char_int_set_attrib4,
         be_char_int_set_attrib4_boundary,
         0x0014_86e0
     );
     set_attrib_test!(
-        old_set_attrib5,
         new_set_attrib5,
-        ssx3_ee::s01::f_001487b0__generated,
         a_be_char_int_set_attrib5,
         be_char_int_set_attrib5_boundary,
         0x0014_87b0
     );
     set_attrib_test!(
-        old_set_attrib6,
         new_set_attrib6,
-        ssx3_ee::s01::f_00148880__generated,
         a_be_char_int_set_attrib6,
         be_char_int_set_attrib6_boundary,
         0x0014_8880
@@ -1595,16 +1471,11 @@ mod tests {
     // sign-extended value*5, and unwind at each of the seven call positions. The old body leaves
     // the final setter's whole v0; the fakes answer a target-dependent word.
 
-    pair_v0!(
-        old_set_all,
-        new_set_all,
-        ssx3_ee::s01::f_00148aa8__generated,
-        a_be_char_int_set_all_attribs
-    );
+    pair_v0!(new_set_all, a_be_char_int_set_all_attribs);
 
     #[test]
     fn be_char_int_set_all_attribs_boundary() {
-        fakes::boundary(old_set_all, new_set_all, 64, &|c, seed| {
+        fakes::boundary(new_set_all, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_8aa8);
             if seed % 8 == 7 {
                 put32(c, CFG_UNWIND, ((seed / 8) % 7) as u32);
@@ -1663,13 +1534,12 @@ mod tests {
     }
 
     macro_rules! get_attrib_test {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident, $boundary:ident, $entry:expr, $index:expr) => {
-            pair_v0!($old, $new, $oldf, $adm);
+        ($new:ident, $adm:ident, $boundary:ident, $entry:expr, $index:expr) => {
+            pair_v0!($new, $adm);
 
             #[test]
             fn $boundary() {
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     32,
                     &|c, seed| get_attrib_fixture(c, seed, $entry, $index),
@@ -1681,63 +1551,49 @@ mod tests {
     }
 
     get_attrib_test!(
-        old_get_attrib0,
         new_get_attrib0,
-        ssx3_ee::s01::f_00148b78__generated,
         a_be_char_int_get_attrib0_by_char,
         be_char_int_get_attrib0_by_char_boundary,
         0x0014_8b78,
         0
     );
     get_attrib_test!(
-        old_get_attrib1,
         new_get_attrib1,
-        ssx3_ee::s01::f_00148bc8__generated,
         a_be_char_int_get_attrib1_by_char,
         be_char_int_get_attrib1_by_char_boundary,
         0x0014_8bc8,
         1
     );
     get_attrib_test!(
-        old_get_attrib2,
         new_get_attrib2,
-        ssx3_ee::s01::f_00148c18__generated,
         a_be_char_int_get_attrib2_by_char,
         be_char_int_get_attrib2_by_char_boundary,
         0x0014_8c18,
         2
     );
     get_attrib_test!(
-        old_get_attrib3,
         new_get_attrib3,
-        ssx3_ee::s01::f_00148c68__generated,
         a_be_char_int_get_attrib3_by_char,
         be_char_int_get_attrib3_by_char_boundary,
         0x0014_8c68,
         3
     );
     get_attrib_test!(
-        old_get_attrib4,
         new_get_attrib4,
-        ssx3_ee::s01::f_00148cb8__generated,
         a_be_char_int_get_attrib4_by_char,
         be_char_int_get_attrib4_by_char_boundary,
         0x0014_8cb8,
         4
     );
     get_attrib_test!(
-        old_get_attrib5,
         new_get_attrib5,
-        ssx3_ee::s01::f_00148d08__generated,
         a_be_char_int_get_attrib5_by_char,
         be_char_int_get_attrib5_by_char_boundary,
         0x0014_8d08,
         5
     );
     get_attrib_test!(
-        old_get_attrib6,
         new_get_attrib6,
-        ssx3_ee::s01::f_00148d58__generated,
         a_be_char_int_get_attrib6_by_char,
         be_char_int_get_attrib6_by_char_boundary,
         0x0014_8d58,
@@ -1774,33 +1630,20 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair_v0!(
-        old_new_player_destroy,
-        new_new_player_destroy,
-        ssx3_ee::s01::f_0015bc88__generated,
-        a_be_new_player_int_destroy_instance
-    );
+    pair_v0!(new_new_player_destroy, a_be_new_player_int_destroy_instance);
 
     #[test]
     fn be_new_player_int_destroy_instance_boundary() {
-        fakes::boundary(
-            old_new_player_destroy,
-            new_new_player_destroy,
-            32,
-            &|c, seed| destroy_fixture(c, seed, 0x0015_bc88, 0x1f30),
-        );
+        fakes::boundary(new_new_player_destroy, 32, &|c, seed| {
+            destroy_fixture(c, seed, 0x0015_bc88, 0x1f30)
+        });
     }
 
-    pair_v0!(
-        old_char_destroy,
-        new_char_destroy,
-        ssx3_ee::s01::f_0015c678__generated,
-        a_be_char_int_destroy_instance
-    );
+    pair_v0!(new_char_destroy, a_be_char_int_destroy_instance);
 
     #[test]
     fn be_char_int_destroy_instance_boundary() {
-        fakes::boundary(old_char_destroy, new_char_destroy, 32, &|c, seed| {
+        fakes::boundary(new_char_destroy, 32, &|c, seed| {
             destroy_fixture(c, seed, 0x0015_c678, 0x1f2c)
         });
     }
@@ -1809,16 +1652,11 @@ mod tests {
     // Branches: the slot lookup call (whole 64-bit incoming a0 lane, unwind), the flags word
     // read at +0x10 and bit 2 extraction (clear, set, high-bit and random flag words).
 
-    pair_v0!(
-        old_is_sharing,
-        new_is_sharing,
-        ssx3_ee::s01::f_001477e8__generated,
-        a_be_new_player_int_is_sharing_char_record
-    );
+    pair_v0!(new_is_sharing, a_be_new_player_int_is_sharing_char_record);
 
     #[test]
     fn be_new_player_int_is_sharing_char_record_boundary() {
-        fakes::boundary(old_is_sharing, new_is_sharing, 32, &|c, seed| {
+        fakes::boundary(new_is_sharing, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_77e8);
             let slot = ((seed / 2) % 4) as u32;
             put_cfg64(c, CFG_SLOT, high_bits(&mut r, seed) | slot as u64);
@@ -1849,16 +1687,11 @@ mod tests {
     // numerators), the wrapping 32-bit sum, the signed /7 mean, and the mean > 0 / <= 0 return
     // select (positive mean, zero, negative, overflow, small sums).
 
-    pair_v0!(
-        old_overall_rating,
-        new_overall_rating,
-        ssx3_ee::s01::f_00148950__generated,
-        a_be_char_int_get_overall_rating
-    );
+    pair_v0!(new_overall_rating, a_be_char_int_get_overall_rating);
 
     #[test]
     fn be_char_int_get_overall_rating_boundary() {
-        fakes::boundary(old_overall_rating, new_overall_rating, 128, &|c, seed| {
+        fakes::boundary(new_overall_rating, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_8950);
             if seed % 16 == 15 {
                 put32(c, CFG_UNWIND, ((seed / 16) % 7) as u32);

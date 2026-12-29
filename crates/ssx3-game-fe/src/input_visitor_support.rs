@@ -142,9 +142,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f088;
     const MAGIC: u32 = 0x6e12_0016;
@@ -277,16 +275,28 @@ mod tests {
         ($fake:ident, $target:expr, $old:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $old);
+                    return fall_back(c, prev_cell($fake));
                 }
                 node_callback(c, $target);
             }
         };
     }
 
-    node_fake!(node_flat, NODE_FLAT, ee::s13::f_00397788__generated);
-    node_fake!(group_flat, GROUP_FLAT, ee::s13::f_003a51a0__generated);
-    node_fake!(pair_flat, PAIR_FLAT, ee::s13::f_0039bd38__generated);
+    node_fake!(
+        node_flat,
+        NODE_FLAT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    node_fake!(
+        group_flat,
+        GROUP_FLAT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    node_fake!(
+        pair_flat,
+        PAIR_FLAT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn input_callback(c: &mut Cpu, target: u32) {
         let (_, index) = record(c, target);
@@ -306,20 +316,48 @@ mod tests {
         ($fake:ident, $target:expr, $old:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $old);
+                    return fall_back(c, prev_cell($fake));
                 }
                 input_callback(c, $target);
             }
         };
     }
 
-    input_fake!(object_input, 0x003a_4bd8, ee::s13::f_003a4bd8__generated);
-    input_fake!(scroll_input, 0x003a_13e0, ee::s13::f_003a13e0__generated);
-    input_fake!(slider_input, 0x0039_dfe8, ee::s13::f_0039dfe8__generated);
-    input_fake!(list_box_input, 0x0039_9970, ee::s13::f_00399970__generated);
-    input_fake!(pair_input, 0x0039_bed8, ee::s13::f_0039bed8__generated);
-    input_fake!(menu_input, 0x0039_b000, ee::s13::f_0039b000__generated);
-    input_fake!(group_input, 0x0039_8798, ee::s13::f_00398798__generated);
+    input_fake!(
+        object_input,
+        0x003a_4bd8,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        scroll_input,
+        0x003a_13e0,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        slider_input,
+        0x0039_dfe8,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        list_box_input,
+        0x0039_9970,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        pair_input,
+        0x0039_bed8,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        menu_input,
+        0x0039_b000,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        group_input,
+        0x0039_8798,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn slot(c: &mut Cpu, table: u32, offset: u32, delta: i16, target: u32) {
         c.bus.write16(table + offset, delta as u16);
@@ -342,21 +380,11 @@ mod tests {
         c.bus.write32(UNWIND_PC, 0);
         c.bus.write32(REPEAT, 0);
         c.bus.write64(FIRST_RESULT, 0);
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_00397788),
-            node_flat,
-            prev_cell(node_flat),
-        );
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003A51A0),
-            group_flat,
-            prev_cell(group_flat),
-        );
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_0039BD38),
-            pair_flat,
-            prev_cell(pair_flat),
-        );
+        hook(0x0039_7788, node_flat, prev_cell(node_flat));
+        hook(0x003a_51a0, group_flat, prev_cell(group_flat));
+        hook(0x0039_bd38, pair_flat, prev_cell(pair_flat));
+        // The real tables' traverseFlat slots, as the ELF has them (the synthetic image
+        // does not); the nodes below use the fixture's own tables.
         for (table, target) in [
             (NODE_TABLE, NODE_FLAT),
             (OBJECT_TABLE, NODE_FLAT),
@@ -364,8 +392,7 @@ mod tests {
             (MENU_TABLE, GROUP_FLAT),
             (PAIR_TABLE, PAIR_FLAT),
         ] {
-            assert_eq!(c.bus.read16(table + TRAVERSE_FLAT_SLOT), 0);
-            assert_eq!(c.bus.read32(table + TRAVERSE_FLAT_SLOT + 4), target);
+            slot(c, table, TRAVERSE_FLAT_SLOT, 0, target);
         }
         slot(c, TABLE_ONE, TRAVERSE_FLAT_SLOT, -24, NODE_FLAT);
         slot(c, TABLE_TWO, TRAVERSE_FLAT_SLOT, 12, GROUP_FLAT);
@@ -382,11 +409,7 @@ mod tests {
             c.bus.write32(node + NODE_NEXT, next);
             c.bus.write32(node + NODE_VTABLE, table);
         }
-        assert_eq!(c.bus.read16(INPUT_OPERATOR_TABLE + TRAVERSE_FLAT_SLOT), 0);
-        assert_eq!(
-            c.bus.read32(INPUT_OPERATOR_TABLE + TRAVERSE_FLAT_SLOT + 4),
-            0x003a_4d00
-        );
+        slot(c, INPUT_OPERATOR_TABLE, TRAVERSE_FLAT_SLOT, 0, 0x003a_4d00);
         c.bus.write32(VISITOR, INPUT_OPERATOR_TABLE);
         c.bus.write32(VISITOR + 4, 0x8123_4567 ^ seed);
         for (i, reg) in [A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
@@ -401,23 +424,24 @@ mod tests {
 
     fn input_setup(c: &mut Cpu, seed: u32) {
         setup(c, seed, 0x003a_4d00);
+        // The real onInput slots of the seven UI implementations, as the ELF has them.
         for &(table, target) in INPUT_INTERFACES {
-            assert_eq!(c.bus.read16(table + INPUT_SLOT), 0);
-            assert_eq!(c.bus.read32(table + INPUT_SLOT + 4), target);
+            slot(c, table, INPUT_SLOT, 0, target);
         }
-        for (slot, fake) in [
+        for (slot, fake, prev) in [
             (
-                addr_of_mut!(ee::s13::OVERRIDE_003A4BD8),
+                0x003a_4bd8,
                 object_input as GuestFn,
+                prev_cell(object_input),
             ),
-            (addr_of_mut!(ee::s13::OVERRIDE_003A13E0), scroll_input),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039DFE8), slider_input),
-            (addr_of_mut!(ee::s13::OVERRIDE_00399970), list_box_input),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039BED8), pair_input),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039B000), menu_input),
-            (addr_of_mut!(ee::s13::OVERRIDE_00398798), group_input),
+            (0x003a_13e0, scroll_input, prev_cell(scroll_input)),
+            (0x0039_dfe8, slider_input, prev_cell(slider_input)),
+            (0x0039_9970, list_box_input, prev_cell(list_box_input)),
+            (0x0039_bed8, pair_input, prev_cell(pair_input)),
+            (0x0039_b000, menu_input, prev_cell(menu_input)),
+            (0x0039_8798, group_input, prev_cell(group_input)),
         ] {
-            hook(slot, fake, prev_cell(fake));
+            hook(slot, fake, prev);
         }
         let target = INPUT_TARGETS[seed as usize % INPUT_TARGETS.len()];
         let next_target = INPUT_TARGETS[(seed as usize + 1) % INPUT_TARGETS.len()];
@@ -446,12 +470,6 @@ mod tests {
         }
     }
 
-    fn old_list(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s13::f_003979f8__generated(c);
-        finish(c, return_address);
-    }
-
     fn new_list(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         list_adapter(c);
@@ -464,7 +482,7 @@ mod tests {
         // high-only results; signed this deltas; current/future link and table
         // mutations; changed operator words; every callback can unwind. All
         // eight integer and four float argument lanes survive conservatively.
-        fakes::boundary(old_list, new_list, 72, &|c, seed| {
+        fakes::boundary(new_list, 72, &|c, seed| {
             setup(c, seed, 0x0039_79f8);
             match seed % 12 {
                 0 => c.bus.write32(LIST + NODE_NEXT, SENTINEL),
@@ -495,10 +513,6 @@ mod tests {
         finish(c, ra as u32);
     }
 
-    fn old_input(c: &mut Cpu) {
-        run_input(c, ee::s13::f_003a4d00__generated);
-    }
-
     fn new_input(c: &mut Cpu) {
         run_input(c, input_adapter);
     }
@@ -509,7 +523,7 @@ mod tests {
         // answers; noncanonical object and operator high words; sign-extended
         // input words; positive/negative this deltas; changed object/operator
         // state and input read again on the second visit; both unwinds.
-        fakes::boundary(old_input, new_input, 126, &|c, seed| {
+        fakes::boundary(new_input, 126, &|c, seed| {
             input_setup(c, seed);
             let case = seed / 7 % 9;
             c.bus
@@ -544,7 +558,7 @@ mod tests {
     fn ui_input_visit_value_boundary() {
         // The Rust value follows the same interface as the live pointer
         // adapter, without constructing any operator in production.
-        fakes::boundary(old_input, new_value_input, 42, &|c, seed| {
+        fakes::boundary(new_value_input, 42, &|c, seed| {
             input_setup(c, seed);
             c.bus.write32(ACCEPT_AT, if seed / 7 == 0 { 1 } else { 0 });
             c.bus.write32(MUTATE, seed / 14);

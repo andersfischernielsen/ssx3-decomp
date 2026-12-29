@@ -412,11 +412,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `belibrary_2`).
     const GATE: u32 = DATA + 0x3220;
@@ -540,11 +538,7 @@ mod tests {
 
     fn fake_belibrary_get_instance(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_belibrary_get_instance),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_belibrary_get_instance));
         }
         if check_unwind_texture(c) {
             return;
@@ -555,11 +549,7 @@ mod tests {
 
     fn fake_belibrary_get_interface(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_belibrary_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_belibrary_get_interface));
         }
         if check_unwind_texture(c) {
             return;
@@ -570,11 +560,7 @@ mod tests {
 
     fn fake_be_get_char_profile_data(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_be_get_char_profile_data),
-                ssx3_ee::s01::f_0014ad28__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_get_char_profile_data));
         }
         if check_unwind_texture(c) {
             return;
@@ -585,11 +571,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_strcpy),
-                ssx3_ee::s15::f_004166f4__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcpy));
         }
         if check_unwind_texture(c) {
             return;
@@ -609,11 +591,7 @@ mod tests {
 
     fn fake_strchr(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_strchr),
-                ssx3_ee::s15::f_00416404__generated,
-            );
+            return fall_back(c, prev_cell(fake_strchr));
         }
         if check_unwind_texture(c) {
             return;
@@ -637,11 +615,7 @@ mod tests {
 
     fn fake_bolts_get_char_bolt_count(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_bolts_get_char_bolt_count),
-                ssx3_ee::s01::f_0014d988__generated,
-            );
+            return fall_back(c, prev_cell(fake_bolts_get_char_bolt_count));
         }
         if check_unwind_texture(c) {
             return;
@@ -652,11 +626,7 @@ mod tests {
 
     fn fake_bolts_get_char_bolts(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_bolts_get_char_bolts),
-                ssx3_ee::s01::f_0014d998__generated,
-            );
+            return fall_back(c, prev_cell(fake_bolts_get_char_bolts));
         }
         if check_unwind_texture(c) {
             return;
@@ -667,11 +637,7 @@ mod tests {
 
     fn fake_find_bolt_index(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_find_bolt_index),
-                ssx3_ee::s01::f_0014d448__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_bolt_index));
         }
         let n = c.bus.read32(CFG_SCRIPT_CALLS);
         c.bus.write32(CFG_SCRIPT_CALLS, n.wrapping_add(1));
@@ -693,42 +659,34 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D448),
+                0x0014_d448,
                 fake_find_bolt_index,
                 prev_cell(fake_find_bolt_index),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+                0x0014_dc80,
                 fake_belibrary_get_instance,
                 prev_cell(fake_belibrary_get_instance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_belibrary_get_interface,
                 prev_cell(fake_belibrary_get_interface),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014AD28),
+                0x0014_ad28,
                 fake_be_get_char_profile_data,
                 prev_cell(fake_be_get_char_profile_data),
             );
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x0041_6404, fake_strchr, prev_cell(fake_strchr));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416404),
-                fake_strchr,
-                prev_cell(fake_strchr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D988),
+                0x0014_d988,
                 fake_bolts_get_char_bolt_count,
                 prev_cell(fake_bolts_get_char_bolt_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D998),
+                0x0014_d998,
                 fake_bolts_get_char_bolts,
                 prev_cell(fake_bolts_get_char_bolts),
             );
@@ -747,14 +705,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write32(RESULT_PC, pc);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -773,17 +724,11 @@ mod tests {
     // entries base); key with noncanonical high word against a matching `+6` halfword (miss and
     // lookup path); sign-extended return pointers.
 
-    pair!(
-        old_bolts_find_first_child,
-        new_bolts_find_first_child,
-        ssx3_ee::s01::f_0014d558__generated,
-        a_bolts_find_first_child
-    );
+    pair!(new_bolts_find_first_child, a_bolts_find_first_child);
 
     #[test]
     fn bolts_find_first_child_boundary() {
         fakes::boundary_mapped(
-            old_bolts_find_first_child,
             new_bolts_find_first_child,
             110,
             &|c, seed| {
@@ -918,111 +863,101 @@ mod tests {
     // iteration (call 1). Calls forward the whole self lane, the sign-extended group byte and the
     // sign-extended tag.
 
-    pair!(
-        old_bolts_is_descendant_of,
-        new_bolts_is_descendant_of,
-        ssx3_ee::s01::f_0014d908__generated,
-        a_bolts_is_descendant_of
-    );
+    pair!(new_bolts_is_descendant_of, a_bolts_is_descendant_of);
 
     #[test]
     fn bolts_is_descendant_of_boundary() {
-        fakes::boundary(
-            old_bolts_is_descendant_of,
-            new_bolts_is_descendant_of,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_d908);
-                clear(c, CFG, 0x100);
-                put32(c, CFG_SCRIPT_CALLS, 0);
-                put32(c, CFG_SCRIPT_UNWIND, u32::MAX);
-                for i in 0..8u32 {
-                    put64(c, CFG_SCRIPT + 8 * i, u64::MAX);
+        fakes::boundary(new_bolts_is_descendant_of, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_d908);
+            clear(c, CFG, 0x100);
+            put32(c, CFG_SCRIPT_CALLS, 0);
+            put32(c, CFG_SCRIPT_UNWIND, u32::MAX);
+            for i in 0..8u32 {
+                put64(c, CFG_SCRIPT + 8 * i, u64::MAX);
+            }
+            clear(c, ENTRIES2, 0x200);
+            put32(c, SELF2 + TABLE_ENTRIES, ENTRIES2);
+            put8(c, ENTRIES2 + DESCENDANT_GROUP, 0x11);
+            put16(c, ENTRIES2 + ENTRY_KEY_6, 7);
+            put8(c, ENTRIES2 + ENTRY_STRIDE + DESCENDANT_GROUP, 0x22);
+            put16(c, ENTRIES2 + ENTRY_STRIDE + ENTRY_KEY_6, 8);
+            put8(c, ENTRIES2 + 2 * ENTRY_STRIDE + DESCENDANT_GROUP, 0x33);
+            put16(c, ENTRIES2 + 2 * ENTRY_STRIDE + ENTRY_KEY_6, 9);
+            put8(c, ENTRIES2 + 3 * ENTRY_STRIDE + DESCENDANT_GROUP, 0x44);
+            put16(c, ENTRIES2 + 3 * ENTRY_STRIDE + ENTRY_KEY_6, 0xffff);
+            let sc = seed % 12;
+            let key: u64;
+            let mut entry: u64;
+            match sc {
+                0 => {
+                    entry = 0;
+                    key = 7;
                 }
-                clear(c, ENTRIES2, 0x200);
-                put32(c, SELF2 + TABLE_ENTRIES, ENTRIES2);
-                put8(c, ENTRIES2 + DESCENDANT_GROUP, 0x11);
-                put16(c, ENTRIES2 + ENTRY_KEY_6, 7);
-                put8(c, ENTRIES2 + ENTRY_STRIDE + DESCENDANT_GROUP, 0x22);
-                put16(c, ENTRIES2 + ENTRY_STRIDE + ENTRY_KEY_6, 8);
-                put8(c, ENTRIES2 + 2 * ENTRY_STRIDE + DESCENDANT_GROUP, 0x33);
-                put16(c, ENTRIES2 + 2 * ENTRY_STRIDE + ENTRY_KEY_6, 9);
-                put8(c, ENTRIES2 + 3 * ENTRY_STRIDE + DESCENDANT_GROUP, 0x44);
-                put16(c, ENTRIES2 + 3 * ENTRY_STRIDE + ENTRY_KEY_6, 0xffff);
-                let sc = seed % 12;
-                let key: u64;
-                let mut entry: u64;
-                match sc {
-                    0 => {
-                        entry = 0;
-                        key = 7;
-                    }
-                    1 => {
-                        entry = ENTRIES2 as u64;
-                        key = 7;
-                    }
-                    2 => {
-                        entry = ENTRIES2 as u64;
-                        key = 0xdead_beef_0000_0007;
-                    }
-                    3 => {
-                        entry = (ENTRIES2 + 3 * ENTRY_STRIDE) as u64;
-                        key = 7;
-                    }
-                    4 => {
-                        entry = ENTRIES2 as u64;
-                        key = 99;
-                        put64(c, CFG_SCRIPT, u64::MAX);
-                    }
-                    5 => {
-                        entry = ENTRIES2 as u64;
-                        key = 99;
-                        put64(c, CFG_SCRIPT, 0xdead_beef_0000_0001);
-                    }
-                    6 => {
-                        entry = (ENTRIES2 + ENTRY_STRIDE) as u64;
-                        key = 9;
-                        put64(c, CFG_SCRIPT, 2);
-                    }
-                    7 => {
-                        entry = ENTRIES2 as u64;
-                        key = 9;
-                        put64(c, CFG_SCRIPT, 1);
-                        put64(c, CFG_SCRIPT + 8, 2);
-                    }
-                    8 => {
-                        entry = ENTRIES2 as u64;
-                        key = 9;
-                        put64(c, CFG_SCRIPT, 1);
-                        put64(c, CFG_SCRIPT + 8, u64::MAX);
-                    }
-                    9 => {
-                        entry = ENTRIES2 as u64;
-                        key = 99;
-                        put64(c, CFG_SCRIPT, 0);
-                        put32(c, CFG_SCRIPT_UNWIND, 0);
-                    }
-                    10 => {
-                        entry = ENTRIES2 as u64;
-                        key = 9;
-                        put64(c, CFG_SCRIPT, 1);
-                        put64(c, CFG_SCRIPT + 8, 0);
-                        put32(c, CFG_SCRIPT_UNWIND, 1);
-                    }
-                    _ => {
-                        entry = 0xdead_beef_0000_0000;
-                        key = 0;
-                    }
+                1 => {
+                    entry = ENTRIES2 as u64;
+                    key = 7;
                 }
-                if entry != 0 {
-                    entry |= high_bits(&mut r, seed / 5);
+                2 => {
+                    entry = ENTRIES2 as u64;
+                    key = 0xdead_beef_0000_0007;
                 }
-                c.g[A0][0] = high_bits(&mut r, seed / 4) | SELF2 as u64;
-                c.g[A1][0] = entry;
-                c.g[A2][0] = key;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                3 => {
+                    entry = (ENTRIES2 + 3 * ENTRY_STRIDE) as u64;
+                    key = 7;
+                }
+                4 => {
+                    entry = ENTRIES2 as u64;
+                    key = 99;
+                    put64(c, CFG_SCRIPT, u64::MAX);
+                }
+                5 => {
+                    entry = ENTRIES2 as u64;
+                    key = 99;
+                    put64(c, CFG_SCRIPT, 0xdead_beef_0000_0001);
+                }
+                6 => {
+                    entry = (ENTRIES2 + ENTRY_STRIDE) as u64;
+                    key = 9;
+                    put64(c, CFG_SCRIPT, 2);
+                }
+                7 => {
+                    entry = ENTRIES2 as u64;
+                    key = 9;
+                    put64(c, CFG_SCRIPT, 1);
+                    put64(c, CFG_SCRIPT + 8, 2);
+                }
+                8 => {
+                    entry = ENTRIES2 as u64;
+                    key = 9;
+                    put64(c, CFG_SCRIPT, 1);
+                    put64(c, CFG_SCRIPT + 8, u64::MAX);
+                }
+                9 => {
+                    entry = ENTRIES2 as u64;
+                    key = 99;
+                    put64(c, CFG_SCRIPT, 0);
+                    put32(c, CFG_SCRIPT_UNWIND, 0);
+                }
+                10 => {
+                    entry = ENTRIES2 as u64;
+                    key = 9;
+                    put64(c, CFG_SCRIPT, 1);
+                    put64(c, CFG_SCRIPT + 8, 0);
+                    put32(c, CFG_SCRIPT_UNWIND, 1);
+                }
+                _ => {
+                    entry = 0xdead_beef_0000_0000;
+                    key = 0;
+                }
+            }
+            if entry != 0 {
+                entry |= high_bits(&mut r, seed / 5);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed / 4) | SELF2 as u64;
+            c.g[A1][0] = entry;
+            c.g[A2][0] = key;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- Bolts_GetCharBoltCount. --------------------------------------------------------------
@@ -1030,17 +965,11 @@ mod tests {
     // argument high words ignored (including shift wrap 0x40000000/0xc0000000), all count words
     // (zero, positive, negative, extremes, random) and their sign extension returned.
 
-    pair!(
-        old_bolts_get_char_bolt_count,
-        new_bolts_get_char_bolt_count,
-        ssx3_ee::s01::f_0014d988__generated,
-        a_bolts_get_char_bolt_count
-    );
+    pair!(new_bolts_get_char_bolt_count, a_bolts_get_char_bolt_count);
 
     #[test]
     fn bolts_get_char_bolt_count_boundary() {
         fakes::boundary_mapped(
-            old_bolts_get_char_bolt_count,
             new_bolts_get_char_bolt_count,
             64,
             &|c, seed| {
@@ -1081,17 +1010,11 @@ mod tests {
     // negative, sign bit set) returns 0; count > 0 returns base + index*0x38 with the base word
     // and result sign-extended; argument high words ignored and shift wraps covered.
 
-    pair!(
-        old_bolts_get_char_bolts_2,
-        new_bolts_get_char_bolts_2,
-        ssx3_ee::s01::f_0014d9d0__generated,
-        a_bolts_get_char_bolts_2
-    );
+    pair!(new_bolts_get_char_bolts_2, a_bolts_get_char_bolts_2);
 
     #[test]
     fn bolts_get_char_bolts_2_boundary() {
         fakes::boundary_mapped(
-            old_bolts_get_char_bolts_2,
             new_bolts_get_char_bolts_2,
             96,
             &|c, seed| {
@@ -1146,17 +1069,11 @@ mod tests {
     // word is ignored, rider 0..15 selects the race-table character id, and the signed
     // alternate-character byte (0, 1, 0x7f, 0x80, 0xff and random) is sign-extended.
 
-    pair!(
-        old_be_get_rider_alt_character,
-        new_be_get_rider_alt_character,
-        ssx3_ee::s01::f_0014a0b0__generated,
-        a_be_get_rider_alt_character
-    );
+    pair!(new_be_get_rider_alt_character, a_be_get_rider_alt_character);
 
     #[test]
     fn be_get_rider_alt_character_boundary() {
         fakes::boundary_mapped(
-            old_be_get_rider_alt_character,
             new_be_get_rider_alt_character,
             64,
             &|c, seed| {
@@ -1360,9 +1277,7 @@ mod tests {
     }
 
     pair!(
-        old_beb_bolt_int_get_bolt_texture_name,
         new_beb_bolt_int_get_bolt_texture_name,
-        ssx3_ee::s01::f_0014b988__generated,
         a_beb_bolt_int_get_bolt_texture_name
     );
 
@@ -1378,13 +1293,8 @@ mod tests {
     // strchr/d invariant; event back-edges are never due in the 60 Hz fixture.
     #[test]
     fn beb_bolt_int_get_bolt_texture_name_boundary() {
-        fakes::boundary(
-            old_beb_bolt_int_get_bolt_texture_name,
-            new_beb_bolt_int_get_bolt_texture_name,
-            224,
-            &|c, seed| {
-                let _ = setup_texture(c, seed);
-            },
-        );
+        fakes::boundary(new_beb_bolt_int_get_bolt_texture_name, 224, &|c, seed| {
+            let _ = setup_texture(c, seed);
+        });
     }
 }

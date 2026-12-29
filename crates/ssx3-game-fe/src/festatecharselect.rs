@@ -1009,7 +1009,6 @@ mod tests {
     use crate::difftest;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T3};
 
     const GATE: u32 = DATA + 0x3f170;
@@ -1165,7 +1164,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ee::$shard::$generated);
+                        return fall_back($c, prev_cell($name));
                     }
                     let ($args, $at) = record($c, $target, $argc);
                     let _ = (&$args, $at);
@@ -1173,7 +1172,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $(hook(std::ptr::addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name));)*
             }
         };
     }
@@ -1523,10 +1522,10 @@ mod tests {
 
     fn ascii_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(ascii_f), ee::s13::f_003a0c50__generated);
+            return fall_back(c, prev_cell(ascii_f));
         }
         if c.bus.read32(ENTRY) == UPDATE_ATTRIBUTES {
-            return ee::s13::f_003a0c50__generated(c);
+            return ssx3_game_base::difftest::fakes::deleted_body(c);
         }
         let (_, at) = record(c, SET_STRING, 2);
         c.bus.write32(WIDGET + WIDGET_VTABLE, WIDGET_TABLE2);
@@ -1537,9 +1536,9 @@ mod tests {
     /// call subtree folded out of the comparison; its output stays in the RAM diff.
     fn old_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(old_sprintf), ee::s15::f_00417828__generated);
+            return fall_back(c, prev_cell(old_sprintf));
         }
-        fakes::fold(c, ee::s15::f_00417828__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     macro_rules! composed {
@@ -1547,15 +1546,15 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ee::$shard::$generated);
+                        return fall_back(c, prev_cell($name));
                     }
-                    ee::$shard::$generated(c);
+                    ssx3_game_base::difftest::fakes::deleted_body(c);
                 }
             )*
             fn install_producers() {
-                $(hook(std::ptr::addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name));)*
                 hook(
-                    std::ptr::addr_of_mut!(ee::s15::OVERRIDE_00417828),
+                    0x0041_7828,
                     old_sprintf,
                     prev_cell(old_sprintf),
                 );
@@ -1579,16 +1578,16 @@ mod tests {
 
     fn camera_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(camera_old), ee::s01::f_0015e050__generated);
+            return fall_back(c, prev_cell(camera_old));
         }
-        ee::s01::f_0015e050__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn size_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(size_old), ee::s13::f_003a4cb0__generated);
+            return fall_back(c, prev_cell(size_old));
         }
-        ee::s13::f_003a4cb0__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn internal(_c: &mut Cpu, record: &[u64; 7]) -> Map {
@@ -1680,21 +1679,9 @@ mod tests {
         }
         install_fakes();
         install_producers();
-        hook(
-            std::ptr::addr_of_mut!(ee::s13::OVERRIDE_003A0C50),
-            ascii_f,
-            prev_cell(ascii_f),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ee::s01::OVERRIDE_0015E050),
-            camera_old,
-            prev_cell(camera_old),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ee::s13::OVERRIDE_003A4CB0),
-            size_old,
-            prev_cell(size_old),
-        );
+        hook(0x003a_0c50, ascii_f, prev_cell(ascii_f));
+        hook(0x0015_e050, camera_old, prev_cell(camera_old));
+        hook(0x003a_4cb0, size_old, prev_cell(size_old));
     }
 
     fn capture(c: &mut Cpu, body: GuestFn, returns_value: bool) {
@@ -1706,160 +1693,31 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $shard:ident, $oracle:ident, $adapter:ident, $returns:literal) => {
-            fn $old(c: &mut Cpu) {
-                capture(c, ee::$shard::$oracle, $returns);
-            }
+        ($new:ident, $adapter:ident, $returns:literal) => {
             fn $new(c: &mut Cpu) {
                 capture(c, $adapter, $returns);
             }
         };
     }
 
-    pair!(
-        old_init,
-        new_init,
-        s02,
-        f_00181148__generated,
-        init_a,
-        false
-    );
-    pair!(
-        old_shutdown,
-        new_shutdown,
-        s02,
-        f_00181238__generated,
-        shutdown_a,
-        false
-    );
-    pair!(
-        old_transition,
-        new_transition,
-        s02,
-        f_001812a8__generated,
-        transition_in_a,
-        true
-    );
-    pair!(
-        old_update,
-        new_update,
-        s02,
-        f_00181420__generated,
-        update_a,
-        false
-    );
-    pair!(
-        old_input,
-        new_input,
-        s02,
-        f_00181450__generated,
-        handle_input_a,
-        true
-    );
-    pair!(
-        old_cheat_init,
-        new_cheat_init,
-        s02,
-        f_00182420__generated,
-        cheat_init_a,
-        false
-    );
-    pair!(
-        old_notify,
-        new_notify,
-        s02,
-        f_00182808__generated,
-        cheat_notify_a,
-        true
-    );
-    pair!(
-        old_outfit,
-        new_outfit,
-        s02,
-        f_00182870__generated,
-        cheat_apply_outfit_a,
-        false
-    );
-    pair!(
-        old_dtor,
-        new_dtor,
-        s04,
-        f_001dd840__generated,
-        dtor_a,
-        false
-    );
-    pair!(
-        old_cheat_dtor,
-        new_cheat_dtor,
-        s04,
-        f_001dd868__generated,
-        dtor_a,
-        false
-    );
-    pair!(
-        old_render,
-        new_render,
-        s02,
-        f_00181400__generated,
-        render_a,
-        false
-    );
-    pair!(
-        old_created,
-        new_created,
-        s02,
-        f_00181620__generated,
-        widget_created_a,
-        false
-    );
-    pair!(
-        old_activate,
-        new_activate,
-        s02,
-        f_00181308__generated,
-        activate_a,
-        false
-    );
-    pair!(
-        old_action,
-        new_action,
-        s02,
-        f_001817e8__generated,
-        widget_action_a,
-        false
-    );
-    pair!(
-        old_cheat_created,
-        new_cheat_created,
-        s02,
-        f_00182488__generated,
-        cheat_created_a,
-        false
-    );
-    pair!(
-        old_cheat_action,
-        new_cheat_action,
-        s02,
-        f_00182690__generated,
-        cheat_action_a,
-        false
-    );
-    pair!(
-        old_attributes,
-        new_attributes,
-        s02,
-        f_00181bd0__generated,
-        attributes_a,
-        false
-    );
-    pair!(
-        old_preview,
-        new_preview,
-        s02,
-        f_00181ef0__generated,
-        preview_a,
-        false
-    );
+    pair!(new_init, init_a, false);
+    pair!(new_shutdown, shutdown_a, false);
+    pair!(new_transition, transition_in_a, true);
+    pair!(new_update, update_a, false);
+    pair!(new_input, handle_input_a, true);
+    pair!(new_cheat_init, cheat_init_a, false);
+    pair!(new_notify, cheat_notify_a, true);
+    pair!(new_outfit, cheat_apply_outfit_a, false);
+    pair!(new_dtor, dtor_a, false);
+    pair!(new_cheat_dtor, dtor_a, false);
+    pair!(new_render, render_a, false);
+    pair!(new_created, widget_created_a, false);
+    pair!(new_activate, activate_a, false);
+    pair!(new_action, widget_action_a, false);
+    pair!(new_cheat_created, cheat_created_a, false);
+    pair!(new_cheat_action, cheat_action_a, false);
+    pair!(new_attributes, attributes_a, false);
+    pair!(new_preview, preview_a, false);
 
     #[test]
     fn init_boundary() {
@@ -1867,7 +1725,6 @@ mod tests {
         // hashing, real old camera composition, live FOV/manager/player reloads,
         // and unwind at every external call. No private guest vectors survive.
         fakes::boundary_mapped(
-            old_init,
             new_init,
             48,
             &|c, seed| {
@@ -1890,7 +1747,7 @@ mod tests {
     fn shutdown_boundary() {
         // Null manager, zero/nonzero signed game paths, live player reads and
         // unwinding at each of the five calls.
-        fakes::boundary(old_shutdown, new_shutdown, 48, &|c, seed| {
+        fakes::boundary(new_shutdown, 48, &|c, seed| {
             setup(c, seed, 0x0018_1238);
             c.bus
                 .write32(APP + APP_FRONT_END, if seed % 4 == 0 { 0 } else { MANAGER });
@@ -1910,7 +1767,7 @@ mod tests {
     fn transition_in_boundary() {
         // Whole-register activation truth, signed character-byte truncation,
         // player mutation between calls, all four unwind points and zero return.
-        fakes::boundary(old_transition, new_transition, 40, &|c, seed| {
+        fakes::boundary(new_transition, 40, &|c, seed| {
             setup(c, seed, 0x0018_12a8);
             c.g[A1][0] = [0, 1, 1u64 << 32, u64::MAX][seed as usize % 4];
             c.bus.write32(
@@ -1927,7 +1784,7 @@ mod tests {
     #[test]
     fn update_boundary() {
         // Ordered preview/base updates, state mutation and both unwind sites.
-        fakes::boundary(old_update, new_update, 12, &|c, seed| {
+        fakes::boundary(new_update, 12, &|c, seed| {
             setup(c, seed, 0x0018_1420);
             c.bus
                 .write32(UNWIND_AT, [u32::MAX, 0, 1][seed as usize % 3]);
@@ -1939,7 +1796,7 @@ mod tests {
         // All eight stick-activity combinations, both yaw wrap directions and
         // multiple turns, both clamp limits/interiors, signed this adjustments,
         // vtable changes between queries and every external unwind position.
-        fakes::boundary(old_input, new_input, 96, &|c, seed| {
+        fakes::boundary(new_input, 96, &|c, seed| {
             setup(c, seed, 0x0018_1450);
             c.g[A1][0] = wide(PAD, seed + 1);
             c.bus.write32(
@@ -1969,7 +1826,7 @@ mod tests {
     fn cheat_init_boundary() {
         // Both screen results, cached engine despite hash mutation, three
         // external unwind points and full-width screen forwarding.
-        fakes::boundary(old_cheat_init, new_cheat_init, 24, &|c, seed| {
+        fakes::boundary(new_cheat_init, 24, &|c, seed| {
             setup(c, seed, 0x0018_2420);
             c.bus.write32(
                 UNWIND_AT,
@@ -1987,7 +1844,6 @@ mod tests {
         // Every switch interval/edge; whole-register message and signed value
         // comparisons, and ApplyOutfit returning versus unwinding.
         fakes::boundary_mapped(
-            old_notify,
             new_notify,
             64,
             &|c, seed| {
@@ -2012,7 +1868,6 @@ mod tests {
         // Null and populated slots, unsigned 0/1/255 selections, repeated
         // widget pointers and value/input aliasing. Loads precede both stores.
         fakes::boundary_mapped(
-            old_outfit,
             new_outfit,
             32,
             &|c, seed| {
@@ -2059,15 +1914,13 @@ mod tests {
     #[test]
     fn dtor_boundary() {
         // Vtable compatibility write before destruction; whole deletion flags.
-        fakes::boundary(old_dtor, new_dtor, 16, &|c, seed| {
-            dtor_fixture(c, seed, 0x001d_d840)
-        });
+        fakes::boundary(new_dtor, 16, &|c, seed| dtor_fixture(c, seed, 0x001d_d840));
     }
 
     #[test]
     fn cheat_dtor_boundary() {
         // Independent destructor entry, same base vtable and flag ABI.
-        fakes::boundary(old_cheat_dtor, new_cheat_dtor, 16, &|c, seed| {
+        fakes::boundary(new_cheat_dtor, 16, &|c, seed| {
             dtor_fixture(c, seed, 0x001d_d868)
         });
     }
@@ -2075,7 +1928,7 @@ mod tests {
     #[test]
     fn render_boundary() {
         // Whole-width state pointer; return and unwind from the base renderer.
-        fakes::boundary(old_render, new_render, 12, &|c, seed| {
+        fakes::boundary(new_render, 12, &|c, seed| {
             setup(c, seed, 0x0018_1400);
             c.bus
                 .write32(UNWIND_AT, if seed & 1 == 0 { 0 } else { u32::MAX });
@@ -2111,8 +1964,8 @@ mod tests {
         // Flag widget, multiplayer-only widgets, both player titles and
         // unsupported player, all ten digit names, missing name, callback
         // mutation of cached hash/vtable, signed deltas and call unwinds.
-        fakes::boundary(old_created, new_created, 96, &created_fixture);
-        fakes::boundary(old_created, new_created, 48, &|c, seed| {
+        fakes::boundary(new_created, 96, &created_fixture);
+        fakes::boundary(new_created, 48, &|c, seed| {
             created_fixture(c, seed + 16);
             c.bus.write32(UNWIND_AT, seed % 12);
         });
@@ -2123,7 +1976,7 @@ mod tests {
         // Every character-table index, unmatched and noncanonical whole-word
         // IDs, present/missing menu, live table/manager/player changes, preserved
         // activation payload, and each call unwinding.
-        fakes::boundary(old_activate, new_activate, 72, &|c, seed| {
+        fakes::boundary(new_activate, 72, &|c, seed| {
             setup(c, seed, 0x0018_1308);
             let value = if seed % 12 < 10 {
                 c.lb(CHARACTER_ORDER + seed % 12)
@@ -2163,9 +2016,8 @@ mod tests {
         // All eight jump-table cases, default and null widget, wide event
         // truncation, signed pad bytes, live menu/player/engine updates,
         // allocation nullness, both factory answers and custom-owner nullness.
-        fakes::boundary_mapped(old_action, new_action, 52, &action_fixture, internal, &[]);
+        fakes::boundary_mapped(new_action, 52, &action_fixture, internal, &[]);
         fakes::boundary_mapped(
-            old_action,
             new_action,
             52,
             &|c, seed| {
@@ -2214,16 +2066,8 @@ mod tests {
         // Menu, next/previous, description, each of six item names, unmatched
         // name, signed limit edges, byte truncation, live item reloads after
         // callbacks and real composed vector setters.
+        fakes::boundary_mapped(new_cheat_created, 77, &cheat_created_fixture, internal, &[]);
         fakes::boundary_mapped(
-            old_cheat_created,
-            new_cheat_created,
-            77,
-            &cheat_created_fixture,
-            internal,
-            &[],
-        );
-        fakes::boundary_mapped(
-            old_cheat_created,
             new_cheat_created,
             33,
             &|c, seed| {
@@ -2240,7 +2084,6 @@ mod tests {
         // Every message, null item, noncanonical messages, wrapped index zero,
         // 255-byte owner selection, real size stores and all commit/pop unwinds.
         fakes::boundary_mapped(
-            old_cheat_action,
             new_cheat_action,
             72,
             &|c, seed| {
@@ -2291,11 +2134,16 @@ mod tests {
         c.bus.write32(global(c, ATTRIBUTE_SCALE), 0.5f32.to_bits());
         c.bus
             .write32(global(c, TOTAL_ATTRIBUTE_SCALE), 0.25f32.to_bits());
-        let format = global(c, ATTRIBUTE_FORMAT);
-        assert_eq!(
-            (0..5).map(|i| c.bus.read8(format + i)).collect::<Vec<_>>(),
-            b"%.1f\0"
-        );
+        // The attribute format the ELF holds, and the C library state the old sprintf reads.
+        difftest::put_c_str(c, global(c, ATTRIBUTE_FORMAT), "%.1f");
+        difftest::c_library(c);
+        // The widget names (own text): the text template whose byte 7 becomes the digit, the
+        // four-byte bar template whose byte 0 does, and the two total names. The fake hash
+        // reads them up to their terminator.
+        difftest::put_c_str(c, ATTRIBUTE_NAMES, "attrTxt0");
+        difftest::put_c_str(c, ATTRIBUTE_BAR_NAMES, "0br");
+        difftest::put_c_str(c, TOTAL_ATTRIBUTE_NAME, "attrTotal");
+        difftest::put_c_str(c, TOTAL_ATTRIBUTE_BAR, "totBar");
         for i in 0..8 {
             let object = ATTRIBUTE_TEXTS + i * 0x200;
             c.bus.write32(object + WIDGET_VTABLE, TEXT_TABLE);
@@ -2310,7 +2158,7 @@ mod tests {
                 (0xc0, STYLE_TEXT),
                 (WIDGET_VISIBLE_SLOT, 0x003a_4a88),
             ] {
-                assert_eq!(c.bus.read32(0x0049_4588 + slot + 4), target);
+                // cUIText's table (0x494588) holds these targets; the fixture uses its own.
                 c.bus.write16(table + slot, 0);
                 c.bus.write32(table + slot + 4, target);
             }
@@ -2328,7 +2176,6 @@ mod tests {
         // live screens/managers and the actual old formatter/text producers.
         // The old sprintf runs folded; only its private statics are not compared.
         fakes::boundary_mapped(
-            old_attributes,
             new_attributes,
             40,
             &attribute_fixture,
@@ -2336,7 +2183,6 @@ mod tests {
             &[PRINTF_STATICS],
         );
         fakes::boundary_mapped(
-            old_attributes,
             new_attributes,
             130,
             &|c, seed| {
@@ -2350,6 +2196,12 @@ mod tests {
 
     fn preview_fixture(c: &mut Cpu, seed: u32) {
         setup(c, seed, UPDATE_PREVIEW);
+        // The old Math_SinCos reads its range-reduction and series constants from `.lit4`.
+        {
+            use ssx3_game_util::math_sincos::{HALF_PI, SIN_POLY, TWO_OVER_PI};
+            difftest::put_words(c, 0x004a_0230, &[TWO_OVER_PI.0, HALF_PI.0]);
+            difftest::put_words(c, 0x004a_0238, &SIN_POLY.map(|v| v.0));
+        }
         c.bus.write32(TRANSFORM_CALLS, 0);
         c.bus.write32(PREVIEW_MODE, seed / 32 % 3);
         c.bus
@@ -2392,7 +2244,6 @@ mod tests {
         // change live flags, animation pointers, FPU arguments, height and the
         // first RAM rotation; the second rotation remains an owned local value.
         fakes::boundary_mapped(
-            old_preview,
             new_preview,
             192,
             &|c, seed| {
@@ -2418,7 +2269,6 @@ mod tests {
         // transform and visibility. Reset mutates the owner's live animation
         // pointer, but Play must receive the previously captured owner.
         fakes::boundary_mapped(
-            old_preview,
             new_preview,
             48,
             &|c, seed| {

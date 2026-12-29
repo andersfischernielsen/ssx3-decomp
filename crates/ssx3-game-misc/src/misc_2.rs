@@ -886,7 +886,6 @@ mod tests {
     const VIEW_FINISH_DIST: u32 = 0x4c8;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_animation::animmodel::SkelPoses;
@@ -933,14 +932,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1138,12 +1137,6 @@ mod tests {
     // the typed body calls the value core); the list holds one rail modifier, whose search is
     // the fake that answers the count.
 
-    fn old_find_rail(c: &mut Cpu) {
-        ssx3_ee::s00::f_00108a48__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_find_rail(c: &mut Cpu) {
         a_rider_find_rail(c);
         let v = c.g[V0][0];
@@ -1161,7 +1154,6 @@ mod tests {
     #[test]
     fn rider_find_rail_boundary() {
         fakes::boundary_mapped(
-            old_find_rail,
             new_find_rail,
             200,
             &|c, seed| {
@@ -1295,12 +1287,6 @@ mod tests {
     // Branches: all four flag combinations, align 0 / positive / negative / whole-64 high words
     // (including 0x1_0000_0000) and edge floats. The two results are stored in RAM.
 
-    fn old_hud_align_x(c: &mut Cpu) {
-        ssx3_ee::s05::f_0021e750__generated(c);
-        c.bus.write32(RESULT, c.f[0]);
-        c.bus.write32(RESULT + 4, c.f[12]);
-    }
-
     fn new_hud_align_x(c: &mut Cpu) {
         a_hud_align_x(c);
         c.bus.write32(RESULT, c.f[0]);
@@ -1310,7 +1296,6 @@ mod tests {
     #[test]
     fn hud_align_x_boundary() {
         fakes::boundary_mapped(
-            old_hud_align_x,
             new_hud_align_x,
             160,
             &|c, seed| {
@@ -1339,12 +1324,6 @@ mod tests {
         );
     }
 
-    fn old_hud_align_y(c: &mut Cpu) {
-        ssx3_ee::s05::f_0021e7a8__generated(c);
-        c.bus.write32(RESULT, c.f[0]);
-        c.bus.write32(RESULT + 4, c.f[12]);
-    }
-
     fn new_hud_align_y(c: &mut Cpu) {
         a_hud_align_y(c);
         c.bus.write32(RESULT, c.f[0]);
@@ -1354,7 +1333,6 @@ mod tests {
     #[test]
     fn hud_align_y_boundary() {
         fakes::boundary_mapped(
-            old_hud_align_y,
             new_hud_align_y,
             160,
             &|c, seed| {
@@ -1389,12 +1367,6 @@ mod tests {
     // direction with x=0 and y=0 / positive / negative, x != 0 with positive x, negative x and
     // positive / non-positive y; rival and non-rival factors; score below and above the best.
 
-    fn old_select_target(c: &mut Cpu) {
-        ssx3_ee::s00::f_0010bd10__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_select_target(c: &mut Cpu) {
         a_computer_actor_rider_select_target_rider(c);
         let v = c.g[V0][0];
@@ -1403,7 +1375,7 @@ mod tests {
 
     #[test]
     fn computer_actor_rider_select_target_rider_boundary() {
-        fakes::boundary(old_select_target, new_select_target, 300, &|c, seed| {
+        fakes::boundary(new_select_target, 300, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ST_ENTRY_10BD10 as u64, 0);
             c.pc = ST_ENTRY_10BD10;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1562,12 +1534,6 @@ mod tests {
     // a leaf pointer and the function reads `leaf + 4` (including cell indices with the sign bit
     // set); some seeds unwind the callee. The leaf pointer's low bits are varied.
 
-    fn old_wp_cell(c: &mut Cpu) {
-        ssx3_ee::s08::f_002baf90__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_wp_cell(c: &mut Cpu) {
         a_wp_data_find_cell_index(c);
         let v = c.g[V0][0];
@@ -1576,7 +1542,7 @@ mod tests {
 
     #[test]
     fn wp_data_find_cell_index_boundary() {
-        fakes::boundary(old_wp_cell, new_wp_cell, 64, &|c, seed| {
+        fakes::boundary(new_wp_cell, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ WP_ENTRY_2BAF90 as u64, 0);
             c.pc = WP_ENTRY_2BAF90;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1606,17 +1572,13 @@ mod tests {
     // template copy, frame buffer/template patches; fake mutation of the display vtable after the
     // first call (the old body reloads it each sprite); fake unwinding at call 0..3.
 
-    fn old_attack_fx(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f1510__generated(c);
-    }
-
     fn new_attack_fx(c: &mut Cpu) {
         a_rider_base_render_attack_fx(c);
     }
 
     #[test]
     fn rider_base_render_attack_fx_boundary() {
-        fakes::boundary(old_attack_fx, new_attack_fx, 160, &|c, seed| {
+        fakes::boundary(new_attack_fx, 160, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ AF_ENTRY_2F1510 as u64, 0);
             c.pc = AF_ENTRY_2F1510;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1660,13 +1622,6 @@ mod tests {
     // states 2, 3, 13 and other states (factor applied or not), edge and random floats. The
     // written target/rate and the old body's f0/f12/f1 are stored in RAM.
 
-    fn old_slew(c: &mut Cpu) {
-        ssx3_ee::s00::f_00113e80__generated(c);
-        c.bus.write32(RESULT, c.f[0]);
-        c.bus.write32(RESULT + 4, c.f[12]);
-        c.bus.write32(RESULT + 8, c.f[1]);
-    }
-
     fn new_slew(c: &mut Cpu) {
         a_rider_set_slew0_target(c);
         c.bus.write32(RESULT, c.f[0]);
@@ -1677,7 +1632,6 @@ mod tests {
     #[test]
     fn rider_set_slew0_target_boundary() {
         fakes::boundary_mapped(
-            old_slew,
             new_slew,
             200,
             &|c, seed| {

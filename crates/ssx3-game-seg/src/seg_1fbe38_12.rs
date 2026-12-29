@@ -617,7 +617,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::difftest::{hold_live, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::Rider;
@@ -794,11 +793,7 @@ mod tests {
 
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_query),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_query));
         }
         c.g[V0][0] = c.bus.read64(CFG_QUERY_RET);
         c.pc = c.g[RA][0] as u32;
@@ -806,11 +801,7 @@ mod tests {
 
     fn fake_replay(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_replay),
-                ssx3_ee::s07::f_002709d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_replay));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -818,11 +809,7 @@ mod tests {
 
     fn fake_add_fade(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_fade),
-                ssx3_ee::s11::f_00355878__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_fade));
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..3u32 {
@@ -835,11 +822,7 @@ mod tests {
 
     fn fake_add_debounce(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_debounce),
-                ssx3_ee::s11::f_00355888__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_debounce));
         }
         let buf = c.g[A1][0] as u32;
         for i in 0..3u32 {
@@ -853,37 +836,15 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_query,
-                prev_cell(fake_query),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002709D8),
-                fake_replay,
-                prev_cell(fake_replay),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355878),
-                fake_add_fade,
-                prev_cell(fake_add_fade),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355888),
-                fake_add_debounce,
-                prev_cell(fake_add_debounce),
-            );
+            hook(0x0014_06c0, fake_query, prev_cell(fake_query));
+            hook(0x0027_09d8, fake_replay, prev_cell(fake_replay));
+            hook(0x0035_5878, fake_add_fade, prev_cell(fake_add_fade));
+            hook(0x0035_5888, fake_add_debounce, prev_cell(fake_add_debounce));
         });
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -899,38 +860,31 @@ mod tests {
     // out with high junk in a0 and whole-64 return.
 
     pair!(
-        old_set_rider_config_bits,
         new_set_rider_config_bits,
-        ssx3_ee::s10::f_003045b8__generated,
         a_wscript_fn_set_rider_config_bits
     );
 
     #[test]
     fn wscript_fn_set_rider_config_bits_boundary() {
-        fakes::boundary(
-            old_set_rider_config_bits,
-            new_set_rider_config_bits,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_45b8);
-                let gp = GAME_GP;
-                put32(c, gp.wrapping_add(GP_MANAGER), MANAGER);
-                fill_random(c, &mut r, MANAGER, 0x40);
-                seed_nil(c, &mut r);
-                fill_random(c, &mut r, RIDER_CONFIG_TEMPLATE, RIDER_CONFIG_COPY_LEN);
-                put32(c, gp.wrapping_add(RIDER_CONFIG_INIT_FLAG), seed % 2);
-                let kinds: Vec<u32> = (0..17u32)
-                    .map(|i| [2u32, 0, 1, 2][(i % 4) as usize])
-                    .collect();
-                seed_kinds(c, RIDER_CONFIG_KINDS, &kinds);
-                let count = pick_count(seed);
-                seed_records(c, &mut r, seed, 17, &kinds, 0, false);
-                let out_full = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | PARAMS as u64;
-            },
-        );
+        fakes::boundary(new_set_rider_config_bits, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_45b8);
+            let gp = GAME_GP;
+            put32(c, gp.wrapping_add(GP_MANAGER), MANAGER);
+            fill_random(c, &mut r, MANAGER, 0x40);
+            seed_nil(c, &mut r);
+            fill_random(c, &mut r, RIDER_CONFIG_TEMPLATE, RIDER_CONFIG_COPY_LEN);
+            put32(c, gp.wrapping_add(RIDER_CONFIG_INIT_FLAG), seed % 2);
+            let kinds: Vec<u32> = (0..17u32)
+                .map(|i| [2u32, 0, 1, 2][(i % 4) as usize])
+                .collect();
+            seed_kinds(c, RIDER_CONFIG_KINDS, &kinds);
+            let count = pick_count(seed);
+            seed_records(c, &mut r, seed, 17, &kinds, 0, false);
+            let out_full = high_bits(&mut r, seed) | OUT as u64;
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | PARAMS as u64;
+        });
     }
 
     // --- WScriptFn_SetObjectField24. ------------------------------------------------------------
@@ -940,65 +894,55 @@ mod tests {
     // active node with isMoveNode 0, 1 and high-word-only nonzero (signed vtable deltas); fade
     // record journaled to the fake; nil copy and whole-64 return.
 
-    pair!(
-        old_set_object_field24,
-        new_set_object_field24,
-        ssx3_ee::s10::f_00304980__generated,
-        a_wscript_fn_set_object_field24
-    );
+    pair!(new_set_object_field24, a_wscript_fn_set_object_field24);
 
     #[test]
     fn wscript_fn_set_object_field24_boundary() {
-        fakes::boundary(
-            old_set_object_field24,
-            new_set_object_field24,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_4980);
-                let gp = GAME_GP;
-                let id_case = ID_CASES[(seed % 6) as usize];
-                seed_world_chain(c, &mut r, OBJ0);
-                put32(c, gp.wrapping_add(GP_MANAGER), MANAGER);
-                put32(
-                    c,
-                    MANAGER.wrapping_add(MANAGER_INSTANCE),
-                    if (seed / 12) % 2 == 0 { 0 } else { OBJ0 },
-                );
-                put32(
-                    c,
-                    OBJ0.wrapping_add(INSTANCE_ACTIVE_NODE),
-                    if (seed / 3) % 4 == 0 { 0 } else { NODE },
-                );
-                put32(c, NODE.wrapping_add(NODE_VTABLE), VT);
-                let deltas: [i16; 4] = [0, 4, -8, 0x7ffc];
-                put16(
-                    c,
-                    VT.wrapping_add(VT_IS_MOVE_NODE),
-                    deltas[((seed / 5) % 4) as usize] as u16,
-                );
-                put32(c, VT.wrapping_add(VT_IS_MOVE_NODE + 4), QUERY_LEAF);
-                let qret = match (seed / 7) % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    _ => 0xffff_ffff_ffff_ffff,
-                };
-                put64(c, CFG_QUERY_RET, qret);
-                seed_nil(c, &mut r);
-                fill_random(c, &mut r, OBJECT_FIELD_TEMPLATE, OBJECT_FIELD_COPY_LEN);
-                put32(c, OBJECT_FIELD_TEMPLATE, id_case);
-                put32(c, gp.wrapping_add(OBJECT_FIELD_INIT_FLAG), seed % 2);
-                let kinds = [2u32, 0, 1];
-                seed_kinds(c, gp.wrapping_add(OBJECT_FIELD_KINDS_GP), &kinds);
-                let count = pick_count(seed);
-                seed_records(c, &mut r, seed, 3, &kinds, id_case, true);
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-                let out_full = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | PARAMS as u64;
-            },
-        );
+        fakes::boundary(new_set_object_field24, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_4980);
+            let gp = GAME_GP;
+            let id_case = ID_CASES[(seed % 6) as usize];
+            seed_world_chain(c, &mut r, OBJ0);
+            put32(c, gp.wrapping_add(GP_MANAGER), MANAGER);
+            put32(
+                c,
+                MANAGER.wrapping_add(MANAGER_INSTANCE),
+                if (seed / 12) % 2 == 0 { 0 } else { OBJ0 },
+            );
+            put32(
+                c,
+                OBJ0.wrapping_add(INSTANCE_ACTIVE_NODE),
+                if (seed / 3) % 4 == 0 { 0 } else { NODE },
+            );
+            put32(c, NODE.wrapping_add(NODE_VTABLE), VT);
+            let deltas: [i16; 4] = [0, 4, -8, 0x7ffc];
+            put16(
+                c,
+                VT.wrapping_add(VT_IS_MOVE_NODE),
+                deltas[((seed / 5) % 4) as usize] as u16,
+            );
+            put32(c, VT.wrapping_add(VT_IS_MOVE_NODE + 4), QUERY_LEAF);
+            let qret = match (seed / 7) % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000,
+                _ => 0xffff_ffff_ffff_ffff,
+            };
+            put64(c, CFG_QUERY_RET, qret);
+            seed_nil(c, &mut r);
+            fill_random(c, &mut r, OBJECT_FIELD_TEMPLATE, OBJECT_FIELD_COPY_LEN);
+            put32(c, OBJECT_FIELD_TEMPLATE, id_case);
+            put32(c, gp.wrapping_add(OBJECT_FIELD_INIT_FLAG), seed % 2);
+            let kinds = [2u32, 0, 1];
+            seed_kinds(c, gp.wrapping_add(OBJECT_FIELD_KINDS_GP), &kinds);
+            let count = pick_count(seed);
+            seed_records(c, &mut r, seed, 3, &kinds, id_case, true);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+            let out_full = high_bits(&mut r, seed) | OUT as u64;
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | PARAMS as u64;
+        });
     }
 
     // --- WScriptFn_ReplayHighlight. -------------------------------------------------------------
@@ -1006,57 +950,47 @@ mod tests {
     // low-word-1 high count; fill equal, non-float mismatch and float conversion; replay record key
     // with sign-extended high-bit words; whole-64 replay/being/key call lanes; nil copy and return.
 
-    pair!(
-        old_replay_highlight,
-        new_replay_highlight,
-        ssx3_ee::s10::f_00304b38__generated,
-        a_wscript_fn_replay_highlight
-    );
+    pair!(new_replay_highlight, a_wscript_fn_replay_highlight);
 
     #[test]
     fn wscript_fn_replay_highlight_boundary() {
-        fakes::boundary(
-            old_replay_highlight,
-            new_replay_highlight,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_4b38);
-                let gp = GAME_GP;
-                put32(c, gp.wrapping_sub(GP_APP_SUB), APP);
-                put32(c, APP.wrapping_add(0x84), GAME);
-                let replay_val = r.next_u32() | 0x8000_0000;
-                put32(c, GAME.wrapping_add(0x28), replay_val);
-                put32(c, gp.wrapping_add(GP_MANAGER), MANAGER);
-                let being_val = match (seed / 2) % 3 {
-                    0 => 0,
-                    1 => 0x8000_0001,
-                    _ => r.next_u32(),
-                };
-                put32(c, MANAGER, being_val);
-                seed_nil(c, &mut r);
-                let template = gp.wrapping_add(REPLAY_DEFAULTS_GP);
-                fill_random(c, &mut r, template, 8);
-                put32(
-                    c,
-                    template,
-                    if seed % 3 == 0 {
-                        0x8000_0000
-                    } else {
-                        r.next_u32()
-                    },
-                );
-                put32(c, gp.wrapping_add(REPLAY_INIT_FLAG_GP), seed % 2);
-                let kinds = [2u32, 0];
-                seed_kinds(c, gp.wrapping_add(REPLAY_KINDS_GP), &kinds);
-                let count = pick_count(seed);
-                seed_records(c, &mut r, seed, 2, &kinds, 0, false);
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-                let out_full = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | PARAMS as u64;
-            },
-        );
+        fakes::boundary(new_replay_highlight, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_4b38);
+            let gp = GAME_GP;
+            put32(c, gp.wrapping_sub(GP_APP_SUB), APP);
+            put32(c, APP.wrapping_add(0x84), GAME);
+            let replay_val = r.next_u32() | 0x8000_0000;
+            put32(c, GAME.wrapping_add(0x28), replay_val);
+            put32(c, gp.wrapping_add(GP_MANAGER), MANAGER);
+            let being_val = match (seed / 2) % 3 {
+                0 => 0,
+                1 => 0x8000_0001,
+                _ => r.next_u32(),
+            };
+            put32(c, MANAGER, being_val);
+            seed_nil(c, &mut r);
+            let template = gp.wrapping_add(REPLAY_DEFAULTS_GP);
+            fill_random(c, &mut r, template, 8);
+            put32(
+                c,
+                template,
+                if seed % 3 == 0 {
+                    0x8000_0000
+                } else {
+                    r.next_u32()
+                },
+            );
+            put32(c, gp.wrapping_add(REPLAY_INIT_FLAG_GP), seed % 2);
+            let kinds = [2u32, 0];
+            seed_kinds(c, gp.wrapping_add(REPLAY_KINDS_GP), &kinds);
+            let count = pick_count(seed);
+            seed_records(c, &mut r, seed, 2, &kinds, 0, false);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+            let out_full = high_bits(&mut r, seed) | OUT as u64;
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | PARAMS as u64;
+        });
     }
 
     // --- WScriptFn_GetRiderHeightAboveObject. ---------------------------------------------------
@@ -1067,16 +1001,11 @@ mod tests {
     // pointer, edge float z values via FpuF32 sub); whole-64 self forwarded through
     // castFloat and returned.
 
-    pair!(
-        old_rider_height,
-        new_rider_height,
-        ssx3_ee::s10::f_00304c50__generated,
-        a_wscript_get_rider_height_above_object
-    );
+    pair!(new_rider_height, a_wscript_get_rider_height_above_object);
 
     #[test]
     fn wscript_get_rider_height_above_object_boundary() {
-        fakes::boundary(old_rider_height, new_rider_height, 240, &|c, seed| {
+        fakes::boundary(new_rider_height, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_4c50);
             let gp = GAME_GP;
             let id_case = ID_CASES[(seed % 6) as usize];
@@ -1154,65 +1083,55 @@ mod tests {
     // isMoveNode 0 and nonzero (signed vtable deltas); debounce record journaled to the fake; nil
     // copy and whole-64 return.
 
-    pair!(
-        old_call_object_slot41,
-        new_call_object_slot41,
-        ssx3_ee::s10::f_00304e38__generated,
-        a_wscript_call_object_slot41
-    );
+    pair!(new_call_object_slot41, a_wscript_call_object_slot41);
 
     #[test]
     fn wscript_call_object_slot41_boundary() {
-        fakes::boundary(
-            old_call_object_slot41,
-            new_call_object_slot41,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_4e38);
-                let gp = GAME_GP;
-                let id_case = ID_CASES[(seed % 6) as usize];
-                seed_world_chain(c, &mut r, OBJ0);
-                put32(c, gp.wrapping_add(GP_MANAGER), MANAGER);
-                put32(
-                    c,
-                    MANAGER.wrapping_add(MANAGER_INSTANCE),
-                    if (seed / 12) % 2 == 0 { 0 } else { OBJ0 },
-                );
-                put32(
-                    c,
-                    OBJ0.wrapping_add(INSTANCE_ACTIVE_NODE),
-                    if (seed / 3) % 4 == 0 { 0 } else { NODE },
-                );
-                put32(c, NODE.wrapping_add(NODE_VTABLE), VT);
-                let deltas: [i16; 4] = [0, 4, -8, 0x7ffc];
-                put16(
-                    c,
-                    VT.wrapping_add(VT_IS_MOVE_NODE),
-                    deltas[((seed / 5) % 4) as usize] as u16,
-                );
-                put32(c, VT.wrapping_add(VT_IS_MOVE_NODE + 4), QUERY_LEAF);
-                let qret = match (seed / 7) % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    _ => 0xffff_ffff_ffff_ffff,
-                };
-                put64(c, CFG_QUERY_RET, qret);
-                seed_nil(c, &mut r);
-                fill_random(c, &mut r, CALL_SLOT_TEMPLATE, CALL_SLOT_COPY_LEN);
-                put32(c, CALL_SLOT_TEMPLATE, id_case);
-                put32(c, gp.wrapping_add(CALL_SLOT_INIT_FLAG_GP), seed % 2);
-                let kinds = [2u32, 0, 1];
-                seed_kinds(c, gp.wrapping_add(CALL_SLOT_KINDS_GP), &kinds);
-                let count = pick_count(seed);
-                seed_records(c, &mut r, seed, 3, &kinds, id_case, true);
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-                let out_full = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | PARAMS as u64;
-            },
-        );
+        fakes::boundary(new_call_object_slot41, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_4e38);
+            let gp = GAME_GP;
+            let id_case = ID_CASES[(seed % 6) as usize];
+            seed_world_chain(c, &mut r, OBJ0);
+            put32(c, gp.wrapping_add(GP_MANAGER), MANAGER);
+            put32(
+                c,
+                MANAGER.wrapping_add(MANAGER_INSTANCE),
+                if (seed / 12) % 2 == 0 { 0 } else { OBJ0 },
+            );
+            put32(
+                c,
+                OBJ0.wrapping_add(INSTANCE_ACTIVE_NODE),
+                if (seed / 3) % 4 == 0 { 0 } else { NODE },
+            );
+            put32(c, NODE.wrapping_add(NODE_VTABLE), VT);
+            let deltas: [i16; 4] = [0, 4, -8, 0x7ffc];
+            put16(
+                c,
+                VT.wrapping_add(VT_IS_MOVE_NODE),
+                deltas[((seed / 5) % 4) as usize] as u16,
+            );
+            put32(c, VT.wrapping_add(VT_IS_MOVE_NODE + 4), QUERY_LEAF);
+            let qret = match (seed / 7) % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000,
+                _ => 0xffff_ffff_ffff_ffff,
+            };
+            put64(c, CFG_QUERY_RET, qret);
+            seed_nil(c, &mut r);
+            fill_random(c, &mut r, CALL_SLOT_TEMPLATE, CALL_SLOT_COPY_LEN);
+            put32(c, CALL_SLOT_TEMPLATE, id_case);
+            put32(c, gp.wrapping_add(CALL_SLOT_INIT_FLAG_GP), seed % 2);
+            let kinds = [2u32, 0, 1];
+            seed_kinds(c, gp.wrapping_add(CALL_SLOT_KINDS_GP), &kinds);
+            let count = pick_count(seed);
+            seed_records(c, &mut r, seed, 3, &kinds, id_case, true);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+            let out_full = high_bits(&mut r, seed) | OUT as u64;
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | PARAMS as u64;
+        });
     }
 
     // --- WScriptFn_Nop_4ff0. --------------------------------------------------------------------
@@ -1220,16 +1139,11 @@ mod tests {
     // count 0/negative/positive/high-low-1; fill equal, non-float mismatch and float conversion;
     // nil copy and whole-64 return.
 
-    pair!(
-        old_nop_4ff0,
-        new_nop_4ff0,
-        ssx3_ee::s10::f_00304ff0__generated,
-        a_wscript_fn_nop_4ff0
-    );
+    pair!(new_nop_4ff0, a_wscript_fn_nop_4ff0);
 
     #[test]
     fn wscript_fn_nop_4ff0_boundary() {
-        fakes::boundary(old_nop_4ff0, new_nop_4ff0, 120, &|c, seed| {
+        fakes::boundary(new_nop_4ff0, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_4ff0);
             let gp = GAME_GP;
             seed_nil(c, &mut r);

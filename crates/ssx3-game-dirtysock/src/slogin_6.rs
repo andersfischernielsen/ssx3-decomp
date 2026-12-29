@@ -694,7 +694,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `slogin_6`).
     const GATE: u32 = DATA + 0x28e0;
@@ -730,11 +729,7 @@ mod tests {
     /// further argument lanes to `Crc32_BuildTable`).
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s07::f_00266728__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         journal_args(c, J_ALLOC);
         let v = c.bus.read64(CFG);
@@ -747,7 +742,7 @@ mod tests {
     /// The free fake: records `a0`..`a3` to the journal and answers 0.
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s07::f_00266760__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         journal_args(c, J_FREE);
         answer(c, 0);
@@ -757,32 +752,16 @@ mod tests {
     /// (the table pointer) to the journal and answers 0.
     fn fake_build_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_build_table),
-                ssx3_ee::s15::f_003fb358__generated,
-            );
+            return fall_back(c, prev_cell(fake_build_table));
         }
         journal_args(c, J_BUILD);
         answer(c, 0);
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266728),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266760),
-            fake_free,
-            prev_cell(fake_free),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FB358),
-            fake_build_table,
-            prev_cell(fake_build_table),
-        );
+        hook(0x0026_6728, fake_alloc, prev_cell(fake_alloc));
+        hook(0x0026_6760, fake_free, prev_cell(fake_free));
+        hook(0x003f_b358, fake_build_table, prev_cell(fake_build_table));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -794,12 +773,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -811,17 +785,11 @@ mod tests {
     // --- SLoginMc_IsAvailable. -----------------------------------------------------------------
     // Branches: none (always returns 1); the fixture varies the scrambled registers.
 
-    pair!(
-        old_is_available,
-        new_is_available,
-        ssx3_ee::s15::f_003fb278__generated,
-        a_slogin_mc_is_available
-    );
+    pair!(new_is_available, a_slogin_mc_is_available);
 
     #[test]
     fn slogin_mc_is_available_boundary() {
         fakes::boundary_mapped(
-            old_is_available,
             new_is_available,
             8,
             &|c, seed| common(c, seed, 1, 0x003f_b278),
@@ -835,17 +803,11 @@ mod tests {
     // four ways for the second payload; both output pointers written, with the high half of
     // `icon`, `bytes` and `files` varied so only the low address words are used.
 
-    pair!(
-        old_calc_save_size,
-        new_calc_save_size,
-        ssx3_ee::s15::f_003fb280__generated,
-        a_slogin_mc_calc_save_size_impl
-    );
+    pair!(new_calc_save_size, a_slogin_mc_calc_save_size_impl);
 
     #[test]
     fn slogin_mc_calc_save_size_impl_boundary() {
         fakes::boundary_mapped(
-            old_calc_save_size,
             new_calc_save_size,
             64,
             &|c, seed| {
@@ -888,16 +850,11 @@ mod tests {
     // `Crc32_GetInterface` (the real generated leaf) answers the interface pointer, which is
     // both stored and returned.
 
-    pair!(
-        old_get_checksum,
-        new_get_checksum,
-        ssx3_ee::s15::f_003fb2c8__generated,
-        a_slogin_mc_get_checksum_iface_impl
-    );
+    pair!(new_get_checksum, a_slogin_mc_get_checksum_iface_impl);
 
     #[test]
     fn slogin_mc_get_checksum_iface_impl_boundary() {
-        fakes::boundary(old_get_checksum, new_get_checksum, 40, &|c, seed| {
+        fakes::boundary(new_get_checksum, 40, &|c, seed| {
             common(c, seed, 3, 0x003f_b2c8);
             c.bus.write32(OUT_IFACE, 0x1111_1111);
             let (out, a1, a2, a3) = match seed % 5 {
@@ -922,17 +879,11 @@ mod tests {
     // --- SLoginMc_SetBusy. ---------------------------------------------------------------------
     // Branches: none (does nothing; the wrapper captures the untouched incoming v0).
 
-    pair!(
-        old_set_busy,
-        new_set_busy,
-        ssx3_ee::s15::f_003fb2f8__generated,
-        a_slogin_mc_set_busy
-    );
+    pair!(new_set_busy, a_slogin_mc_set_busy);
 
     #[test]
     fn slogin_mc_set_busy_boundary() {
         fakes::boundary_mapped(
-            old_set_busy,
             new_set_busy,
             8,
             &|c, seed| common(c, seed, 4, 0x003f_b2f8),
@@ -944,17 +895,11 @@ mod tests {
     // --- SLoginMc_GetDataOffsetImpl. -----------------------------------------------------------
     // Branches: none (returns 0 in v0).
 
-    pair!(
-        old_get_data_offset,
-        new_get_data_offset,
-        ssx3_ee::s15::f_003fb300__generated,
-        a_slogin_mc_get_data_offset_impl
-    );
+    pair!(new_get_data_offset, a_slogin_mc_get_data_offset_impl);
 
     #[test]
     fn slogin_mc_get_data_offset_impl_boundary() {
         fakes::boundary_mapped(
-            old_get_data_offset,
             new_get_data_offset,
             8,
             &|c, seed| common(c, seed, 5, 0x003f_b300),
@@ -967,17 +912,11 @@ mod tests {
     // Branches: null icon pointer (returns 12) and nonzero pointers (returns 0), including
     // high-word-only and sign-bit-set registers so the whole 64-bit nonzero test is covered.
 
-    pair!(
-        old_validate_icon,
-        new_validate_icon,
-        ssx3_ee::s15::f_003fb308__generated,
-        a_slogin_mc_validate_icon_sys
-    );
+    pair!(new_validate_icon, a_slogin_mc_validate_icon_sys);
 
     #[test]
     fn slogin_mc_validate_icon_sys_boundary() {
         fakes::boundary_mapped(
-            old_validate_icon,
             new_validate_icon,
             16,
             &|c, seed| {
@@ -1007,17 +946,11 @@ mod tests {
     // with high-bit/shift wrap and high-word noise (the upper register half is ignored by the
     // old body's 32-bit shifts); the event check is not reached at 60 Hz (next_event is far).
 
-    pair!(
-        old_table_entry,
-        new_table_entry,
-        ssx3_ee::s15::f_003fb318__generated,
-        a_crc32_table_entry
-    );
+    pair!(new_table_entry, a_crc32_table_entry);
 
     #[test]
     fn crc32_table_entry_boundary() {
         fakes::boundary_mapped(
-            old_table_entry,
             new_table_entry,
             32,
             &|c, seed| {
@@ -1054,16 +987,11 @@ mod tests {
     // stored through `sw`), plus the exit whose `< 0x100` comparison leaves 0 in v0. The event
     // check at the back edge is not reached at 60 Hz.
 
-    pair!(
-        old_build_table,
-        new_build_table,
-        ssx3_ee::s15::f_003fb358__generated,
-        a_crc32_build_table
-    );
+    pair!(new_build_table, a_crc32_build_table);
 
     #[test]
     fn crc32_build_table_boundary() {
-        fakes::boundary(old_build_table, new_build_table, 8, &|c, seed| {
+        fakes::boundary(new_build_table, 8, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 8 ^ 0x003f_b358u64, 0);
             c.pc = 0x003f_b358;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1088,16 +1016,11 @@ mod tests {
     // set, 0). The `a3` passthrough lane to the allocator and a pointer with a nonzero high
     // word are journaled. Event checks are not reached.
 
-    pair!(
-        old_crc32_init,
-        new_crc32_init,
-        ssx3_ee::s15::f_003fb3a0__generated,
-        a_crc32_init
-    );
+    pair!(new_crc32_init, a_crc32_init);
 
     #[test]
     fn crc32_init_boundary() {
-        fakes::boundary(old_crc32_init, new_crc32_init, 48, &|c, seed| {
+        fakes::boundary(new_crc32_init, 48, &|c, seed| {
             common(c, seed, 9, 0x003f_b3a0);
             arm(c);
             let class = seed % 3;
@@ -1137,16 +1060,11 @@ mod tests {
     // free called with the sign-extended heap and table words and constants 0x400/4, table
     // pointer cleared, 0). Heap/table words include sign-bit values.
 
-    pair!(
-        old_crc32_shutdown,
-        new_crc32_shutdown,
-        ssx3_ee::s15::f_003fb430__generated,
-        a_crc32_shutdown
-    );
+    pair!(new_crc32_shutdown, a_crc32_shutdown);
 
     #[test]
     fn crc32_shutdown_boundary() {
-        fakes::boundary(old_crc32_shutdown, new_crc32_shutdown, 32, &|c, seed| {
+        fakes::boundary(new_crc32_shutdown, 32, &|c, seed| {
             common(c, seed, 10, 0x003f_b430);
             arm(c);
             let words = [1u32, 0x8000_0000, 0xffff_ffff, 0x1234_5678];
@@ -1172,17 +1090,11 @@ mod tests {
     // --- Crc32_GetInterface. -------------------------------------------------------------------
     // Branches: none (returns 0x497508 in v0).
 
-    pair!(
-        old_crc32_get_interface,
-        new_crc32_get_interface,
-        ssx3_ee::s15::f_003fb5e8__generated,
-        a_crc32_get_interface
-    );
+    pair!(new_crc32_get_interface, a_crc32_get_interface);
 
     #[test]
     fn crc32_get_interface_boundary() {
         fakes::boundary_mapped(
-            old_crc32_get_interface,
             new_crc32_get_interface,
             8,
             &|c, seed| common(c, seed, 11, 0x003f_b5e8),
@@ -1194,17 +1106,11 @@ mod tests {
     // --- SLoginStore_GetCipherIface. -----------------------------------------------------------
     // Branches: none (returns 0x497528 in v0).
 
-    pair!(
-        old_get_cipher_iface,
-        new_get_cipher_iface,
-        ssx3_ee::s15::f_003fb800__generated,
-        a_slogin_store_get_cipher_iface
-    );
+    pair!(new_get_cipher_iface, a_slogin_store_get_cipher_iface);
 
     #[test]
     fn slogin_store_get_cipher_iface_boundary() {
         fakes::boundary_mapped(
-            old_get_cipher_iface,
             new_get_cipher_iface,
             8,
             &|c, seed| common(c, seed, 12, 0x003f_b800),
@@ -1217,17 +1123,11 @@ mod tests {
     // Branches: zero error (0) and nonzero errors including low-word wrap past 0x7fffffff
     // (sign-extended result) and high-word-only values (the whole 64-bit register is tested).
 
-    pair!(
-        old_map_mc_error,
-        new_map_mc_error,
-        ssx3_ee::s15::f_003fb810__generated,
-        a_slogin_store_map_mc_error
-    );
+    pair!(new_map_mc_error, a_slogin_store_map_mc_error);
 
     #[test]
     fn slogin_store_map_mc_error_boundary() {
         fakes::boundary_mapped(
-            old_map_mc_error,
             new_map_mc_error,
             32,
             &|c, seed| {
@@ -1255,17 +1155,11 @@ mod tests {
     // --- SLoginStore_MapCipherError. -----------------------------------------------------------
     // Branches: same as MapMcError with base 200 (`+0xc8`).
 
-    pair!(
-        old_map_cipher_error,
-        new_map_cipher_error,
-        ssx3_ee::s15::f_003fb828__generated,
-        a_slogin_store_map_cipher_error
-    );
+    pair!(new_map_cipher_error, a_slogin_store_map_cipher_error);
 
     #[test]
     fn slogin_store_map_cipher_error_boundary() {
         fakes::boundary_mapped(
-            old_map_cipher_error,
             new_map_cipher_error,
             32,
             &|c, seed| {
@@ -1297,7 +1191,6 @@ mod step_tests {
     use crate::difftest::Rng;
     use crate::login_fakes::*;
     use crate::slogin_3::step_tests::{ANSWERS, step};
-    use crate::ssx3_ee::s14;
 
     const NEXT: u32 = 0x003f_85c0;
     const SET_ERROR: u32 = 0x003f_86f0;
@@ -1354,7 +1247,6 @@ mod step_tests {
     fn slogin_mc_create_step_boundary() {
         check(Row {
             entry: 0x003f_a8f8,
-            old: s14::f_003fa8f8__generated,
             table: TYPED,
             seeds: 0x1d * TURNS,
             fixture: create_step,
@@ -1388,7 +1280,6 @@ mod step_tests {
     fn slogin_mc_delete_step_boundary() {
         check(Row {
             entry: 0x003f_ae50,
-            old: s14::f_003fae50__generated,
             table: TYPED,
             seeds: 0x1d * TURNS,
             fixture: delete_step,

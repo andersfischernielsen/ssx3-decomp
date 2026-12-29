@@ -667,7 +667,6 @@ mod tests {
     const GRR_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_game_base::vbase::VbPtr;
 
     const GATE: u32 = DATA + 0x23c0;
@@ -760,14 +759,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -872,9 +871,8 @@ mod tests {
         };
     }
 
-    fn run_leaf(old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+    fn run_leaf(typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             LEAF_SEEDS,
             &|c, seed| {
@@ -889,13 +887,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -908,12 +905,11 @@ mod tests {
     // --- SSXAudioSystem_GetFadeMask. -----------------------------------------------------------
     // Branches: quiet zero (0x173), quiet nonzero low word, quiet high-word-only nonzero.
 
-    wrapped!(old_fade_mask, ssx3_ee::s07::f_00284ba0__generated);
     wrapped!(new_fade_mask, a_ssx_audio_system_get_fade_mask);
 
     #[test]
     fn ssx_audio_system_get_fade_mask_boundary() {
-        run_leaf(old_fade_mask, new_fade_mask, &|c, r, seed| {
+        run_leaf(new_fade_mask, &|c, r, seed| {
             c.pc = 0x0028_4ba0;
             let quiet = match seed % 4 {
                 0 => 0u64,
@@ -930,12 +926,11 @@ mod tests {
     // aggression; aggression level >= 2 in either direction (signed 64-bit, including negative
     // and high-word values); both below 2 -> state 0, 1, 2/3/other; virtual slot-7 this-delta.
 
-    wrapped!(old_rivalry, ssx3_ee::s08::f_002a1820__generated);
     wrapped!(new_rivalry, a_ssx_audio_system_get_rider_rivalry);
 
     #[test]
     fn ssx_audio_system_get_rider_rivalry_boundary() {
-        run_calls(old_rivalry, new_rivalry, 0x002a_1820, 200, &|c, r, seed| {
+        run_calls(new_rivalry, 0x002a_1820, 200, &|c, r, seed| {
             fill(c, r, AI_OBJ, 0x100 / 4);
             fill(c, r, RIDER_A, 0x900 / 4);
             fill(c, r, RIDER_B, 0x900 / 4);
@@ -1017,49 +1012,35 @@ mod tests {
     // Three calls each; the mask callee answers a noncanonical 64-bit v0, checked through the
     // full result word. The voice mask also checks the self/character/info argument lanes.
 
-    wrapped!(old_speech_mask, ssx3_ee::s08::f_0029f330__generated);
     wrapped!(new_speech_mask, a_ssx_audio_system_get_rider_speech_mask);
 
     #[test]
     fn ssx_audio_system_get_rider_speech_mask_boundary() {
-        run_calls(
-            old_speech_mask,
-            new_speech_mask,
-            0x0029_f330,
-            120,
-            &|c, r, seed| {
-                fill(c, r, RIDER_A, 0x900 / 4);
-                let character = [0u32, 1, 7, 0xffff_ffff][(seed % 4) as usize];
-                put32(c, CFG + C_CHAR, character);
-                put32(c, CFG + C_INFO, DATA + 0x29000 + 4 * (seed % 8));
-                put32(c, CFG + C_MASK_HI, 0x1234_5678);
-                put32(c, CFG + C_MASK_LO, 0x9abc_def0 ^ seed);
-                c.g[A0][0] = sx(RIDER_A);
-            },
-        );
+        run_calls(new_speech_mask, 0x0029_f330, 120, &|c, r, seed| {
+            fill(c, r, RIDER_A, 0x900 / 4);
+            let character = [0u32, 1, 7, 0xffff_ffff][(seed % 4) as usize];
+            put32(c, CFG + C_CHAR, character);
+            put32(c, CFG + C_INFO, DATA + 0x29000 + 4 * (seed % 8));
+            put32(c, CFG + C_MASK_HI, 0x1234_5678);
+            put32(c, CFG + C_MASK_LO, 0x9abc_def0 ^ seed);
+            c.g[A0][0] = sx(RIDER_A);
+        });
     }
 
-    wrapped!(old_voice_mask, ssx3_ee::s08::f_002a1d48__generated);
     wrapped!(new_voice_mask, a_ssx_audio_system_get_rider_voice_mask);
 
     #[test]
     fn ssx_audio_system_get_rider_voice_mask_boundary() {
-        run_calls(
-            old_voice_mask,
-            new_voice_mask,
-            0x002a_1d48,
-            120,
-            &|c, r, seed| {
-                fill(c, r, RIDER_A, 0x900 / 4);
-                let character = [0u32, 1, 9, 0xffff_ffff][(seed % 4) as usize];
-                put32(c, CFG + C_CHAR, character);
-                put32(c, CFG + C_INFO, DATA + 0x29000 + 4 * (seed % 8));
-                put32(c, CFG + C_MASK_HI, 0xdead_beef);
-                put32(c, CFG + C_MASK_LO, 0x0bad_f00d ^ seed);
-                c.g[A0][0] = sx(DATA + 0x2a000);
-                c.g[A1][0] = sx(RIDER_A);
-            },
-        );
+        run_calls(new_voice_mask, 0x002a_1d48, 120, &|c, r, seed| {
+            fill(c, r, RIDER_A, 0x900 / 4);
+            let character = [0u32, 1, 9, 0xffff_ffff][(seed % 4) as usize];
+            put32(c, CFG + C_CHAR, character);
+            put32(c, CFG + C_INFO, DATA + 0x29000 + 4 * (seed % 8));
+            put32(c, CFG + C_MASK_HI, 0xdead_beef);
+            put32(c, CFG + C_MASK_LO, 0x0bad_f00d ^ seed);
+            c.g[A0][0] = sx(DATA + 0x2a000);
+            c.g[A1][0] = sx(RIDER_A);
+        });
     }
 
     // --- CrowdAudio_StartAnticipate. -----------------------------------------------------------
@@ -1069,7 +1050,6 @@ mod tests {
     #[test]
     fn crowd_audio_start_anticipate_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a7408__generated,
             a_crowd_audio_start_anticipate,
             0x002a_7408,
             160,
@@ -1264,17 +1244,12 @@ mod tests {
         seed.wrapping_mul(0x9e37_79b9) >> 31 == 1
     }
 
-    wrapped!(old_play_pushed, ssx3_ee::s07::f_002906b8__generated);
     wrapped!(new_play_pushed, a_audio_play_pushed_sound);
 
     #[test]
     fn audio_play_pushed_sound_boundary() {
-        run_calls(
-            old_play_pushed,
-            new_play_pushed,
-            0x0029_06b8,
-            400,
-            &|c, r, seed| audio_fixture(c, r, seed),
-        );
+        run_calls(new_play_pushed, 0x0029_06b8, 400, &|c, r, seed| {
+            audio_fixture(c, r, seed)
+        });
     }
 }

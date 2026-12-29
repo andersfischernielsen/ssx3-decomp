@@ -390,7 +390,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -446,22 +445,14 @@ mod tests {
 
     fn fake_world(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world),
-                ssx3_ee::s09::f_002d1bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_world));
         }
         fake_world_body(c);
     }
 
     fn fake_node_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_node_matrix),
-                ssx3_ee::s11::f_0034fed8__generated,
-            );
+            return fall_back(c, prev_cell(fake_node_matrix));
         }
         fake_node_matrix_body(c);
     }
@@ -469,26 +460,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BD8),
-                fake_world,
-                prev_cell(fake_world),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FED8),
-                fake_node_matrix,
-                prev_cell(fake_node_matrix),
-            );
+            hook(0x002d_1bd8, fake_world, prev_cell(fake_world));
+            hook(0x0034_fed8, fake_node_matrix, prev_cell(fake_node_matrix));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -503,63 +482,56 @@ mod tests {
     // to node+0.
 
     pair_void!(
-        old_spring_rail_init_pos,
         new_spring_rail_init_pos,
-        ssx3_ee::s11::f_0034a028__generated,
         a_spring_rail_init_pos_from_instance
     );
 
     #[test]
     fn spring_rail_init_pos_from_instance_boundary() {
         const ENTRY: u32 = 0x0034_a028;
-        fakes::boundary(
-            old_spring_rail_init_pos,
-            new_spring_rail_init_pos,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let node = F;
-                let world = F + 0x1000;
-                let sets = F + 0x1100;
-                let set_obj = F + 0x1300;
-                let refs = F + 0x1400;
-                let model_marker = F + 0x1707;
-                fill(c, &mut r, node, 0x80 / 4);
-                fill(c, &mut r, world, 0x20 / 4);
-                fill(c, &mut r, sets, 0x400 / 4);
-                fill(c, &mut r, set_obj, 0x40 / 4);
-                fill(c, &mut r, refs, 0x80 / 4);
-                fill(c, &mut r, WCELL, 4);
-                let lo = (seed % 8) as u32;
-                let hi = ((seed / 8) % 8) as u32;
-                c.bus.write32(node + NODE_MODEL_ID, (hi << 8) | lo);
-                c.bus.write32(node + NODE_BONE, r.next_u32());
-                c.bus.write32(WCELL, world);
-                hold_live::<World>(c, WCELL);
-                c.bus.write32(world + WORLD_SETS, sets);
-                for i in 0..8u32 {
-                    c.bus.write32(sets + 4 * i, 0);
-                }
-                let mode = seed % 5;
-                if mode != 0 {
-                    c.bus.write32(sets + 4 * lo, set_obj);
-                }
-                c.bus.write32(set_obj + MODEL_SET_REFS, refs);
-                for h in 0..8u32 {
-                    let word = match mode {
-                        0 => 0,
-                        1 => (r.next_u32() & 0xfe) | 1,
-                        2 => 0,
-                        _ => ((model_marker >> 2) << 8) | (r.next_u32() & 0xff),
-                    };
-                    c.bus.write32(refs + 4 * h, word);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | (F + 0x800) as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | node as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_spring_rail_init_pos, 160, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let node = F;
+            let world = F + 0x1000;
+            let sets = F + 0x1100;
+            let set_obj = F + 0x1300;
+            let refs = F + 0x1400;
+            let model_marker = F + 0x1707;
+            fill(c, &mut r, node, 0x80 / 4);
+            fill(c, &mut r, world, 0x20 / 4);
+            fill(c, &mut r, sets, 0x400 / 4);
+            fill(c, &mut r, set_obj, 0x40 / 4);
+            fill(c, &mut r, refs, 0x80 / 4);
+            fill(c, &mut r, WCELL, 4);
+            let lo = (seed % 8) as u32;
+            let hi = ((seed / 8) % 8) as u32;
+            c.bus.write32(node + NODE_MODEL_ID, (hi << 8) | lo);
+            c.bus.write32(node + NODE_BONE, r.next_u32());
+            c.bus.write32(WCELL, world);
+            hold_live::<World>(c, WCELL);
+            c.bus.write32(world + WORLD_SETS, sets);
+            for i in 0..8u32 {
+                c.bus.write32(sets + 4 * i, 0);
+            }
+            let mode = seed % 5;
+            if mode != 0 {
+                c.bus.write32(sets + 4 * lo, set_obj);
+            }
+            c.bus.write32(set_obj + MODEL_SET_REFS, refs);
+            for h in 0..8u32 {
+                let word = match mode {
+                    0 => 0,
+                    1 => (r.next_u32() & 0xfe) | 1,
+                    2 => 0,
+                    _ => ((model_marker >> 2) << 8) | (r.next_u32() & 0xff),
+                };
+                c.bus.write32(refs + 4 * h, word);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | (F + 0x800) as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | node as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- SpringRail_v48. ----------------------------------------------------------------------
@@ -567,18 +539,12 @@ mod tests {
     // (middle loop runs 1..5 times), first/middle/last segment paths; random/edge floats for the
     // elements and the guest basis matrix at 0x004f_fac0. Event back-edge not reached at 60 Hz.
 
-    pair_void!(
-        old_spring_rail_v48,
-        new_spring_rail_v48,
-        ssx3_ee::s11::f_0034a0b0__generated,
-        a_spring_rail_v48
-    );
+    pair_void!(new_spring_rail_v48, a_spring_rail_v48);
 
     #[test]
     fn spring_rail_v48_boundary() {
         const ENTRY: u32 = 0x0034_a0b0;
         fakes::boundary_mapped(
-            old_spring_rail_v48,
             new_spring_rail_v48,
             96,
             &|c, seed| {
@@ -634,18 +600,12 @@ mod tests {
     // pointer field) on a single round; random/edge vector floats. Event back-edge not reached
     // at 60 Hz.
 
-    pair_void!(
-        old_intersect,
-        new_intersect,
-        ssx3_ee::s11::f_0034a838__generated,
-        a_c_spring_rail_node_update_intersect_info
-    );
+    pair_void!(new_intersect, a_c_spring_rail_node_update_intersect_info);
 
     #[test]
     fn c_spring_rail_node_update_intersect_info_boundary() {
         const ENTRY: u32 = 0x0034_a838;
         fakes::boundary_mapped(
-            old_intersect,
             new_intersect,
             96,
             &|c, seed| {
@@ -694,18 +654,12 @@ mod tests {
     // --- Flag_Render. -------------------------------------------------------------------------
     // Leaf with no branches and no observable effect besides returning to `ra`.
 
-    pair_void!(
-        old_flag_render,
-        new_flag_render,
-        ssx3_ee::s11::f_0034af18__generated,
-        a_flag_render
-    );
+    pair_void!(new_flag_render, a_flag_render);
 
     #[test]
     fn flag_render_boundary() {
         const ENTRY: u32 = 0x0034_af18;
         fakes::boundary_mapped(
-            old_flag_render,
             new_flag_render,
             32,
             &|c, seed| {

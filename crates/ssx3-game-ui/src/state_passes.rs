@@ -633,14 +633,14 @@ mod tests {
     #[test]
     fn render_boundary() {
         let heads = [0x0039_ec08, 0x0039_ec58];
-        compare(old_render, new_render, 512, (5, 6), &heads, &|c, seed| {
+        compare(new_render, 512, (5, 6), &heads, &|c, seed| {
             pass_fixture(c, seed, 0x0039_ebe0, 5, 6);
         });
     }
 
     /// Three states, where the first closes its parent, the third. The one between them is still
     /// visited and the parent is not.
-    fn check_parent_that_closes(old: GuestFn, new: GuestFn, entry: u32, slot: u32) {
+    fn check_parent_that_closes(new: GuestFn, entry: u32, slot: u32) {
         fn closes_parent(c: &mut Cpu, target: u32) {
             let node = state((target - FAKE) / 0x400);
             logs_lanes(c);
@@ -660,7 +660,7 @@ mod tests {
             }
             put(c, state(4) + PARENT, state(6));
         };
-        boundary(old, new, 64, &setup);
+        boundary(new, 64, &setup);
         let check = |body: GuestFn| {
             let mut c = crate::difftest::fresh();
             setup(&mut c, 0);
@@ -672,68 +672,52 @@ mod tests {
             let method = |i: u32| FAKE + 0x400 * i + 2 * slot;
             assert_eq!(methods, [method(4), method(5)]);
         };
-        if !crate::difftest::vectors::replay() {
-            check(old);
-        }
+
         check(new);
     }
 
     #[test]
     fn a_parent_that_closes_is_not_drawn() {
-        check_parent_that_closes(old_render, new_render, 0x0039_ebe0, RENDER);
+        check_parent_that_closes(new_render, 0x0039_ebe0, RENDER);
     }
 
     #[test]
     fn a_parent_that_closes_is_not_updated() {
-        check_parent_that_closes(old_update, new_update, 0x0039_f100, UPDATE);
+        check_parent_that_closes(new_update, 0x0039_f100, UPDATE);
     }
 
     /// The first two calls move the states through their phases; the second depends on the
     /// answer of the first.
     #[test]
     fn update_boundary() {
-        compare(
-            old_update,
-            new_update,
-            512,
-            (6, 4),
-            &[0x0039_f140],
-            &|c, seed| {
-                pass_fixture(c, seed, 0x0039_f100, 6, 4);
-                if seed / 16 % 3 == 0 {
-                    answer(c, 0, [0, 1 << 32][seed as usize / 48 % 2]);
-                }
-            },
-        );
+        compare(new_update, 512, (6, 4), &[0x0039_f140], &|c, seed| {
+            pass_fixture(c, seed, 0x0039_f100, 6, 4);
+            if seed / 16 % 3 == 0 {
+                answer(c, 0, [0, 1 << 32][seed as usize / 48 % 2]);
+            }
+        });
     }
 
     /// Screens that leave their list while they are updated.
     #[test]
     fn update_screens_boundary() {
-        compare(
-            old_screens,
-            new_screens,
-            256,
-            (4, 4),
-            &[0x0039_e888],
-            &|c, seed| {
-                let mut r = machine(c, GATE, seed, UPDATE_SCREENS, 4);
-                lists(c, &mut r, 0, 0);
-                let owner = state(8) + 0x200;
-                let screens: Vec<u32> = (0..r.next_u32() % 5).map(state).collect();
-                chain(c, owner + SCREENS, &screens, state(9));
-                match r.next_u32() % 4 {
-                    0 => store_in_call(c, 0, state(0) + NEXT, state(2)),
-                    1 => store_in_call(c, 1, state(1) + NEXT, state(9)),
-                    2 => store_in_event(c, 0, state(1) + NEXT, state(3)),
-                    _ => (),
-                }
-                if seed % 8 == 1 {
-                    unwind_after_real(c, seed / 8 % 4);
-                }
-                c.g[A0][0] = (r.next_u32() as u64) << 32 | owner as u64;
-            },
-        );
+        compare(new_screens, 256, (4, 4), &[0x0039_e888], &|c, seed| {
+            let mut r = machine(c, GATE, seed, UPDATE_SCREENS, 4);
+            lists(c, &mut r, 0, 0);
+            let owner = state(8) + 0x200;
+            let screens: Vec<u32> = (0..r.next_u32() % 5).map(state).collect();
+            chain(c, owner + SCREENS, &screens, state(9));
+            match r.next_u32() % 4 {
+                0 => store_in_call(c, 0, state(0) + NEXT, state(2)),
+                1 => store_in_call(c, 1, state(1) + NEXT, state(9)),
+                2 => store_in_event(c, 0, state(1) + NEXT, state(3)),
+                _ => (),
+            }
+            if seed % 8 == 1 {
+                unwind_after_real(c, seed / 8 % 4);
+            }
+            c.g[A0][0] = (r.next_u32() as u64) << 32 | owner as u64;
+        });
     }
 
     /// Lists for a search. `flags` and `id` are what each state has.
@@ -782,34 +766,27 @@ mod tests {
         }
     }
 
-    fn check_phase(old: GuestFn, new: GuestFn, entry: u32, head: u32) {
+    fn check_phase(new: GuestFn, entry: u32, head: u32) {
         let setup = |c: &mut Cpu, seed| phase_fixture(c, seed, entry);
         let map = list_calls_take_one_argument;
-        compare_mapped(old, new, 320, (0, 4), &[head], &setup, map);
+        compare_mapped(new, 320, (0, 4), &[head], &setup, map);
     }
 
     #[test]
     fn restart_state_in_phase_boundary() {
-        check_phase(old_restart, new_restart, 0x0039_ea90, 0x0039_ead8);
+        check_phase(new_restart, 0x0039_ea90, 0x0039_ead8);
     }
 
     #[test]
     fn has_state_in_phase_boundary() {
-        check_phase(old_has, new_has, 0x0039_eb60, 0x0039_eb90);
+        check_phase(new_has, 0x0039_eb60, 0x0039_eb90);
     }
 
     #[test]
     fn close_all_boundary() {
-        compare(
-            old_close,
-            new_close,
-            256,
-            (0, 4),
-            &[CLOSE_HEAD],
-            &|c, seed| {
-                search_fixture(c, seed, CLOSE_ALL.entry);
-            },
-        );
+        compare(new_close, 256, (0, 4), &[CLOSE_HEAD], &|c, seed| {
+            search_fixture(c, seed, CLOSE_ALL.entry);
+        });
     }
 
     /// All 64 bits of the ID count.
@@ -830,53 +807,39 @@ mod tests {
     #[test]
     fn find_state_boundary() {
         let heads = &[BACKGROUND_HEAD, STACK_HEAD];
-        compare(old_find, new_find, 512, (0, 4), heads, &find_fixture);
+        compare(new_find, 512, (0, 4), heads, &find_fixture);
     }
 
     #[test]
     fn get_active_state_boundary() {
-        compare(
-            old_active,
-            new_active,
-            256,
-            (0, 4),
-            &[ACTIVE_HEAD],
-            &|c, seed| {
-                search_fixture(c, seed, ACTIVE_STATE.entry);
-            },
-        );
+        compare(new_active, 256, (0, 4), &[ACTIVE_HEAD], &|c, seed| {
+            search_fixture(c, seed, ACTIVE_STATE.entry);
+        });
     }
 
     /// Chains of zero to five states with a parent, in every phase.
     #[test]
     fn set_parent_chain_visible_boundary() {
-        compare(
-            old_visible,
-            new_visible,
-            512,
-            (0, 0),
-            &[0x0039_f7d8],
-            &|c, seed| {
-                let mut r = machine(c, GATE, seed, 0x0039_f7b8, 0);
-                let parents = r.next_u32() % 6;
-                for i in 0..8 {
-                    let flags = in_phase(r.next_u32(), r.next_u32() % 9);
-                    put(c, state(i) + FLAGS, flags);
-                    put(c, state(i) + NEXT, state(i + 1));
-                    let parent = r.next_u32() | 0x100;
-                    put(c, state(i) + PARENT, if i < parents { parent } else { 0 });
-                }
-                let victim = state(r.next_u32() % 6);
-                let word = r.next_u32();
-                match r.next_u32() % 4 {
-                    0 => store_in_event(c, 0, victim + FLAGS, word),
-                    1 => store_in_event(c, 0, victim + PARENT, 0),
-                    _ => (),
-                }
-                c.g[A1][0] = if seed % 16 == 9 { 0 } else { state(0) as u64 };
-                let last = [0, 1, 1 << 32][r.next_u32() as usize % 3];
-                c.g[A3][0] = last;
-            },
-        );
+        compare(new_visible, 512, (0, 0), &[0x0039_f7d8], &|c, seed| {
+            let mut r = machine(c, GATE, seed, 0x0039_f7b8, 0);
+            let parents = r.next_u32() % 6;
+            for i in 0..8 {
+                let flags = in_phase(r.next_u32(), r.next_u32() % 9);
+                put(c, state(i) + FLAGS, flags);
+                put(c, state(i) + NEXT, state(i + 1));
+                let parent = r.next_u32() | 0x100;
+                put(c, state(i) + PARENT, if i < parents { parent } else { 0 });
+            }
+            let victim = state(r.next_u32() % 6);
+            let word = r.next_u32();
+            match r.next_u32() % 4 {
+                0 => store_in_event(c, 0, victim + FLAGS, word),
+                1 => store_in_event(c, 0, victim + PARENT, 0),
+                _ => (),
+            }
+            c.g[A1][0] = if seed % 16 == 9 { 0 } else { state(0) as u64 };
+            let last = [0, 1, 1 << 32][r.next_u32() as usize % 3];
+            c.g[A3][0] = last;
+        });
     }
 }

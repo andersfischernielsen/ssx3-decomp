@@ -1335,7 +1335,6 @@ mod tests {
     const PATH_REC_VTABLE: u32 = 0x34;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row
@@ -1426,7 +1425,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $addr:expr) => {
             fn $name(c: &mut Cpu) {
                 if !fake_gate(c) {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -1438,7 +1437,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $addr:expr, $v0:expr) => {
             fn $name(c: &mut Cpu) {
                 if !fake_gate(c) {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -1589,11 +1588,7 @@ mod tests {
     /// `PathData_ReadInt`: copy the raw four bytes unless `dst == src`, then log the call.
     fn fake_read_int(c: &mut Cpu) {
         if !fake_gate(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_read_int),
-                ssx3_ee::s07::f_0026ba68__generated,
-            );
+            return fall_back(c, prev_cell(fake_read_int));
         }
         let dst = c.g[A0][0];
         let src = c.g[A1][0];
@@ -1614,11 +1609,7 @@ mod tests {
     /// `EA_MemAllocNamed`: return the message/node pointer configured in the fixture by size.
     fn fake_mem_alloc(c: &mut Cpu) {
         if !fake_gate(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         let size = c.g[A0][0];
         let ra = c.g[RA][0] as u32;
@@ -1636,123 +1627,77 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0026_ba68, fake_read_int, prev_cell(fake_read_int));
+            hook(0x0026_ba48, fake_read_vec3, prev_cell(fake_read_vec3));
+            hook(0x0026_a338, fake_read_segment, prev_cell(fake_read_segment));
+            hook(0x0026_a378, fake_read_event, prev_cell(fake_read_event));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026BA68),
-                fake_read_int,
-                prev_cell(fake_read_int),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026BA48),
-                fake_read_vec3,
-                prev_cell(fake_read_vec3),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026A338),
-                fake_read_segment,
-                prev_cell(fake_read_segment),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026A378),
-                fake_read_event,
-                prev_cell(fake_read_event),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00269EC0),
+                0x0026_9ec0,
                 fake_init_ai_fields,
                 prev_cell(fake_init_ai_fields),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00269ED8),
+                0x0026_9ed8,
                 fake_read_ai_field,
                 prev_cell(fake_read_ai_field),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026A068),
+                0x0026_a068,
                 fake_init_track_fields,
                 prev_cell(fake_init_track_fields),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026A070),
+                0x0026_a070,
                 fake_read_track_field,
                 prev_cell(fake_read_track_field),
             );
+            hook(0x0026_adf0, fake_parse, prev_cell(fake_parse));
+            hook(0x0026_ada8, fake_load_file, prev_cell(fake_load_file));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026ADF0),
-                fake_parse,
-                prev_cell(fake_parse),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026ADA8),
-                fake_load_file,
-                prev_cell(fake_load_file),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00267E18),
+                0x0026_7e18,
                 fake_net_event_dtor,
                 prev_cell(fake_net_event_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264CF0),
+                0x0026_4cf0,
                 fake_set_local_character,
                 prev_cell(fake_set_local_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026B410),
+                0x0026_b410,
                 fake_read_ai_paths,
                 prev_cell(fake_read_ai_paths),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026B310),
+                0x0026_b310,
                 fake_read_track_paths,
                 prev_cell(fake_read_track_paths),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026B7D8),
+                0x0026_b7d8,
                 fake_read_float_int_pairs,
                 prev_cell(fake_read_float_int_pairs),
             );
+            hook(0x0026_b880, fake_read_markers, prev_cell(fake_read_markers));
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026B880),
-                fake_read_markers,
-                prev_cell(fake_read_markers),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
+                0x0031_8260,
                 fake_cbxstring_dtor,
                 prev_cell(fake_cbxstring_dtor),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E22F0),
-                fake_load_decomp,
-                prev_cell(fake_load_decomp),
-            );
+            hook(0x003e_22f0, fake_load_decomp, prev_cell(fake_load_decomp));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1762,10 +1707,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1776,17 +1718,11 @@ mod tests {
     // Branches: hi < lo; count 0/1..4; skipped range (hi < min, max < lo); copied range;
     // overlapping source/destination and list aliasing (re-read count/items); full check against
     // max 0/1/2/3/whole-64 high garbage; item loop end; unaligned out.
-    pair!(
-        old_path_query_events,
-        new_path_query_events,
-        ssx3_ee::s07::f_0026aa80__generated,
-        a_path_query_events
-    );
+    pair!(new_path_query_events, a_path_query_events);
 
     #[test]
     fn path_query_events_boundary() {
         fakes::boundary_mapped(
-            old_path_query_events,
             new_path_query_events,
             80,
             &|c, seed| {
@@ -1871,7 +1807,6 @@ mod tests {
     #[test]
     fn path_query_events_value_boundary() {
         fakes::boundary_mapped(
-            old_path_query_events,
             new_path_query_events_value,
             80,
             &|c, seed| {
@@ -1917,12 +1852,7 @@ mod tests {
     // advances with len 0/positive/negative; in_range null, normal, whole-64 high-only (writes at
     // address 0) and alias of the segments-pointer field; unaligned out with whole-64 return;
     // PS2 VU multiply/add and FPU subtraction/compare edge values.
-    pair!(
-        old_path_get_point_at_distance,
-        new_path_get_point_at_distance,
-        ssx3_ee::s07::f_0026ab20__generated,
-        a_path_get_point_at_distance
-    );
+    pair!(new_path_get_point_at_distance, a_path_get_point_at_distance);
 
     /// The `Path_GetPointAtDistance` fixture; `alias`: `in_range` is the track's segment pointer
     /// or address 0 on some seeds.
@@ -1979,7 +1909,6 @@ mod tests {
     #[test]
     fn path_get_point_at_distance_boundary() {
         fakes::boundary_mapped(
-            old_path_get_point_at_distance,
             new_path_get_point_at_distance,
             120,
             &|c, seed| point_at_distance_setup(c, seed, true),
@@ -2008,7 +1937,6 @@ mod tests {
     #[test]
     fn path_get_point_at_distance_value_boundary() {
         fakes::boundary_mapped(
-            old_path_get_point_at_distance,
             new_point_at_distance_value,
             120,
             &|c, seed| point_at_distance_setup(c, seed, false),
@@ -2021,17 +1949,11 @@ mod tests {
     // Branches: count <= 0 (including negative); hi < start; end < lo; overlapping non-event
     // (increments and continues); overlapping 0x12 and 0x14 return 1; no event returns 0;
     // unaligned item base.
-    pair!(
-        old_path_has_event_in_range,
-        new_path_has_event_in_range,
-        ssx3_ee::s07::f_0026ac88__generated,
-        a_path_has_event_in_range
-    );
+    pair!(new_path_has_event_in_range, a_path_has_event_in_range);
 
     #[test]
     fn path_has_event_in_range_boundary() {
         fakes::boundary_mapped(
-            old_path_has_event_in_range,
             new_path_has_event_in_range,
             120,
             &|c, seed| {
@@ -2081,16 +2003,11 @@ mod tests {
     // Linear body (no conditional branches): all five section calls, header int through the
     // one-call scratch frame, count clearing and cursor accumulation; high bits in this and
     // buffer; returns the last reader's v0.
-    pair!(
-        old_path_data_parse,
-        new_path_data_parse,
-        ssx3_ee::s07::f_0026adf0__generated,
-        a_path_data_parse
-    );
+    pair!(new_path_data_parse, a_path_data_parse);
 
     #[test]
     fn path_data_parse_boundary() {
-        fakes::boundary(old_path_data_parse, new_path_data_parse, 64, &|c, seed| {
+        fakes::boundary(new_path_data_parse, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_adf0, 0);
             c.pc = 0x0026_adf0;
             arm(c);
@@ -2117,16 +2034,11 @@ mod tests {
     // Branches: AI path null/non-null; track path null/non-null; file buffer null, non-null with
     // flag 0, non-null with flag set; all four stores clearing; high-bit pointer words
     // sign-extended into the free argument.
-    pair_void!(
-        old_path_data_free,
-        new_path_data_free,
-        ssx3_ee::s07::f_0026af00__generated,
-        a_path_data_free
-    );
+    pair_void!(new_path_data_free, a_path_data_free);
 
     #[test]
     fn path_data_free_boundary() {
-        fakes::boundary(old_path_data_free, new_path_data_free, 64, &|c, seed| {
+        fakes::boundary(new_path_data_free, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_af00, 0);
             c.pc = 0x0026_af00;
             arm(c);
@@ -2162,17 +2074,11 @@ mod tests {
     // --- 6. PathData_GetTrackPath (0x0026af70). ------------------------------------------------
     // Leaf: base at +0x14 plus index * 0x3c, index low word (zero, small, negative, wrapping)
     // with high bits ignored; sign-extended 32-bit return.
-    pair!(
-        old_path_data_get_track_path,
-        new_path_data_get_track_path,
-        ssx3_ee::s07::f_0026af70__generated,
-        a_path_data_get_track_path
-    );
+    pair!(new_path_data_get_track_path, a_path_data_get_track_path);
 
     #[test]
     fn path_data_get_track_path_boundary() {
         fakes::boundary_mapped(
-            old_path_data_get_track_path,
             new_path_data_get_track_path,
             40,
             &|c, seed| {
@@ -2198,17 +2104,11 @@ mod tests {
     // --- 7. PathData_GetAIPath (0x0026af88). ---------------------------------------------------
     // Leaf: base at +0xc plus (index << 6), index low word (zero, small, negative, wrapping);
     // high bits ignored; sign-extended 32-bit return.
-    pair!(
-        old_path_data_get_ai_path,
-        new_path_data_get_ai_path,
-        ssx3_ee::s07::f_0026af88__generated,
-        a_path_data_get_ai_path
-    );
+    pair!(new_path_data_get_ai_path, a_path_data_get_ai_path);
 
     #[test]
     fn path_data_get_ai_path_boundary() {
         fakes::boundary_mapped(
-            old_path_data_get_ai_path,
             new_path_data_get_ai_path,
             40,
             &|c, seed| {
@@ -2239,9 +2139,7 @@ mod tests {
     // high bits in data/point/out; real Path_BoundsDistance on the old side (its calls not
     // compared).
     pair!(
-        old_path_data_find_near_ai_paths,
         new_path_data_find_near_ai_paths,
-        ssx3_ee::s07::f_0026afb8__generated,
         a_path_data_find_near_ai_paths
     );
 
@@ -2258,7 +2156,6 @@ mod tests {
     #[test]
     fn path_data_find_near_ai_paths_boundary() {
         fakes::boundary_mapped(
-            old_path_data_find_near_ai_paths,
             new_path_data_find_near_ai_paths,
             156,
             &|c, seed| {
@@ -2335,16 +2232,13 @@ mod tests {
     // max 0..11, negative and whole-64 high garbage; whole-64 pos forwarded; high bits in
     // data/out; real Path_BoundsDistance on the old side (its calls not compared).
     pair!(
-        old_path_data_find_near_track_paths,
         new_path_data_find_near_track_paths,
-        ssx3_ee::s07::f_0026b178__generated,
         a_path_data_find_near_track_paths
     );
 
     #[test]
     fn path_data_find_near_track_paths_boundary() {
         fakes::boundary_mapped(
-            old_path_data_find_near_track_paths,
             new_path_data_find_near_track_paths,
             120,
             &|c, seed| {
@@ -2412,12 +2306,7 @@ mod tests {
     // count2 zero/non-zero loops; both AI and Track vtable slot 3/4 targets and deltas; high bits
     // in path and data lanes; folded PathData_ReadInt calls dropped from the old log. Not reached:
     // vtable/stream aliasing mutations during the loops.
-    pair!(
-        old_path_read,
-        new_path_read,
-        ssx3_ee::s07::f_0026a180__generated,
-        a_path_read
-    );
+    pair!(new_path_read, a_path_read);
 
     fn drop_read_int(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         if r[0] as u32 == PATH_DATA_READ_INT {
@@ -2430,7 +2319,6 @@ mod tests {
     #[test]
     fn path_read_boundary() {
         fakes::boundary_mapped(
-            old_path_read,
             new_path_read,
             72,
             &|c, seed| {
@@ -2495,17 +2383,11 @@ mod tests {
     // --- 11. PathData_GetField4C (0x0026ade8). -------------------------------------------------
     // Leaf: the word at +0x4c, sign-extended (including high-bit values); high bits of this
     // ignored.
-    pair!(
-        old_path_data_get_field_4c,
-        new_path_data_get_field_4c,
-        ssx3_ee::s07::f_0026ade8__generated,
-        a_path_data_get_field_4c
-    );
+    pair!(new_path_data_get_field_4c, a_path_data_get_field_4c);
 
     #[test]
     fn path_data_get_field_4c_boundary() {
         fakes::boundary_mapped(
-            old_path_data_get_field_4c,
             new_path_data_get_field_4c,
             40,
             &|c, seed| {
@@ -2529,209 +2411,154 @@ mod tests {
     // --- 12. PathData_LoadFile (0x0026ada8). ---------------------------------------------------
     // Linear: decompression thunk `(name, 0)`, stores buffer at +0x48 and 1 at +0x4c, then
     // `PathData_Parse(this)`; whole-64 this/name lanes; leaves the parse return in v0.
-    pair!(
-        old_path_data_load_file,
-        new_path_data_load_file,
-        ssx3_ee::s07::f_0026ada8__generated,
-        a_path_data_load_file
-    );
+    pair!(new_path_data_load_file, a_path_data_load_file);
 
     #[test]
     fn path_data_load_file_boundary() {
-        fakes::boundary(
-            old_path_data_load_file,
-            new_path_data_load_file,
-            48,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_ada8, 0);
-                c.pc = 0x0026_ada8;
-                arm(c);
-                fill(c, &mut r, LOAD_THIS, 0x40);
-                fill(c, &mut r, LOAD_NAME, 0x40);
-                c.g[A0][0] = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64 | LOAD_THIS as u64
-                } else {
-                    LOAD_THIS as u64
-                };
-                c.g[A1][0] = if seed % 4 == 0 {
-                    0xdead_beef_0000_0000u64 | LOAD_NAME as u64
-                } else {
-                    LOAD_NAME as u64
-                };
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_path_data_load_file, 48, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_ada8, 0);
+            c.pc = 0x0026_ada8;
+            arm(c);
+            fill(c, &mut r, LOAD_THIS, 0x40);
+            fill(c, &mut r, LOAD_NAME, 0x40);
+            c.g[A0][0] = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64 | LOAD_THIS as u64
+            } else {
+                LOAD_THIS as u64
+            };
+            c.g[A1][0] = if seed % 4 == 0 {
+                0xdead_beef_0000_0000u64 | LOAD_NAME as u64
+            } else {
+                LOAD_NAME as u64
+            };
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- 13. PathData_ReloadPaths (0x0026ae70). ------------------------------------------------
     // Branches: old buffer non-null (free branch, file arg forwarded in a1) vs null (LoadFile
     // branch); thunk store, header int scratch frame, AI/track path section calls; whole-64
     // this/file and high-bit old pointer; leaves the last section return in v0.
-    pair!(
-        old_path_data_reload_paths,
-        new_path_data_reload_paths,
-        ssx3_ee::s07::f_0026ae70__generated,
-        a_path_data_reload_paths
-    );
+    pair!(new_path_data_reload_paths, a_path_data_reload_paths);
 
     #[test]
     fn path_data_reload_paths_boundary() {
-        fakes::boundary(
-            old_path_data_reload_paths,
-            new_path_data_reload_paths,
-            64,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_ae70, 0);
-                c.pc = 0x0026_ae70;
-                arm(c);
-                fill(c, &mut r, RELOAD_THIS, 0x40);
-                fill(c, &mut r, RELOAD_FILE, 0x40);
-                put32(
-                    c,
-                    RELOAD_THIS + PATH_DATA_FILE_BUFFER,
-                    if seed % 2 == 0 { 0 } else { RELOAD_OLD },
-                );
-                c.g[A0][0] = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64 | RELOAD_THIS as u64
-                } else {
-                    RELOAD_THIS as u64
-                };
-                c.g[A1][0] = if seed % 4 == 0 {
-                    0x8000_0000_0000_0000u64 | RELOAD_FILE as u64
-                } else {
-                    RELOAD_FILE as u64
-                };
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_path_data_reload_paths, 64, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_ae70, 0);
+            c.pc = 0x0026_ae70;
+            arm(c);
+            fill(c, &mut r, RELOAD_THIS, 0x40);
+            fill(c, &mut r, RELOAD_FILE, 0x40);
+            put32(
+                c,
+                RELOAD_THIS + PATH_DATA_FILE_BUFFER,
+                if seed % 2 == 0 { 0 } else { RELOAD_OLD },
+            );
+            c.g[A0][0] = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64 | RELOAD_THIS as u64
+            } else {
+                RELOAD_THIS as u64
+            };
+            c.g[A1][0] = if seed % 4 == 0 {
+                0x8000_0000_0000_0000u64 | RELOAD_FILE as u64
+            } else {
+                RELOAD_FILE as u64
+            };
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- 14. NetEventFD_dtor (0x00269da0). -----------------------------------------------------
     // One NetEvent_dtor call forwarding whole-64 this and flags; flags low bit set/clear and
     // high-bit variants; V0 left from the callee.
-    pair!(
-        old_net_event_fd_dtor,
-        new_net_event_fd_dtor,
-        ssx3_ee::s07::f_00269da0__generated,
-        a_net_event_fd_dtor
-    );
+    pair!(new_net_event_fd_dtor, a_net_event_fd_dtor);
 
     #[test]
     fn net_event_fd_dtor_boundary() {
-        fakes::boundary(
-            old_net_event_fd_dtor,
-            new_net_event_fd_dtor,
-            40,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_9da0, 0);
-                c.pc = 0x0026_9da0;
-                arm(c);
-                fill(c, &mut r, NET_THIS, 0x40);
-                c.g[A0][0] = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64 | NET_THIS as u64
-                } else {
-                    NET_THIS as u64
-                };
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x8000_0001,
-                    _ => (r.next_u32() as u64) << 32 | (seed & 1) as u64,
-                };
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_net_event_fd_dtor, 40, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_9da0, 0);
+            c.pc = 0x0026_9da0;
+            arm(c);
+            fill(c, &mut r, NET_THIS, 0x40);
+            c.g[A0][0] = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64 | NET_THIS as u64
+            } else {
+                NET_THIS as u64
+            };
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0x8000_0001,
+                _ => (r.next_u32() as u64) << 32 | (seed & 1) as u64,
+            };
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- 15. NetEventFE_dtor (0x00269e20). -----------------------------------------------------
     // The 0xFE variant: same single NetEvent_dtor call forwarding whole-64 this and flags.
-    pair!(
-        old_net_event_fe_dtor,
-        new_net_event_fe_dtor,
-        ssx3_ee::s07::f_00269e20__generated,
-        a_net_event_fe_dtor
-    );
+    pair!(new_net_event_fe_dtor, a_net_event_fe_dtor);
 
     #[test]
     fn net_event_fe_dtor_boundary() {
-        fakes::boundary(
-            old_net_event_fe_dtor,
-            new_net_event_fe_dtor,
-            40,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_9e20, 0);
-                c.pc = 0x0026_9e20;
-                arm(c);
-                fill(c, &mut r, NET_THIS, 0x40);
-                c.g[A0][0] = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64 | NET_THIS as u64
-                } else {
-                    NET_THIS as u64
-                };
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x8000_0001,
-                    _ => (r.next_u32() as u64) << 32 | (seed & 1) as u64,
-                };
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_net_event_fe_dtor, 40, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_9e20, 0);
+            c.pc = 0x0026_9e20;
+            arm(c);
+            fill(c, &mut r, NET_THIS, 0x40);
+            c.g[A0][0] = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64 | NET_THIS as u64
+            } else {
+                NET_THIS as u64
+            };
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0x8000_0001,
+                _ => (r.next_u32() as u64) << 32 | (seed & 1) as u64,
+            };
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- 16. cPrivateMessage_dtor (0x002688e0). ------------------------------------------------
     // Branches: flags bit 0 clear (three string dtor calls only) vs set (plus operator delete);
     // vtable store at +0xc; first two calls use low this+8/+4, third/delete forward whole-64
     // this with flag 2; high-bit flags and this.
-    pair!(
-        old_c_private_message_dtor,
-        new_c_private_message_dtor,
-        ssx3_ee::s07::f_002688e0__generated,
-        a_c_private_message_dtor
-    );
+    pair!(new_c_private_message_dtor, a_c_private_message_dtor);
 
     #[test]
     fn c_private_message_dtor_boundary() {
-        fakes::boundary(
-            old_c_private_message_dtor,
-            new_c_private_message_dtor,
-            48,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_88e0, 0);
-                c.pc = 0x0026_88e0;
-                arm(c);
-                fill(c, &mut r, PM_THIS, 0x40);
-                c.g[A0][0] = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64 | PM_THIS as u64
-                } else {
-                    PM_THIS as u64
-                };
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff_ffff_fffeu64,
-                    _ => (r.next_u32() as u64) << 32 | 1,
-                };
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_c_private_message_dtor, 48, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_88e0, 0);
+            c.pc = 0x0026_88e0;
+            arm(c);
+            fill(c, &mut r, PM_THIS, 0x40);
+            c.g[A0][0] = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64 | PM_THIS as u64
+            } else {
+                PM_THIS as u64
+            };
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff_ffff_fffeu64,
+                _ => (r.next_u32() as u64) << 32 | 1,
+            };
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- 17. cSetupMan_ClientRecvMsg1 (0x00269008). --------------------------------------------
     // Branches: head pointer zero/head/node/message aliases; message/node pointer aliases
     // (distinct, node==message, swapped, node==head); node+8 wrap skip (node 0xfffffff8); whole-64
     // this/a1/a2/a3 lanes forwarded to SetLocalCharacter; message 0xf3 and the splice stores.
-    pair!(
-        old_csetupman_client_recv_msg1,
-        new_csetupman_client_recv_msg1,
-        ssx3_ee::s07::f_00269008__generated,
-        a_csetupman_client_recv_msg1
-    );
+    pair!(new_csetupman_client_recv_msg1, a_csetupman_client_recv_msg1);
 
     fn recv_setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
@@ -2777,30 +2604,19 @@ mod tests {
 
     #[test]
     fn csetupman_client_recv_msg1_boundary() {
-        fakes::boundary(
-            old_csetupman_client_recv_msg1,
-            new_csetupman_client_recv_msg1,
-            48,
-            &|c, seed| recv_setup(c, seed, 0x0026_9008),
-        );
+        fakes::boundary(new_csetupman_client_recv_msg1, 48, &|c, seed| {
+            recv_setup(c, seed, 0x0026_9008)
+        });
     }
 
     // --- 18. cSetupMan_ClientRecvMsg3 (0x002690c8). --------------------------------------------
     // Same shared body and branches as ClientRecvMsg1 with message type 0xf4.
-    pair!(
-        old_csetupman_client_recv_msg3,
-        new_csetupman_client_recv_msg3,
-        ssx3_ee::s07::f_002690c8__generated,
-        a_csetupman_client_recv_msg3
-    );
+    pair!(new_csetupman_client_recv_msg3, a_csetupman_client_recv_msg3);
 
     #[test]
     fn csetupman_client_recv_msg3_boundary() {
-        fakes::boundary(
-            old_csetupman_client_recv_msg3,
-            new_csetupman_client_recv_msg3,
-            48,
-            &|c, seed| recv_setup(c, seed, 0x0026_90c8),
-        );
+        fakes::boundary(new_csetupman_client_recv_msg3, 48, &|c, seed| {
+            recv_setup(c, seed, 0x0026_90c8)
+        });
     }
 }

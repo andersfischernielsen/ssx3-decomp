@@ -232,7 +232,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, RA as FIXTURE_RA, Rng, fresh};
     use ssx3_ee_rt::cpu::reg::SP as SP_REG;
-    use std::ptr::addr_of_mut;
 
     /// The gate word of the fakes (the real pushes run while it is off) and its magic.
     const GATE: u32 = DATA + 0x82c0;
@@ -272,7 +271,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(CALLS);
                 c.bus.write32(CALLS, n + 1);
@@ -287,63 +286,51 @@ mod tests {
         };
     }
 
-    fake_push!(fake8, MEM_POOL8_FREE, ssx3_ee::s10::f_00320488__generated);
-    fake_push!(fake16, MEM_POOL16_FREE, ssx3_ee::s10::f_00320498__generated);
-    fake_push!(fake32, MEM_POOL32_FREE, ssx3_ee::s10::f_003204a8__generated);
-    fake_push!(fake64, MEM_POOL64_FREE, ssx3_ee::s10::f_003204b8__generated);
+    fake_push!(
+        fake8,
+        MEM_POOL8_FREE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_push!(
+        fake16,
+        MEM_POOL16_FREE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_push!(
+        fake32,
+        MEM_POOL32_FREE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_push!(
+        fake64,
+        MEM_POOL64_FREE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_push!(
         fake128,
         MEM_POOL128_FREE,
-        ssx3_ee::s10::f_003204d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_push!(
         fake256,
         MEM_POOL256_FREE,
-        ssx3_ee::s10::f_003204e8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_push!(
         fake512,
         MEM_POOL512_FREE,
-        ssx3_ee::s10::f_00320500__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// Hooks the fakes, opens the gate and names the call that unwinds.
     fn arm(c: &mut Cpu, unwind_at: u32) {
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320488),
-            fake8,
-            prev_cell(fake8),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320498),
-            fake16,
-            prev_cell(fake16),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003204A8),
-            fake32,
-            prev_cell(fake32),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003204B8),
-            fake64,
-            prev_cell(fake64),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003204D0),
-            fake128,
-            prev_cell(fake128),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003204E8),
-            fake256,
-            prev_cell(fake256),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320500),
-            fake512,
-            prev_cell(fake512),
-        );
+        hook(0x0032_0488, fake8, prev_cell(fake8));
+        hook(0x0032_0498, fake16, prev_cell(fake16));
+        hook(0x0032_04a8, fake32, prev_cell(fake32));
+        hook(0x0032_04b8, fake64, prev_cell(fake64));
+        hook(0x0032_04d0, fake128, prev_cell(fake128));
+        hook(0x0032_04e8, fake256, prev_cell(fake256));
+        hook(0x0032_0500, fake512, prev_cell(fake512));
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, unwind_at);
@@ -505,11 +492,6 @@ mod tests {
         );
     }
 
-    fn old_pool_free(c: &mut Cpu) {
-        ssx3_ee::s10::f_00319f68__generated(c);
-        record_exit(c);
-    }
-
     fn new_pool_free(c: &mut Cpu) {
         mem_pool_free_a(c);
         record_exit(c);
@@ -526,14 +508,14 @@ mod tests {
     // where each side returned and the registers a normal return preserves.
     #[test]
     fn mem_pool_free_boundary() {
-        fakes::boundary(old_pool_free, new_pool_free, 2 * CASES, &fake_setup);
+        fakes::boundary(new_pool_free, 2 * CASES, &fake_setup);
     }
 
     // The same function with the real pushes on both sides: the free-list words they write
     // (block link and head) must agree in RAM, whatever upper half the block register has.
     #[test]
     fn mem_pool_free_real_pushes_boundary() {
-        fakes::boundary(old_pool_free, new_pool_free, 160, &real_setup);
+        fakes::boundary(new_pool_free, 160, &real_setup);
     }
 
     /// Runs the typed adapter on a machine with the fakes armed; checks how it returned.
@@ -735,16 +717,11 @@ mod tests {
         ($name:ident, $old:path, $adapter:ident, $entry:expr, $size:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    record_exit(c);
-                }
                 fn new(c: &mut Cpu) {
                     $adapter(c);
                     record_exit(c);
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     LEAF_SEEDS,
                     &|c, seed| leaf_setup(c, seed, $entry, $size),
@@ -757,49 +734,49 @@ mod tests {
 
     push_boundary!(
         mem_pool8_free_boundary,
-        ssx3_ee::s10::f_00320488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool8_free_a,
         MEM_POOL8_FREE,
         POOL8_SIZE
     );
     push_boundary!(
         mem_pool16_free_boundary,
-        ssx3_ee::s10::f_00320498__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool16_free_a,
         MEM_POOL16_FREE,
         POOL16_SIZE
     );
     push_boundary!(
         mem_pool32_free_boundary,
-        ssx3_ee::s10::f_003204a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool32_free_a,
         MEM_POOL32_FREE,
         POOL32_SIZE
     );
     push_boundary!(
         mem_pool64_free_boundary,
-        ssx3_ee::s10::f_003204b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool64_free_a,
         MEM_POOL64_FREE,
         POOL64_SIZE
     );
     push_boundary!(
         mem_pool128_free_boundary,
-        ssx3_ee::s10::f_003204d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool128_free_a,
         MEM_POOL128_FREE,
         POOL128_SIZE
     );
     push_boundary!(
         mem_pool256_free_boundary,
-        ssx3_ee::s10::f_003204e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool256_free_a,
         MEM_POOL256_FREE,
         POOL256_SIZE
     );
     push_boundary!(
         mem_pool512_free_boundary,
-        ssx3_ee::s10::f_00320500__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool512_free_a,
         MEM_POOL512_FREE,
         POOL512_SIZE

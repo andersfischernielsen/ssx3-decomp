@@ -537,12 +537,10 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
     use ssx3_game_base::world_painter::{WorldPainterQuery, WpMan, WpMix, WpSection};
-    use std::ptr::addr_of_mut;
 
     /// The data object's travel word.
     const OBJ_DIST: u32 = 0x00;
@@ -610,7 +608,7 @@ mod tests {
         ($name:ident $shard:ident $gen:ident |$c:ident| $body:expr;) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -656,40 +654,16 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C0A10),
+            0x002c_0a10,
             fake_update_lookup,
             prev_cell(fake_update_lookup),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BCCC8),
-            fake_blend,
-            prev_cell(fake_blend),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BDAC8),
-            fake_isequal,
-            prev_cell(fake_isequal),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BE0C8),
-            fake_setdefaults,
-            prev_cell(fake_setdefaults),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BAF90),
-            fake_wp_find,
-            prev_cell(fake_wp_find),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
+        hook(0x002b_ccc8, fake_blend, prev_cell(fake_blend));
+        hook(0x002b_dac8, fake_isequal, prev_cell(fake_isequal));
+        hook(0x002b_e0c8, fake_setdefaults, prev_cell(fake_setdefaults));
+        hook(0x002b_af90, fake_wp_find, prev_cell(fake_wp_find));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -733,13 +707,6 @@ mod tests {
 
     // --- WorldPainterQuery_UpdateAtPos. --------------------------------------------------------
 
-    fn old_update(c: &mut Cpu) {
-        c.release_object(OBJ);
-        ssx3_ee::s08::f_002c0778__generated(c);
-        let v = c.g[V0][0];
-        put64(c, RESULT, v);
-    }
-
     fn new_update(c: &mut Cpu) {
         a_world_painter_query_update_at_pos(c);
         let v = c.g[V0][0];
@@ -759,7 +726,7 @@ mod tests {
     /// typed objects with stale blocks (`maybe_stale`).
     #[test]
     fn world_painter_query_update_at_pos_boundary() {
-        fakes::boundary(old_update, new_update, 96, &|c, seed| {
+        fakes::boundary(new_update, 96, &|c, seed| {
             let mut r = prepare(c, seed, WP_ENTRY);
             let case = seed % 24;
             for (a, words) in [
@@ -993,12 +960,6 @@ mod tests {
 
     // --- WorldPainterQuery_LookupCell. ---------------------------------------------------------
 
-    fn old_lookup(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c0a10__generated(c);
-        let v = c.g[V0][0];
-        put64(c, RESULT, v);
-    }
-
     fn new_lookup(c: &mut Cpu) {
         a_world_painter_query_lookup_cell(c);
         let v = c.g[V0][0];
@@ -1011,7 +972,7 @@ mod tests {
     /// and `f12`/`f13` pass through unchanged to the callee.
     #[test]
     fn world_painter_query_lookup_cell_boundary() {
-        fakes::boundary(old_lookup, new_lookup, 64, &|c, seed| {
+        fakes::boundary(new_lookup, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_0a10);
             let list_full = high_bits(&mut r, seed) | LOOKUP_LIST as u64;
             let items = if seed % 3 == 0 {
@@ -1042,12 +1003,6 @@ mod tests {
 
     // --- WorldPainterQuery_ctor. ---------------------------------------------------------------
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c0408__generated(c);
-        let v = c.g[V0][0];
-        put64(c, RESULT, v);
-    }
-
     fn new_ctor(c: &mut Cpu) {
         a_world_painter_query_ctor(c);
         let v = c.g[V0][0];
@@ -1063,7 +1018,7 @@ mod tests {
     /// typed side adopts the query (the harness writes it back before comparing).
     #[test]
     fn world_painter_query_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
+        fakes::boundary(new_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_0408);
             for (i, &t) in OLD_TARGETS.iter().enumerate() {
                 put32(c, 0x0048_3db0 + 4 * i as u32, t);
@@ -1084,12 +1039,6 @@ mod tests {
 
     // --- WorldPainterQuery_dtor. ---------------------------------------------------------------
 
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c06c0__generated(c);
-        let v = c.g[V0][0];
-        put64(c, RESULT, v);
-    }
-
     fn new_dtor(c: &mut Cpu) {
         a_world_painter_query_dtor(c);
         let v = c.g[V0][0];
@@ -1106,7 +1055,7 @@ mod tests {
     /// objects with stale blocks on about half of the seeds each.
     #[test]
     fn world_painter_query_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 48, &|c, seed| {
+        fakes::boundary(new_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_06c0);
             let case = seed % 8;
             let self_lo = if case == 7 {

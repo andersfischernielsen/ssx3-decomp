@@ -908,14 +908,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1015,27 +1015,24 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = base(c, seed, entry);
             fix(c, &mut r, seed);
         });
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1133,31 +1130,25 @@ mod tests {
     // active words and handle words.
     #[test]
     fn stop_all_object_loops_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002980b0__generated,
-            a_stop_all_object_loops,
-            0x0029_80b0,
-            20,
-            &|c, r, seed| {
-                fill(c, r, THIS + 0x5a00, 0x5a0 / 4);
-                for i in 0..30u32 {
-                    let at = THIS + 0x5a00 + 0x30 * i;
-                    let v = if (i + seed) % 4 == 0 {
-                        1
-                    } else if (i + seed) % 7 == 0 {
-                        2
-                    } else {
-                        0
-                    };
-                    put32(c, at, v);
-                }
-                put32(c, THIS + AUDIO_SND_ROOT, SNDROOT);
-                put32(c, SNDROOT, MGR2);
-                put32(c, THIS + 0x5a24, r.next_u32());
-                c.g[A0][0] = sx(THIS);
-                adopt_vbases(c, seed, &[THIS + AUDIO_SND_ROOT, SNDROOT]);
-            },
-        );
+        run_calls(a_stop_all_object_loops, 0x0029_80b0, 20, &|c, r, seed| {
+            fill(c, r, THIS + 0x5a00, 0x5a0 / 4);
+            for i in 0..30u32 {
+                let at = THIS + 0x5a00 + 0x30 * i;
+                let v = if (i + seed) % 4 == 0 {
+                    1
+                } else if (i + seed) % 7 == 0 {
+                    2
+                } else {
+                    0
+                };
+                put32(c, at, v);
+            }
+            put32(c, THIS + AUDIO_SND_ROOT, SNDROOT);
+            put32(c, SNDROOT, MGR2);
+            put32(c, THIS + 0x5a24, r.next_u32());
+            c.g[A0][0] = sx(THIS);
+            adopt_vbases(c, seed, &[THIS + AUDIO_SND_ROOT, SNDROOT]);
+        });
     }
 
     // --- PlayHitBoostSound. --------------------------------------------------------------------
@@ -1167,37 +1158,31 @@ mod tests {
     // all eight lanes and t0..t3 journaled).
     #[test]
     fn play_hit_boost_sound_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_00298d00__generated,
-            a_play_hit_boost_sound,
-            0x0029_8d00,
-            20,
-            &|c, r, seed| {
-                setup_rider(c, r, seed);
-                put32(c, THIS + AUDIO_SND_ROOT, SNDROOT);
-                put32(c, SNDROOT, MGR2);
-                fill(c, r, MGR2, 0x300 / 4);
-                match seed % 4 {
-                    0 => {
-                        put32(c, RIDER + RIDER_HUMAN, 0);
-                    }
-                    1 => {
-                        put32(c, RIDER + RIDER_HUMAN, 1);
-                        put32(c, RIDER + RIDER_LOCAL, 0);
-                    }
-                    2 => {
-                        put32(c, RIDER + RIDER_HUMAN, 1);
-                        put32(c, RIDER + RIDER_LOCAL, 0xffff_ffff);
-                    }
-                    _ => {}
+        run_calls(a_play_hit_boost_sound, 0x0029_8d00, 20, &|c, r, seed| {
+            setup_rider(c, r, seed);
+            put32(c, THIS + AUDIO_SND_ROOT, SNDROOT);
+            put32(c, SNDROOT, MGR2);
+            fill(c, r, MGR2, 0x300 / 4);
+            match seed % 4 {
+                0 => {
+                    put32(c, RIDER + RIDER_HUMAN, 0);
                 }
-                put32(c, CFG + CFG_GAIN, r.next_u32());
-                put_words(c, ECHO_PERIOD, &[r.next_u32(), r.next_u32()]);
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = sx(RIDER);
-                adopt_vbases(c, seed, &[THIS + AUDIO_SND_ROOT, SNDROOT]);
-            },
-        );
+                1 => {
+                    put32(c, RIDER + RIDER_HUMAN, 1);
+                    put32(c, RIDER + RIDER_LOCAL, 0);
+                }
+                2 => {
+                    put32(c, RIDER + RIDER_HUMAN, 1);
+                    put32(c, RIDER + RIDER_LOCAL, 0xffff_ffff);
+                }
+                _ => {}
+            }
+            put32(c, CFG + CFG_GAIN, r.next_u32());
+            put_words(c, ECHO_PERIOD, &[r.next_u32(), r.next_u32()]);
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = sx(RIDER);
+            adopt_vbases(c, seed, &[THIS + AUDIO_SND_ROOT, SNDROOT]);
+        });
     }
 
     // --- PlayRailChangeSound. ------------------------------------------------------------------
@@ -1209,18 +1194,12 @@ mod tests {
     // The two manager pointers differ in the fixture to catch reading the wrong one.
     #[test]
     fn play_rail_change_sound_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_00299b70__generated,
-            a_play_rail_change_sound,
-            0x0029_9b70,
-            24,
-            &|c, r, seed| {
-                setup_push(c, r, seed, false);
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = sx(RIDER);
-                adopt_vbases(c, seed, &[THIS, THIS + AUDIO_SND_ROOT, SNDROOT]);
-            },
-        );
+        run_calls(a_play_rail_change_sound, 0x0029_9b70, 24, &|c, r, seed| {
+            setup_push(c, r, seed, false);
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = sx(RIDER);
+            adopt_vbases(c, seed, &[THIS, THIS + AUDIO_SND_ROOT, SNDROOT]);
+        });
     }
 
     // --- OnBonusTrick. -------------------------------------------------------------------------
@@ -1229,17 +1208,11 @@ mod tests {
     // 8).
     #[test]
     fn on_bonus_trick_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_0029b7e0__generated,
-            a_on_bonus_trick,
-            0x0029_b7e0,
-            32,
-            &|c, r, seed| {
-                setup_rider(c, r, seed);
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = sx(RIDER);
-            },
-        );
+        run_calls(a_on_bonus_trick, 0x0029_b7e0, 32, &|c, r, seed| {
+            setup_rider(c, r, seed);
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = sx(RIDER);
+        });
     }
 
     // --- StartLoopSfx. -------------------------------------------------------------------------
@@ -1248,17 +1221,11 @@ mod tests {
     // bank 9 via channel 5, handle stored at +0x5fc8, active set to 1.
     #[test]
     fn start_loop_sfx_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_0029d370__generated,
-            a_start_loop_sfx,
-            0x0029_d370,
-            24,
-            &|c, r, seed| {
-                setup_push(c, r, seed, true);
-                c.g[A0][0] = sx(THIS);
-                adopt_vbases(c, seed, &[THIS, THIS + AUDIO_SND_ROOT, SNDROOT]);
-            },
-        );
+        run_calls(a_start_loop_sfx, 0x0029_d370, 24, &|c, r, seed| {
+            setup_push(c, r, seed, true);
+            c.g[A0][0] = sx(THIS);
+            adopt_vbases(c, seed, &[THIS, THIS + AUDIO_SND_ROOT, SNDROOT]);
+        });
     }
 
     // --- StopLoopSfx. --------------------------------------------------------------------------
@@ -1268,27 +1235,21 @@ mod tests {
     // StopHandle(monitor, handle, 1) with f12 untouched, handle = -1, active = 0.
     #[test]
     fn stop_loop_sfx_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_0029d678__generated,
-            a_stop_loop_sfx,
-            0x0029_d678,
-            40,
-            &|c, r, seed| {
-                put32(c, THIS + LOOP_ACTIVE, (seed % 5 != 0) as u32);
-                let handle = match seed % 4 {
-                    0 => 0,
-                    1 => 1 + (r.next_u32() & 0x7fff),
-                    2 => 0xffff_ffff,
-                    _ => 0x8000_0000,
-                };
-                put32(c, THIS + LOOP_HANDLE, handle);
-                put32(c, THIS + AUDIO_SND_ROOT, SNDROOT);
-                put32(c, SNDROOT, MGR2);
-                fill(c, r, MGR2, 0x300 / 4);
-                c.g[A0][0] = sx(THIS);
-                adopt_vbases(c, seed, &[THIS + AUDIO_SND_ROOT, SNDROOT]);
-            },
-        );
+        run_calls(a_stop_loop_sfx, 0x0029_d678, 40, &|c, r, seed| {
+            put32(c, THIS + LOOP_ACTIVE, (seed % 5 != 0) as u32);
+            let handle = match seed % 4 {
+                0 => 0,
+                1 => 1 + (r.next_u32() & 0x7fff),
+                2 => 0xffff_ffff,
+                _ => 0x8000_0000,
+            };
+            put32(c, THIS + LOOP_HANDLE, handle);
+            put32(c, THIS + AUDIO_SND_ROOT, SNDROOT);
+            put32(c, SNDROOT, MGR2);
+            fill(c, r, MGR2, 0x300 / 4);
+            c.g[A0][0] = sx(THIS);
+            adopt_vbases(c, seed, &[THIS + AUDIO_SND_ROOT, SNDROOT]);
+        });
     }
 
     // --- OnMissionAbort. -----------------------------------------------------------------------
@@ -1299,34 +1260,28 @@ mod tests {
     // and the two clears.
     #[test]
     fn on_mission_abort_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_0029dbb0__generated,
-            a_on_mission_abort,
-            0x0029_dbb0,
-            32,
-            &|c, r, seed| {
-                setup_races(c, r);
-                fill(c, r, VT, 0x40 / 4);
-                let delta: i16 = match seed % 3 {
-                    0 => 0,
-                    1 => 8,
-                    _ => -4,
-                };
-                c.bus.write16(VT + 0x20, delta as u16);
-                put32(c, VT + 0x24, fakes::FAKE);
-                put32(c, THIS + AUDIO_MUSIC_VPTR, VT);
-                put32(c, THIS + WIPEOUT_ABORTED, (seed % 4 != 0) as u32);
-                put32(c, THIS + WIPEOUT_ABORT_PENDING, r.next_u32());
-                c.g[A0][0] = sx(THIS);
-                c.g[A3][0] = 0;
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 1u64 << 32,
-                    _ => r.next_u32() as u64,
-                };
-            },
-        );
+        run_calls(a_on_mission_abort, 0x0029_dbb0, 32, &|c, r, seed| {
+            setup_races(c, r);
+            fill(c, r, VT, 0x40 / 4);
+            let delta: i16 = match seed % 3 {
+                0 => 0,
+                1 => 8,
+                _ => -4,
+            };
+            c.bus.write16(VT + 0x20, delta as u16);
+            put32(c, VT + 0x24, fakes::FAKE);
+            put32(c, THIS + AUDIO_MUSIC_VPTR, VT);
+            put32(c, THIS + WIPEOUT_ABORTED, (seed % 4 != 0) as u32);
+            put32(c, THIS + WIPEOUT_ABORT_PENDING, r.next_u32());
+            c.g[A0][0] = sx(THIS);
+            c.g[A3][0] = 0;
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 1u64 << 32,
+                _ => r.next_u32() as u64,
+            };
+        });
     }
 
     // --- ResetWipeoutSfx. ----------------------------------------------------------------------
@@ -1335,28 +1290,22 @@ mod tests {
     // (including -1/-2) around a randomized fixture word.
     #[test]
     fn reset_wipeout_sfx_boundary() {
-        run_leaf(
-            ssx3_ee::s08::f_0029e578__generated,
-            a_reset_wipeout_sfx,
-            0x0029_e578,
-            40,
-            &|c, r, seed| {
-                fill(c, r, THIS + 0x6070, 0x40 / 4);
-                let voice = match seed % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 7,
-                    5 => 0xffff_ffff,
-                    6 => 0xffff_fffe,
-                    _ => (r.next_u32() & 7) as i32 as u32,
-                };
-                put32(c, RIDER + RIDER_VOICE, voice);
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = sx(RIDER);
-            },
-        );
+        run_leaf(a_reset_wipeout_sfx, 0x0029_e578, 40, &|c, r, seed| {
+            fill(c, r, THIS + 0x6070, 0x40 / 4);
+            let voice = match seed % 8 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 7,
+                5 => 0xffff_ffff,
+                6 => 0xffff_fffe,
+                _ => (r.next_u32() & 7) as i32 as u32,
+            };
+            put32(c, RIDER + RIDER_VOICE, voice);
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = sx(RIDER);
+        });
     }
 
     // --- StopRiderLoops. -----------------------------------------------------------------------
@@ -1366,29 +1315,23 @@ mod tests {
     // race pointer for both wipeout stops.
     #[test]
     fn stop_rider_loops_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_0029ed18__generated,
-            a_stop_rider_loops,
-            0x0029_ed18,
-            40,
-            &|c, r, seed| {
-                setup_races(c, r);
-                put32(c, THIS + RIDER_LOOP_HANDLE, r.next_u32());
-                let count = match seed % 5 {
-                    0 => 0,
-                    1 => 0xffff_ffff,
-                    2 => 0x8000_0000,
-                    3 => 1,
-                    _ => 1 + (r.next_u32() % 10),
-                };
-                put32(c, THIS + RIDER_LOOP_COUNT, count);
-                put32(c, THIS + AUDIO_SND_ROOT, SNDROOT);
-                put32(c, SNDROOT, MGR2);
-                fill(c, r, MGR2, 0x300 / 4);
-                c.g[A0][0] = sx(THIS);
-                adopt_vbases(c, seed, &[THIS + AUDIO_SND_ROOT, SNDROOT]);
-            },
-        );
+        run_calls(a_stop_rider_loops, 0x0029_ed18, 40, &|c, r, seed| {
+            setup_races(c, r);
+            put32(c, THIS + RIDER_LOOP_HANDLE, r.next_u32());
+            let count = match seed % 5 {
+                0 => 0,
+                1 => 0xffff_ffff,
+                2 => 0x8000_0000,
+                3 => 1,
+                _ => 1 + (r.next_u32() % 10),
+            };
+            put32(c, THIS + RIDER_LOOP_COUNT, count);
+            put32(c, THIS + AUDIO_SND_ROOT, SNDROOT);
+            put32(c, SNDROOT, MGR2);
+            fill(c, r, MGR2, 0x300 / 4);
+            c.g[A0][0] = sx(THIS);
+            adopt_vbases(c, seed, &[THIS + AUDIO_SND_ROOT, SNDROOT]);
+        });
     }
 
     // --- GetCurrentSpeechCategory. -------------------------------------------------------------
@@ -1397,25 +1340,18 @@ mod tests {
     // word at +0x5738, sign-extended.
     #[test]
     fn get_current_speech_category_boundary() {
-        wrapped!(old_get_category, ssx3_ee::s08::f_0029f088__generated);
         wrapped!(new_get_category, a_get_current_speech_category);
-        run_leaf(
-            old_get_category,
-            new_get_category,
-            0x0029_f088,
-            40,
-            &|c, r, seed| {
-                put32(c, THIS + SPEECH_CATEGORY, r.next_u32());
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 1u64 << 32,
-                    3 => u64::MAX,
-                    _ => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
-                };
-            },
-        );
+        run_leaf(new_get_category, 0x0029_f088, 40, &|c, r, seed| {
+            put32(c, THIS + SPEECH_CATEGORY, r.next_u32());
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 1u64 << 32,
+                3 => u64::MAX,
+                _ => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
+            };
+        });
     }
 
     // --- IsDJSpeechOn / IsPASpeechOn / IsArcadeSpeechOn. ----------------------------------------
@@ -1424,9 +1360,8 @@ mod tests {
     // zero (+0, -0, denormal) -> 0 or non-zero -> 1. Channel argument is 2 for DJ.
     #[test]
     fn is_dj_speech_on_boundary() {
-        wrapped!(old_dj, ssx3_ee::s08::f_0029f0d8__generated);
         wrapped!(new_dj, a_is_dj_speech_on);
-        run_calls(old_dj, new_dj, 0x0029_f0d8, 40, &|c, r, seed| {
+        run_calls(new_dj, 0x0029_f0d8, 40, &|c, r, seed| {
             let floats = [
                 0u32,
                 0x8000_0000,
@@ -1451,9 +1386,8 @@ mod tests {
     // Channel 3 volume; zero -> 0, non-zero -> 1.
     #[test]
     fn audio_is_pa_speech_on_boundary() {
-        wrapped!(old_pa, ssx3_ee::s08::f_0029f128__generated);
         wrapped!(new_pa, a_audio_is_pa_speech_on);
-        run_calls(old_pa, new_pa, 0x0029_f128, 40, &|c, r, seed| {
+        run_calls(new_pa, 0x0029_f128, 40, &|c, r, seed| {
             let floats = [
                 0u32,
                 0x8000_0000,
@@ -1473,9 +1407,8 @@ mod tests {
     // Channel 0xa volume; zero -> 0, non-zero -> 1.
     #[test]
     fn audio_is_arcade_speech_on_boundary() {
-        wrapped!(old_arcade, ssx3_ee::s08::f_0029f160__generated);
         wrapped!(new_arcade, a_audio_is_arcade_speech_on);
-        run_calls(old_arcade, new_arcade, 0x0029_f160, 40, &|c, r, seed| {
+        run_calls(new_arcade, 0x0029_f160, 40, &|c, r, seed| {
             let floats = [
                 0u32,
                 0x8000_0000,
@@ -1498,82 +1431,68 @@ mod tests {
     // 10..19 (out of range), high-word character; table words are the real jump table.
     #[test]
     fn character_to_speech_mask_boundary() {
-        wrapped!(old_speech_mask, ssx3_ee::s08::f_0029f2b0__generated);
         wrapped!(new_speech_mask, a_character_to_speech_mask);
-        run_leaf(
-            old_speech_mask,
-            new_speech_mask,
-            0x0029_f2b0,
-            60,
-            &|c, r, seed| {
-                put_words(
-                    c,
-                    0x0048_2e60,
-                    &[
-                        0x0029_f2e8,
-                        0x0029_f2f8,
-                        0x0029_f320,
-                        0x0029_f2e0,
-                        0x0029_f300,
-                        0x0029_f318,
-                        0x0029_f2d8,
-                        0x0029_f310,
-                        0x0029_f2f0,
-                        0x0029_f308,
-                    ],
-                );
-                let (ch, flag) = match seed % 6 {
-                    0 => (((seed / 6) % 10) as u64, 0u64),
-                    1 => (((seed / 6) % 10) as u64, 1 + r.next_u32() as u64),
-                    2 => ((10 + (seed / 6) % 10) as u64, 0),
-                    3 => ((1u64 << 32) | ((seed / 6) % 10) as u64, 0),
-                    4 => (((seed / 6) % 10) as u64, 1u64 << 32),
-                    _ => (r.next_u32() as u64, r.next_u32() as u64),
-                };
-                c.g[A0][0] = ch;
-                c.g[A1][0] = flag;
-            },
-        );
+        run_leaf(new_speech_mask, 0x0029_f2b0, 60, &|c, r, seed| {
+            put_words(
+                c,
+                0x0048_2e60,
+                &[
+                    0x0029_f2e8,
+                    0x0029_f2f8,
+                    0x0029_f320,
+                    0x0029_f2e0,
+                    0x0029_f300,
+                    0x0029_f318,
+                    0x0029_f2d8,
+                    0x0029_f310,
+                    0x0029_f2f0,
+                    0x0029_f308,
+                ],
+            );
+            let (ch, flag) = match seed % 6 {
+                0 => (((seed / 6) % 10) as u64, 0u64),
+                1 => (((seed / 6) % 10) as u64, 1 + r.next_u32() as u64),
+                2 => ((10 + (seed / 6) % 10) as u64, 0),
+                3 => ((1u64 << 32) | ((seed / 6) % 10) as u64, 0),
+                4 => (((seed / 6) % 10) as u64, 1u64 << 32),
+                _ => (r.next_u32() as u64, r.next_u32() as u64),
+            };
+            c.g[A0][0] = ch;
+            c.g[A1][0] = flag;
+        });
     }
 
     #[test]
     fn character_to_voice_mask_boundary() {
-        wrapped!(old_voice_mask, ssx3_ee::s08::f_002a1da0__generated);
         wrapped!(new_voice_mask, a_character_to_voice_mask);
-        run_leaf(
-            old_voice_mask,
-            new_voice_mask,
-            0x002a_1da0,
-            60,
-            &|c, r, seed| {
-                put_words(
-                    c,
-                    0x0048_2fe0,
-                    &[
-                        0x002a_1dd8,
-                        0x002a_1de8,
-                        0x002a_1e10,
-                        0x002a_1dd0,
-                        0x002a_1df0,
-                        0x002a_1e08,
-                        0x002a_1dc8,
-                        0x002a_1e00,
-                        0x002a_1de0,
-                        0x002a_1df8,
-                    ],
-                );
-                let (ch, flag) = match seed % 6 {
-                    0 => (((seed / 6) % 10) as u64, 0u64),
-                    1 => (((seed / 6) % 10) as u64, 1 + r.next_u32() as u64),
-                    2 => ((10 + (seed / 6) % 10) as u64, 0),
-                    3 => ((1u64 << 32) | ((seed / 6) % 10) as u64, 0),
-                    4 => (((seed / 6) % 10) as u64, 1u64 << 32),
-                    _ => (r.next_u32() as u64, r.next_u32() as u64),
-                };
-                c.g[A1][0] = ch;
-                c.g[A2][0] = flag;
-            },
-        );
+        run_leaf(new_voice_mask, 0x002a_1da0, 60, &|c, r, seed| {
+            put_words(
+                c,
+                0x0048_2fe0,
+                &[
+                    0x002a_1dd8,
+                    0x002a_1de8,
+                    0x002a_1e10,
+                    0x002a_1dd0,
+                    0x002a_1df0,
+                    0x002a_1e08,
+                    0x002a_1dc8,
+                    0x002a_1e00,
+                    0x002a_1de0,
+                    0x002a_1df8,
+                ],
+            );
+            let (ch, flag) = match seed % 6 {
+                0 => (((seed / 6) % 10) as u64, 0u64),
+                1 => (((seed / 6) % 10) as u64, 1 + r.next_u32() as u64),
+                2 => ((10 + (seed / 6) % 10) as u64, 0),
+                3 => ((1u64 << 32) | ((seed / 6) % 10) as u64, 0),
+                4 => (((seed / 6) % 10) as u64, 1u64 << 32),
+                _ => (r.next_u32() as u64, r.next_u32() as u64),
+            };
+            c.g[A1][0] = ch;
+            c.g[A2][0] = flag;
+        });
     }
 
     // --- UnloadGruntBanks. ---------------------------------------------------------------------
@@ -1582,24 +1501,18 @@ mod tests {
     // root, so the second call must reload this+0x118 and **it; arguments (base, 0xf) logged.
     #[test]
     fn unload_grunt_banks_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_0029f5e0__generated,
-            a_unload_grunt_banks,
-            0x0029_f5e0,
-            32,
-            &|c, r, seed| {
-                fill(c, r, MGR1, 0x40 / 4);
-                fill(c, r, MGR2, 0x40 / 4);
-                put32(c, SNDROOT, MGR1);
-                put32(c, SNDROOT2, MGR2);
-                put32(c, THIS + AUDIO_SND_ROOT, SNDROOT);
-                put32(c, CFG + CFG_UNLOAD_MUTATE, (seed % 2 == 0) as u32);
-                put32(c, CFG + CFG_UNLOAD_THIS, THIS);
-                put32(c, CFG + CFG_UNLOAD_ROOT, SNDROOT2);
-                c.g[A0][0] = sx(THIS);
-                adopt_vbases(c, seed, &[THIS + AUDIO_SND_ROOT, SNDROOT]);
-            },
-        );
+        run_calls(a_unload_grunt_banks, 0x0029_f5e0, 32, &|c, r, seed| {
+            fill(c, r, MGR1, 0x40 / 4);
+            fill(c, r, MGR2, 0x40 / 4);
+            put32(c, SNDROOT, MGR1);
+            put32(c, SNDROOT2, MGR2);
+            put32(c, THIS + AUDIO_SND_ROOT, SNDROOT);
+            put32(c, CFG + CFG_UNLOAD_MUTATE, (seed % 2 == 0) as u32);
+            put32(c, CFG + CFG_UNLOAD_THIS, THIS);
+            put32(c, CFG + CFG_UNLOAD_ROOT, SNDROOT2);
+            c.g[A0][0] = sx(THIS);
+            adopt_vbases(c, seed, &[THIS + AUDIO_SND_ROOT, SNDROOT]);
+        });
     }
 
     // --- RiderSay20B9Callback. -----------------------------------------------------------------
@@ -1611,47 +1524,35 @@ mod tests {
     // Both are live, and their blocks hold other riders and counts.
     #[test]
     fn rider_say_20b9_callback_boundary() {
-        fn old_written_back(c: &mut Cpu) {
-            c.release_object(RACE_A);
-            c.release_object(RACE_B);
-            ssx3_ee::s08::f_002a1388__generated(c)
-        }
-        wrapped!(old_say_callback, old_written_back);
         wrapped!(new_say_callback, a_rider_say_20b9_callback);
-        run_calls(
-            old_say_callback,
-            new_say_callback,
-            0x002a_1388,
-            40,
-            &|c, r, seed| {
-                setup_races(c, r);
-                let count: i32 = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 5,
-                    3 => -1,
-                    _ => 10,
-                };
-                put32(c, RACE_A + RACE_COUNT, count as u32);
-                put32(c, RACE_B + RACE_COUNT, count.wrapping_add(3) as u32);
-                let index: i32 = match seed % 7 {
-                    0 => 0,
-                    1 => count.wrapping_sub(1),
-                    2 => count,
-                    3 => -1,
-                    4 => 0x8000_0000u32 as i32,
-                    5 => 2,
-                    _ => seed as i32 % 12,
-                };
-                put32(c, ARG + 0x1c, index as u32);
-                for race in [RACE_A, RACE_B] {
-                    c.object::<Ai>(race);
-                    fill(c, r, race, Ai::SIZE / 4);
-                }
-                c.g[A0][0] = sx(CTX);
-                c.g[A1][0] = sx(ARG);
-            },
-        );
+        run_calls(new_say_callback, 0x002a_1388, 40, &|c, r, seed| {
+            setup_races(c, r);
+            let count: i32 = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 5,
+                3 => -1,
+                _ => 10,
+            };
+            put32(c, RACE_A + RACE_COUNT, count as u32);
+            put32(c, RACE_B + RACE_COUNT, count.wrapping_add(3) as u32);
+            let index: i32 = match seed % 7 {
+                0 => 0,
+                1 => count.wrapping_sub(1),
+                2 => count,
+                3 => -1,
+                4 => 0x8000_0000u32 as i32,
+                5 => 2,
+                _ => seed as i32 % 12,
+            };
+            put32(c, ARG + 0x1c, index as u32);
+            for race in [RACE_A, RACE_B] {
+                c.object::<Ai>(race);
+                fill(c, r, race, Ai::SIZE / 4);
+            }
+            c.g[A0][0] = sx(CTX);
+            c.g[A1][0] = sx(ARG);
+        });
     }
 
     // --- RiderSay20BD. -------------------------------------------------------------------------
@@ -1662,29 +1563,23 @@ mod tests {
     // and with its high word set.
     #[test]
     fn rider_say_20bd_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002a1778__generated,
-            a_rider_say_20bd,
-            0x002a_1778,
-            40,
-            &|c, r, seed| {
-                let pat = seed % 5;
-                put32(c, CFG + CFG_VOL_ON, (pat != 0) as u32);
-                put32(c, CFG + CFG_READY, (pat > 1) as u32);
-                put32(c, CFG + CFG_SET_OK, (pat > 2) as u32);
-                put32(c, CFG + CFG_MASK, r.next_u32());
-                put32(c, CFG + CFG_ID, r.next_u32());
-                put32(c, GAME_GP + GP_SPEECH_POST_HOOK, fakes::FAKE);
-                let arg: u64 = match seed % 4 {
-                    0 => sx(ARG),
-                    1 => (1u64 << 32) | ARG as u64,
-                    2 => (r.next_u32() as u64) << 32 | (ARG as u64),
-                    _ => 0,
-                };
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = arg;
-            },
-        );
+        run_calls(a_rider_say_20bd, 0x002a_1778, 40, &|c, r, seed| {
+            let pat = seed % 5;
+            put32(c, CFG + CFG_VOL_ON, (pat != 0) as u32);
+            put32(c, CFG + CFG_READY, (pat > 1) as u32);
+            put32(c, CFG + CFG_SET_OK, (pat > 2) as u32);
+            put32(c, CFG + CFG_MASK, r.next_u32());
+            put32(c, CFG + CFG_ID, r.next_u32());
+            put32(c, GAME_GP + GP_SPEECH_POST_HOOK, fakes::FAKE);
+            let arg: u64 = match seed % 4 {
+                0 => sx(ARG),
+                1 => (1u64 << 32) | ARG as u64,
+                2 => (r.next_u32() as u64) << 32 | (ARG as u64),
+                _ => 0,
+            };
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = arg;
+        });
     }
 
     // --- OnScriptRiderSpeech2. -----------------------------------------------------------------
@@ -1693,9 +1588,8 @@ mod tests {
     // kinds including high-word-only 2 and high-word values (returns 0, no call).
     #[test]
     fn on_script_rider_speech2_boundary() {
-        wrapped!(old_speech2, ssx3_ee::s08::f_002a1b58__generated);
         wrapped!(new_speech2, a_on_script_rider_speech2);
-        run_calls(old_speech2, new_speech2, 0x002a_1b58, 40, &|c, r, _seed| {
+        run_calls(new_speech2, 0x002a_1b58, 40, &|c, r, _seed| {
             let kind: u64 = match _seed % 8 {
                 0 => 0,
                 1 => 1,
@@ -1722,28 +1616,21 @@ mod tests {
     // 64-bit values seed-random.
     #[test]
     fn on_script_rider_speech01_boundary() {
-        wrapped!(old_speech01, ssx3_ee::s08::f_002a1b88__generated);
         wrapped!(new_speech01, a_on_script_rider_speech01);
-        run_calls(
-            old_speech01,
-            new_speech01,
-            0x002a_1b88,
-            45,
-            &|c, r, seed| {
-                let kind: u64 = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => (1u64 << 32) | 0,
-                    _ => (1u64 << 32) | 1,
-                };
-                let a2 = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                let a3 = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = kind;
-                c.g[A2][0] = a2;
-                c.g[A3][0] = a3;
-            },
-        );
+        run_calls(new_speech01, 0x002a_1b88, 45, &|c, r, seed| {
+            let kind: u64 = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => (1u64 << 32) | 0,
+                _ => (1u64 << 32) | 1,
+            };
+            let a2 = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            let a3 = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = kind;
+            c.g[A2][0] = a2;
+            c.g[A3][0] = a3;
+        });
     }
 }

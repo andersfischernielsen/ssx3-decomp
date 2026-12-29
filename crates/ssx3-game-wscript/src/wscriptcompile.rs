@@ -284,7 +284,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 200;
@@ -328,15 +327,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -369,7 +361,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -377,16 +369,16 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gate_fakes! {
-        (fk_new, PV_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
-        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
-        (fk_vec_delete, PV_VEC_DELETE, BUILTIN_VEC_DELETE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
+        (fk_new, PV_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_vec_delete, PV_VEC_DELETE, BUILTIN_VEC_DELETE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------
@@ -419,9 +411,8 @@ mod tests {
     /// head absent.
     #[test]
     fn instances_man_alloc_boundary() {
-        store_v0!(o, ssx3_ee::s11::f_00351170__generated);
         store_v0!(t, a_instances_man_alloc);
-        run(o, t, 0x0035_1170, SEEDS, &|c, r, seed| {
+        run(t, 0x0035_1170, SEEDS, &|c, r, seed| {
             let tbl = if seed % 5 == 4 {
                 DATA + 0x5000
             } else {
@@ -447,37 +438,25 @@ mod tests {
 
     #[test]
     fn instances_man_free_boundary() {
-        run(
-            ssx3_ee::s11::f_00351260__generated,
-            a_instances_man_free,
-            0x0035_1260,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, MAN + MAN_FREE, r.next_u32() & !3);
-                let inst = DATA + 0x1000 + INST_SIZE * (r.next_u32() % 5);
-                put32(c, inst, r.next_u32());
-                args(c, &[MAN, inst]);
-            },
-        );
+        run(a_instances_man_free, 0x0035_1260, SEEDS, &|c, r, _| {
+            put32(c, MAN + MAN_FREE, r.next_u32() & !3);
+            let inst = DATA + 0x1000 + INST_SIZE * (r.next_u32() % 5);
+            put32(c, inst, r.next_u32());
+            args(c, &[MAN, inst]);
+        });
     }
 
     /// No table (nothing freed), a table; flags with and without bit 0 (also bits above it).
     /// Branches: table null / set, delete of the object taken / not.
     #[test]
     fn instances_man_dtor_boundary() {
-        run(
-            ssx3_ee::s11::f_00351120__generated,
-            a_instances_man_dtor,
-            0x0035_1120,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let tbl = pick(r, &[0, TABLE, TABLE + 0x40]);
-                put32(c, MAN + MAN_TABLE, tbl);
-                let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
-                args(c, &[MAN, flags]);
-            },
-        );
+        run(a_instances_man_dtor, 0x0035_1120, SEEDS, &|c, r, _| {
+            arm(c);
+            let tbl = pick(r, &[0, TABLE, TABLE + 0x40]);
+            put32(c, MAN + MAN_TABLE, tbl);
+            let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
+            args(c, &[MAN, flags]);
+        });
     }
 
     /// Free lists of zero to four instances; the id picks the first, the last, a missing one
@@ -485,9 +464,8 @@ mod tests {
     /// walk to the end without a match.
     #[test]
     fn instances_man_alloc_by_handle_boundary() {
-        store_v0!(o, ssx3_ee::s11::f_003511d0__generated);
         store_v0!(t, a_instances_man_alloc_by_handle);
-        run(o, t, 0x0035_11d0, SEEDS, &|c, r, seed| {
+        run(t, 0x0035_11d0, SEEDS, &|c, r, seed| {
             let n = if seed % 7 == 0 {
                 0
             } else {
@@ -512,9 +490,8 @@ mod tests {
     /// loops skipped), several.
     #[test]
     fn instances_man_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s11::f_00351030__generated);
         store_v0!(t, a_instances_man_ctor);
-        run(o, t, 0x0035_1030, SEEDS, &|c, r, seed| {
+        run(t, 0x0035_1030, SEEDS, &|c, r, seed| {
             arm(c);
             for w in 0..(6 * INST_SIZE / 4) {
                 let v = r.next_u32();

@@ -3,7 +3,7 @@
 
 # Goals:
 - Get the entire game native, instead of PS2-shaped: typed Rust over typed state, driven by one loop, with no PS2 machine emulation in the codebase. That means no register-file continuations, no guest stack frames as storage for locals, no kernel thread, semaphore or alarm services, no guest-RAM mutex structs, no cycle accounting, no PS2 idioms where plain Rust is exact enough.
-- Every function already has a hand-written port (`docs/plans/no-ee.md`); the generated code is only the oracle of the differential tests. The work now is making the ports native (`docs/plans/roadmap.md`, "What is PS2-shaped today"; `docs/plans/single-loop.md`).
+- Every function already has a hand-written port (`docs/plans/no-ee.md`); the generated code is deleted; the recorded outcomes of the differential tests are what is left of it. The work now is making the ports native (`docs/plans/roadmap.md`, "What is PS2-shaped today"; `docs/plans/single-loop.md`).
 
 # General rules:
 Keep the work:
@@ -21,18 +21,13 @@ Debugging aid: `SSX3_EVENT=<code>` (`SSX3_RIDER=<name>`) boots straight into an 
 
 ## Differential tests and recorded outcomes (oracle vectors)
 
-The boundary and differential tests compare a typed function with its old body, the generated code (the oracle, feature `ee-reference`). The oracle is translated game code: it is not in git and CI has no copy of it. Every test's outcomes are therefore recorded once against the oracle, as 32-bit digests of the typed side's outcome per seed, in `crates/<crate>/vectors.bin`. Without the oracle the harness runs only the typed side and checks those digests. The full workflow is `docs/porting/oracle-vectors.md`; read it before changing a test, a fixture or the harness.
+The boundary and differential tests once compared each typed function with its old body, the generated code (the oracle). Every test's outcomes were recorded against it, as 32-bit digests of the typed side's outcome per seed, in `crates/<crate>/vectors.bin`. The generated code is deleted (tag `oracle-final` is the last tree with it; `docs/plans/delete-oracle.md`): the harness runs only the typed side and checks those digests, and nothing can be recorded any more. The workflow is `docs/porting/oracle-vectors.md`; read it before changing a test, a fixture or the harness.
 
-- **Modes:**
-  - **Live:** the `ee-reference` build compares old and typed as always.
-  - **Record:** `SSX3_VECTORS=record` with `ee-reference`: a replay that writes the typed side's digests instead of checking them (to `target/vectors/<crate>/`, merged with `python3 tools/vectors.py pack <crate>`, `--fresh` after a whole crate). Record with `python3 tools/vectors.py record [crate]`. It runs every test alone in its own process, live first (old against typed), and records it only if that passes. A digest taken live, beside the old side or beside another test, can differ from a replay: ports keep state across seeds, and tests share the override slots.
-  - **Replay:** the default skeleton build (CI), or `SSX3_VECTORS=replay`: typed side only, against `vectors.bin`.
-- **CI** runs `python3 tools/vectors.py replay`: every game crate's test binary in replay, with each crate's pending tests skipped. Run the same command locally before pushing (`record` is the oracle version: `vectors.py record`, then `vectors.py pack --fresh`). A PR that changes a recorded outcome on purpose (a fixture, a seed count, a typed function's calls or RAM, a moved layout) records the touched tests again and commits the changed `vectors.bin` in the same PR. A replay failure means the typed behaviour changed: run the test live for the difference. Never record only to make a replay pass.
-- **Pending tests:** `crates/<crate>/vectors-pending.txt` lists tests with no recorded outcomes yet. Their fixture still needs data of the real executable (a real vtable, a `.lit4` constant, dlmalloc's state), or a native loop never ends on the synthetic image. Replay skips them. To fix one, the fixture writes what it needs itself; then record the test and delete its line. Never add a test to the list to get past a failure. A new test is recorded in the PR that adds it.
-- **Fixtures hold no game data.** `difftest::elf_image` writes a synthetic image (each word a hash of its address), with newlib's constant tables written from their definitions (`library_constants`). In oracle runs, the old bodies' jump tables come from the local `orig/SLUS_207.72`. A fixture that needs a real value writes it itself, and reads no file (`orig/`, `generated/`).
+- **CI** runs `python3 tools/vectors.py replay`: every game crate's tests, each alone in its own process, against `vectors.bin`. Run the same command locally before pushing. A replay failure means the typed behaviour changed.
+- **A recorded test keeps** its name, fixture, seeds and the order of its harness calls; its digests are keyed by them. A test that must change, and every new test, checks values derived by hand (the C++ reference, Ghidra) with assertions. A deleted test's outcomes go with `vectors.py replay --prune`.
+- **Fixtures hold no game data.** `difftest::elf_image` writes a synthetic image (each word a hash of its address), with newlib's constant tables written from their definitions (`library_constants`). A fixture that needs a real value writes it itself, and reads no file (`orig/`, `generated/`).
 - **Fixtures compute the same bits on every platform** (CI replays on Linux x86_64): no host libm (`difftest::Portable`: `x.psin()`, `x.patan()`, ...), no host NaN stored raw (`difftest::canon(v)`), no `f32::min`/`max` on zeros or NaNs (`difftest::fmin`). See `docs/porting/oracle-vectors.md`, "Fixtures".
-- **Slot table.** Tests run with the game's slot table: every port in its override slot (`ssx3_game_base::test_ports!()` in each game crate's root, `ssx3-game` and `ctor` as dev-dependencies). Only the old body under test is generated code. A test may not run an old body outside the harness: replay has none (it panics "generated EE code is not present").
-- **The oracle stays local** until typed state and the native work are done (roadmap "Delete the generated code"). After that a new case gets its expected values by hand.
+- **Slot table.** Tests run with the game's slot table: every port in its slot (`ssx3_game_base::test_ports!()` in each game crate's root, `ssx3-game` and `ctor` as dev-dependencies).
 
 ---
 
@@ -66,7 +61,6 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
   - `native_runs.py OUTDIR [GATE_OUT]`: the nine events, the eight scenarios and the replay gate, one at a time, on copied memory cards. Requires game-update progress; 300 VSyncs without an update fail even with `halted: None`.
   - `guard_runs.sh [OUTDIR]` (typed-state work): the raw-access guard build over the nine events and eight scenarios; prints the raw accesses to typed words it logged, each site with its callers. Run it before the gate when a struct moves.
   - `bisect_typed.py CRATE [EVENT]`: which typed function of a crate makes a run halt (`SSX3_SKIP_TYPED` halving).
-  - `argreads.py ELF AUDIT` checks dropped and mismatched arguments. Review every non-`no` pair. A skipped site closes nothing and cannot replace a targeted fake. See [the audit procedure](docs/porting/native-brief.md).
   - `prune_native.py CRATE AREA [--write]`: dry-run deletion of replaced old bodies, const helpers and macro-generated tests, keeping bodies reachable from remaining overrides or direct Rust callers; `--write` applies it. Production bodies/callbacks after inline test modules remain production, not fixtures. Remove dead constants/fakes afterward and verify both tests and the warning-free build.
   - `dead_items.py LOG [--write]`: after a prune, deletes what a `--message-format=short` build log reports dead (imports, constants, statics, functions, macros, fixture-macro rows and whole fixture macro calls). Snapshot the folder first; rerun build and tool until clean; then build the lib too (`#[cfg(test)]`-only users) and gate what only tests use.
   - `census_runs.sh` and `census.py` (typed-state work, `docs/plans/typed-state.md`): a census build counts every guest-RAM access per function and allocation tag over the menu replay, four events and every scenario of `tools/scenarios.py` (about an hour; `SSX3_CENSUS_QUICK=1`: replay and events, about 10 minutes); `census.py PREFIX... --own` (a folder: every run in it) ranks the structs left in guest RAM by their own accessors (the table in issue #217), `--tag TAG` lists one struct's accessors and offsets.
@@ -74,7 +68,7 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
     and close writer candidates (`normalize_candidates.py`, `close_clean.py`), reconcile reviewer decisions with the audit
     (`verify_decisions.py`, `promote_open.py`; accepted assumptions live in `docs/porting/native-accepted-decisions.tsv`),
     fill `TYPED` (`register_qualified.py`), delete dead test-macro rows (`delete_manual_macros.py`) and write the ledgers
-    (`make_ledgers.py`). Pairs on a fixture's stand-in virtual target need a real-receiver decision whatever `argreads.py` says.
+    (`make_ledgers.py`).
 
 ### Orchestrator
 
@@ -89,22 +83,20 @@ The orchestrator (you, in the main session) runs clusters: pick one, split it in
    One writer per file, never two in one. A finished writer is never given a new list (contexts that grow across lists cost far too many tokens); a fix request for its own work goes back to the same writer.
 6. **Verify.** One heavy process at a time:
    - build the tests (`cargo test --profile game -p ssx3-game --lib --no-run`, log to a file); fix mechanical compile errors yourself (u32/u64, double borrow, `?` outside a `Flow` function, a `&mut Cpu` kept across an `.await`);
-   - run the new boundary tests and the strict tests of the touched units (`SSX3_DIFF_STRICT=args cargo test --profile game -p ssx3-game --features ssx3-game/ee-reference --lib <unit>::`); send semantic failures back to the same writer with the failing output (in `"x vs y"` lines x is the old body);
-   - record the touched crates' outcomes (`python3 tools/vectors.py record <crate>`, then `python3 tools/vectors.py pack <crate> --fresh`; each test runs alone in its own process, which recording needs) and commit the changed `vectors.bin` (`docs/porting/oracle-vectors.md`);
+   - run the touched crates' tests (`python3 tools/vectors.py replay <crate>`); send failures back to the same writer with the failing output;
    - a writer that cannot find the cause after one round, or a fixture that cannot be bounded: keep the old body installed, say so, and list the function as open. Never leave an override pointing at a function without a passing test.
-   - run the [dropped-argument audit](docs/porting/native-brief.md) with a fresh absolute file per binary. Fix real omissions and list unresolved pairs in `docs/porting/<area>-dropped-args.tsv` (callee, name, register, scanner verdict, status).
 7. **Install and gate.** Repoint the override table entry to the typed function, `cargo build --profile game -p ssx3 --bins` and `cargo lint` (clippy; warnings fail both, here and in CI), then:
    - the nine events (`SSX3_EVENT=ARA1 BRA2 CRA3 DRA4 ERA5 ASS1 ABA1 BHP1 ABC1:6`, `target/game/ssx3-headless 1600`): no panic;
    - the eight scenarios (`tools/scenarios.py`: a race, a freestyle, an event at each peak, Conquer The Mountain, lodge, fresh card, monkey): no halt;
    - the replay gate `python3 tools/integrate_wave.py gate`: the replay finishes; the RAM differs from the baseline by design (native code charges no cycles, layouts change): keep the old baseline as `ds1-<step>.bin`, record the new one, say so in the PR;
    - the syscall counts of the cluster's construct dropped as planned (write the before and after into `docs/plans/single-loop.md`).
-8. **Delete.** First resolve the open pairs in `docs/porting/<area>-dropped-args.tsv` (fix the real ones, mark the rest, delete the file when none are left). When no register-level caller remains, delete the old body (and its generated-oracle test if the oracle no longer applies), the semaphore/thread/handler creation it needed, and the kernel service nothing calls any more (a call to a removed service halts with a message). `cargo fmt --all`, no warnings in `cargo test --profile game -p ssx3-game --lib --no-run`, `cargo build --profile game -p ssx3 --bins` and `cargo lint`.
-9. **Finish.** Update the docs the cluster touched (`docs/plans/single-loop.md` status and counts, `docs/plans/roadmap.md` "What is PS2-shaped today", `docs/architecture.md` if the picture changed) and add new writer lessons to `docs/porting/native-brief.md` in the same commit. Commit briefly, push, update the PR description (what changed, counts before and after, what was re-baselined, what is left). The full strict suite (about 50 minutes, log to a file) runs once at the end of a milestone and after a change to shared test code (`difftest`, `fakes`), not per cluster. Then the next cluster. Stop at a pushed point when the session is running out of context or tokens. Format the codebase using `cargo fmt`.
+8. **Delete.** When no register-level caller remains, delete the old body, the semaphore/thread/handler creation it needed, and the kernel service nothing calls any more (a call to a removed service halts with a message). `cargo fmt --all`, no warnings in `cargo test --profile game -p ssx3-game --lib --no-run`, `cargo build --profile game -p ssx3 --bins` and `cargo lint`.
+9. **Finish.** Update the docs the cluster touched (`docs/plans/single-loop.md` status and counts, `docs/plans/roadmap.md` "What is PS2-shaped today", `docs/architecture.md` if the picture changed) and add new writer lessons to `docs/porting/native-brief.md` in the same commit. Commit briefly, push, update the PR description (what changed, counts before and after, what was re-baselined, what is left). The full replay (`python3 tools/vectors.py replay`, log to a file) runs once at the end of a milestone and after a change to shared test code (`difftest`, `fakes`), not per cluster. Then the next cluster. Stop at a pushed point when the session is running out of context or tokens. Format the codebase using `cargo fmt`.
 
 ### Writer rules (summary; the full brief is `docs/porting/native-brief.md`)
 
 - You are a subagent. Rewrite only the functions on your list, in order, each with its boundary test; report and stop.
-- Edit only your file. Never edit `overrides.txt`, `Cargo.toml`, `lib.rs`, a `mod.rs`, the kernel or `ssx3-ee-rt`. Never run cargo. Never commit.
+- Edit only your file. Never edit `Cargo.toml`, `lib.rs`, a `mod.rs`, the kernel or `ssx3-ee-rt`. Never run cargo. Never commit.
 - Typed signature, typed locals: no `Frame::open`, no `c.g[...]` for locals, no cycle charges. Registers appear only in the thin adapter in the override table and where `gcall`/`gvcall` set them for a register-level callee.
 - Guest state that register-level code still reads keeps its address and layout, accessed through named offsets; state only your code uses becomes a Rust value.
 - Kernel services become jobs and awaits (`Ctx::sleep`, `Ctx::yield_now`, `Hooks::poll_sema`), owner/depth words, or hook calls; a wait nothing can satisfy halts with a message.
@@ -128,9 +120,9 @@ Goal: the game runs correctly at any tick rate (`SSX3_TICK_HZ`, settings "Game r
 
 ### Subagent (tick-rate writer)
 
-- You are a subagent. Edit only the file you were given. Never edit `overrides.txt`, `Cargo.toml`, `lib.rs`, `tick.rs` or generated code, and never run cargo.
+- You are a subagent. Edit only the file you were given. Never edit `Cargo.toml`, `lib.rs` or `tick.rs`, and never run cargo.
 - Read `docs/plans/configurable-tick-rate.md` ("Conversion rules") and `crates/ssx3-game/src/tick.rs`.
-- T1: for each entry, read the function at the site (the hand-written port if `ported` is `yes`, else `generated/ee` and `python3 tools/refsrc.py <name>`) and decide what the loaded `1/60` means there. Write one row per entry. Give a concrete reason for anything that is not `STEP`.
+- T1: for each entry, read the function at the site (the hand-written port, and `python3 tools/refsrc.py <name>`) and decide what the loaded `1/60` means there. Write one row per entry. Give a concrete reason for anything that is not `STEP`.
 - T2/T3: use only `tick::rate(c)`, `tick::dt(c)`, `tick::ticks_from_frames60(c, n)`. At 60 the code must do exactly what it did: same values, same registers, same cycles, same calls. When the converted expression is not bit-exact at 60, write `if tick::rate(c) == 60 { original } else { converted }`, and put the converted value where the original put its value (same register or memory). Loads from `.lit4` already follow the rate: leave them alone.
 - Look for what the scan cannot see in your functions: frame counters and thresholds in frames, `v *= k` decay, `x += (t - x) * a` smoothing, `+= c` per tick, random chances per tick. Leave `n % 3`-style load spreading in ticks.
 - Keep each function's differential test unchanged. Add one rate test per converted function: `tick::set_for_test(c, 120)`, write `tick::step_bits(120)` into the `.lit4` entries the function loads, run it twice, and compare the timing quantity with one run at 60 (exact for counters, a small tolerance for floats).

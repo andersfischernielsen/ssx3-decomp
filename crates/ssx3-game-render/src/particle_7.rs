@@ -950,7 +950,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_7`).
@@ -1014,11 +1013,7 @@ mod tests {
 
     fn fake_find_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_index),
-                ssx3_ee::s12::f_0038ac50__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_index));
         }
         let s = c.g[A0][0];
         let name = c.g[A1][0];
@@ -1035,11 +1030,7 @@ mod tests {
 
     fn fake_get_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_entry),
-                ssx3_ee::s12::f_0038abf8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_entry));
         }
         let s = c.g[A0][0];
         let index = c.g[A1][0];
@@ -1057,24 +1048,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038AC50),
-                fake_find_index,
-                prev_cell(fake_find_index),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038ABF8),
-                fake_get_entry,
-                prev_cell(fake_get_entry),
-            );
+            hook(0x0038_ac50, fake_find_index, prev_cell(fake_find_index));
+            hook(0x0038_abf8, fake_get_entry, prev_cell(fake_get_entry));
         });
         c.bus.write32(GATE, MAGIC);
-    }
-
-    fn old_get_entry_by_name(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038ac20__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
     }
 
     fn new_get_entry_by_name(c: &mut Cpu) {
@@ -1085,26 +1062,21 @@ mod tests {
 
     #[test]
     fn irradiance_get_entry_by_name_boundary() {
-        fakes::boundary(
-            old_get_entry_by_name,
-            new_get_entry_by_name,
-            48,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0038_ac20, 0);
-                c.pc = 0x0038_ac20;
-                put64(c, RESULT, 0);
-                for i in 0..(0x40 / 4) {
-                    put32(c, JOURNAL + 4 * i, 0);
-                }
-                put64(c, CFG_FIND_ANS, pick_answer(&mut r, seed));
-                put64(c, CFG_GET_ANS, pick_answer(&mut r, seed / 2));
-                put32(c, CFG_FIND_UNWIND, (seed % 8 == 0) as u32);
-                put32(c, CFG_GET_UNWIND, (seed % 8 == 1) as u32);
-                c.g[A0][0] = high_word(&mut r, seed) | SET as u64;
-                c.g[A1][0] = high_word(&mut r, seed / 3) | NAME as u64;
-                arm(c);
-            },
-        );
+        fakes::boundary(new_get_entry_by_name, 48, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0038_ac20, 0);
+            c.pc = 0x0038_ac20;
+            put64(c, RESULT, 0);
+            for i in 0..(0x40 / 4) {
+                put32(c, JOURNAL + 4 * i, 0);
+            }
+            put64(c, CFG_FIND_ANS, pick_answer(&mut r, seed));
+            put64(c, CFG_GET_ANS, pick_answer(&mut r, seed / 2));
+            put32(c, CFG_FIND_UNWIND, (seed % 8 == 0) as u32);
+            put32(c, CFG_GET_UNWIND, (seed % 8 == 1) as u32);
+            c.g[A0][0] = high_word(&mut r, seed) | SET as u64;
+            c.g[A1][0] = high_word(&mut r, seed / 3) | NAME as u64;
+            arm(c);
+        });
     }
 
     // --- Bezier patch tessellators. -----------------------------------------------------------
@@ -1169,7 +1141,6 @@ mod tests {
     #[test]
     fn bezier_patch_cache_tess_positions_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00374180__generated,
             a_bezier_patch_cache_tess_positions,
             96,
             &|c, seed| {
@@ -1189,7 +1160,6 @@ mod tests {
     #[test]
     fn bezier_patch_cache_tess_positions_alt_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00374518__generated,
             a_bezier_patch_cache_tess_positions_alt,
             96,
             &|c, seed| {
@@ -1215,12 +1185,6 @@ mod tests {
     const DYN_LIGHT: u32 = F + 0x2_0000;
     const DYN_SURF: u32 = F + 0x2_0100;
 
-    fn old_add_dynamic_light(c: &mut Cpu) {
-        // Seeds that adopted the set hand its bytes back before the old body reads them.
-        c.release_object(OUT);
-        ssx3_ee::s12::f_0038a6a8__generated(c);
-    }
-
     fn new_add_dynamic_light(c: &mut Cpu) {
         a_irradiance_add_dynamic_light(c);
     }
@@ -1239,7 +1203,6 @@ mod tests {
     #[test]
     fn irradiance_add_dynamic_light_boundary() {
         fakes::boundary_mapped(
-            old_add_dynamic_light,
             new_add_dynamic_light,
             240,
             &|c, seed| {
@@ -1359,7 +1322,6 @@ mod tests {
     #[test]
     fn irradiance_add_camera_relative_light_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00389cb8__generated,
             a_irradiance_add_camera_relative_light,
             200,
             &|c, seed| {

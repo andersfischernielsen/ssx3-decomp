@@ -816,7 +816,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -874,7 +873,7 @@ mod tests {
         ($name:ident $shard:ident $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -963,7 +962,7 @@ mod tests {
         ($name:ident $gen:ident $val:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s01::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = $val as u64;
                 ret(c);
@@ -981,102 +980,37 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0026_4990, fake_free_packet, prev_cell(fake_free_packet));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0026_4960, fake_alloc_packet, prev_cell(fake_alloc_packet));
+            hook(0x0025_5dc0, fake_channel_recv, prev_cell(fake_channel_recv));
+            hook(0x0026_4cf0, fake_set_local, prev_cell(fake_set_local));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264990),
-                fake_free_packet,
-                prev_cell(fake_free_packet),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264960),
-                fake_alloc_packet,
-                prev_cell(fake_alloc_packet),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255DC0),
-                fake_channel_recv,
-                prev_cell(fake_channel_recv),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264CF0),
-                fake_set_local,
-                prev_cell(fake_set_local),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264E50),
+                0x0026_4e50,
                 fake_send_character_msg,
                 prev_cell(fake_send_character_msg),
             );
+            hook(0x0014_dc80, fake_get_instance, prev_cell(fake_get_instance));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_get_instance,
-                prev_cell(fake_get_instance),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_get_interface,
                 prev_cell(fake_get_interface),
             );
+            hook(0x0014_8b78, fake_attr_1, prev_cell(fake_attr_1));
+            hook(0x0014_8bc8, fake_attr_2, prev_cell(fake_attr_2));
+            hook(0x0014_8c18, fake_attr_3, prev_cell(fake_attr_3));
+            hook(0x0014_8c68, fake_attr_4, prev_cell(fake_attr_4));
+            hook(0x0014_8cb8, fake_attr_5, prev_cell(fake_attr_5));
+            hook(0x0014_8d08, fake_attr_6, prev_cell(fake_attr_6));
+            hook(0x0014_8d58, fake_attr_7, prev_cell(fake_attr_7));
+            hook(0x0026_4be8, fake_send_packet, prev_cell(fake_send_packet));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148B78),
-                fake_attr_1,
-                prev_cell(fake_attr_1),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148BC8),
-                fake_attr_2,
-                prev_cell(fake_attr_2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148C18),
-                fake_attr_3,
-                prev_cell(fake_attr_3),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148C68),
-                fake_attr_4,
-                prev_cell(fake_attr_4),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148CB8),
-                fake_attr_5,
-                prev_cell(fake_attr_5),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148D08),
-                fake_attr_6,
-                prev_cell(fake_attr_6),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148D58),
-                fake_attr_7,
-                prev_cell(fake_attr_7),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264BE8),
-                fake_send_packet,
-                prev_cell(fake_send_packet),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264B20),
+                0x0026_4b20,
                 fake_flush_send_queue,
                 prev_cell(fake_flush_send_queue),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255E00),
-                fake_channel_send,
-                prev_cell(fake_channel_send),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
+            hook(0x0025_5e00, fake_channel_send, prev_cell(fake_channel_send));
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1098,7 +1032,6 @@ mod tests {
     #[test]
     fn c_setup_man_send_packet_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_00264be8__generated,
             a_c_setup_man_send_packet,
             60,
             &|c, seed| {
@@ -1137,53 +1070,48 @@ mod tests {
 
     #[test]
     fn c_setup_man_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00264138__generated,
-            a_c_setup_man_dtor,
-            240,
-            &|c, seed| {
-                base(c, seed, DTOR_ENTRY);
-                arm(c);
-                clear_region(c, SELF, 0x140);
-                if seed / 60 % 2 == 0 {
-                    c.bus.write32(SELF + SETUP_CUR_PACKET, PACKET_CUR);
-                }
-                let (head, tail) =
-                    [(0u32, 0u32), (0, 2), (2, 2), (31, 33), (u32::MAX, 1)][(seed % 5) as usize];
-                let (shead, stail) = [
-                    (0u32, 0u32),
-                    (0, 1),
-                    (3, 3),
-                    (31, 33),
-                    (u32::MAX, 1),
-                    (1, 3),
-                ][((seed / 5) % 6) as usize];
-                let holes = (seed / 30) % 2 == 1;
-                c.bus.write32(SELF + SETUP_RECV_HEAD, head);
-                c.bus.write32(SELF + SETUP_RECV_TAIL, tail);
-                c.bus.write32(SELF + SETUP_SEND_HEAD, shead);
-                c.bus.write32(SELF + SETUP_SEND_TAIL, stail);
-                for i in 0..32u32 {
-                    let empty = holes && (i == 1 || i == 31);
-                    let packet = |base: u32| if empty { 0 } else { base + i * 0x10 };
-                    c.bus
-                        .write32(SELF + SETUP_RECV_SLOTS + i * 4, packet(RING_RECV));
-                    c.bus
-                        .write32(SELF + SETUP_SEND_SLOTS + i * 4, packet(RING_SEND));
-                }
-                c.g[A0][0] = if seed % 7 == 0 {
-                    0x5a5a_0000_0000_0000u64 | SELF as u64
-                } else {
-                    sx(SELF)
-                };
-                let bit = (seed / 120) % 2;
-                c.g[A1][0] = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64 | bit as u64
-                } else {
-                    bit as u64
-                };
-            },
-        );
+        fakes::boundary(a_c_setup_man_dtor, 240, &|c, seed| {
+            base(c, seed, DTOR_ENTRY);
+            arm(c);
+            clear_region(c, SELF, 0x140);
+            if seed / 60 % 2 == 0 {
+                c.bus.write32(SELF + SETUP_CUR_PACKET, PACKET_CUR);
+            }
+            let (head, tail) =
+                [(0u32, 0u32), (0, 2), (2, 2), (31, 33), (u32::MAX, 1)][(seed % 5) as usize];
+            let (shead, stail) = [
+                (0u32, 0u32),
+                (0, 1),
+                (3, 3),
+                (31, 33),
+                (u32::MAX, 1),
+                (1, 3),
+            ][((seed / 5) % 6) as usize];
+            let holes = (seed / 30) % 2 == 1;
+            c.bus.write32(SELF + SETUP_RECV_HEAD, head);
+            c.bus.write32(SELF + SETUP_RECV_TAIL, tail);
+            c.bus.write32(SELF + SETUP_SEND_HEAD, shead);
+            c.bus.write32(SELF + SETUP_SEND_TAIL, stail);
+            for i in 0..32u32 {
+                let empty = holes && (i == 1 || i == 31);
+                let packet = |base: u32| if empty { 0 } else { base + i * 0x10 };
+                c.bus
+                    .write32(SELF + SETUP_RECV_SLOTS + i * 4, packet(RING_RECV));
+                c.bus
+                    .write32(SELF + SETUP_SEND_SLOTS + i * 4, packet(RING_SEND));
+            }
+            c.g[A0][0] = if seed % 7 == 0 {
+                0x5a5a_0000_0000_0000u64 | SELF as u64
+            } else {
+                sx(SELF)
+            };
+            let bit = (seed / 120) % 2;
+            c.g[A1][0] = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64 | bit as u64
+            } else {
+                bit as u64
+            };
+        });
     }
 
     // --- cSetupMan_ReceivePackets. ------------------------------------------------------------
@@ -1195,41 +1123,36 @@ mod tests {
 
     #[test]
     fn c_setup_man_receive_packets_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00264a58__generated,
-            a_c_setup_man_receive_packets,
-            240,
-            &|c, seed| {
-                base(c, seed, RECV_ENTRY);
-                arm(c);
-                clear_region(c, SELF, 0x140);
-                c.g[A0][0] = if seed % 7 == 0 {
-                    0xdead_beef_0000_0000u64 | SELF as u64
-                } else {
-                    sx(SELF)
-                };
-                c.bus.write32(GAME_GP.wrapping_sub(GP_COMM_SYSTEM), COMM);
-                c.bus.write32(
-                    SELF + SETUP_CHANNEL,
-                    [0u32, 1, 0x10, 0xffff_ffff][((seed / 2) % 4) as usize],
-                );
-                if seed % 3 != 0 {
-                    c.bus.write32(SELF + SETUP_CUR_PACKET, PACKET_CUR);
-                }
-                let (head, tail) = [
-                    (0u32, 0u32),
-                    (0, 5),
-                    (0, 31),
-                    (0, 40),
-                    (20, 40),
-                    (0xffff_fffd, 0xffff_ffff),
-                    (0xffff_ffff, 1),
-                ][((seed / 3) % 7) as usize];
-                c.bus.write32(SELF + SETUP_RECV_HEAD, head);
-                c.bus.write32(SELF + SETUP_RECV_TAIL, tail);
-                c.bus.write32(CFG + CFG_RECV_LIMIT, (seed / 21) % 4);
-            },
-        );
+        fakes::boundary(a_c_setup_man_receive_packets, 240, &|c, seed| {
+            base(c, seed, RECV_ENTRY);
+            arm(c);
+            clear_region(c, SELF, 0x140);
+            c.g[A0][0] = if seed % 7 == 0 {
+                0xdead_beef_0000_0000u64 | SELF as u64
+            } else {
+                sx(SELF)
+            };
+            c.bus.write32(GAME_GP.wrapping_sub(GP_COMM_SYSTEM), COMM);
+            c.bus.write32(
+                SELF + SETUP_CHANNEL,
+                [0u32, 1, 0x10, 0xffff_ffff][((seed / 2) % 4) as usize],
+            );
+            if seed % 3 != 0 {
+                c.bus.write32(SELF + SETUP_CUR_PACKET, PACKET_CUR);
+            }
+            let (head, tail) = [
+                (0u32, 0u32),
+                (0, 5),
+                (0, 31),
+                (0, 40),
+                (20, 40),
+                (0xffff_fffd, 0xffff_ffff),
+                (0xffff_ffff, 1),
+            ][((seed / 3) % 7) as usize];
+            c.bus.write32(SELF + SETUP_RECV_HEAD, head);
+            c.bus.write32(SELF + SETUP_RECV_TAIL, tail);
+            c.bus.write32(CFG + CFG_RECV_LIMIT, (seed / 21) % 4);
+        });
     }
 
     // --- cSetupMan_SendCharacterMsg. ----------------------------------------------------------
@@ -1241,44 +1164,39 @@ mod tests {
 
     #[test]
     fn c_setup_man_send_character_msg_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00264e50__generated,
-            a_c_setup_man_send_character_msg,
-            48,
-            &|c, seed| {
-                base(c, seed, 0x0026_4e50);
-                arm(c);
-                clear_region(c, SELF, 0x140);
-                let stats = seed % 2 == 1;
-                c.bus.write32(SELF + SETUP_STATS_FLAG, stats as u32);
-                c.g[A0][0] = if seed % 5 == 0 {
-                    0xdead_beef_0000_0000u64 | SELF as u64
-                } else {
-                    sx(SELF)
-                };
-                c.g[A1][0] = match (seed / 2) % 4 {
-                    0 => sx(3),
-                    1 => 0x0000_0001_0000_0002u64,
-                    2 => 0xdead_beef_cafe_babeu64,
-                    _ => sx(seed.wrapping_mul(0x9e37)),
-                };
-                c.g[A2][0] = match (seed / 8) % 4 {
-                    0 => 0,
-                    1 => sx(3),
-                    2 => 0x5555_aaaa_1234_5678u64,
-                    _ => sx(seed),
-                };
-                c.g[A3][0] = match (seed / 32) % 4 {
-                    0 => 0,
-                    1 => u64::MAX,
-                    2 => 0x0000_0000_8000_0001u64,
-                    _ => sx(seed),
-                };
-                c.bus
-                    .write32(GAME_GP.wrapping_sub(GP_BE_LIBRARY), BE_GLOBAL);
-                c.bus.write32(BE_GLOBAL.wrapping_add(0x78), BE_GLOBAL_APP);
-            },
-        );
+        fakes::boundary(a_c_setup_man_send_character_msg, 48, &|c, seed| {
+            base(c, seed, 0x0026_4e50);
+            arm(c);
+            clear_region(c, SELF, 0x140);
+            let stats = seed % 2 == 1;
+            c.bus.write32(SELF + SETUP_STATS_FLAG, stats as u32);
+            c.g[A0][0] = if seed % 5 == 0 {
+                0xdead_beef_0000_0000u64 | SELF as u64
+            } else {
+                sx(SELF)
+            };
+            c.g[A1][0] = match (seed / 2) % 4 {
+                0 => sx(3),
+                1 => 0x0000_0001_0000_0002u64,
+                2 => 0xdead_beef_cafe_babeu64,
+                _ => sx(seed.wrapping_mul(0x9e37)),
+            };
+            c.g[A2][0] = match (seed / 8) % 4 {
+                0 => 0,
+                1 => sx(3),
+                2 => 0x5555_aaaa_1234_5678u64,
+                _ => sx(seed),
+            };
+            c.g[A3][0] = match (seed / 32) % 4 {
+                0 => 0,
+                1 => u64::MAX,
+                2 => 0x0000_0000_8000_0001u64,
+                _ => sx(seed),
+            };
+            c.bus
+                .write32(GAME_GP.wrapping_sub(GP_BE_LIBRARY), BE_GLOBAL);
+            c.bus.write32(BE_GLOBAL.wrapping_add(0x78), BE_GLOBAL_APP);
+        });
     }
 
     // --- cSetupMan_SelectCharacter. -----------------------------------------------------------
@@ -1289,31 +1207,26 @@ mod tests {
 
     #[test]
     fn c_setup_man_select_character_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00264f88__generated,
-            a_c_setup_man_select_character,
-            48,
-            &|c, seed| {
-                base(c, seed, 0x0026_4f88);
-                arm(c);
-                clear_region(c, SELF, 0x140);
-                let state = [12u32, 1, 0, 5, 0xffff_ffff][(seed % 5) as usize];
-                let host = (seed / 5) % 2;
-                c.bus.write32(SELF + SETUP_STATE, state);
-                c.bus.write32(SELF + SETUP_HOST_FLAG, host);
-                c.g[A0][0] = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64 | SELF as u64
-                } else {
-                    sx(SELF)
-                };
-                c.g[A1][0] = match (seed / 10) % 4 {
-                    0 => 0,
-                    1 => sx(3),
-                    2 => 0x1234_5678_9abc_def0u64,
-                    _ => sx(seed.wrapping_mul(0x1021)),
-                };
-            },
-        );
+        fakes::boundary(a_c_setup_man_select_character, 48, &|c, seed| {
+            base(c, seed, 0x0026_4f88);
+            arm(c);
+            clear_region(c, SELF, 0x140);
+            let state = [12u32, 1, 0, 5, 0xffff_ffff][(seed % 5) as usize];
+            let host = (seed / 5) % 2;
+            c.bus.write32(SELF + SETUP_STATE, state);
+            c.bus.write32(SELF + SETUP_HOST_FLAG, host);
+            c.g[A0][0] = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64 | SELF as u64
+            } else {
+                sx(SELF)
+            };
+            c.g[A1][0] = match (seed / 10) % 4 {
+                0 => 0,
+                1 => sx(3),
+                2 => 0x1234_5678_9abc_def0u64,
+                _ => sx(seed.wrapping_mul(0x1021)),
+            };
+        });
     }
 
     // --- cSetupMan_Update. --------------------------------------------------------------------
@@ -1386,8 +1299,7 @@ mod tests {
                 arm(c);
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    use std::ptr::addr_of_mut;
-                    $( hook(addr_of_mut!(ssx3_ee::$shard::$ovr), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$ovr)), $name, prev_cell($name)); )*
                 });
             }
         };
@@ -1485,7 +1397,6 @@ mod tests {
             0x8000_0001,
         ];
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_002642b8__generated,
             a_c_setup_man_update,
             21 * 32,
             &|c, seed| {

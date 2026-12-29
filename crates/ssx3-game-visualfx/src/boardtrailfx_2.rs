@@ -921,7 +921,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_game_base::vbase::adopt_vbase;
 
     /// `cBoardTrailFX_IsActive` and `cBoardTrailFX_ShouldEmit`: typed ports the typed body calls
@@ -1034,11 +1033,7 @@ mod tests {
 
     fn fake_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_main_state),
-                ssx3_ee::s00::f_0011fe98__generated,
-            );
+            return fall_back(c, prev_cell(fake_main_state));
         }
         let n = c.bus.read32(CFG + CFG_SUB_COUNT);
         c.bus.write32(CFG + CFG_SUB_COUNT, n + 1);
@@ -1056,11 +1051,7 @@ mod tests {
 
     fn fake_anim_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_anim_state),
-                ssx3_ee::s10::f_00312aa0__generated,
-            );
+            return fall_back(c, prev_cell(fake_anim_state));
         }
         c.g[V0][0] = c.bus.read32(CFG + CFG_ANIM) as u64;
         maybe_unwind(c, 1 << 2);
@@ -1068,11 +1059,7 @@ mod tests {
 
     fn fake_blend(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_blend),
-                ssx3_ee::s10::f_0031c228__generated,
-            );
+            return fall_back(c, prev_cell(fake_blend));
         }
         c.f[0] = c.bus.read32(CFG + CFG_BLEND);
         maybe_unwind(c, 1 << 3);
@@ -1080,11 +1067,7 @@ mod tests {
 
     fn fake_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_index),
-                ssx3_ee::s10::f_0031c040__generated,
-            );
+            return fall_back(c, prev_cell(fake_index));
         }
         c.g[V0][0] = c.bus.read32(CFG + CFG_INDEX) as u64;
         maybe_unwind(c, 1 << 4);
@@ -1093,11 +1076,7 @@ mod tests {
     /// `cRiderAnimBase_getCurrentAnimSequence(anim, layer)` (`cBoardTrailFX_IsActive`).
     fn fake_sequence(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sequence),
-                ssx3_ee::s10::f_00311b20__generated,
-            );
+            return fall_back(c, prev_cell(fake_sequence));
         }
         c.g[V0][0] = SEQ as u64;
         abi_ret(c);
@@ -1106,11 +1085,7 @@ mod tests {
     /// `tEventFlags_isSet1(flags, bit)` (`cBoardTrailFX_IsActive`): never set.
     fn fake_event_flags(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_event_flags),
-                ssx3_ee::s01::f_001446a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_event_flags));
         }
         c.g[V0][0] = 0;
         abi_ret(c);
@@ -1119,37 +1094,12 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
-                fake_main_state,
-                prev_cell(fake_main_state),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00312AA0),
-                fake_anim_state,
-                prev_cell(fake_anim_state),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C228),
-                fake_blend,
-                prev_cell(fake_blend),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C040),
-                fake_index,
-                prev_cell(fake_index),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311B20),
-                fake_sequence,
-                prev_cell(fake_sequence),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001446A0),
-                fake_event_flags,
-                prev_cell(fake_event_flags),
-            );
+            hook(0x0011_fe98, fake_main_state, prev_cell(fake_main_state));
+            hook(0x0031_2aa0, fake_anim_state, prev_cell(fake_anim_state));
+            hook(0x0031_c228, fake_blend, prev_cell(fake_blend));
+            hook(0x0031_c040, fake_index, prev_cell(fake_index));
+            hook(0x0031_1b20, fake_sequence, prev_cell(fake_sequence));
+            hook(0x0014_46a0, fake_event_flags, prev_cell(fake_event_flags));
         });
     }
 
@@ -1439,10 +1389,6 @@ mod tests {
         c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
     }
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e8938__generated(c);
-    }
-
     fn new_update(c: &mut Cpu) {
         a_c_board_trail_fx_update(c);
     }
@@ -1465,7 +1411,6 @@ mod tests {
     #[test]
     fn c_board_trail_fx_update_boundary() {
         fakes::boundary_mapped(
-            old_update,
             new_update,
             96,
             &|c, seed| setup(c, seed),

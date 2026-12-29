@@ -874,7 +874,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -941,14 +940,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -965,7 +957,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let seq = c.bus.read32(FAKE_SEQ);
                 c.bus.write32(FAKE_SEQ, seq + 1);
@@ -991,11 +983,7 @@ mod tests {
 
     fn fake_get_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_bits),
-                ssx3_ee::s15::f_004072e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_bits));
         }
         let seq = c.bus.read32(FAKE_SEQ);
         c.bus.write32(FAKE_SEQ, seq + 1);
@@ -1024,11 +1012,7 @@ mod tests {
 
     fn fake_dintr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dintr),
-                ssx3_ee::s15::f_0042c078__generated,
-            );
+            return fall_back(c, prev_cell(fake_dintr));
         }
         let seq = c.bus.read32(FAKE_SEQ);
         c.bus.write32(FAKE_SEQ, seq + 1);
@@ -1042,11 +1026,7 @@ mod tests {
 
     fn fake_muldi3(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_muldi3),
-                ssx3_ee::s15::f_004114d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_muldi3));
         }
         let seq = c.bus.read32(FAKE_SEQ);
         c.bus.write32(FAKE_SEQ, seq + 1);
@@ -1059,57 +1039,24 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0040_72e8, fake_get_bits, prev_cell(fake_get_bits));
+        hook(0x0040_71f8, fake_flush_bits, prev_cell(fake_flush_bits));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004072E8),
-            fake_get_bits,
-            prev_cell(fake_get_bits),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004071F8),
-            fake_flush_bits,
-            prev_cell(fake_flush_bits),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406E20),
+            0x0040_6e20,
             fake_ipu_wait_busy,
             prev_cell(fake_ipu_wait_busy),
         );
+        hook(0x0040_6df0, fake_ipu_command, prev_cell(fake_ipu_command));
+        hook(0x0040_34a8, fake_error, prev_cell(fake_error));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406DF0),
-            fake_ipu_command,
-            prev_cell(fake_ipu_command),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-            fake_error,
-            prev_cell(fake_error),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004076F8),
+            0x0040_76f8,
             fake_extension_and_user_data,
             prev_cell(fake_extension_and_user_data),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-            fake_sprintf,
-            prev_cell(fake_sprintf),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C078),
-            fake_dintr,
-            prev_cell(fake_dintr),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0C0),
-            fake_eintr,
-            prev_cell(fake_eintr),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004114D0),
-            fake_muldi3,
-            prev_cell(fake_muldi3),
-        );
+        hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
+        hook(0x0042_c078, fake_dintr, prev_cell(fake_dintr));
+        hook(0x0042_c0c0, fake_eintr, prev_cell(fake_eintr));
+        hook(0x0041_14d0, fake_muldi3, prev_cell(fake_muldi3));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1135,95 +1082,78 @@ mod tests {
     // state (not part of the RAM comparison) and is reproduced at the same points.
 
     pair!(
-        old_picture_coding_extension,
         new_picture_coding_extension,
-        ssx3_ee::s15::f_00407820__generated,
         a_libmpeg_picture_coding_extension
     );
 
     #[test]
     fn picture_coding_extension_boundary() {
-        fakes::boundary(
-            old_picture_coding_extension,
-            new_picture_coding_extension,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, E_PICTURE_CODING);
-                arm(c);
-                random_script(c, &mut r);
-                put32(
-                    c,
-                    SCRIPT + 4 * 15,
-                    if seed % 7 == 0 || seed % 2 == 1 {
-                        1 | r.next_u32()
-                    } else {
-                        0
-                    },
-                );
-                put32(c, CALL_COUNT, 0);
-                put32(c, CFG_UNWIND, unwind_for(seed, 21));
-                fill(c, &mut r, DEC, 0x1000 / 4);
-                put32(
-                    c,
-                    DEC + MPEG_FD4,
-                    if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(new_picture_coding_extension, 160, &|c, seed| {
+            let mut r = prepare(c, seed, E_PICTURE_CODING);
+            arm(c);
+            random_script(c, &mut r);
+            put32(
+                c,
+                SCRIPT + 4 * 15,
+                if seed % 7 == 0 || seed % 2 == 1 {
+                    1 | r.next_u32()
+                } else {
+                    0
+                },
+            );
+            put32(c, CALL_COUNT, 0);
+            put32(c, CFG_UNWIND, unwind_for(seed, 21));
+            fill(c, &mut r, DEC, 0x1000 / 4);
+            put32(
+                c,
+                DEC + MPEG_FD4,
+                if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
     // --- libmpeg_ExtraBitInformation. ---------------------------------------------------------
     // Branches: GetBits flag clear immediately (no FlushBits), one, two and three flushes then
     // clear; a fake unwind on the GetBits/FlushBits call sites (up to 7).
 
-    pair!(
-        old_extra_bit_information,
-        new_extra_bit_information,
-        ssx3_ee::s15::f_00407a10__generated,
-        a_libmpeg_extra_bit_information
-    );
+    pair!(new_extra_bit_information, a_libmpeg_extra_bit_information);
 
     #[test]
     fn extra_bit_information_boundary() {
-        fakes::boundary(
-            old_extra_bit_information,
-            new_extra_bit_information,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, E_EXTRA_BIT);
-                arm(c);
-                random_script(c, &mut r);
-                match seed % 4 {
-                    0 => put32(c, SCRIPT, 0),
-                    1 => {
-                        put32(c, SCRIPT, 1);
-                        put32(c, SCRIPT + 4, 0);
-                    }
-                    2 => {
-                        put32(c, SCRIPT, 1);
-                        put32(c, SCRIPT + 4, 1);
-                        put32(c, SCRIPT + 8, 0);
-                    }
-                    _ => {
-                        put32(c, SCRIPT, 1);
-                        put32(c, SCRIPT + 4, 1);
-                        put32(c, SCRIPT + 8, 1);
-                        put32(c, SCRIPT + 12, 0);
-                    }
+        fakes::boundary(new_extra_bit_information, 96, &|c, seed| {
+            let mut r = prepare(c, seed, E_EXTRA_BIT);
+            arm(c);
+            random_script(c, &mut r);
+            match seed % 4 {
+                0 => put32(c, SCRIPT, 0),
+                1 => {
+                    put32(c, SCRIPT, 1);
+                    put32(c, SCRIPT + 4, 0);
                 }
-                put32(c, CALL_COUNT, 0);
-                put32(c, CFG_UNWIND, unwind_for(seed, 7));
-                fill(c, &mut r, DEC, 0x1000 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+                2 => {
+                    put32(c, SCRIPT, 1);
+                    put32(c, SCRIPT + 4, 1);
+                    put32(c, SCRIPT + 8, 0);
+                }
+                _ => {
+                    put32(c, SCRIPT, 1);
+                    put32(c, SCRIPT + 4, 1);
+                    put32(c, SCRIPT + 8, 1);
+                    put32(c, SCRIPT + 12, 0);
+                }
+            }
+            put32(c, CALL_COUNT, 0);
+            put32(c, CFG_UNWIND, unwind_for(seed, 7));
+            fill(c, &mut r, DEC, 0x1000 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
     // --- libmpeg_UpdateTemporalRef. -----------------------------------------------------------
@@ -1234,17 +1164,11 @@ mod tests {
     // anchor comparison (anchor == temporal_ref after the n < 0 branch) is covered only by the
     // false path.
 
-    pair!(
-        old_update_temporal_ref,
-        new_update_temporal_ref,
-        ssx3_ee::s15::f_00407a58__generated,
-        a_libmpeg_update_temporal_ref
-    );
+    pair!(new_update_temporal_ref, a_libmpeg_update_temporal_ref);
 
     #[test]
     fn update_temporal_ref_boundary() {
         fakes::boundary_mapped(
-            old_update_temporal_ref,
             new_update_temporal_ref,
             96,
             &|c, seed| {
@@ -1298,31 +1222,24 @@ mod tests {
     // each call site (1..9). No conditional branches in the body itself.
 
     pair!(
-        old_group_of_pictures_header,
         new_group_of_pictures_header,
-        ssx3_ee::s15::f_00407ad0__generated,
         a_libmpeg_group_of_pictures_header
     );
 
     #[test]
     fn group_of_pictures_header_boundary() {
-        fakes::boundary(
-            old_group_of_pictures_header,
-            new_group_of_pictures_header,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, E_GROUP_HEADER);
-                arm(c);
-                random_script(c, &mut r);
-                put32(c, CALL_COUNT, 0);
-                put32(c, CFG_UNWIND, unwind_for(seed, 9));
-                fill(c, &mut r, DEC, 0x1000 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(new_group_of_pictures_header, 64, &|c, seed| {
+            let mut r = prepare(c, seed, E_GROUP_HEADER);
+            arm(c);
+            random_script(c, &mut r);
+            put32(c, CALL_COUNT, 0);
+            put32(c, CFG_UNWIND, unwind_for(seed, 9));
+            fill(c, &mut r, DEC, 0x1000 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
     // --- libmpeg_QuantMatrixExtension. --------------------------------------------------------
@@ -1331,37 +1248,27 @@ mod tests {
     // and set (Error with 0x498010); the fourth flag zero (early return with v0 = 0) and set
     // (tail Error with 0x498038); fake unwind on call sites 1..12.
 
-    pair!(
-        old_quant_matrix_extension,
-        new_quant_matrix_extension,
-        ssx3_ee::s15::f_00407b70__generated,
-        a_libmpeg_quant_matrix_extension
-    );
+    pair!(new_quant_matrix_extension, a_libmpeg_quant_matrix_extension);
 
     #[test]
     fn quant_matrix_extension_boundary() {
-        fakes::boundary(
-            old_quant_matrix_extension,
-            new_quant_matrix_extension,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, E_QUANT_MATRIX);
-                arm(c);
-                random_script(c, &mut r);
-                let unwind = unwind_for(seed, 12);
-                let flags = if unwind != 0 { 15 } else { seed % 16 };
-                for k in 0..4u32 {
-                    put32(c, SCRIPT + 4 * k, (flags >> k) & 1);
-                }
-                put32(c, CALL_COUNT, 0);
-                put32(c, CFG_UNWIND, unwind);
-                fill(c, &mut r, DEC, 0x1000 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(new_quant_matrix_extension, 160, &|c, seed| {
+            let mut r = prepare(c, seed, E_QUANT_MATRIX);
+            arm(c);
+            random_script(c, &mut r);
+            let unwind = unwind_for(seed, 12);
+            let flags = if unwind != 0 { 15 } else { seed % 16 };
+            for k in 0..4u32 {
+                put32(c, SCRIPT + 4 * k, (flags >> k) & 1);
+            }
+            put32(c, CALL_COUNT, 0);
+            put32(c, CFG_UNWIND, unwind);
+            fill(c, &mut r, DEC, 0x1000 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
     // --- libmpeg_PictureDisplayExtension. -----------------------------------------------------
@@ -1371,96 +1278,79 @@ mod tests {
     // (1..12). Store offsets f18c/f198 are compared through dec RAM.
 
     pair!(
-        old_picture_display_extension,
         new_picture_display_extension,
-        ssx3_ee::s15::f_00407c38__generated,
         a_libmpeg_picture_display_extension
     );
 
     #[test]
     fn picture_display_extension_boundary() {
-        fakes::boundary(
-            old_picture_display_extension,
-            new_picture_display_extension,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, E_PICTURE_DISPLAY);
-                arm(c);
-                random_script(c, &mut r);
-                put32(c, CALL_COUNT, 0);
-                put32(c, CFG_UNWIND, unwind_for(seed, 12));
-                fill(c, &mut r, DEC, 0x1000 / 4);
-                let nz = |r: &mut Rng| 1 + r.next_u32() % 0x7fff_ffff;
-                let sel = if seed < 36 { seed % 6 } else { 5 };
-                match sel {
-                    0 => {
-                        put32(c, DEC + MPEG_F13C, 0);
-                        put32(c, DEC + MPEG_F174, nz(&mut r));
-                        put32(c, DEC + MPEG_F184, r.next_u32());
-                    }
-                    1 => {
-                        put32(c, DEC + MPEG_F13C, 0);
-                        put32(c, DEC + MPEG_F174, 3);
-                        put32(c, DEC + MPEG_F184, 0);
-                    }
-                    2 => {
-                        put32(c, DEC + MPEG_F13C, 0);
-                        put32(c, DEC + MPEG_F174, 3);
-                        put32(c, DEC + MPEG_F184, nz(&mut r));
-                    }
-                    3 => {
-                        put32(c, DEC + MPEG_F13C, nz(&mut r));
-                        put32(c, DEC + MPEG_F184, 0);
-                    }
-                    4 => {
-                        put32(c, DEC + MPEG_F13C, nz(&mut r));
-                        put32(c, DEC + MPEG_F184, nz(&mut r));
-                        put32(c, DEC + MPEG_F178, 0);
-                    }
-                    _ => {
-                        put32(c, DEC + MPEG_F13C, nz(&mut r));
-                        put32(c, DEC + MPEG_F184, nz(&mut r));
-                        put32(c, DEC + MPEG_F178, nz(&mut r));
-                    }
+        fakes::boundary(new_picture_display_extension, 96, &|c, seed| {
+            let mut r = prepare(c, seed, E_PICTURE_DISPLAY);
+            arm(c);
+            random_script(c, &mut r);
+            put32(c, CALL_COUNT, 0);
+            put32(c, CFG_UNWIND, unwind_for(seed, 12));
+            fill(c, &mut r, DEC, 0x1000 / 4);
+            let nz = |r: &mut Rng| 1 + r.next_u32() % 0x7fff_ffff;
+            let sel = if seed < 36 { seed % 6 } else { 5 };
+            match sel {
+                0 => {
+                    put32(c, DEC + MPEG_F13C, 0);
+                    put32(c, DEC + MPEG_F174, nz(&mut r));
+                    put32(c, DEC + MPEG_F184, r.next_u32());
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+                1 => {
+                    put32(c, DEC + MPEG_F13C, 0);
+                    put32(c, DEC + MPEG_F174, 3);
+                    put32(c, DEC + MPEG_F184, 0);
+                }
+                2 => {
+                    put32(c, DEC + MPEG_F13C, 0);
+                    put32(c, DEC + MPEG_F174, 3);
+                    put32(c, DEC + MPEG_F184, nz(&mut r));
+                }
+                3 => {
+                    put32(c, DEC + MPEG_F13C, nz(&mut r));
+                    put32(c, DEC + MPEG_F184, 0);
+                }
+                4 => {
+                    put32(c, DEC + MPEG_F13C, nz(&mut r));
+                    put32(c, DEC + MPEG_F184, nz(&mut r));
+                    put32(c, DEC + MPEG_F178, 0);
+                }
+                _ => {
+                    put32(c, DEC + MPEG_F13C, nz(&mut r));
+                    put32(c, DEC + MPEG_F184, nz(&mut r));
+                    put32(c, DEC + MPEG_F178, nz(&mut r));
+                }
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
     // --- libmpeg_CopyrightExtension. ----------------------------------------------------------
     // Branches: the ten GetBits calls and the tail 22-bit GetBits; fake unwind on call sites
     // (1..10). No conditional branches in the body itself.
 
-    pair!(
-        old_copyright_extension,
-        new_copyright_extension,
-        ssx3_ee::s15::f_00407d30__generated,
-        a_libmpeg_copyright_extension
-    );
+    pair!(new_copyright_extension, a_libmpeg_copyright_extension);
 
     #[test]
     fn copyright_extension_boundary() {
-        fakes::boundary(
-            old_copyright_extension,
-            new_copyright_extension,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, E_COPYRIGHT);
-                arm(c);
-                random_script(c, &mut r);
-                put32(c, CALL_COUNT, 0);
-                put32(c, CFG_UNWIND, unwind_for(seed, 10));
-                fill(c, &mut r, DEC, 0x1000 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(new_copyright_extension, 96, &|c, seed| {
+            let mut r = prepare(c, seed, E_COPYRIGHT);
+            arm(c);
+            random_script(c, &mut r);
+            put32(c, CALL_COUNT, 0);
+            put32(c, CFG_UNWIND, unwind_for(seed, 10));
+            fill(c, &mut r, DEC, 0x1000 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
     // --- libmpeg_CheckOutputBuffer. -----------------------------------------------------------
@@ -1469,92 +1359,82 @@ mod tests {
     // wrapping 32-bit product) and not fitting; fits == 0 taking sprintf + Error, fits != 0 no
     // calls; fake unwind on sprintf and Error.
 
-    pair!(
-        old_check_output_buffer,
-        new_check_output_buffer,
-        ssx3_ee::s15::f_004081d8__generated,
-        a_libmpeg_check_output_buffer
-    );
+    pair!(new_check_output_buffer, a_libmpeg_check_output_buffer);
 
     #[test]
     fn check_output_buffer_boundary() {
-        fakes::boundary(
-            old_check_output_buffer,
-            new_check_output_buffer,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, E_CHECK_OUTPUT);
-                arm(c);
-                let unwind = unwind_for(seed, 2);
-                put32(c, CFG_UNWIND, unwind);
-                fill(c, &mut r, DEC, 0x1000 / 4);
-                fill(c, &mut r, PIC, 0x400 / 4);
-                if unwind != 0 {
-                    // Both unwind fixtures fail the width check so sprintf and Error both run.
-                    put32(c, DEC + MPEG_FE0, 16);
-                    put32(c, DEC + MPEG_FDC, 99);
-                    put32(c, PIC + PIC_F04, 100);
-                    put32(c, PIC + PIC_F08, 16);
-                } else {
-                    match seed % 8 {
-                        0 => {
+        fakes::boundary(new_check_output_buffer, 96, &|c, seed| {
+            let mut r = prepare(c, seed, E_CHECK_OUTPUT);
+            arm(c);
+            let unwind = unwind_for(seed, 2);
+            put32(c, CFG_UNWIND, unwind);
+            fill(c, &mut r, DEC, 0x1000 / 4);
+            fill(c, &mut r, PIC, 0x400 / 4);
+            if unwind != 0 {
+                // Both unwind fixtures fail the width check so sprintf and Error both run.
+                put32(c, DEC + MPEG_FE0, 16);
+                put32(c, DEC + MPEG_FDC, 99);
+                put32(c, PIC + PIC_F04, 100);
+                put32(c, PIC + PIC_F08, 16);
+            } else {
+                match seed % 8 {
+                    0 => {
+                        put32(c, DEC + MPEG_FE0, 0);
+                        put32(c, DEC + MPEG_FE4, 100);
+                        put32(c, PIC + PIC_F0C, 10);
+                        put32(c, PIC + PIC_F10, 10);
+                    }
+                    1 => {
+                        put32(c, DEC + MPEG_FE0, 0);
+                        put32(c, DEC + MPEG_FE4, 99);
+                        put32(c, PIC + PIC_F0C, 10);
+                        put32(c, PIC + PIC_F10, 10);
+                    }
+                    2 => {
+                        put32(c, DEC + MPEG_FE0, 0);
+                        put32(c, DEC + MPEG_FE4, 0);
+                        put32(c, PIC + PIC_F0C, 0x4000_0000);
+                        put32(c, PIC + PIC_F10, 4);
+                    }
+                    3 => {
+                        put32(c, DEC + MPEG_FE0, 16);
+                        put32(c, DEC + MPEG_FDC, 100);
+                        put32(c, PIC + PIC_F04, 100);
+                        put32(c, PIC + PIC_F08, 16);
+                    }
+                    4 => {
+                        put32(c, DEC + MPEG_FE0, 16);
+                        put32(c, DEC + MPEG_FDC, 99);
+                        put32(c, PIC + PIC_F04, 100);
+                        put32(c, PIC + PIC_F08, 16);
+                    }
+                    5 => {
+                        put32(c, DEC + MPEG_FE0, 16);
+                        put32(c, DEC + MPEG_FDC, 100);
+                        put32(c, PIC + PIC_F04, 100);
+                        put32(c, PIC + PIC_F08, 17);
+                    }
+                    _ => {
+                        // Mixed signed values, rows on half, flat on half.
+                        if seed % 4 == 0 {
                             put32(c, DEC + MPEG_FE0, 0);
-                            put32(c, DEC + MPEG_FE4, 100);
-                            put32(c, PIC + PIC_F0C, 10);
-                            put32(c, PIC + PIC_F10, 10);
-                        }
-                        1 => {
-                            put32(c, DEC + MPEG_FE0, 0);
-                            put32(c, DEC + MPEG_FE4, 99);
-                            put32(c, PIC + PIC_F0C, 10);
-                            put32(c, PIC + PIC_F10, 10);
-                        }
-                        2 => {
-                            put32(c, DEC + MPEG_FE0, 0);
-                            put32(c, DEC + MPEG_FE4, 0);
-                            put32(c, PIC + PIC_F0C, 0x4000_0000);
-                            put32(c, PIC + PIC_F10, 4);
-                        }
-                        3 => {
-                            put32(c, DEC + MPEG_FE0, 16);
-                            put32(c, DEC + MPEG_FDC, 100);
-                            put32(c, PIC + PIC_F04, 100);
-                            put32(c, PIC + PIC_F08, 16);
-                        }
-                        4 => {
-                            put32(c, DEC + MPEG_FE0, 16);
-                            put32(c, DEC + MPEG_FDC, 99);
-                            put32(c, PIC + PIC_F04, 100);
-                            put32(c, PIC + PIC_F08, 16);
-                        }
-                        5 => {
-                            put32(c, DEC + MPEG_FE0, 16);
-                            put32(c, DEC + MPEG_FDC, 100);
-                            put32(c, PIC + PIC_F04, 100);
-                            put32(c, PIC + PIC_F08, 17);
-                        }
-                        _ => {
-                            // Mixed signed values, rows on half, flat on half.
-                            if seed % 4 == 0 {
-                                put32(c, DEC + MPEG_FE0, 0);
-                                put32(c, DEC + MPEG_FE4, r.next_u32() % 0x2000);
-                                put32(c, PIC + PIC_F0C, (r.next_u32() % 0x80) | 0x8000_0000);
-                                put32(c, PIC + PIC_F10, r.next_u32() % 0x80);
-                            } else {
-                                put32(c, DEC + MPEG_FE0, r.next_u32() % 64);
-                                put32(c, DEC + MPEG_FDC, (r.next_u32() % 0x100) | 0x8000_0000);
-                                put32(c, PIC + PIC_F04, r.next_u32() % 0x100);
-                                put32(c, PIC + PIC_F08, r.next_u32() % 64);
-                            }
+                            put32(c, DEC + MPEG_FE4, r.next_u32() % 0x2000);
+                            put32(c, PIC + PIC_F0C, (r.next_u32() % 0x80) | 0x8000_0000);
+                            put32(c, PIC + PIC_F10, r.next_u32() % 0x80);
+                        } else {
+                            put32(c, DEC + MPEG_FE0, r.next_u32() % 64);
+                            put32(c, DEC + MPEG_FDC, (r.next_u32() % 0x100) | 0x8000_0000);
+                            put32(c, PIC + PIC_F04, r.next_u32() % 0x100);
+                            put32(c, PIC + PIC_F08, r.next_u32() % 64);
                         }
                     }
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | PIC as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | PIC as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
     // --- libmpeg_CopyOutputRaw. --------------------------------------------------------------
@@ -1563,16 +1443,11 @@ mod tests {
     // states at each DIntr; fake unwind on DIntr/EIntr call sites. The DMA copies are bounded to
     // small picture sizes and fixture buffers; the return value is the last dec+e4 load.
 
-    pair!(
-        old_copy_output_raw,
-        new_copy_output_raw,
-        ssx3_ee::s15::f_00408278__generated,
-        a_libmpeg_copy_output_raw
-    );
+    pair!(new_copy_output_raw, a_libmpeg_copy_output_raw);
 
     #[test]
     fn copy_output_raw_boundary() {
-        fakes::boundary(old_copy_output_raw, new_copy_output_raw, 128, &|c, seed| {
+        fakes::boundary(new_copy_output_raw, 128, &|c, seed| {
             let mut r = prepare(c, seed, E_COPY_OUTPUT);
             arm(c);
             fill(c, &mut r, SRC, 0x1000 / 4);
@@ -1640,16 +1515,11 @@ mod tests {
     // stores; aliased output pointers (ptsOut into dec+f0 or dec+80, dtsOut into pic, flagsOut
     // high bits); fake unwind on each of the four muldi3 calls.
 
-    pair!(
-        old_compute_pts,
-        new_compute_pts,
-        ssx3_ee::s15::f_00408530__generated,
-        a_libmpeg_compute_pts
-    );
+    pair!(new_compute_pts, a_libmpeg_compute_pts);
 
     #[test]
     fn compute_pts_boundary() {
-        fakes::boundary(old_compute_pts, new_compute_pts, 192, &|c, seed| {
+        fakes::boundary(new_compute_pts, 192, &|c, seed| {
             let mut r = prepare(c, seed, E_COMPUTE_PTS);
             arm(c);
             put32(c, CFG_UNWIND, unwind_for(seed, 4));
@@ -1721,39 +1591,29 @@ mod tests {
     // whose result is returned); MADR/QWC/CHCR writes; high bits of dst and byteCount ignored;
     // negative byte counts shift arithmetically; fake unwind at DIntr and EIntr.
 
-    pair!(
-        old_ipu_from_dma_start,
-        new_ipu_from_dma_start,
-        ssx3_ee::s15::f_00408af8__generated,
-        a_libmpeg_ipu_from_dma_start
-    );
+    pair!(new_ipu_from_dma_start, a_libmpeg_ipu_from_dma_start);
 
     #[test]
     fn ipu_from_dma_start_boundary() {
-        fakes::boundary(
-            old_ipu_from_dma_start,
-            new_ipu_from_dma_start,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, E_IPU_DMA_START);
-                arm(c);
-                put32(c, CFG_INTR, (seed % 2) as u32);
-                put32(c, CFG_UNWIND, unwind_for(seed, 2));
-                c.g[A0][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 0xdead_beef_0000_0000 | ((r.next_u32() & 0x0fff_ffff) as u64),
-                    2 => 0xffff_ffff_0000_0000 | (r.next_u32() as u64),
-                    _ => r.next_u32() as u64,
-                };
-                c.g[A1][0] = match seed % 4 {
-                    0 => (r.next_u32() % 0x40000) as u64,
-                    1 => 0xdead_beef_0000_0000 | ((r.next_u32() % 0x40000) as u64),
-                    2 => sx(0x8000_0000 | (r.next_u32() & 0x7fff_ffff)),
-                    _ => r.next_u32() as u64,
-                };
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(new_ipu_from_dma_start, 64, &|c, seed| {
+            let mut r = prepare(c, seed, E_IPU_DMA_START);
+            arm(c);
+            put32(c, CFG_INTR, (seed % 2) as u32);
+            put32(c, CFG_UNWIND, unwind_for(seed, 2));
+            c.g[A0][0] = match seed % 4 {
+                0 => 0,
+                1 => 0xdead_beef_0000_0000 | ((r.next_u32() & 0x0fff_ffff) as u64),
+                2 => 0xffff_ffff_0000_0000 | (r.next_u32() as u64),
+                _ => r.next_u32() as u64,
+            };
+            c.g[A1][0] = match seed % 4 {
+                0 => (r.next_u32() % 0x40000) as u64,
+                1 => 0xdead_beef_0000_0000 | ((r.next_u32() % 0x40000) as u64),
+                2 => sx(0x8000_0000 | (r.next_u32() & 0x7fff_ffff)),
+                _ => r.next_u32() as u64,
+            };
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 }

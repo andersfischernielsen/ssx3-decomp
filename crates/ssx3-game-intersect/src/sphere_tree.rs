@@ -217,7 +217,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, Rng, fakes};
-    use crate::ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, SP};
     use ssx3_ee_rt::vu0::Src;
 
@@ -280,7 +279,6 @@ mod tests {
     #[test]
     fn rider_sphere_tree_ctor_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s10::f_00329910__generated),
             |c| run(c, a_rider_sphere_tree_ctor),
             8,
             &|c, seed| {
@@ -298,7 +296,6 @@ mod tests {
     #[test]
     fn rider_sphere_tree_update_from_bones_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s10::f_00329ae0__generated),
             |c| run(c, a_rider_sphere_tree_update_from_bones),
             32,
             &|c, seed| {
@@ -328,7 +325,6 @@ mod tests {
     #[test]
     fn sphere_tree_get_radius_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s10::f_0032c590__generated),
             |c| run(c, a_sphere_tree_get_radius),
             32,
             &|c, seed| {
@@ -382,7 +378,6 @@ mod tests {
     #[test]
     fn sphere_tree_set_position_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s10::f_0032c5e0__generated),
             |c| run(c, a_sphere_tree_set_position),
             32,
             &|c, seed| {
@@ -405,7 +400,6 @@ mod tests {
     #[test]
     fn sphere_tree_translate_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s10::f_0032c630__generated),
             |c| run(c, a_sphere_tree_translate),
             24,
             &|c, seed| {

@@ -1028,8 +1028,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row
     /// `ps2graphicsman`).
@@ -1127,11 +1125,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -1143,11 +1137,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         c.g[V0][0] = V0_CONST_DELETE;
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -1169,11 +1159,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1181,11 +1167,7 @@ mod tests {
 
     fn fake_destroy_nb(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_destroy_nb),
-                ssx3_ee::s12::f_00367230__generated,
-            );
+            return fall_back(c, prev_cell(fake_destroy_nb));
         }
         c.g[V0][0] = V0_CONST_DELETE;
         bump_and_maybe_unwind(c);
@@ -1193,11 +1175,7 @@ mod tests {
 
     fn fake_destroy_b(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_destroy_b),
-                ssx3_ee::s12::f_00367310__generated,
-            );
+            return fall_back(c, prev_cell(fake_destroy_b));
         }
         c.g[V0][0] = V0_CONST_DELETE;
         bump_and_maybe_unwind(c);
@@ -1205,11 +1183,7 @@ mod tests {
 
     fn fake_vram_free_unlocked(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_vram_free_unlocked),
-                ssx3_ee::s12::f_00366548__generated,
-            );
+            return fall_back(c, prev_cell(fake_vram_free_unlocked));
         }
         c.g[V0][0] = V0_CONST_DELETE;
         bump_and_maybe_unwind(c);
@@ -1217,11 +1191,7 @@ mod tests {
 
     fn fake_vram_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_vram_alloc),
-                ssx3_ee::s12::f_00366ce0__generated,
-            );
+            return fall_back(c, prev_cell(fake_vram_alloc));
         }
         for (i, r) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
             c.bus.write64(JOURNAL + 8 * i as u32, c.g[r][0]);
@@ -1236,11 +1206,7 @@ mod tests {
 
     fn fake_vram_free_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_vram_free_block),
-                ssx3_ee::s12::f_003663d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_vram_free_block));
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1248,11 +1214,7 @@ mod tests {
 
     fn fake_free_btex(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_btex),
-                ssx3_ee::s12::f_003672c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_btex));
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1260,11 +1222,7 @@ mod tests {
 
     fn fake_free_nbtex(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_nbtex),
-                ssx3_ee::s12::f_003671c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_nbtex));
         }
         c.g[V0][0] = V0_CONST_FREE;
         bump_and_maybe_unwind(c);
@@ -1272,11 +1230,7 @@ mod tests {
 
     fn fake_load_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_load_texture),
-                ssx3_ee::s12::f_00367440__generated,
-            );
+            return fall_back(c, prev_cell(fake_load_texture));
         }
         let regs = [A0, A1, A2, A3, T0, T1, T2, T3];
         for (i, r) in regs.into_iter().enumerate() {
@@ -1298,70 +1252,34 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x0036_7230, fake_destroy_nb, prev_cell(fake_destroy_nb));
+            hook(0x0036_7310, fake_destroy_b, prev_cell(fake_destroy_b));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367230),
-                fake_destroy_nb,
-                prev_cell(fake_destroy_nb),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367310),
-                fake_destroy_b,
-                prev_cell(fake_destroy_b),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366548),
+                0x0036_6548,
                 fake_vram_free_unlocked,
                 prev_cell(fake_vram_free_unlocked),
             );
+            hook(0x0036_6ce0, fake_vram_alloc, prev_cell(fake_vram_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366CE0),
-                fake_vram_alloc,
-                prev_cell(fake_vram_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003663D8),
+                0x0036_63d8,
                 fake_vram_free_block,
                 prev_cell(fake_vram_free_block),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003672C0),
-                fake_free_btex,
-                prev_cell(fake_free_btex),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003671C8),
-                fake_free_nbtex,
-                prev_cell(fake_free_nbtex),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367440),
-                fake_load_texture,
-                prev_cell(fake_load_texture),
-            );
+            hook(0x0036_72c0, fake_free_btex, prev_cell(fake_free_btex));
+            hook(0x0036_71c8, fake_free_nbtex, prev_cell(fake_free_nbtex));
+            hook(0x0036_7440, fake_load_texture, prev_cell(fake_load_texture));
         });
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1374,18 +1292,12 @@ mod tests {
     // (`this+4`); free-head count/update order; allocator unwind (returns the callee's whole v0);
     // high garbage in this/a1 and high halves of the allocator result.
 
-    pair!(
-        old_alloc_nb,
-        new_alloc_nb,
-        ssx3_ee::s12::f_00367150__generated,
-        a_tex_man_alloc_nb_tex_info
-    );
+    pair!(new_alloc_nb, a_tex_man_alloc_nb_tex_info);
 
     #[test]
     fn tex_man_alloc_nb_tex_info_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_alloc_nb,
             new_alloc_nb,
             48,
             &|c, seed| {
@@ -1433,18 +1345,12 @@ mod tests {
     // Branches: ids 0, 1, 2 and the `-1` alias slot=this+4 (free list becomes count) and `-2`
     // alias slot=this; delete unwind (no list/count writes); free-head and count write order.
 
-    pair!(
-        old_free_nb,
-        new_free_nb,
-        ssx3_ee::s12::f_003671c8__generated,
-        a_tex_man_free_nb_tex_info
-    );
+    pair!(new_free_nb, a_tex_man_free_nb_tex_info);
 
     #[test]
     fn tex_man_free_nb_tex_info_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_free_nb,
             new_free_nb,
             48,
             &|c, seed| {
@@ -1476,18 +1382,12 @@ mod tests {
     // Branches: slot ids 0, 1, 3 and the `-2` alias slot=this (call result overwrites the BTex
     // count before it is read); allocator unwind; high halves of allocator result and args.
 
-    pair!(
-        old_alloc_b,
-        new_alloc_b,
-        ssx3_ee::s12::f_00367260__generated,
-        a_tex_man_alloc_btex_info
-    );
+    pair!(new_alloc_b, a_tex_man_alloc_btex_info);
 
     #[test]
     fn tex_man_alloc_btex_info_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_alloc_b,
             new_alloc_b,
             48,
             &|c, seed| {
@@ -1516,18 +1416,12 @@ mod tests {
     // Branches: ids 0, 2 and `-2` alias slot=this (clears count before reading it); delete
     // unwind; high garbage in this/id.
 
-    pair!(
-        old_free_b,
-        new_free_b,
-        ssx3_ee::s12::f_003672c0__generated,
-        a_tex_man_free_btex_info
-    );
+    pair!(new_free_b, a_tex_man_free_btex_info);
 
     #[test]
     fn tex_man_free_btex_info_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_free_b,
             new_free_b,
             40,
             &|c, seed| {
@@ -1557,18 +1451,12 @@ mod tests {
     // Branches: all four callees and unwind at each call index 1..4; whole incoming `this` on the
     // first two calls and sign-extended `this+offset` on the two heap calls; three reset words.
 
-    pair!(
-        old_shutdown,
-        new_shutdown,
-        ssx3_ee::s12::f_00367360__generated,
-        a_tex_man_shutdown
-    );
+    pair!(new_shutdown, a_tex_man_shutdown);
 
     #[test]
     fn tex_man_shutdown_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_shutdown,
             new_shutdown,
             48,
             &|c, seed| {
@@ -1589,17 +1477,11 @@ mod tests {
     // --- TexMan_EndFrameStub. ------------------------------------------------------------------
     // Leaf: returns with `v0` untouched (the old body's live `v0` is the incoming register).
 
-    pair!(
-        old_end_frame,
-        new_end_frame,
-        ssx3_ee::s12::f_003673d0__generated,
-        a_tex_man_end_frame_stub
-    );
+    pair!(new_end_frame, a_tex_man_end_frame_stub);
 
     #[test]
     fn tex_man_end_frame_stub_boundary() {
         fakes::boundary_mapped(
-            old_end_frame,
             new_end_frame,
             8,
             &|c, seed| {
@@ -1615,18 +1497,12 @@ mod tests {
     // table); all six allocator arguments journaled; allocator unwind returns the whole v0;
     // high garbage in size and this.
 
-    pair!(
-        old_alloc_fb,
-        new_alloc_fb,
-        ssx3_ee::s12::f_003673d8__generated,
-        a_tex_man_alloc_frame_buffer
-    );
+    pair!(new_alloc_fb, a_tex_man_alloc_frame_buffer);
 
     #[test]
     fn tex_man_alloc_frame_buffer_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_alloc_fb,
             new_alloc_fb,
             48,
             &|c, seed| {
@@ -1660,17 +1536,11 @@ mod tests {
     // vs other (main heap); block flags with and without the high sign bit (whole-64 mask).
     // Indices 0..3 and seed block ids 0..3 cover aligned records.
 
-    pair!(
-        old_unlock,
-        new_unlock,
-        ssx3_ee::s12::f_00367b60__generated,
-        a_tex_man_unlock_vram
-    );
+    pair!(new_unlock, a_tex_man_unlock_vram);
 
     #[test]
     fn tex_man_unlock_vram_boundary() {
         fakes::boundary_mapped(
-            old_unlock,
             new_unlock,
             64,
             &|c, seed| {
@@ -1709,18 +1579,12 @@ mod tests {
     // t0=a2, t1=0, t2=a3, t3=0) and all four outgoing stack words journaled; whole 64-bit
     // return; fake unwind at the call.
 
-    pair!(
-        old_lock,
-        new_lock,
-        ssx3_ee::s12::f_00367cd0__generated,
-        a_tex_man_lock_texture
-    );
+    pair!(new_lock, a_tex_man_lock_texture);
 
     #[test]
     fn tex_man_lock_texture_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_lock,
             new_lock,
             48,
             &|c, seed| {
@@ -1747,17 +1611,11 @@ mod tests {
     // `DST+8` (the zero store overwrites the cell, so the cursor reload reads 0); high garbage in
     // unused `man`; sign-extended new cursor return.
 
-    pair!(
-        old_path3,
-        new_path3,
-        ssx3_ee::s12::f_00368138__generated,
-        a_tex_man_emit_path3_window
-    );
+    pair!(new_path3, a_tex_man_emit_path3_window);
 
     #[test]
     fn tex_man_emit_path3_window_boundary() {
         fakes::boundary_mapped(
-            old_path3,
             new_path3,
             48,
             &|c, seed| {
@@ -1786,17 +1644,11 @@ mod tests {
     // overlapping the TexInfo (dbp read before the +0x20 store, addr read after the +0x68 store).
     // The real EmitPath3Window writes the path3 tag at *dma and advances the stack cell.
 
-    pair!(
-        old_clut,
-        new_clut,
-        ssx3_ee::s12::f_003684f0__generated,
-        a_tex_man_emit_clut_upload
-    );
+    pair!(new_clut, a_tex_man_emit_clut_upload);
 
     #[test]
     fn tex_man_emit_clut_upload_boundary() {
         fakes::boundary_mapped(
-            old_clut,
             new_clut,
             64,
             &|c, seed| {
@@ -1838,17 +1690,11 @@ mod tests {
     // Branches: none; index 0..3, all mask fields with high bits ignored, TEX1 word with every
     // mask field set, high garbage in this/a2/a3/t0/t1; returns the new whole TEX1 word.
 
-    pair!(
-        old_tex1,
-        new_tex1,
-        ssx3_ee::s12::f_00369130__generated,
-        a_tex_man_set_tex1_filter
-    );
+    pair!(new_tex1, a_tex_man_set_tex1_filter);
 
     #[test]
     fn tex_man_set_tex1_filter_boundary() {
         fakes::boundary_mapped(
-            old_tex1,
             new_tex1,
             48,
             &|c, seed| {
@@ -1874,17 +1720,11 @@ mod tests {
     // word -1 but noncanonical high half (normal path reads slot at this+4); ordinary ids 0..3;
     // mode 0..3 with high bits; full 64-bit TEX0 return.
 
-    pair!(
-        old_texfn,
-        new_texfn,
-        ssx3_ee::s12::f_003691b0__generated,
-        a_tex_man_set_tex_function
-    );
+    pair!(new_texfn, a_tex_man_set_tex_function);
 
     #[test]
     fn tex_man_set_tex_function_boundary() {
         fakes::boundary_mapped(
-            old_texfn,
             new_texfn,
             64,
             &|c, seed| {
@@ -1919,18 +1759,12 @@ mod tests {
     // whole incoming this, returning its whole v0, including unwind); vtable store then singleton
     // clear order.
 
-    pair!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s12::f_003695d8__generated,
-        a_graphics_man_dtor
-    );
+    pair!(new_dtor, a_graphics_man_dtor);
 
     #[test]
     fn graphics_man_dtor_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_dtor,
             new_dtor,
             48,
             &|c, seed| {
@@ -1960,17 +1794,11 @@ mod tests {
     // destination; mask pointer whole 64-bit lane forwarded to the virtual target; call unwind
     // not reachable with the miss fake (no unwind in deterministic mode).
 
-    pair!(
-        old_colormask,
-        new_colormask,
-        ssx3_ee::s12::f_00369610__generated,
-        a_graphics_man_set_color_mask
-    );
+    pair!(new_colormask, a_graphics_man_set_color_mask);
 
     #[test]
     fn graphics_man_set_color_mask_boundary() {
         fakes::boundary_mapped(
-            old_colormask,
             new_colormask,
             48,
             &|c, seed| {
@@ -2008,17 +1836,11 @@ mod tests {
     // (count*12 wraps to 0); source separate and equal to the destination; high whole `this`
     // returned in v0.
 
-    pair!(
-        old_namecache,
-        new_namecache,
-        ssx3_ee::s12::f_00369690__generated,
-        a_ps2_graphics_man_set_texture_name_cache
-    );
+    pair!(new_namecache, a_ps2_graphics_man_set_texture_name_cache);
 
     #[test]
     fn ps2_graphics_man_set_texture_name_cache_boundary() {
         fakes::boundary_mapped(
-            old_namecache,
             new_namecache,
             48,
             &|c, seed| {
@@ -2052,17 +1874,11 @@ mod tests {
     // --- PS2GraphicsMan_SetShapeBanks. ----------------------------------------------------------
     // Branches: none; stores b at +0x27c, a at +0x278 and 0 at +0xe80; `v0` untouched.
 
-    pair!(
-        old_banks,
-        new_banks,
-        ssx3_ee::s12::f_00369890__generated,
-        a_ps2_graphics_man_set_shape_banks
-    );
+    pair!(new_banks, a_ps2_graphics_man_set_shape_banks);
 
     #[test]
     fn ps2_graphics_man_set_shape_banks_boundary() {
         fakes::boundary_mapped(
-            old_banks,
             new_banks,
             32,
             &|c, seed| {
@@ -2083,18 +1899,12 @@ mod tests {
     // callee unwind (no clears after the call); callee whole v0 on the call path vs incoming v0
     // on the null path; writes +0xf4c then +0xf48.
 
-    pair!(
-        old_blended,
-        new_blended,
-        ssx3_ee::s12::f_003698a0__generated,
-        a_ps2_graphics_man_free_blended_matrix_history
-    );
+    pair!(new_blended, a_ps2_graphics_man_free_blended_matrix_history);
 
     #[test]
     fn ps2_graphics_man_free_blended_matrix_history_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_blended,
             new_blended,
             48,
             &|c, seed| {
@@ -2124,18 +1934,12 @@ mod tests {
     // vs >= 1500 and negative (NB/B boundaries 1499/1500, high-half ids, `-1` alias slot=this+4);
     // unwind at each of the first calls via the shared call counter; cached lookup reset words.
 
-    pair!(
-        old_free_tex,
-        new_free_tex,
-        ssx3_ee::s12::f_00367bc0__generated,
-        a_tex_man_free_texture
-    );
+    pair!(new_free_tex, a_tex_man_free_texture);
 
     #[test]
     fn tex_man_free_texture_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_free_tex,
             new_free_tex,
             96,
             &|c, seed| {
@@ -2267,14 +2071,14 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != BT_MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::s12::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     bt_fake(c, $target, $cells);
                 }
             )*
             fn install_bt_fakes() {
                 $(
-                    hook(addr_of_mut!(ssx3_ee::s12::$slot), $name, prev_cell($name));
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name, prev_cell($name));
                 )*
             }
         };
@@ -2289,10 +2093,6 @@ mod tests {
         bt_tex0 OVERRIDE_00368970 f_00368970__generated 0x0036_8970, Some((A3, None));
     }
 
-    fn old_bind_textures(c: &mut Cpu) {
-        ssx3_ee::s12::f_00368660__generated(c);
-    }
-
     fn new_bind_textures(c: &mut Cpu) {
         a_tex_man_bind_textures(c);
     }
@@ -2300,7 +2100,7 @@ mod tests {
     #[test]
     fn tex_man_bind_textures_boundary() {
         install_bt_fakes();
-        fakes::boundary(old_bind_textures, new_bind_textures, 256, &|c, seed| {
+        fakes::boundary(new_bind_textures, 256, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_8660);
             c.bus.write32(GATE, BT_MAGIC);
             fill(c, &mut r, BT_THIS, 0x6400 / 4);

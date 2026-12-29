@@ -1143,7 +1143,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -1152,7 +1152,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1178,9 +1178,8 @@ mod tests {
 
     // A scrambled machine at `entry` (the game image for the `.bss` quadword and the callees'
     // tables), the fakes armed, the counter cleared, then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1217,19 +1216,12 @@ mod tests {
         };
     }
 
-    wrapped_v0!(old_overlaps, ssx3_ee::s11::f_00330540__generated);
     wrapped_v0!(new_overlaps, a_coll_sphere_tree_overlaps_aabb);
-    wrapped_f0!(old_diameter, ssx3_ee::s11::f_003306d8__generated);
     wrapped_f0!(new_diameter, a_coll_sphere_tree_get_diameter);
-    wrapped_v0!(old_tri, ssx3_ee::s11::f_00330788__generated);
     wrapped_v0!(new_tri, a_coll_sphere_tree_collide_triangle);
-    wrapped_v0!(old_tri2, ssx3_ee::s11::f_00330828__generated);
     wrapped_v0!(new_tri2, a_coll_sphere_tree_collide_triangle2_sided);
-    wrapped_v0!(old_sphere, ssx3_ee::s11::f_003308c8__generated);
     wrapped_v0!(new_sphere, a_coll_sphere_tree_collide_sphere_tree);
-    wrapped_v0!(old_aabb, ssx3_ee::s11::f_00330950__generated);
     wrapped_v0!(new_aabb, a_coll_sphere_tree_collide_aabb);
-    wrapped_v0!(old_volume, ssx3_ee::s11::f_00333ef8__generated);
     wrapped_v0!(new_volume, a_overlap_list_collide_volume);
 
     // The volume object at `WS` (random words around it) with the tree words `tree` and `copy`.
@@ -1256,26 +1248,21 @@ mod tests {
     // three; upper half of `a0` random.
     #[test]
     fn coll_sphere_tree_dtor_boundary() {
-        run(
-            ssx3_ee::s11::f_003304e8__generated,
-            a_coll_sphere_tree_dtor,
-            0x0033_04e8,
-            &|c, r| {
-                build_scripts(c, r);
-                let any = r.next_u32();
-                let copy = pick(r, &[TREE_B, 0, 0x8000_1230, 0xffff_ffff, any]);
-                put_volume(c, r, TREE_A, copy);
-                let k = if r.next_u32() % 3 == 0 {
-                    4 * (r.next_u32() % 4)
-                } else {
-                    0
-                };
-                let any = word64(r);
-                let flags = pick(r, &[0, 1, 2, 3, 1 << 32, 0x8000_0001, any]);
-                c.g[A0][0] = (WS + k) as u64 | high(r);
-                c.g[A1][0] = flags;
-            },
-        );
+        run(a_coll_sphere_tree_dtor, 0x0033_04e8, &|c, r| {
+            build_scripts(c, r);
+            let any = r.next_u32();
+            let copy = pick(r, &[TREE_B, 0, 0x8000_1230, 0xffff_ffff, any]);
+            put_volume(c, r, TREE_A, copy);
+            let k = if r.next_u32() % 3 == 0 {
+                4 * (r.next_u32() % 4)
+            } else {
+                0
+            };
+            let any = word64(r);
+            let flags = pick(r, &[0, 1, 2, 3, 1 << 32, 0x8000_0001, any]);
+            c.g[A0][0] = (WS + k) as u64 | high(r);
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- CollSphereTree_OverlapsAABB. ------------------------------------------------------------
@@ -1289,7 +1276,7 @@ mod tests {
     // floats (equal values on both sides of a compare); upper halves of the pointers random.
     #[test]
     fn coll_sphere_tree_overlaps_aabb_boundary() {
-        run(old_overlaps, new_overlaps, 0x0033_0540, &|c, r| {
+        run(new_overlaps, 0x0033_0540, &|c, r| {
             build_scripts(c, r);
             let k = if r.next_u32() % 3 == 0 {
                 4 * (r.next_u32() % 4)
@@ -1344,7 +1331,7 @@ mod tests {
     // sign-extended and does not read through it); upper half of `a0` random.
     #[test]
     fn coll_sphere_tree_get_diameter_boundary() {
-        run(old_diameter, new_diameter, 0x0033_06d8, &|c, r| {
+        run(new_diameter, 0x0033_06d8, &|c, r| {
             build_scripts(c, r);
             let tree = passed_tree(r);
             put_volume(c, r, tree, 0);
@@ -1364,29 +1351,24 @@ mod tests {
     // transformed flag set whatever it was; upper half of `a0` random.
     #[test]
     fn coll_sphere_tree_transform_boundary() {
-        run(
-            ssx3_ee::s11::f_00330710__generated,
-            a_coll_sphere_tree_transform,
-            0x0033_0710,
-            &|c, r| {
-                build_scripts(c, r);
-                let tree = passed_tree(r);
-                let any = r.next_u32();
-                let copy = pick(r, &[TREE_B, OPAQUE, 0x8000_1230, 0xffff_ffff, any]);
-                put_volume(c, r, tree, copy);
-                let flag = r.next_u32();
-                c.bus.write32(WS + ST_TRANSFORMED, flag);
-                let (x, y) = (r.next_u32(), r.next_u32());
-                build_effects(
-                    c,
-                    r,
-                    &[(WS + ST_COPY, x), (WS + ST_COPY, y), (WS + ST_TREE, x)],
-                );
-                c.f[12] = r.next_u32();
-                c.g[A0][0] = WS as u64 | high(r);
-                c.g[A1][0] = word64(r);
-            },
-        );
+        run(a_coll_sphere_tree_transform, 0x0033_0710, &|c, r| {
+            build_scripts(c, r);
+            let tree = passed_tree(r);
+            let any = r.next_u32();
+            let copy = pick(r, &[TREE_B, OPAQUE, 0x8000_1230, 0xffff_ffff, any]);
+            put_volume(c, r, tree, copy);
+            let flag = r.next_u32();
+            c.bus.write32(WS + ST_TRANSFORMED, flag);
+            let (x, y) = (r.next_u32(), r.next_u32());
+            build_effects(
+                c,
+                r,
+                &[(WS + ST_COPY, x), (WS + ST_COPY, y), (WS + ST_TREE, x)],
+            );
+            c.f[12] = r.next_u32();
+            c.g[A0][0] = WS as u64 | high(r);
+            c.g[A1][0] = word64(r);
+        });
     }
 
     // --- CollSphereTree_CollideTriangle and CollideTriangle2Sided. -------------------------------
@@ -1431,13 +1413,13 @@ mod tests {
     // `a0` and the outputs random.
     #[test]
     fn coll_sphere_tree_collide_triangle_boundary() {
-        run(old_tri, new_tri, 0x0033_0788, &tri_fixture);
+        run(new_tri, 0x0033_0788, &tri_fixture);
     }
 
     // The same branches with the two-sided triangle test.
     #[test]
     fn coll_sphere_tree_collide_triangle2_sided_boundary() {
-        run(old_tri2, new_tri2, 0x0033_0828, &tri_fixture);
+        run(new_tri2, 0x0033_0828, &tri_fixture);
     }
 
     // The hit record the sphere tree and box tests fill: random words around it, the register
@@ -1465,7 +1447,7 @@ mod tests {
     // four bits) and with upper noise (passed on whole as `a3`).
     #[test]
     fn coll_sphere_tree_collide_sphere_tree_boundary() {
-        run(old_sphere, new_sphere, 0x0033_08c8, &|c, r| {
+        run(new_sphere, 0x0033_08c8, &|c, r| {
             let hit = put_hit(c, r);
             call_args(
                 c,
@@ -1490,7 +1472,7 @@ mod tests {
     // direction output plus `0x10` (`a3`).
     #[test]
     fn coll_sphere_tree_collide_aabb_boundary() {
-        run(old_aabb, new_aabb, 0x0033_0950, &|c, r| {
+        run(new_aabb, 0x0033_0950, &|c, r| {
             let hit = put_hit(c, r);
             call_args(
                 c,
@@ -1570,7 +1552,7 @@ mod tests {
     // query box, the object bounds, the node words and the global quadword.
     #[test]
     fn overlap_list_collide_volume_boundary() {
-        run(old_volume, new_volume, 0x0033_3ef8, &|c, r| {
+        run(new_volume, 0x0033_3ef8, &|c, r| {
             build_scripts(c, r);
             put_objects(c, r);
             fill(c, r, OL - 0x40, 0x2c0);

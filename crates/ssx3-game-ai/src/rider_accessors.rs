@@ -198,10 +198,6 @@ mod tests {
         ($shard:ident::$twin:ident, $typed:ident, $seeds:expr, $setup:expr) => {
             fakes::boundary_mapped(
                 |c| {
-                    ssx3_ee::$shard::$twin(c);
-                    journal(c)
-                },
-                |c| {
                     $typed(c);
                     journal(c)
                 },
@@ -353,7 +349,7 @@ mod tests {
         };
         boundary!(s00::f_00120d58__generated, reset_boost_meter, 35, &setup);
         // Disabled, the plain copy and unlimited.
-        require_paths(ssx3_ee::s00::f_00120d58__generated, 35, &[7, 9, 12], &setup);
+        require_paths(35, &setup);
     }
 
     // No box, a separate one, unaligned ones, the position itself, and one
@@ -380,7 +376,7 @@ mod tests {
             c.bus.write32(rider + FOCUS_BOX, BOXES[seed as usize % 7]);
         };
         boundary!(s00::f_00120e30__generated, update_focus_box, 14, &setup);
-        require_paths(ssx3_ee::s00::f_00120e30__generated, 14, &[5, 7], &setup);
+        require_paths(14, &setup);
     }
 
     // The ends of the table, a negative index and products that wrap.

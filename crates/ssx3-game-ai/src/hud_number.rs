@@ -59,7 +59,6 @@ mod tests {
     /// The metrix's array of messages, null for a rider without a HUD.
     const MESSAGES: u32 = 0x1b0;
     use crate::difftest::fakes::{fall_back, hook, prev_cell};
-    use ssx3_ee::s00;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 
@@ -84,27 +83,19 @@ mod tests {
 
     fn find_slot_with_lanes(c: &mut Cpu) {
         log_lanes(c);
-        fall_back(
-            c,
-            prev_cell(find_slot_with_lanes),
-            s00::f_00117a58__generated,
-        );
+        fall_back(c, prev_cell(find_slot_with_lanes));
     }
 
     fn show_number_with_lanes(c: &mut Cpu) {
         log_lanes(c);
-        fall_back(
-            c,
-            prev_cell(show_number_with_lanes),
-            s00::f_001170a8__generated,
-        );
+        fall_back(c, prev_cell(show_number_with_lanes));
     }
 
     fn arm_with_lanes() {
         arm();
-        let slot = std::ptr::addr_of_mut!(s00::OVERRIDE_00117A58);
+        let slot = 0x0011_7a58;
         hook(slot, find_slot_with_lanes, prev_cell(find_slot_with_lanes));
-        let slot = std::ptr::addr_of_mut!(s00::OVERRIDE_001170A8);
+        let slot = 0x0011_70a8;
         hook(
             slot,
             show_number_with_lanes,
@@ -121,7 +112,7 @@ mod tests {
     /// holds.
     #[test]
     fn show_hud_number_boundary() {
-        compare(old, new, 160, (2, 0), &[], &|c, seed| {
+        compare(new, 160, (2, 0), &[], &|c, seed| {
             let mut r = machine(c, GATE, seed, 0x0011_7b88, 2);
             arm_with_lanes();
             let table = match seed / 4 % 5 {

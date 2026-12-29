@@ -826,7 +826,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u64 = $ans;
                     let v = f(c);
@@ -837,7 +837,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -872,7 +872,6 @@ mod tests {
     /// `Math_Atan`, `Math_SinCos` and `.lit4`), the fakes armed, the stack window and the answers
     /// zeroed, then `fix`.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         image: bool,
@@ -880,7 +879,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -908,9 +906,8 @@ mod tests {
     /// (a high word on a valid index, positive or negative; the canonical negatives).
     #[test]
     fn get_human_rider_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010deb0__generated);
         store_v0!(t, a_get_human_rider);
-        run(o, t, 0x0010_deb0, false, SEEDS, &|c, r, seed| {
+        run(t, 0x0010_deb0, false, SEEDS, &|c, r, seed| {
             fill(c, r, AI, 0x100);
             put32(c, APP + APP_MANAGER, MANAGER);
             put32(c, MANAGER + MANAGER_AI, AI);
@@ -944,46 +941,39 @@ mod tests {
     /// folds the whole argument registers into RAM).
     #[test]
     fn ai_update_rivals_boundary() {
-        run(
-            ssx3_ee::s00::f_0010f878__generated,
-            a_update_rivals,
-            0x0010_f878,
-            false,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, AI, 0x40);
-                for k in 0..8 {
-                    fill(c, r, RIVALS + RIVAL_SIZE * k, RIVAL_SIZE / 4);
-                    put32(c, AI + AI_RIDERS + 4 * k, RIVALS + RIVAL_SIZE * k);
-                }
-                let count = pick(r, &[0, 1, 2, 3, 4, 6, 6, u32::MAX]);
-                put32(c, AI + AI_RIDER_COUNT, count);
-                let enabled = pick(r, &[0, 1, 1, 1, 7, u32::MAX]);
-                put32(c, AI + AI_RIVALS_ENABLED, enabled);
-                let instance = r.next_u32();
-                put32(c, ANS + 4 * A_INSTANCE, instance);
-                let (instance_noise, level_noise) = (r.next_u32() | 1, r.next_u32() | 1);
-                if seed % 3 != 0 {
-                    let high = pick(r, &[u32::MAX, 1, 0x8000_0000, instance_noise]);
-                    put32(c, ANS + 4 * A_INSTANCE_HI, high);
-                }
-                if seed % 2 == 0 {
-                    let high = pick(r, &[u32::MAX, 1, 0x8000_0000, level_noise]);
-                    put32(c, ANS + 4 * A_LEVEL_HI, high);
-                }
-                let salt = r.next_u32() % 6;
-                put32(c, ANS + 4 * A_SALT, salt);
-                if seed % 5 == 0 {
-                    put32(c, ANS + 4 * A_COUNT_ON, 1);
-                    let to = pick(r, &[0, 1, 2, 3, 6]);
-                    put32(c, ANS + 4 * A_COUNT, to);
-                }
-                if seed % 7 == 0 {
-                    put32(c, ANS + 4 * A_SWAP, RIVALS + RIVAL_SIZE * 7);
-                }
-                args(c, &[AI]);
-            },
-        );
+        run(a_update_rivals, 0x0010_f878, false, SEEDS, &|c, r, seed| {
+            fill(c, r, AI, 0x40);
+            for k in 0..8 {
+                fill(c, r, RIVALS + RIVAL_SIZE * k, RIVAL_SIZE / 4);
+                put32(c, AI + AI_RIDERS + 4 * k, RIVALS + RIVAL_SIZE * k);
+            }
+            let count = pick(r, &[0, 1, 2, 3, 4, 6, 6, u32::MAX]);
+            put32(c, AI + AI_RIDER_COUNT, count);
+            let enabled = pick(r, &[0, 1, 1, 1, 7, u32::MAX]);
+            put32(c, AI + AI_RIVALS_ENABLED, enabled);
+            let instance = r.next_u32();
+            put32(c, ANS + 4 * A_INSTANCE, instance);
+            let (instance_noise, level_noise) = (r.next_u32() | 1, r.next_u32() | 1);
+            if seed % 3 != 0 {
+                let high = pick(r, &[u32::MAX, 1, 0x8000_0000, instance_noise]);
+                put32(c, ANS + 4 * A_INSTANCE_HI, high);
+            }
+            if seed % 2 == 0 {
+                let high = pick(r, &[u32::MAX, 1, 0x8000_0000, level_noise]);
+                put32(c, ANS + 4 * A_LEVEL_HI, high);
+            }
+            let salt = r.next_u32() % 6;
+            put32(c, ANS + 4 * A_SALT, salt);
+            if seed % 5 == 0 {
+                put32(c, ANS + 4 * A_COUNT_ON, 1);
+                let to = pick(r, &[0, 1, 2, 3, 6]);
+                put32(c, ANS + 4 * A_COUNT, to);
+            }
+            if seed % 7 == 0 {
+                put32(c, ANS + 4 * A_SWAP, RIVALS + RIVAL_SIZE * 7);
+            }
+            args(c, &[AI]);
+        });
     }
 
     /// The controller update and the dispatch with the step in `f12`; on some seeds the update
@@ -991,7 +981,6 @@ mod tests {
     #[test]
     fn rider_tick_animation_boundary() {
         run(
-            ssx3_ee::s00::f_0011eb60__generated,
             a_tick_animation,
             0x0011_eb60,
             false,
@@ -1010,55 +999,41 @@ mod tests {
     /// vectors (read again after each move); the collision object pointer is a word of the rider.
     #[test]
     fn rider_translate_boundary() {
-        run(
-            ssx3_ee::s00::f_00106538__generated,
-            a_translate,
-            0x0010_6538,
-            false,
-            SEEDS,
-            &|c, r, seed| {
-                for w in 0..0x2c0 {
-                    let v = if w % 3 == 0 {
-                        r.edge_f32()
-                    } else {
-                        pickf(r, &POOL)
-                    };
-                    put32(c, RIDER + 4 * w, v);
-                }
-                for w in 0..4 {
-                    let v = if w == 3 {
-                        r.edge_f32()
-                    } else {
-                        pickf(r, &POOL)
-                    };
-                    put32(c, DELTA + 4 * w, v);
-                }
-                let delta = match seed % 6 {
-                    0 => RIDER + RIDER_TRANSLATED[0],
-                    1 => RIDER + RIDER_TRANSLATED[2],
-                    2 => RIDER + RIDER_TRANSLATED[1],
-                    _ => DELTA,
+        run(a_translate, 0x0010_6538, false, SEEDS, &|c, r, seed| {
+            for w in 0..0x2c0 {
+                let v = if w % 3 == 0 {
+                    r.edge_f32()
+                } else {
+                    pickf(r, &POOL)
                 };
-                args(c, &[RIDER, delta]);
-            },
-        );
+                put32(c, RIDER + 4 * w, v);
+            }
+            for w in 0..4 {
+                let v = if w == 3 {
+                    r.edge_f32()
+                } else {
+                    pickf(r, &POOL)
+                };
+                put32(c, DELTA + 4 * w, v);
+            }
+            let delta = match seed % 6 {
+                0 => RIDER + RIDER_TRANSLATED[0],
+                1 => RIDER + RIDER_TRANSLATED[2],
+                2 => RIDER + RIDER_TRANSLATED[1],
+                _ => DELTA,
+            };
+            args(c, &[RIDER, delta]);
+        });
     }
 
     /// Every field the reset writes starts at random bits (and the trick ids go through the
     /// `EA_MemSet` fake).
     #[test]
     fn rider_metrix_reset_trick_boundary() {
-        run(
-            ssx3_ee::s00::f_00117838__generated,
-            a_reset_trick,
-            0x0011_7838,
-            false,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, METRIX, 0x80);
-                args(c, &[METRIX]);
-            },
-        );
+        run(a_reset_trick, 0x0011_7838, false, SEEDS, &|c, r, _| {
+            fill(c, r, METRIX, 0x80);
+            args(c, &[METRIX]);
+        });
     }
 
     /// A stick vector (x at `STICK`, y at `STICK + 4`, or two of the rider's slews): zero, on an
@@ -1067,7 +1042,6 @@ mod tests {
     #[test]
     fn input_quantize_stick_direction_boundary() {
         run(
-            ssx3_ee::s00::f_001158b8__generated,
             a_quantize_stick_direction,
             0x0011_58b8,
             true,
@@ -1130,7 +1104,6 @@ mod tests {
     #[test]
     fn rider_deflect_along_wall_boundary() {
         run(
-            ssx3_ee::s00::f_001065b0__generated,
             a_deflect_along_wall,
             0x0010_65b0,
             true,

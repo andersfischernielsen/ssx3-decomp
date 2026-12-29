@@ -7,17 +7,16 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_plugin::Slots;
 use ssx3_plugin::catalog::Catalog;
 
-/// The generated code's override slots, for plugin hooks: every ported
-/// function, and the addresses of `hookable.txt`.
+/// The port slots, for plugin hooks.
 pub struct GameSlots;
 
 impl Slots for GameSlots {
     fn get(&self, addr: u32) -> Option<GuestFn> {
-        ssx3_ee::get_override(addr)
+        ssx3_game_base::ports::get(addr)
     }
 
     fn set(&mut self, addr: u32, f: GuestFn) -> bool {
-        ssx3_ee::set_override(addr, f)
+        ssx3_game_base::ports::set(addr, f)
     }
 }
 
@@ -132,8 +131,7 @@ mod tests {
     fn call(addr: u32, this: u32) -> u64 {
         let mut c = fresh();
         c.g[A0][0] = this as u64;
-        let f = ssx3_ee_rt::funcs::lookup(addr).expect("function table");
-        f(&mut c);
+        ssx3_ee_rt::funcs::call_indirect(&mut c, addr);
         c.g[V0][0]
     }
 
@@ -254,7 +252,7 @@ mod tests {
             for (i, a) in args.into_iter().enumerate() {
                 c.g[A0 + i][0] = u64::from(a);
             }
-            ssx3_ee_rt::funcs::lookup(addr).expect("function table")(c);
+            ssx3_ee_rt::funcs::call_indirect(c, addr);
         };
         // The live objects, as the load makes them: no frame in between.
         ssx3_game_base::race::GameModule::set_world(&mut c, MODULE, WORLD);
@@ -319,7 +317,7 @@ mod tests {
                 c.g[reg][0] = u64::from(value);
             }
             c.pc = SECTION_ALLOC;
-            ssx3_ee_rt::funcs::lookup(SECTION_ALLOC).expect("function table")(&mut c);
+            ssx3_ee_rt::funcs::call_indirect(&mut c, SECTION_ALLOC);
             assert_eq!(c.g[V0][0] as u32, data);
         }
         ACTIVE.set(false);
@@ -343,6 +341,6 @@ mod tests {
             Err(HookError::NoSlot(0x003f_d810))
         );
         // A hook wraps what the slot holds, the function's port.
-        assert!(ssx3_ee::get_override(0x0028_2a80).is_some());
+        assert!(ssx3_game_base::ports::get(0x0028_2a80).is_some());
     }
 }

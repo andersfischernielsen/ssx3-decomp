@@ -804,11 +804,9 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, fresh, put_vec};
     use crate::lensfx_state::{halt_message, live_lens};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_game_base::lens::LensViews;
     use ssx3_game_base::view_man::GameViewMan;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardwakefx_10`).
@@ -894,7 +892,7 @@ mod tests {
         ($name:ident, $addr:literal, $gen:ident $(,)?) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s09::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(CFG + CFG_GETTER_N);
                 c.bus.write32(CFG + CFG_GETTER_N, n.wrapping_add(1));
@@ -925,11 +923,7 @@ mod tests {
 
     fn fake_splash_manager(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_splash_manager),
-                ssx3_ee::s06::f_002306a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_splash_manager));
         }
         let n = c.bus.read32(CFG + CFG_SPLASH_N);
         c.bus.write32(CFG + CFG_SPLASH_N, n.wrapping_add(1));
@@ -941,11 +935,7 @@ mod tests {
 
     fn fake_set_snow_amount(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_snow_amount),
-                ssx3_ee::s09::f_002f4330__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_snow_amount));
         }
         let n = c.bus.read32(CFG + CFG_SET_N);
         c.bus.write32(CFG + CFG_SET_N, n.wrapping_add(1));
@@ -958,11 +948,7 @@ mod tests {
 
     fn fake_snow_box_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_snow_box_update),
-                ssx3_ee::s09::f_002e4f50__generated,
-            );
+            return fall_back(c, prev_cell(fake_snow_box_update));
         }
         let n = c.bus.read32(CFG + CFG_BOX_N);
         c.bus.write32(CFG + CFG_BOX_N, n.wrapping_add(1));
@@ -986,11 +972,7 @@ mod tests {
 
     fn fake_wrap_offset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_wrap_offset),
-                ssx3_ee::s09::f_002e5430__generated,
-            );
+            return fall_back(c, prev_cell(fake_wrap_offset));
         }
         let n = c.bus.read32(CFG + CFG_WRAP_N);
         c.bus.write32(CFG + CFG_WRAP_N, n.wrapping_add(1));
@@ -1004,11 +986,7 @@ mod tests {
 
     fn fake_render_box(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_render_box),
-                ssx3_ee::s09::f_002e55d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_render_box));
         }
         let n = c.bus.read32(CFG + CFG_RENDER_N);
         c.bus.write32(CFG + CFG_RENDER_N, n.wrapping_add(1));
@@ -1054,11 +1032,7 @@ mod tests {
     /// fixture forced at `PS_CFG+0`, unwinds when `PS_CFG+8` is set.
     fn fake_occluded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_occluded),
-                ssx3_ee::s09::f_002e4370__generated,
-            );
+            return fall_back(c, prev_cell(fake_occluded));
         }
         let point = c.g[A1][0] as u32;
         for w in 0..4u32 {
@@ -1079,11 +1053,7 @@ mod tests {
     /// (`PS_CFG+0x30+4*n`) is set.
     fn fake_project(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_project),
-                ssx3_ee::s09::f_002e4540__generated,
-            );
+            return fall_back(c, prev_cell(fake_project));
         }
         let n = c.bus.read32(PS_CFG + 0x38);
         c.bus.write32(PS_CFG + 0x38, n.wrapping_add(1));
@@ -1112,11 +1082,7 @@ mod tests {
     /// unwinds at the call index in `Q_CFG+4`.
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_query),
-                ssx3_ee::s09::f_002e4578__generated,
-            );
+            return fall_back(c, prev_cell(fake_query));
         }
         let n = c.bus.read32(Q_CFG);
         c.bus.write32(Q_CFG, n.wrapping_add(1));
@@ -1150,7 +1116,11 @@ mod tests {
         ONCE.call_once(|| {
             macro_rules! hook_slot {
                 ($slot:path, $fake:ident) => {
-                    hook(addr_of_mut!($slot), $fake, prev_cell($fake));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!($slot)),
+                        $fake,
+                        prev_cell($fake),
+                    );
                 };
             }
             hook_slot!(ssx3_ee::s09::OVERRIDE_002EE448, fake_weather08);
@@ -1188,18 +1158,6 @@ mod tests {
     // zero/non-zero f12/f13 at the splash call from incoming or override c1. Unwind
     // propagation is not exercised.
 
-    /// Write a fixture's manager and boxes back, for the generated body.
-    fn release_snow(c: &mut Cpu, manager: u32, boxes: u32) {
-        c.release_object(manager);
-        for i in 0..12 {
-            c.release_object(boxes + BOX_SIZE * i);
-        }
-    }
-
-    fn old_update(c: &mut Cpu) {
-        release_snow(c, SELF, BOX0);
-        ssx3_ee::s09::f_002e5da0__generated(c);
-    }
     fn new_update(c: &mut Cpu) {
         a_snowfall_update(c);
     }
@@ -1207,7 +1165,7 @@ mod tests {
     #[test]
     fn snowfall_update_boundary() {
         arm();
-        fakes::boundary(old_update, new_update, 128, &|c, seed| {
+        fakes::boundary(new_update, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_UPDATE);
             put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
             put32(c, APP + 0x84, GAME);
@@ -1263,12 +1221,6 @@ mod tests {
     // floats), fog flag zero and nonzero, state top at both mod-8 alignments, positive and
     // negative vtable deltas; view-matrix virtual call through FAKE; wrap/render journalled.
 
-    fn old_render(c: &mut Cpu) {
-        release_snow(c, RENDER_SELF, RENDER_BOX0);
-        ssx3_ee::s09::f_002e6008__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(F + 0x80, v);
-    }
     fn new_render(c: &mut Cpu) {
         a_snow_fall_render(c);
         let v = c.g[V0][0];
@@ -1278,7 +1230,7 @@ mod tests {
     #[test]
     fn snow_fall_render_boundary() {
         arm();
-        fakes::boundary(old_render, new_render, 128, &|c, seed| {
+        fakes::boundary(new_render, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_RENDER);
             let disable = if seed % 16 == 0 {
                 [1u32, 0x8000_0000, 0xffff_ffff][((seed / 16) % 3) as usize]
@@ -1373,9 +1325,6 @@ mod tests {
     // negative/zero/edge float inputs; vtable deltas; unwinds in the occlusion call and in either
     // projection call. The projector's out vectors are the lent stack buffers the fakes fill.
 
-    fn old_project(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e2b00__generated(c);
-    }
     fn new_project(c: &mut Cpu) {
         a_lens_fx_project_source(c);
     }
@@ -1396,7 +1345,7 @@ mod tests {
 
     fn project_source_boundary(typed: fn(&mut Cpu)) {
         arm();
-        fakes::boundary(old_project, typed, 256, &|c, seed| {
+        fakes::boundary(typed, 256, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_PROJECT);
             put32(c, GAME_GP + LENS_CAMERA_GP, PS_CAM);
             put32(c, PS_CAM + CAM_PROJECTOR_VT, PS_VT);
@@ -1484,11 +1433,6 @@ mod tests {
     // (query result stored) and miss (source element copied); an unwind at one call index.
     // The final `v0` is compared (it is the callee-visible result of the old body).
 
-    fn old_visibility(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e3130__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT_V0, v);
-    }
     fn new_visibility(c: &mut Cpu) {
         a_lens_fx_update_source_visibility(c);
         let v = c.g[V0][0];
@@ -1548,7 +1492,7 @@ mod tests {
 
     fn visibility_boundary(typed: fn(&mut Cpu), views: u32) {
         arm();
-        fakes::boundary(old_visibility, typed, 256, &|c, seed| {
+        fakes::boundary(typed, 256, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_VISIBILITY);
             let this = PS_LENS;
             fill(c, &mut r, TARGETS, 0x420);

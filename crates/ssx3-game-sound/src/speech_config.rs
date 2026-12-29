@@ -307,9 +307,8 @@ mod tests {
     use crate::config_fakes::{self, FREE, LOAD, NEW, PARSER, PATH_SIZE, Text, buffer, disc_file};
     use crate::difftest::{GAME_GP, Rng, fill};
     use crate::driver_fakes::{
-        BASE, Returns, Row, Script, check_folded, pick, pointer, rand64, record, run_alone, saw,
+        BASE, Row, Script, check_folded, pick, pointer, rand64, record, run_alone, saw,
     };
-    use crate::ssx3_ee::s08::*;
 
     const SPEECH: u32 = BASE + 0x1000;
     /// The path that is lent to `load_events`, and a section's name.
@@ -427,9 +426,15 @@ mod tests {
         });
     }
 
+    /// The format of the event table's path, which the game's `sprintf` reads.
+    const EVENT_PATH_FORMAT: u32 = 0x0048_32c0;
+
     fn events_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         let base = pick(r, &BASES);
         speech(c, r, s, base);
+        // The synthetic image has hash bytes there: the directory, then the typed code's file.
+        let format = format!("%s{}", std::str::from_utf8(EVENT_FILE).expect("a name"));
+        crate::difftest::put_c_str(c, EVENT_PATH_FORMAT, &format);
         c.bus.write32(SPEECH + LOADED, r.next_u32() % 3);
         let headers = seed % 3 != 0;
         // A file of its own with the events.
@@ -461,9 +466,7 @@ mod tests {
 
     const LOAD_EVENTS: Row = Row {
         entry: 0x002a_fd40,
-        old: f_002afd40__generated,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 800,
         unwind_seeds: 80,
         fixture: events_fixture,
@@ -612,9 +615,7 @@ mod tests {
 
     const LOAD_CONFIGURATION: Row = Row {
         entry: 0x002b_0088,
-        old: f_002b0088__generated,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 800,
         unwind_seeds: 60,
         fixture: configuration_fixture,
@@ -738,7 +739,6 @@ mod tests {
         let mut run = run_alone(
             Row {
                 entry: 0x002a_f960,
-                old: f_002af960__generated,
                 table: crate::bankmonitor_7::TYPED,
                 fixture,
                 ..LOAD_EVENTS

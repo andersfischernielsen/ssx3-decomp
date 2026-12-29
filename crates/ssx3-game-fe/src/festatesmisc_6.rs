@@ -2009,12 +2009,10 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use crate::ui_boundaries::str_hash;
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::wscript_state::WScriptMan;
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 6).
     const DATA: u32 = 0x0174_0000;
@@ -2140,7 +2138,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -2148,7 +2146,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -3254,17 +3252,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -3291,7 +3284,7 @@ mod tests {
     boundary_test!(
         trophy_init_boundary,
         0x001d_4368,
-        ee::s04::f_001d4368__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_init_a,
         32,
         |c, seed, _rng| {
@@ -3310,7 +3303,7 @@ mod tests {
     boundary_test!(
         trophy_on_activate_boundary,
         0x001d_43d0,
-        ee::s04::f_001d43d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_on_activate_a,
         8
     );
@@ -3318,7 +3311,7 @@ mod tests {
     boundary_test!(
         trophy_update_boundary,
         0x001d_4760,
-        ee::s04::f_001d4760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_update_a,
         16,
         |c, seed, _rng| {
@@ -3345,7 +3338,7 @@ mod tests {
     boundary_test!(
         trophy_show_info_boundary,
         0x001d_4890,
-        ee::s04::f_001d4890__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_show_info_a,
         32,
         |c, seed, rng| {
@@ -3389,7 +3382,7 @@ mod tests {
     boundary_test!(
         trophy_show_image_boundary,
         0x001d_47a0,
-        ee::s04::f_001d47a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_show_image_a,
         32,
         |c, seed, rng| {
@@ -3429,7 +3422,7 @@ mod tests {
     boundary_test!(
         trophy_load_textures_boundary,
         0x001d_4a20,
-        ee::s04::f_001d4a20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_load_textures_a,
         32,
         |c, seed, rng| {
@@ -3456,7 +3449,7 @@ mod tests {
     boundary_test!(
         trophy_ctor_boundary,
         0x001d_4268,
-        ee::s04::f_001d4268__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_ctor_a,
         32,
         |c, seed, _rng| {
@@ -3500,7 +3493,7 @@ mod tests {
     boundary_test!(
         trophy_query_reward_boundary,
         0x001c_ed90,
-        ee::s04::f_001ced90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         trophy_query_reward_a,
         32,
         |c, seed, _rng| {
@@ -3520,7 +3513,7 @@ mod tests {
     boundary_test!(
         memcard_ctor_2_boundary,
         0x001d_5330,
-        ee::s04::f_001d5330__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         memcard_ctor_2_a,
         24,
         |c, seed, _rng| {
@@ -3534,7 +3527,7 @@ mod tests {
     boundary_test!(
         memcard_ctor_boundary,
         0x001d_53b0,
-        ee::s04::f_001d53b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         memcard_ctor_a,
         24,
         |c, seed, _rng| {
@@ -3547,7 +3540,7 @@ mod tests {
     boundary_test!(
         memcard_dtor_boundary,
         0x001d_5428,
-        ee::s04::f_001d5428__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         memcard_dtor_a,
         24,
         |c, seed, _rng| {
@@ -3579,7 +3572,7 @@ mod tests {
     boundary_test!(
         memcard_shutdown_boundary,
         0x001d_58b8,
-        ee::s04::f_001d58b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         memcard_shutdown_a,
         32,
         |c, seed, _rng| {
@@ -3634,7 +3627,7 @@ mod tests {
     boundary_test!(
         overlay_shutdown_boundary,
         0x0020_a430,
-        ee::s05::f_0020a430__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         overlay_shutdown_a,
         32,
         |c, seed, _rng| overlay_fixture(c, seed)
@@ -3643,7 +3636,7 @@ mod tests {
     boundary_test!(
         pause_freeride_shutdown_boundary,
         0x001f_88e8,
-        ee::s04::f_001f88e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         pause_freeride_shutdown_a,
         8
     );
@@ -3651,7 +3644,7 @@ mod tests {
     boundary_test!(
         overlay_on_widget_action_boundary,
         0x0020_a6a8,
-        ee::s05::f_0020a6a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         overlay_on_widget_action_a,
         32,
         |c, seed, _rng| {
@@ -3674,7 +3667,7 @@ mod tests {
     boundary_test!(
         overlay_play_object_anim_boundary,
         0x0020_a6f0,
-        ee::s05::f_0020a6f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         overlay_play_object_anim_a,
         32,
         |c, seed, _rng| {
@@ -3697,7 +3690,7 @@ mod tests {
     boundary_test!(
         game_ui_results_screen_id_boundary,
         0x0020_a8b0,
-        ee::s05::f_0020a8b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         game_ui_results_screen_id_a,
         32,
         |c, seed, _rng| {
@@ -3751,7 +3744,7 @@ mod tests {
     boundary_test!(
         game_ui_is_replay_menu_open_boundary,
         0x0020_cb58,
-        ee::s05::f_0020cb58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         game_ui_is_replay_menu_open_a,
         32,
         |c, seed, _rng| lookup_fixture(c, seed)
@@ -3760,7 +3753,7 @@ mod tests {
     boundary_test!(
         game_ui_is_pause_menu_open_boundary,
         0x0020_cba0,
-        ee::s05::f_0020cba0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         game_ui_is_pause_menu_open_a,
         32,
         |c, seed, _rng| lookup_fixture(c, seed)
@@ -3785,7 +3778,7 @@ mod tests {
     boundary_test!(
         game_ui_can_open_pause_menu_boundary,
         0x0020_cbe8,
-        ee::s05::f_0020cbe8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         game_ui_can_open_pause_menu_a,
         32,
         |c, seed, _rng| {
@@ -3824,7 +3817,7 @@ mod tests {
     boundary_test!(
         game_ui_open_finish_screen_boundary,
         0x0020_cc60,
-        ee::s05::f_0020cc60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         game_ui_open_finish_screen_a,
         32,
         |c, seed, _rng| {
@@ -3866,7 +3859,7 @@ mod tests {
     boundary_test!(
         game_ui_open_pause_menu_boundary,
         0x0020_ca10,
-        ee::s05::f_0020ca10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         game_ui_open_pause_menu_a,
         32,
         |c, seed, _rng| {
@@ -3911,7 +3904,7 @@ mod tests {
     boundary_test!(
         game_ui_update_boundary,
         0x0020_cfd0,
-        ee::s05::f_0020cfd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         game_ui_update_a,
         32,
         |c, seed, _rng| {
@@ -3985,7 +3978,7 @@ mod tests {
     boundary_test!(
         game_ui_open_screen_for_state_boundary,
         0x0020_a8f8,
-        ee::s05::f_0020a8f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         game_ui_open_screen_for_state_a,
         32,
         |c, seed, _rng| {
@@ -4097,7 +4090,7 @@ mod tests {
     boundary_test!(
         bc_fail_on_widget_action_boundary,
         0x001f_7800,
-        ee::s04::f_001f7800__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         bc_fail_on_widget_action_a,
         32,
         |c, seed, rng| {
@@ -4141,11 +4134,15 @@ mod tests {
     boundary_test!(
         pause_freeride_on_activate_boundary,
         0x001f_85c0,
-        ee::s04::f_001f85c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         pause_freeride_on_activate_a,
         32,
         |c, seed, rng| {
             let (rows, busy, empties) = ACTIVATE_CASES[seed as usize % ACTIVATE_CASES.len()];
+            // The row-name format of the old body's `sprintf` and its C library state: on hash
+            // words it overflows the stack buffer onto the saved return address.
+            difftest::c_library(c);
+            difftest::put_c_str(c, 0x004a_2138, "%d");
             c.bus.write32(THIS + PF_ITEM_COUNT, rows);
             c.bus.write32(THIS + PF_GROUP, SCREEN_OBJ);
             c.bus.write8(GAME_GP.wrapping_sub(0xc88), busy);
@@ -4200,7 +4197,7 @@ mod tests {
     boundary_test!(
         pause_freeride_update_boundary,
         0x001f_8728,
-        ee::s04::f_001f8728__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         pause_freeride_update_a,
         32,
         |c, seed, rng| {
@@ -4267,7 +4264,7 @@ mod tests {
     boundary_test!(
         game_ui_handle_menu_result_boundary,
         0x0020_ccf8,
-        ee::s05::f_0020ccf8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         game_ui_handle_menu_result_a,
         32,
         |c, seed, rng| {
@@ -4320,7 +4317,7 @@ mod tests {
     boundary_test!(
         pause_freeride_init_boundary,
         0x001f_8168,
-        ee::s04::f_001f8168__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         pause_freeride_init_a,
         32,
         |c, seed, _rng| {

@@ -230,9 +230,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
     const GATE: u32 = DATA + 0x4ea0;
@@ -264,7 +262,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -275,7 +273,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -308,7 +306,7 @@ mod tests {
         sf_azimuth s09 OVERRIDE_002EE0B8 f_002ee0b8__generated |c| angle_answer(c, 0x002e_e0b8, 0);
         sf_elevation s09 OVERRIDE_002EE070 f_002ee070__generated |c| angle_answer(c, 0x002e_e070, 1);
         // The owned `sin_cos` core replaces the old body's two calls: run it for real, unrecorded.
-        sf_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| fakes::fold(c, ssx3_ee::s10::f_0031be50__generated);
+        sf_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         sf_off_screen s09 OVERRIDE_002EE100 f_002ee100__generated |c| {
             let sun = c.g[A1][0] as u32;
             journal_sun(c, 0, sun);
@@ -438,10 +436,6 @@ mod tests {
         };
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f4db8__generated(c);
-    }
-
     fn new(c: &mut Cpu) {
         a_lens_fx_update_sun_position(c);
     }
@@ -459,7 +453,7 @@ mod tests {
     /// the edge minus 16 or leaving it; both slot deltas of either sign.
     #[test]
     fn lens_fx_update_sun_position_boundary() {
-        fakes::boundary_mapped(old, new, 300, &setup, map, &[]);
+        fakes::boundary_mapped(new, 300, &setup, map, &[]);
     }
 
     #[test]
@@ -469,6 +463,6 @@ mod tests {
             adopt_stale::<LensFx>(c, CAM);
             new(c);
         };
-        fakes::boundary_mapped(old, live, 300, &setup, map, &[]);
+        fakes::boundary_mapped(live, 300, &setup, map, &[]);
     }
 }

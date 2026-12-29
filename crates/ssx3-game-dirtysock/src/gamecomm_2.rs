@@ -1079,7 +1079,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1135,7 +1134,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1221,97 +1220,92 @@ mod tests {
     /// `proto_ping_reply` core: the old body runs it for real, its calls are not compared.
     fn fake_3e7500(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_3e7500),
-                ssx3_ee::s14::f_003e7500__generated,
-            );
+            return fall_back(c, prev_cell(fake_3e7500));
         }
-        fakes::fold(c, ssx3_ee::s14::f_003e7500__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002579C8),
+                0x0025_79c8,
                 fake_2579c8,
                 prev_cell(fake_2579c8),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255E40),
+                0x0025_5e40,
                 fake_255e40,
                 prev_cell(fake_255e40),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257678),
+                0x0025_7678,
                 fake_257678,
                 prev_cell(fake_257678),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002578F8),
+                0x0025_78f8,
                 fake_2578f8,
                 prev_cell(fake_2578f8),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266DF8),
+                0x0026_6df8,
                 fake_266df8,
                 prev_cell(fake_266df8),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258CB0),
+                0x0025_8cb0,
                 fake_258cb0,
                 prev_cell(fake_258cb0),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FA88),
+                0x0039_fa88,
                 fake_39fa88,
                 prev_cell(fake_39fa88),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0020AB50),
+                0x0020_ab50,
                 fake_20ab50,
                 prev_cell(fake_20ab50),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257CD8),
+                0x0025_7cd8,
                 fake_257cd8,
                 prev_cell(fake_257cd8),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
+                0x003e_6574,
                 fake_3e6574,
                 prev_cell(fake_3e6574),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002581B8),
+                0x0025_81b8,
                 fake_2581b8,
                 prev_cell(fake_2581b8),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258870),
+                0x0025_8870,
                 fake_258870,
                 prev_cell(fake_258870),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258188),
+                0x0025_8188,
                 fake_258188,
                 prev_cell(fake_258188),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255DC0),
+                0x0025_5dc0,
                 fake_255dc0,
                 prev_cell(fake_255dc0),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_317e50,
                 prev_cell(fake_317e50),
             );
             macro_rules! hook_all {
                 ($($slot:path, $fake:ident;)*) => {
-                    $(hook(addr_of_mut!($slot), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));)*
                 };
             }
             hook_all! {
@@ -1398,7 +1392,6 @@ mod tests {
     #[test]
     fn reset_race_sync_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00257610__generated,
             a_reset_race_sync,
             SEEDS,
             &reset_fixture,
@@ -1467,7 +1460,6 @@ mod tests {
     #[test]
     fn latch_result_flags_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00257678__generated,
             a_latch_result_flags,
             SEEDS,
             &latch_fixture,
@@ -1507,7 +1499,6 @@ mod tests {
     #[test]
     fn tick_countdowns_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00257750__generated,
             a_tick_countdowns,
             TICK_SEEDS,
             &tick_fixture,
@@ -1593,12 +1584,7 @@ mod tests {
     // latch+end).
     #[test]
     fn check_connection_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002577c8__generated,
-            a_check_connection,
-            SEEDS,
-            &check_connection_fixture,
-        );
+        fakes::boundary(a_check_connection, SEEDS, &check_connection_fixture);
     }
 
     // --- cGameComm_EndSession. -----------------------------------------------------------------
@@ -1655,12 +1641,7 @@ mod tests {
     // path storing abort reason 4 when the race manager is set; host pointer zero/nonzero.
     #[test]
     fn end_session_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002578f8__generated,
-            a_end_session,
-            SEEDS,
-            &end_session_fixture,
-        );
+        fakes::boundary(a_end_session, SEEDS, &end_session_fixture);
     }
 
     // --- cGameComm_TickQuitCountdown. ----------------------------------------------------------
@@ -1726,12 +1707,7 @@ mod tests {
     // positive (3/5) vs zero (1) opening the screen and writing the quit table / saved word.
     #[test]
     fn tick_quit_countdown_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002579c8__generated,
-            a_tick_quit_countdown,
-            SEEDS,
-            &tick_quit_fixture,
-        );
+        fakes::boundary(a_tick_quit_countdown, SEEDS, &tick_quit_fixture);
     }
 
     // --- cGameComm_PopPacket. ------------------------------------------------------------------
@@ -1802,12 +1778,7 @@ mod tests {
     // ring flag == 0 vs kept nonzero; link timeout <=0 vs positive rearm.
     #[test]
     fn pop_packet_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00257bd8__generated,
-            a_pop_packet,
-            SEEDS,
-            &pop_packet_fixture,
-        );
+        fakes::boundary(a_pop_packet, SEEDS, &pop_packet_fixture);
     }
 
     // --- cGameComm_ReceivePackets. -------------------------------------------------------------
@@ -1858,12 +1829,7 @@ mod tests {
     // normal enqueue; negative head (signed-remainder slot), one-deep ring, repeated drain.
     #[test]
     fn receive_packets_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00257cd8__generated,
-            a_receive_packets,
-            SEEDS,
-            &receive_packets_fixture,
-        );
+        fakes::boundary(a_receive_packets, SEEDS, &receive_packets_fixture);
     }
 
     // --- cGameComm_Update. ---------------------------------------------------------------------
@@ -2048,13 +2014,6 @@ mod tests {
 
     #[test]
     fn update_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s06::f_002570d8__generated,
-            a_update,
-            816,
-            &update_fixture,
-            update_map,
-            &[],
-        );
+        fakes::boundary_mapped(a_update, 816, &update_fixture, update_map, &[]);
     }
 }

@@ -376,11 +376,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x2580;
     const MAGIC: u32 = 0x5e20_0049;
@@ -431,7 +429,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $body:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 $body(c);
             }
@@ -555,66 +553,30 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
+        hook(0x0028_7700, fake_set_channel, prev_cell(fake_set_channel));
+        hook(0x0028_75d0, fake_set_arcade, prev_cell(fake_set_arcade));
+        hook(0x0028_f730, fake_unload, prev_cell(fake_unload));
         hook(
-            addr_of_mut!(ee::s07::OVERRIDE_00287700),
-            fake_set_channel,
-            prev_cell(fake_set_channel),
-        );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_002875D0),
-            fake_set_arcade,
-            prev_cell(fake_set_arcade),
-        );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_0028F730),
-            fake_unload,
-            prev_cell(fake_unload),
-        );
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B5A60),
+            0x003b_5a60,
             fake_remove_userdata,
             prev_cell(fake_remove_userdata),
         );
         hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B0DA0),
+            0x002b_0da0,
             fake_speech_shutdown,
             prev_cell(fake_speech_shutdown),
         );
+        hook(0x003d_edc0, fake_delbigsync, prev_cell(fake_delbigsync));
+        hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
         hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003DEDC0),
-            fake_delbigsync,
-            prev_cell(fake_delbigsync),
-        );
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E98),
-            fake_mem_free,
-            prev_cell(fake_mem_free),
-        );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002AB478),
+            0x002a_b478,
             fake_controller_dtor,
             prev_cell(fake_controller_dtor),
         );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002AA648),
-            fake_stream_dtor,
-            prev_cell(fake_stream_dtor),
-        );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_0028BB10),
-            fake_bankman_dtor,
-            prev_cell(fake_bankman_dtor),
-        );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002ADEE8),
-            fake_monitor_dtor,
-            prev_cell(fake_monitor_dtor),
-        );
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
+        hook(0x002a_a648, fake_stream_dtor, prev_cell(fake_stream_dtor));
+        hook(0x0028_bb10, fake_bankman_dtor, prev_cell(fake_bankman_dtor));
+        hook(0x002a_dee8, fake_monitor_dtor, prev_cell(fake_monitor_dtor));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -626,7 +588,6 @@ mod tests {
         // .lit4 slots per preset); mode >= 6, low-word 0..5 with high bits set, and 0xffff...
         // (whole-64 check: only mPreset stored, no calls).
         fakes::boundary_mapped(
-            ee::s07::f_00288f60__generated,
             a_set_debug_mode,
             72,
             &|c, seed| {
@@ -700,7 +661,6 @@ mod tests {
         // FILESYS_delbigsync); history array zero/nonzero (free call); flags bit 1 (virtual base
         // destructors, each with a0 from the current chain), flags bit 0 (operator delete).
         fakes::boundary_mapped(
-            ee::s07::f_00285210__generated,
             a_dtor,
             60,
             &|c, seed| {
@@ -774,7 +734,6 @@ mod tests {
         // No branches: one indirect call with this+0x118+lh(obj+0x20) and a1=1 for positive,
         // negative and wrap-around short deltas; f12/f13 untouched.
         fakes::boundary_mapped(
-            ee::s07::f_002861d0__generated,
             a_set_music_event1,
             32,
             &|c, seed| {

@@ -206,12 +206,8 @@ there; `f` runs the previous body with `hooks::call_prev(c, addr)`. This is the
 chain `difftest::fakes::hook` and `fall_back` already use in the tests, made a
 public API. It fails (does not panic) when the address has no slot.
 
-**Reach.** Only addresses in `overrides.txt` have a slot (7,438 of 13,306
-symbols at 2026-11-22). Every ported function has one, so the reach grows with
-the port and ends up covering everything. Until then
-`crates/ssx3-game/hookable.txt` lists addresses that always get a slot;
-plugins ask for additions by pull request, and a plugin's CI checks that its
-addresses are slotted.
+**Reach.** Every ported function has a slot, which is every function (the
+override list and `hookable.txt` are gone with the generated code).
 
 **Typed extension points** come as functions are ported natively (event start
 and finish, race rules, the peak and event lists, roster, audio banks); a

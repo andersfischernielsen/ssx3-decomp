@@ -408,7 +408,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -417,7 +417,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -427,20 +427,20 @@ mod tests {
         // `Math_SinCos` runs real code on the old side; the typed side uses the pure core, so the
         // call is folded away (neither the entry nor anything inside is compared).
         fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
-            fakes::fold(c, ssx3_ee::s10::f_0031be50__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         // The bounds getters run real code, but their own entry is not compared (the typed side
         // calls the value core; the `Vec3_MaxComponent` call inside is compared).
         fake_sphere_bounds s02 OVERRIDE_001721C0 f_001721c0__generated |c| {
             let _ = ssx3_ee_rt::prof::trace::pop_last();
-            ssx3_ee::s02::f_001721c0__generated(c)
+            ssx3_game_base::difftest::fakes::deleted_body(c)
         };
         fake_box_bounds s02 OVERRIDE_00172840 f_00172840__generated |c| {
             let _ = ssx3_ee_rt::prof::trace::pop_last();
-            ssx3_ee::s02::f_00172840__generated(c)
+            ssx3_game_base::difftest::fakes::deleted_body(c)
         };
         fake_spatial_key s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
-            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         // `SpatialHash_Remove`: journals node, list, item, the whole `t0` (the root) and the
         // four key words the lent buffer holds.
@@ -475,14 +475,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// gated on, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -656,12 +650,7 @@ mod tests {
     /// calls' stale `f13` chain is compared.
     #[test]
     fn camera_line_bound_obj_clamp_point_boundary() {
-        run(
-            ssx3_ee::s02::f_0016fbb8__generated,
-            a_camera_line_bound_obj_clamp_point,
-            ENTRY_CLAMP,
-            &fix_clamp,
-        );
+        run(a_camera_line_bound_obj_clamp_point, ENTRY_CLAMP, &fix_clamp);
     }
 
     /// Reached: count 0 / negative (no loop) and 1..3 triggers; all eight key sign combinations
@@ -676,7 +665,6 @@ mod tests {
     #[test]
     fn camera_trigger_man_remove_trigger_regions_boundary() {
         run(
-            ssx3_ee::s02::f_0016ca18__generated,
             a_camera_trigger_man_remove_trigger_regions,
             ENTRY_REMOVE,
             &fix_remove,

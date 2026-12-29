@@ -902,7 +902,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -986,7 +985,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -995,7 +994,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1054,12 +1053,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1069,10 +1063,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1083,16 +1074,11 @@ mod tests {
     // Branches: element-array pointer null (no free) vs non-null (EA_MemFree call); whole high
     // bits in self/flags forwarded to the unregister and base-destructor calls.
 
-    pair_void!(
-        old_float_rail_v01,
-        new_float_rail_v01,
-        ssx3_ee::s11::f_003490b0__generated,
-        a_float_rail_v01
-    );
+    pair_void!(new_float_rail_v01, a_float_rail_v01);
 
     #[test]
     fn float_rail_v01_boundary() {
-        fakes::boundary(old_float_rail_v01, new_float_rail_v01, 32, &|c, seed| {
+        fakes::boundary(new_float_rail_v01, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_90b0);
             let this = DATA + 0x20000;
             let elems = DATA + 0x21000;
@@ -1105,16 +1091,11 @@ mod tests {
         });
     }
 
-    pair_void!(
-        old_spring_rail_v01,
-        new_spring_rail_v01,
-        ssx3_ee::s11::f_00349eb8__generated,
-        a_spring_rail_v01
-    );
+    pair_void!(new_spring_rail_v01, a_spring_rail_v01);
 
     #[test]
     fn spring_rail_v01_boundary() {
-        fakes::boundary(old_spring_rail_v01, new_spring_rail_v01, 32, &|c, seed| {
+        fakes::boundary(new_spring_rail_v01, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_9eb8);
             let this = DATA + 0x20000;
             let elems = DATA + 0x21000;
@@ -1132,17 +1113,11 @@ mod tests {
     // six min/max compares taken and not taken across the edge-float fixtures; no calls.
     // The old loop's event back-edge is not reached at 60 Hz.
 
-    pair_void!(
-        old_float_rail_v50,
-        new_float_rail_v50,
-        ssx3_ee::s11::f_00349110__generated,
-        a_float_rail_v50
-    );
+    pair_void!(new_float_rail_v50, a_float_rail_v50);
 
     #[test]
     fn float_rail_v50_boundary() {
         fakes::boundary_mapped(
-            old_float_rail_v50,
             new_float_rail_v50,
             64,
             &|c, seed| {
@@ -1168,17 +1143,11 @@ mod tests {
         );
     }
 
-    pair_void!(
-        old_spring_rail_v50,
-        new_spring_rail_v50,
-        ssx3_ee::s11::f_00349f18__generated,
-        a_spring_rail_v50
-    );
+    pair_void!(new_spring_rail_v50, a_spring_rail_v50);
 
     #[test]
     fn spring_rail_v50_boundary() {
         fakes::boundary_mapped(
-            old_spring_rail_v50,
             new_spring_rail_v50,
             64,
             &|c, seed| {
@@ -1208,17 +1177,11 @@ mod tests {
     // Leaf. Branches: node index negative (early return, no writes) vs 0..3 (both element
     // positions updated); blend t covering 0, fractional and 1.
 
-    pair_void!(
-        old_float_rail_apply_impulse,
-        new_float_rail_apply_impulse,
-        ssx3_ee::s11::f_00349798__generated,
-        a_float_rail_apply_impulse
-    );
+    pair_void!(new_float_rail_apply_impulse, a_float_rail_apply_impulse);
 
     #[test]
     fn float_rail_apply_impulse_boundary() {
         fakes::boundary_mapped(
-            old_float_rail_apply_impulse,
             new_float_rail_apply_impulse,
             48,
             &|c, seed| {
@@ -1264,16 +1227,13 @@ mod tests {
     // velocities into node+0x20); t values covering 0, fractional and 1.
 
     pair_void!(
-        old_float_rail_get_contact_velocity,
         new_float_rail_get_contact_velocity,
-        ssx3_ee::s11::f_00349840__generated,
         a_float_rail_get_contact_velocity
     );
 
     #[test]
     fn float_rail_get_contact_velocity_boundary() {
         fakes::boundary_mapped(
-            old_float_rail_get_contact_velocity,
             new_float_rail_get_contact_velocity,
             48,
             &|c, seed| {
@@ -1317,16 +1277,11 @@ mod tests {
     // with signed deltas (0, +, -, 0x7ffc, -0x8000, random aligned) and counts 0..7 (including
     // zero and wrap-sized products for the variable block).
 
-    pair_void!(
-        old_float_rail_save,
-        new_float_rail_save,
-        ssx3_ee::s11::f_00349ad0__generated,
-        a_float_rail_save
-    );
+    pair_void!(new_float_rail_save, a_float_rail_save);
 
     #[test]
     fn float_rail_save_boundary() {
-        fakes::boundary(old_float_rail_save, new_float_rail_save, 48, &|c, seed| {
+        fakes::boundary(new_float_rail_save, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_9ad0);
             let this = DATA + 0x20000;
             let stream = DATA + 0x22000;
@@ -1354,46 +1309,36 @@ mod tests {
         });
     }
 
-    pair_void!(
-        old_spring_rail_save,
-        new_spring_rail_save,
-        ssx3_ee::s11::f_0034ac10__generated,
-        a_spring_rail_save
-    );
+    pair_void!(new_spring_rail_save, a_spring_rail_save);
 
     #[test]
     fn spring_rail_save_boundary() {
-        fakes::boundary(
-            old_spring_rail_save,
-            new_spring_rail_save,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0034_ac10);
-                let this = DATA + 0x20000;
-                let stream = DATA + 0x22000;
-                let vt = DATA + 0x23000;
-                let elems = DATA + 0x24000;
-                fill(c, &mut r, this, 0x100 / 4);
-                fill(c, &mut r, stream, 0x20 / 4);
-                fill(c, &mut r, vt, 0x20 / 4);
-                put32(c, stream, vt);
-                c.bus
-                    .write16(vt + STREAM_SLOT_DELTA, delta_for(seed, &mut r) as u16);
-                put32(c, vt + STREAM_SLOT_FN, FAKE);
-                let count = match seed % 5 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 3,
-                    _ => (r.next_u32() % 8) as u32,
-                };
-                put32(c, this + RAIL_COUNT, count);
-                put32(c, this + RAIL_ELEMS, elems);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_spring_rail_save, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0034_ac10);
+            let this = DATA + 0x20000;
+            let stream = DATA + 0x22000;
+            let vt = DATA + 0x23000;
+            let elems = DATA + 0x24000;
+            fill(c, &mut r, this, 0x100 / 4);
+            fill(c, &mut r, stream, 0x20 / 4);
+            fill(c, &mut r, vt, 0x20 / 4);
+            put32(c, stream, vt);
+            c.bus
+                .write16(vt + STREAM_SLOT_DELTA, delta_for(seed, &mut r) as u16);
+            put32(c, vt + STREAM_SLOT_FN, FAKE);
+            let count = match seed % 5 {
+                0 => 0u32,
+                1 => 1,
+                2 => 3,
+                _ => (r.next_u32() % 8) as u32,
+            };
+            put32(c, this + RAIL_COUNT, count);
+            put32(c, this + RAIL_ELEMS, elems);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- SpringRail_ApplyImpulse. -----------------------------------------------------------
@@ -1401,17 +1346,11 @@ mod tests {
     // (early return), zero (loop skipped) and 1..3 (loop over elements); element lengths zero,
     // tiny, medium and huge exercise all VU/FPU paths. Event back-edge not reached at 60 Hz.
 
-    pair_void!(
-        old_spring_rail_apply_impulse,
-        new_spring_rail_apply_impulse,
-        ssx3_ee::s11::f_0034a568__generated,
-        a_spring_rail_apply_impulse
-    );
+    pair_void!(new_spring_rail_apply_impulse, a_spring_rail_apply_impulse);
 
     #[test]
     fn spring_rail_apply_impulse_boundary() {
         fakes::boundary_mapped(
-            old_spring_rail_apply_impulse,
             new_spring_rail_apply_impulse,
             64,
             &|c, seed| {
@@ -1459,17 +1398,11 @@ mod tests {
     // overlaps src (`out == src` and `out == src + 0x10`) to pin the load/store order. Returns
     // the whole incoming out pointer.
 
-    pair_u64!(
-        old_flag_read_params,
-        new_flag_read_params,
-        ssx3_ee::s11::f_0034ac88__generated,
-        a_flag_read_params
-    );
+    pair_u64!(new_flag_read_params, a_flag_read_params);
 
     #[test]
     fn flag_read_params_boundary() {
         fakes::boundary_mapped(
-            old_flag_read_params,
             new_flag_read_params,
             64,
             &|c, seed| {
@@ -1518,16 +1451,11 @@ mod tests {
     // the frame descriptor, whole manager return forwarded to AddFlag, whole self returned.
     // The real generated Flag_ReadParams runs on both sides (descriptor producer).
 
-    pair_u64!(
-        old_flag_ctor,
-        new_flag_ctor,
-        ssx3_ee::s11::f_0034add8__generated,
-        a_flag_ctor
-    );
+    pair_u64!(new_flag_ctor, a_flag_ctor);
 
     #[test]
     fn flag_ctor_boundary() {
-        fakes::boundary(old_flag_ctor, new_flag_ctor, 48, &|c, seed| {
+        fakes::boundary(new_flag_ctor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_add8);
             let this = DATA + 0x20000;
             let node = DATA + 0x21000;
@@ -1561,16 +1489,11 @@ mod tests {
     // Straight line (no branches): instance-node constructor call with whole lanes, vtable
     // store, whole self returned.
 
-    pair_u64!(
-        old_flag_ctor_2,
-        new_flag_ctor_2,
-        ssx3_ee::s11::f_0034ae68__generated,
-        a_flag_ctor_2
-    );
+    pair_u64!(new_flag_ctor_2, a_flag_ctor_2);
 
     #[test]
     fn flag_ctor_2_boundary() {
-        fakes::boundary(old_flag_ctor_2, new_flag_ctor_2, 32, &|c, seed| {
+        fakes::boundary(new_flag_ctor_2, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_ae68);
             let this = DATA + 0x20000;
             fill(c, &mut r, this, 0x80 / 4);
@@ -1584,17 +1507,11 @@ mod tests {
     // --- cFlagManager_GroupInitKey. ---------------------------------------------------------
     // Leaf. No branches: clears +0x5c then +0x58 = -1 (low 32 stored); returns whole incoming self.
 
-    pair_u64!(
-        old_group_init_key,
-        new_group_init_key,
-        ssx3_ee::s11::f_0034af20__generated,
-        a_c_flag_manager_group_init_key
-    );
+    pair_u64!(new_group_init_key, a_c_flag_manager_group_init_key);
 
     #[test]
     fn c_flag_manager_group_init_key_boundary() {
         fakes::boundary_mapped(
-            old_group_init_key,
             new_group_init_key,
             32,
             &|c, seed| {
@@ -1615,16 +1532,11 @@ mod tests {
     // Branches: counter values producing wrapping/keep (`v1 < 2`) vs clear-to-zero; the 60-slot
     // clear loop runs its full extent; whole self returned.
 
-    pair_u64!(
-        old_group_ctor,
-        new_group_ctor,
-        ssx3_ee::s11::f_0034af38__generated,
-        a_c_flag_manager_group_ctor
-    );
+    pair_u64!(new_group_ctor, a_c_flag_manager_group_ctor);
 
     #[test]
     fn c_flag_manager_group_ctor_boundary() {
-        fakes::boundary(old_group_ctor, new_group_ctor, 40, &|c, seed| {
+        fakes::boundary(new_group_ctor, 40, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_af38);
             let this = DATA + 0x20000;
             fill(c, &mut r, this, 0x200 / 4);
@@ -1648,16 +1560,11 @@ mod tests {
     // Branches: flags bit 0 clear (no delete, v0 = 0x48fbf8) vs set (delete with this whole and
     // masked a1 = 1, v0 = delete's whole answer).
 
-    pair_u64!(
-        old_group_dtor,
-        new_group_dtor,
-        ssx3_ee::s11::f_0034afb8__generated,
-        a_c_flag_manager_group_dtor
-    );
+    pair_u64!(new_group_dtor, a_c_flag_manager_group_dtor);
 
     #[test]
     fn c_flag_manager_group_dtor_boundary() {
-        fakes::boundary(old_group_dtor, new_group_dtor, 40, &|c, seed| {
+        fakes::boundary(new_group_dtor, 40, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_afb8);
             let this = DATA + 0x20000;
             fill(c, &mut r, this, 0x200 / 4);
@@ -1681,12 +1588,7 @@ mod tests {
     // or differing in the first/last byte (-> 0). The old side's `memcmp` call is dropped
     // (the typed side compares in Rust); its fake does the real comparison.
 
-    pair_u64!(
-        old_group_matches,
-        new_group_matches,
-        ssx3_ee::s11::f_0034afe8__generated,
-        a_c_flag_manager_group_matches
-    );
+    pair_u64!(new_group_matches, a_c_flag_manager_group_matches);
 
     fn matches_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         match r[0] as u32 {
@@ -1698,7 +1600,6 @@ mod tests {
     #[test]
     fn c_flag_manager_group_matches_boundary() {
         fakes::boundary_mapped(
-            old_group_matches,
             new_group_matches,
             96,
             &|c, seed| {
@@ -1752,61 +1653,51 @@ mod tests {
     // count reaching zero (GroupFreeMesh call) or not, and a full miss loop; the matched entry
     // is replaced by the last and the old last slot cleared; whole group passed to the free.
 
-    pair_u64!(
-        old_group_remove_flag,
-        new_group_remove_flag,
-        ssx3_ee::s11::f_0034b168__generated,
-        a_c_flag_manager_group_remove_flag
-    );
+    pair_u64!(new_group_remove_flag, a_c_flag_manager_group_remove_flag);
 
     #[test]
     fn c_flag_manager_group_remove_flag_boundary() {
-        fakes::boundary(
-            old_group_remove_flag,
-            new_group_remove_flag,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0034_b168);
-                let group = DATA + 0x20000;
-                let rider = DATA + 0x21000;
-                let cell = DATA + 0x22000;
-                fill(c, &mut r, group, 0x120 / 4);
-                fill(c, &mut r, rider, 0x100 / 4);
-                fill(c, &mut r, cell, 0x20 / 4);
-                let track = r.next_u32();
-                put32(c, group + SET_TRACK, track);
-                let rider_id = (seed % 4) as u32;
-                put32(c, rider + RIDER_ID, rider_id);
-                put32(c, rider + RIDER_TRACK_PTR, cell);
-                let mode = seed % 8;
-                let same_track = mode != 5;
-                put32(c, cell, if same_track { track } else { track ^ 1 });
-                let count = match mode {
-                    0 | 4 | 6 => 1u32,
-                    1 => 0,
-                    2 => 3,
-                    3 => 0xffff_ffff,
-                    5 => 2,
-                    _ => 3,
+        fakes::boundary(new_group_remove_flag, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0034_b168);
+            let group = DATA + 0x20000;
+            let rider = DATA + 0x21000;
+            let cell = DATA + 0x22000;
+            fill(c, &mut r, group, 0x120 / 4);
+            fill(c, &mut r, rider, 0x100 / 4);
+            fill(c, &mut r, cell, 0x20 / 4);
+            let track = r.next_u32();
+            put32(c, group + SET_TRACK, track);
+            let rider_id = (seed % 4) as u32;
+            put32(c, rider + RIDER_ID, rider_id);
+            put32(c, rider + RIDER_TRACK_PTR, cell);
+            let mode = seed % 8;
+            let same_track = mode != 5;
+            put32(c, cell, if same_track { track } else { track ^ 1 });
+            let count = match mode {
+                0 | 4 | 6 => 1u32,
+                1 => 0,
+                2 => 3,
+                3 => 0xffff_ffff,
+                5 => 2,
+                _ => 3,
+            };
+            put32(c, group + SET_COUNT, count);
+            for i in 0..6u32 {
+                let m = DATA + 0x23000 + 0x100 * i;
+                fill(c, &mut r, m, 0x100 / 4);
+                put32(c, group + SET_ROSTER_94 + 4 * i, m);
+                let id = match mode {
+                    2 if i == 1 => rider_id,
+                    0 | 4 | 6 if i == 0 => rider_id,
+                    _ => rider_id ^ 1,
                 };
-                put32(c, group + SET_COUNT, count);
-                for i in 0..6u32 {
-                    let m = DATA + 0x23000 + 0x100 * i;
-                    fill(c, &mut r, m, 0x100 / 4);
-                    put32(c, group + SET_ROSTER_94 + 4 * i, m);
-                    let id = match mode {
-                        2 if i == 1 => rider_id,
-                        0 | 4 | 6 if i == 0 => rider_id,
-                        _ => rider_id ^ 1,
-                    };
-                    put32(c, m + RIDER_ID, id);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | group as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | rider as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                put32(c, m + RIDER_ID, id);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | group as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | rider as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     /// The group helpers follow a live group whose block holds other bytes, and a flush

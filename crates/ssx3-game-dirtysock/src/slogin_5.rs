@@ -816,7 +816,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -903,17 +902,17 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     if direct_unwind(c) {
                         return;
                     }
-                    fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    fall_back(c, prev_cell($name));
                 }
             )*
 
             fn hook_fallback_fakes() {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
             }
         };
     }
@@ -932,11 +931,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         if direct_unwind(c) {
             return;
@@ -956,11 +951,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         if direct_unwind(c) {
             return;
@@ -981,11 +972,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strlen),
-                ssx3_ee::s15::f_00416810__generated,
-            );
+            return fall_back(c, prev_cell(fake_strlen));
         }
         if direct_unwind(c) {
             return;
@@ -1006,21 +993,9 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook_fallback_fakes();
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
         });
     }
 
@@ -1097,21 +1072,19 @@ mod tests {
         arm(c);
     }
 
-    wrapped!(old_start_read, ssx3_ee::s14::f_003f9dc0__generated);
     wrapped!(new_start_read, a_mc_req_start_read);
-    wrapped!(old_start_write, ssx3_ee::s14::f_003f9f00__generated);
     wrapped!(new_start_write, a_mc_req_start_write);
 
     #[test]
     fn slogin_mc_start_read_boundary() {
-        fakes::boundary(old_start_read, new_start_read, 36, &|c, seed| {
+        fakes::boundary(new_start_read, 36, &|c, seed| {
             transfer_fixture(c, seed, false);
         });
     }
 
     #[test]
     fn slogin_mc_start_write_boundary() {
-        fakes::boundary(old_start_write, new_start_write, 36, &|c, seed| {
+        fakes::boundary(new_start_write, 36, &|c, seed| {
             transfer_fixture(c, seed, true);
         });
     }
@@ -1221,12 +1194,11 @@ mod tests {
         arm(c);
     }
 
-    wrapped!(old_poll, ssx3_ee::s14::f_003fa040__generated);
     wrapped!(new_poll, a_mc_req_poll);
 
     #[test]
     fn slogin_mc_poll_boundary() {
-        fakes::boundary(old_poll, new_poll, 195, &|c, seed| {
+        fakes::boundary(new_poll, 195, &|c, seed| {
             poll_fixture(c, seed);
         });
     }
@@ -1265,12 +1237,11 @@ mod tests {
         arm(c);
     }
 
-    wrapped!(old_port_slot, ssx3_ee::s14::f_003fa1d0__generated);
     wrapped!(new_port_slot, a_mc_req_get_port_slot);
 
     #[test]
     fn slogin_mc_get_port_slot_boundary() {
-        fakes::boundary(old_port_slot, new_port_slot, 128, &|c, seed| {
+        fakes::boundary(new_port_slot, 128, &|c, seed| {
             port_slot_fixture(c, seed);
         });
     }
@@ -1337,12 +1308,11 @@ mod tests {
         arm(c);
     }
 
-    wrapped!(old_set_icon, ssx3_ee::s14::f_003fa240__generated);
     wrapped!(new_set_icon, a_mc_req_set_icon_sys);
 
     #[test]
     fn slogin_mc_set_icon_sys_boundary() {
-        fakes::boundary(old_set_icon, new_set_icon, 112, &|c, seed| {
+        fakes::boundary(new_set_icon, 112, &|c, seed| {
             set_icon_sys_fixture(c, seed);
         });
     }
@@ -1361,12 +1331,11 @@ mod tests {
         arm(c);
     }
 
-    wrapped!(old_avail_wrap, ssx3_ee::s14::f_003fa360__generated);
     wrapped!(new_avail_wrap, a_mc_req_is_available_wrapper);
 
     #[test]
     fn slogin_mc_is_available_wrapper_boundary() {
-        fakes::boundary(old_avail_wrap, new_avail_wrap, 24, &|c, seed| {
+        fakes::boundary(new_avail_wrap, 24, &|c, seed| {
             is_available_fixture(c, seed);
         });
     }
@@ -1435,13 +1404,11 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    wrapped!(old_sjis, ssx3_ee::s14::f_003fa380__generated);
     wrapped!(new_sjis, a_mc_req_ascii_to_sjis);
 
     #[test]
     fn slogin_mc_ascii_to_sjis_boundary() {
         fakes::boundary_mapped(
-            old_sjis,
             new_sjis,
             114,
             &|c, seed| {
@@ -1484,12 +1451,11 @@ mod tests {
         arm(c);
     }
 
-    wrapped!(old_calc_save, ssx3_ee::s14::f_003fa6a8__generated);
     wrapped!(new_calc_save, a_mc_req_calc_save_size);
 
     #[test]
     fn slogin_mc_calc_save_size_boundary() {
-        fakes::boundary(old_calc_save, new_calc_save, 48, &|c, seed| {
+        fakes::boundary(new_calc_save, 48, &|c, seed| {
             calc_save_fixture(c, seed);
         });
     }
@@ -1510,12 +1476,11 @@ mod tests {
         arm(c);
     }
 
-    wrapped!(old_checksum, ssx3_ee::s14::f_003fa6c8__generated);
     wrapped!(new_checksum, a_mc_req_get_checksum_iface);
 
     #[test]
     fn slogin_mc_get_checksum_iface_boundary() {
-        fakes::boundary(old_checksum, new_checksum, 24, &|c, seed| {
+        fakes::boundary(new_checksum, 24, &|c, seed| {
             checksum_fixture(c, seed);
         });
     }
@@ -1534,12 +1499,11 @@ mod tests {
         arm(c);
     }
 
-    wrapped!(old_data_offset, ssx3_ee::s14::f_003fa6e8__generated);
     wrapped!(new_data_offset, a_mc_req_get_data_offset);
 
     #[test]
     fn slogin_mc_get_data_offset_boundary() {
-        fakes::boundary(old_data_offset, new_data_offset, 12, &|c, seed| {
+        fakes::boundary(new_data_offset, 12, &|c, seed| {
             data_offset_fixture(c, seed);
         });
     }
@@ -1570,13 +1534,11 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    wrapped!(old_split, ssx3_ee::s14::f_003fa708__generated);
     wrapped!(new_split, a_mc_req_split_device_index);
 
     #[test]
     fn slogin_mc_split_device_index_boundary() {
         fakes::boundary_mapped(
-            old_split,
             new_split,
             144,
             &|c, seed| {
@@ -1622,12 +1584,11 @@ mod tests {
         arm(c);
     }
 
-    wrapped!(old_build_dir, ssx3_ee::s14::f_003fa7a0__generated);
     wrapped!(new_build_dir, a_mc_req_build_dir_path);
 
     #[test]
     fn slogin_mc_build_dir_path_boundary() {
-        fakes::boundary(old_build_dir, new_build_dir, 160, &|c, seed| {
+        fakes::boundary(new_build_dir, 160, &|c, seed| {
             build_dir_fixture(c, seed);
         });
     }
@@ -1713,12 +1674,11 @@ mod tests {
         arm(c);
     }
 
-    wrapped!(old_build_files, ssx3_ee::s14::f_003fa818__generated);
     wrapped!(new_build_files, a_mc_req_build_file_paths);
 
     #[test]
     fn slogin_mc_build_file_paths_boundary() {
-        fakes::boundary(old_build_files, new_build_files, 144, &|c, seed| {
+        fakes::boundary(new_build_files, 144, &|c, seed| {
             build_files_fixture(c, seed);
         });
     }

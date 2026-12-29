@@ -660,7 +660,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, machine};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_8`).
@@ -707,12 +706,6 @@ mod tests {
         r
     }
 
-    fn old_setup(c: &mut Cpu) {
-        ssx3_ee::s12::f_00364cd0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_setup(c: &mut Cpu) {
         a_defer_man_emit_material_setup(c);
         let v = c.g[V0][0];
@@ -731,7 +724,6 @@ mod tests {
     #[test]
     fn defer_man_emit_material_setup_boundary() {
         fakes::boundary_mapped(
-            old_setup,
             new_setup,
             768,
             &|c, seed| {

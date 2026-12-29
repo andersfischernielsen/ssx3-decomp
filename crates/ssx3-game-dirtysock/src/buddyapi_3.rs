@@ -393,7 +393,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -497,11 +496,7 @@ mod tests {
 
     fn fake_lobby_hash_find_str(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_hash_find_str),
-                ssx3_ee::s14::f_003eec88__generated,
-            );
+            return fall_back(c, prev_cell(fake_lobby_hash_find_str));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -512,11 +507,7 @@ mod tests {
 
     fn fake_lobby_list_get_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_list_get_data),
-                ssx3_ee::s14::f_003ee468__generated,
-            );
+            return fall_back(c, prev_cell(fake_lobby_list_get_data));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -527,11 +518,7 @@ mod tests {
 
     fn fake_tag_field_strnzcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_field_strnzcpy),
-                ssx3_ee::s14::f_003ebb60__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_field_strnzcpy));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -543,11 +530,7 @@ mod tests {
 
     fn fake_tag_field_set_string(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_field_set_string),
-                ssx3_ee::s14::f_003ec180__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_field_set_string));
         }
         let n = next_count(c, C_SETSTRING);
         let slot = if n < 2 { n } else { 1 };
@@ -562,11 +545,7 @@ mod tests {
 
     fn fake_proto_aries_tick(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_proto_aries_tick),
-                ssx3_ee::s14::f_003f5d88__generated,
-            );
+            return fall_back(c, prev_cell(fake_proto_aries_tick));
         }
         let a0 = c.g[A0][0];
         journal(c, JOURNAL + J_ARIES, &[a0]);
@@ -576,11 +555,7 @@ mod tests {
 
     fn fake_buddy_api_send_presence(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_buddy_api_send_presence),
-                ssx3_ee::s14::f_003f0568__generated,
-            );
+            return fall_back(c, prev_cell(fake_buddy_api_send_presence));
         }
         next_count(c, C_SENDPRES);
         let a0 = c.g[A0][0];
@@ -591,11 +566,7 @@ mod tests {
 
     fn fake_tag_field_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_field_find),
-                ssx3_ee::s14::f_003eb6d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_field_find));
         }
         let n = next_count(c, C_FIND);
         let slot = if n < 2 { n } else { 1 };
@@ -608,11 +579,7 @@ mod tests {
 
     fn fake_tag_field_get_string(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_field_get_string),
-                ssx3_ee::s14::f_003ed378__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_field_get_string));
         }
         let n = next_count(c, C_GET);
         let slot = if n < 2 { n } else { 1 };
@@ -627,11 +594,7 @@ mod tests {
 
     fn fake_buddy_api_set_pending_op(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_buddy_api_set_pending_op),
-                ssx3_ee::s14::f_003f0658__generated,
-            );
+            return fall_back(c, prev_cell(fake_buddy_api_set_pending_op));
         }
         next_count(c, C_PENDING);
         let a0 = c.g[A0][0];
@@ -646,11 +609,7 @@ mod tests {
 
     fn fake_buddy_api_send_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_buddy_api_send_packet),
-                ssx3_ee::s14::f_003f00d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_buddy_api_send_packet));
         }
         next_count(c, C_PACKET);
         let a0 = c.g[A0][0];
@@ -664,54 +623,53 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EEC88),
+                0x003e_ec88,
                 fake_lobby_hash_find_str,
                 prev_cell(fake_lobby_hash_find_str),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE468),
+                0x003e_e468,
                 fake_lobby_list_get_data,
                 prev_cell(fake_lobby_list_get_data),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EBB60),
+                0x003e_bb60,
                 fake_tag_field_strnzcpy,
                 prev_cell(fake_tag_field_strnzcpy),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EC180),
+                0x003e_c180,
                 fake_tag_field_set_string,
                 prev_cell(fake_tag_field_set_string),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5D88),
+                0x003f_5d88,
                 fake_proto_aries_tick,
                 prev_cell(fake_proto_aries_tick),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F0568),
+                0x003f_0568,
                 fake_buddy_api_send_presence,
                 prev_cell(fake_buddy_api_send_presence),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB6D8),
+                0x003e_b6d8,
                 fake_tag_field_find,
                 prev_cell(fake_tag_field_find),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003ED378),
+                0x003e_d378,
                 fake_tag_field_get_string,
                 prev_cell(fake_tag_field_get_string),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F0658),
+                0x003f_0658,
                 fake_buddy_api_set_pending_op,
                 prev_cell(fake_buddy_api_set_pending_op),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F00D8),
+                0x003f_00d8,
                 fake_buddy_api_send_packet,
                 prev_cell(fake_buddy_api_send_packet),
             );
@@ -731,27 +689,24 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = base(c, seed, entry);
             fix(c, &mut r, seed);
         });
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -764,12 +719,7 @@ mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -778,24 +728,9 @@ mod tests {
         };
     }
 
-    result_pair!(
-        old_find,
-        new_find,
-        ssx3_ee::s14::f_003f14d8__generated,
-        a_buddy_api_find
-    );
-    result_pair!(
-        old_set_presence,
-        new_set_presence,
-        ssx3_ee::s14::f_003f15c8__generated,
-        a_buddy_api_set_presence
-    );
-    result_pair!(
-        old_send,
-        new_send,
-        ssx3_ee::s14::f_003f16d8__generated,
-        a_buddy_api_send
-    );
+    result_pair!(new_find, a_buddy_api_find);
+    result_pair!(new_set_presence, a_buddy_api_set_presence);
+    result_pair!(new_send, a_buddy_api_send);
 
     // --- BuddyApi_Find. ------------------------------------------------------------------------
 
@@ -805,7 +740,7 @@ mod tests {
     // vary over noncanonical high words, and both are journaled in full.
     #[test]
     fn buddy_api_find_boundary() {
-        run_calls(old_find, new_find, 0x003f_14d8, 48, &|c, r, seed| {
+        run_calls(new_find, 0x003f_14d8, 48, &|c, r, seed| {
             fill(c, r, API, 0x600 / 4);
             put_cstr(c, NAME_STR, b"ZOE");
             let hash = if seed % 6 == 0 {
@@ -843,7 +778,6 @@ mod tests {
     #[test]
     fn buddy_api_clear_presence_boundary() {
         run_leaf(
-            ssx3_ee::s14::f_003f1538__generated,
             a_buddy_api_clear_presence,
             0x003f_1538,
             16,
@@ -860,7 +794,6 @@ mod tests {
     #[test]
     fn buddy_api_set_presence_text_boundary() {
         run_calls(
-            ssx3_ee::s14::f_003f1548__generated,
             a_buddy_api_set_presence_text,
             0x003f_1548,
             32,
@@ -888,7 +821,6 @@ mod tests {
     #[test]
     fn buddy_api_set_presence_field_boundary() {
         run_calls(
-            ssx3_ee::s14::f_003f1578__generated,
             a_buddy_api_set_presence_field,
             0x003f_1578,
             64,
@@ -935,38 +867,32 @@ mod tests {
             0x0000_0001_0000_0000,
             0xffff_ffff_ffff_ffff,
         ];
-        run_calls(
-            old_set_presence,
-            new_set_presence,
-            0x003f_15c8,
-            160,
-            &|c, r, seed| {
-                fill(c, r, API, 0x600 / 4);
-                fill(c, r, ARIES_FIX, 0x100 / 4);
-                c.bus.write32(API + BUDDY_ARIES, ARIES_FIX);
-                for i in 0..6u32 {
-                    let ptr = if i == 5 {
-                        0x8000_1234
-                    } else {
-                        SHOW_PTRS + 0x10 * i
-                    };
-                    c.bus.write32(BUDDY_SHOW_NAMES + 4 * i, ptr);
-                }
-                put_cstr(c, PRES_TEXT, b"lodge");
-                let show = SHOWS[(seed % 8) as usize];
-                let due = DUES[((seed / 8) % 5) as usize];
-                let delay = DELAYS[((seed / 8) % 4) as usize];
-                let now = NOWS[(seed % 8) as usize];
-                let last = if (seed / 40) % 2 == 0 { show } else { show ^ 1 };
-                c.bus.write64(CTRL + CFG_NOW, now);
-                c.bus.write32(API + BUDDY_PRESENCE_DUE, due);
-                c.bus.write32(API + BUDDY_PRESENCE_SHOW, last);
-                c.g[A0][0] = sx(API);
-                c.g[A1][0] = sx(PRES_TEXT);
-                c.g[A2][0] = sx(show);
-                c.g[A3][0] = sx(delay);
-            },
-        );
+        run_calls(new_set_presence, 0x003f_15c8, 160, &|c, r, seed| {
+            fill(c, r, API, 0x600 / 4);
+            fill(c, r, ARIES_FIX, 0x100 / 4);
+            c.bus.write32(API + BUDDY_ARIES, ARIES_FIX);
+            for i in 0..6u32 {
+                let ptr = if i == 5 {
+                    0x8000_1234
+                } else {
+                    SHOW_PTRS + 0x10 * i
+                };
+                c.bus.write32(BUDDY_SHOW_NAMES + 4 * i, ptr);
+            }
+            put_cstr(c, PRES_TEXT, b"lodge");
+            let show = SHOWS[(seed % 8) as usize];
+            let due = DUES[((seed / 8) % 5) as usize];
+            let delay = DELAYS[((seed / 8) % 4) as usize];
+            let now = NOWS[(seed % 8) as usize];
+            let last = if (seed / 40) % 2 == 0 { show } else { show ^ 1 };
+            c.bus.write64(CTRL + CFG_NOW, now);
+            c.bus.write32(API + BUDDY_PRESENCE_DUE, due);
+            c.bus.write32(API + BUDDY_PRESENCE_SHOW, last);
+            c.g[A0][0] = sx(API);
+            c.g[A1][0] = sx(PRES_TEXT);
+            c.g[A2][0] = sx(show);
+            c.g[A3][0] = sx(delay);
+        });
     }
 
     // --- BuddyApi_Send. ------------------------------------------------------------------------
@@ -989,7 +915,7 @@ mod tests {
             0xffff_ffff_8000_0000,
         ];
         const TIMEOUTS: [u64; 4] = [0, 500, 0x0000_0001_0000_0005, 0xffff_ffff_ffff_fffe];
-        run_calls(old_send, new_send, 0x003f_16d8, 96, &|c, r, seed| {
+        run_calls(new_send, 0x003f_16d8, 96, &|c, r, seed| {
             fill(c, r, API, 0x600 / 4);
             put_cstr(c, MSG_STR, b"USER=mac BODY=hello SUBJ= hey ");
             let body = BODY[(seed % 8) as usize];
@@ -1024,19 +950,13 @@ mod tests {
     // Branches: none; two stores (data at +0x4ac, proc at +0x4b0) for eight object offsets.
     #[test]
     fn buddy_api_set_callback_boundary() {
-        run_leaf(
-            ssx3_ee::s14::f_003f17c8__generated,
-            a_buddy_api_set_callback,
-            0x003f_17c8,
-            16,
-            &|c, r, seed| {
-                fill(c, r, API, 0x600 / 4);
-                let api = API + 0x20 * (seed % 8);
-                c.g[A0][0] = sx(api);
-                c.g[A1][0] = sx(0x1234_0000 + seed);
-                c.g[A2][0] = sx(0x5678_0000 + seed);
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(a_buddy_api_set_callback, 0x003f_17c8, 16, &|c, r, seed| {
+            fill(c, r, API, 0x600 / 4);
+            let api = API + 0x20 * (seed % 8);
+            c.g[A0][0] = sx(api);
+            c.g[A1][0] = sx(0x1234_0000 + seed);
+            c.g[A2][0] = sx(0x5678_0000 + seed);
+            c.g[A3][0] = 0;
+        });
     }
 }

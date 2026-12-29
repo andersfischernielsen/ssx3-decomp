@@ -1290,7 +1290,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1361,7 +1360,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $ctr:expr, $table:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), crate::ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = next_script(c, $ctr, $table);
                 c.g[V0][0] = v;
@@ -1422,11 +1421,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcpy),
-                crate::ssx3_ee::s15::f_004166f4__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcpy));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1434,11 +1429,7 @@ mod tests {
 
     fn fake_reloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reloc),
-                crate::ssx3_ee::s15::f_003fd2f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_reloc));
         }
         let v = next_script(c, CTR_RELOC, SCRIPT_RELOC);
         c.g[V0][0] = v;
@@ -1448,63 +1439,21 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
-                fake_strcmp,
-                prev_cell(fake_strcmp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD2B8),
-                fake_getsect,
-                prev_cell(fake_getsect),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD210),
-                fake_findsec,
-                prev_cell(fake_findsec),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD6E0),
-                fake_getsym,
-                prev_cell(fake_getsym),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD1D8),
-                fake_iself,
-                prev_cell(fake_iself),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD1F0),
-                fake_getheader,
-                prev_cell(fake_getheader),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F77F0),
-                fake_relay,
-                prev_cell(fake_relay),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD2F8),
-                fake_reloc,
-                prev_cell(fake_reloc),
-            );
+            hook(0x0041_65a8, fake_strcmp, prev_cell(fake_strcmp));
+            hook(0x003f_d2b8, fake_getsect, prev_cell(fake_getsect));
+            hook(0x003f_d210, fake_findsec, prev_cell(fake_findsec));
+            hook(0x003f_d6e0, fake_getsym, prev_cell(fake_getsym));
+            hook(0x003f_d1d8, fake_iself, prev_cell(fake_iself));
+            hook(0x003f_d1f0, fake_getheader, prev_cell(fake_getheader));
+            hook(0x003f_77f0, fake_relay, prev_cell(fake_relay));
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x003f_d2f8, fake_reloc, prev_cell(fake_reloc));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! res_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1517,16 +1466,11 @@ mod tests {
     // Branches: none (relay slot target); the slot holds one of three fixture miss targets, a0
     // is 0, a pointer, or a noncanonical 64-bit value, and the call returns the fake's v0.
 
-    res_pair!(
-        old_call_init,
-        new_call_init,
-        ssx3_ee::s15::f_003fd0d8__generated,
-        a_dnas_rel_call_init
-    );
+    res_pair!(new_call_init, a_dnas_rel_call_init);
 
     #[test]
     fn dnas_rel_call_init_boundary() {
-        fakes::boundary(old_call_init, new_call_init, 40, &|c, seed| {
+        fakes::boundary(new_call_init, 40, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x003f_d0d8, 0);
             arm(c);
             c.pc = 0x003f_d0d8;
@@ -1543,16 +1487,11 @@ mod tests {
         });
     }
 
-    res_pair!(
-        old_call_update,
-        new_call_update,
-        ssx3_ee::s15::f_003fd100__generated,
-        a_dnas_rel_call_update
-    );
+    res_pair!(new_call_update, a_dnas_rel_call_update);
 
     #[test]
     fn dnas_rel_call_update_boundary() {
-        fakes::boundary(old_call_update, new_call_update, 40, &|c, seed| {
+        fakes::boundary(new_call_update, 40, &|c, seed| {
             let _ = fakes::machine(c, seed, 0x003f_d100, 0);
             arm(c);
             c.pc = 0x003f_d100;
@@ -1567,16 +1506,11 @@ mod tests {
         });
     }
 
-    res_pair!(
-        old_call_exit,
-        new_call_exit,
-        ssx3_ee::s15::f_003fd128__generated,
-        a_dnas_rel_call_exit
-    );
+    res_pair!(new_call_exit, a_dnas_rel_call_exit);
 
     #[test]
     fn dnas_rel_call_exit_boundary() {
-        fakes::boundary(old_call_exit, new_call_exit, 40, &|c, seed| {
+        fakes::boundary(new_call_exit, 40, &|c, seed| {
             let _ = fakes::machine(c, seed, 0x003f_d128, 0);
             arm(c);
             c.pc = 0x003f_d128;
@@ -1595,16 +1529,11 @@ mod tests {
     // Branches: immediate exit (update returns 2), one repeat and two repeats; user update
     // returns 0 (flag 1) and nonzero / high-only (flag 0); exit return value.
 
-    res_pair!(
-        old_run,
-        new_run,
-        ssx3_ee::s15::f_003fd150__generated,
-        a_dnas_rel_run
-    );
+    res_pair!(new_run, a_dnas_rel_run);
 
     #[test]
     fn dnas_rel_run_boundary() {
-        fakes::boundary(old_run, new_run, 60, &|c, seed| {
+        fakes::boundary(new_run, 60, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x003f_d150, 0);
             arm(c);
             c.pc = 0x003f_d150;
@@ -1658,17 +1587,11 @@ mod tests {
     // Leaf, no calls. Branches: magic equal (and with bit 0 flipped), zero, all ones, sign bit set
     // and a noncanonical high-word pointer.
 
-    res_pair!(
-        old_is_elf,
-        new_is_elf,
-        ssx3_ee::s15::f_003fd1d8__generated,
-        a_dnas_rel_is_elf
-    );
+    res_pair!(new_is_elf, a_dnas_rel_is_elf);
 
     #[test]
     fn dnas_rel_is_elf_boundary() {
         fakes::boundary_mapped(
-            old_is_elf,
             new_is_elf,
             80,
             &|c, seed| {
@@ -1701,17 +1624,11 @@ mod tests {
     // Leaf, no calls. Branches: index scaled by 0x28 with negative/high-bit values, e_shoff
     // sign-extended, result sign-extended sum.
 
-    res_pair!(
-        old_get_header,
-        new_get_header,
-        ssx3_ee::s15::f_003fd1f0__generated,
-        a_dnas_rel_get_section_header
-    );
+    res_pair!(new_get_header, a_dnas_rel_get_section_header);
 
     #[test]
     fn dnas_rel_get_section_header_boundary() {
         fakes::boundary_mapped(
-            old_get_header,
             new_get_header,
             80,
             &|c, seed| {
@@ -1750,16 +1667,11 @@ mod tests {
     // Branches: no sections (0), first strcmp match, second match, no match; strcmp fail values
     // include a high-word-only nonzero (whole 64-bit compare). Calls: strcmp (count floor).
 
-    res_pair!(
-        old_find_section,
-        new_find_section,
-        ssx3_ee::s15::f_003fd210__generated,
-        a_dnas_rel_find_section
-    );
+    res_pair!(new_find_section, a_dnas_rel_find_section);
 
     #[test]
     fn dnas_rel_find_section_boundary() {
-        fakes::boundary(old_find_section, new_find_section, 120, &|c, seed| {
+        fakes::boundary(new_find_section, 120, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x003f_d210, 0);
             arm(c);
             c.pc = 0x003f_d210;
@@ -1799,50 +1711,40 @@ mod tests {
     // 0xfff1 (0xfff00000), special other 0xff00/0xffff (0), and noncanonical high-word indices
     // above 0xfeff (whole 64-bit compare; 0). Calls: GetSectionHeader on ordinary indices.
 
-    res_pair!(
-        old_get_section_addr,
-        new_get_section_addr,
-        ssx3_ee::s15::f_003fd2b8__generated,
-        a_dnas_rel_get_section_addr
-    );
+    res_pair!(new_get_section_addr, a_dnas_rel_get_section_addr);
 
     #[test]
     fn dnas_rel_get_section_addr_boundary() {
-        fakes::boundary(
-            old_get_section_addr,
-            new_get_section_addr,
-            160,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x003f_d2b8, 0);
-                arm(c);
-                c.pc = 0x003f_d2b8;
-                c.g[A0][0] = sx(REL);
-                let index: u64 = match seed % 8 {
-                    0 => 0,
-                    1 => ELF_SPECIAL_SECTION_END,
-                    2 => ELF_SECTION_ABS,
-                    3 => 0xff00,
-                    4 => 0x0000_0001_0000_0000,
-                    5 => 0x0000_0001_0000_fff1,
-                    6 => 3,
-                    _ => 0x0000_0001_0000_0003,
-                };
-                c.g[A1][0] = index;
-                let ptr = if seed % 3 == 0 {
-                    0x0000_0001_0000_0000u64 | HEADER_A as u64
-                } else {
-                    HEADER_A as u64
-                };
-                set_script(c, CTR_GETHEADER, SCRIPT_GETHEADER, &[ptr]);
-                let off = match seed / 3 % 4 {
-                    0 => 0x100u32,
-                    1 => 0x8000_0100,
-                    2 => 0,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(HEADER_A + ELF_SECTION_FILE_OFFSET, off);
-            },
-        );
+        fakes::boundary(new_get_section_addr, 160, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x003f_d2b8, 0);
+            arm(c);
+            c.pc = 0x003f_d2b8;
+            c.g[A0][0] = sx(REL);
+            let index: u64 = match seed % 8 {
+                0 => 0,
+                1 => ELF_SPECIAL_SECTION_END,
+                2 => ELF_SECTION_ABS,
+                3 => 0xff00,
+                4 => 0x0000_0001_0000_0000,
+                5 => 0x0000_0001_0000_fff1,
+                6 => 3,
+                _ => 0x0000_0001_0000_0003,
+            };
+            c.g[A1][0] = index;
+            let ptr = if seed % 3 == 0 {
+                0x0000_0001_0000_0000u64 | HEADER_A as u64
+            } else {
+                HEADER_A as u64
+            };
+            set_script(c, CTR_GETHEADER, SCRIPT_GETHEADER, &[ptr]);
+            let off = match seed / 3 % 4 {
+                0 => 0x100u32,
+                1 => 0x8000_0100,
+                2 => 0,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(HEADER_A + ELF_SECTION_FILE_OFFSET, off);
+        });
     }
 
     // --- DnasRel_ElfOpen. ----------------------------------------------------------------------
@@ -1850,16 +1752,11 @@ mod tests {
     // text/symtab/strtab present combinations, and high-word-only results for IsElf and
     // FindSection (whole 64-bit compares). Calls: IsElf and three FindSection.
 
-    res_pair!(
-        old_elf_open,
-        new_elf_open,
-        ssx3_ee::s15::f_003fd558__generated,
-        a_dnas_rel_elf_open
-    );
+    res_pair!(new_elf_open, a_dnas_rel_elf_open);
 
     #[test]
     fn dnas_rel_elf_open_boundary() {
-        fakes::boundary(old_elf_open, new_elf_open, 96, &|c, seed| {
+        fakes::boundary(new_elf_open, 96, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x003f_d558, 0);
             arm(c);
             c.pc = 0x003f_d558;
@@ -1924,16 +1821,11 @@ mod tests {
     // Branches: none; three RelocateSection calls with the text/data/rodata name and relocation
     // section constants and the rel/remap pointers. Calls: RelocateSection x3.
 
-    res_pair!(
-        old_relocate_all,
-        new_relocate_all,
-        ssx3_ee::s15::f_003fd660__generated,
-        a_dnas_rel_relocate_all
-    );
+    res_pair!(new_relocate_all, a_dnas_rel_relocate_all);
 
     #[test]
     fn dnas_rel_relocate_all_boundary() {
-        fakes::boundary(old_relocate_all, new_relocate_all, 24, &|c, seed| {
+        fakes::boundary(new_relocate_all, 24, &|c, seed| {
             let _ = fakes::machine(c, seed, 0x003f_d660, 0);
             arm(c);
             c.pc = 0x003f_d660;
@@ -1955,16 +1847,11 @@ mod tests {
     // index; strcpy then GetSectionAddr; result sign-extended image+sh_offset+st_value. Calls:
     // strcpy and GetSectionAddr.
 
-    res_pair!(
-        old_get_symbol,
-        new_get_symbol,
-        ssx3_ee::s15::f_003fd6e0__generated,
-        a_dnas_rel_get_symbol
-    );
+    res_pair!(new_get_symbol, a_dnas_rel_get_symbol);
 
     #[test]
     fn dnas_rel_get_symbol_boundary() {
-        fakes::boundary(old_get_symbol, new_get_symbol, 96, &|c, seed| {
+        fakes::boundary(new_get_symbol, 96, &|c, seed| {
             let _ = fakes::machine(c, seed, 0x003f_d6e0, 0);
             arm(c);
             c.pc = 0x003f_d6e0;
@@ -2007,16 +1894,11 @@ mod tests {
     // fail all, high-word-only strcmp fail then match, match third; GetSectionAddr result.
     // Calls: strcmp per scanned symbol, GetSectionAddr on match.
 
-    res_pair!(
-        old_find_symbol,
-        new_find_symbol,
-        ssx3_ee::s15::f_003fd758__generated,
-        a_dnas_rel_find_symbol
-    );
+    res_pair!(new_find_symbol, a_dnas_rel_find_symbol);
 
     #[test]
     fn dnas_rel_find_symbol_boundary() {
-        fakes::boundary(old_find_symbol, new_find_symbol, 120, &|c, seed| {
+        fakes::boundary(new_find_symbol, 120, &|c, seed| {
             let _ = fakes::machine(c, seed, 0x003f_d758, 0);
             arm(c);
             c.pc = FIND_SYMBOL_ENTRY;
@@ -2075,111 +1957,100 @@ mod tests {
     #[test]
     fn dnas_rel_relocate_section_boundary() {
         const TYPE_CYCLE: [u32; 18] = [5, 2, 5, 6, 4, 6, 0, 5, 5, 5, 6, 7, 3, 2, 0xff, 1, 4, 6];
-        fakes::boundary(
-            ssx3_ee::s15::f_003fd2f8__generated,
-            a_dnas_rel_relocate_section,
-            180,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x003f_d2f8, 0);
-                arm(c);
-                zero_stack(c, 0x2b0);
-                c.pc = 0x003f_d2f8;
-                c.g[A0][0] = sx(REL);
-                c.g[A1][0] = sx(OTHER_A);
-                c.g[A2][0] = sx(OTHER_B);
-                c.g[A3][0] = sx(REMAP);
-                c.bus.write32(REL, IMAGE);
-                let mode = seed % 10;
-                let base = 0x0010_0000u32;
-                let inside = ((seed / 3) % 16) * 4;
-                c.bus.write32(REMAP, 0x40);
-                c.bus.write32(REMAP + 4, base);
-                c.bus.write32(REMAP + 8, REMAP_WORDS);
-                fill(c, &mut r, REMAP_WORDS, 16);
-                fill(c, &mut r, WORDS, 0x40);
-                c.bus
-                    .write32(HEADER_A + ELF_SECTION_FILE_OFFSET, WORDS - IMAGE);
-                c.bus
-                    .write32(HEADER_B + ELF_SECTION_FILE_OFFSET, ENTRIES - IMAGE);
-                let (entries, extra): (Vec<(u32, u32)>, u32) = if mode == 4 {
-                    let mut v: Vec<(u32, u32)> = (0..34).map(|_i| (5u32, 0u32)).collect();
-                    v.push((6, 0));
-                    v.push((2, 0));
-                    (v, 0)
-                } else if mode == 2 {
-                    (Vec::new(), 4)
-                } else if mode >= 3 {
-                    let rot = (seed / 10) as usize % 18;
-                    let v: Vec<(u32, u32)> = (0..18usize)
-                        .map(|i| {
-                            (
-                                TYPE_CYCLE[(i + rot) % 18],
-                                ((i as u32 + seed / 3) % 6) as u32,
-                            )
-                        })
-                        .collect();
-                    let extra = if mode == 8 { (seed / 7) % 8 } else { 0 };
-                    (v, extra)
-                } else {
-                    (Vec::new(), 0)
-                };
-                c.bus.write32(
-                    HEADER_B + ELF_SECTION_BYTES,
-                    entries.len() as u32 * 8 + extra,
-                );
-                for (i, &(kind, sym)) in entries.iter().enumerate() {
-                    let e = ENTRIES + i as u32 * 8;
-                    c.bus.write32(e, i as u32 * 4 + (i as u32 % 4));
-                    c.bus.write32(e + 4, (sym << 8) | (kind & 0xff));
-                }
-                let target_ptr = if seed / 10 % 2 == 1 {
-                    0x0000_0001_0000_0000u64 | HEADER_A as u64
-                } else {
-                    HEADER_A as u64
-                };
-                let rel_ptr = if seed / 11 % 2 == 1 {
-                    0x0000_0001_0000_0000u64 | HEADER_B as u64
-                } else {
-                    HEADER_B as u64
-                };
-                let (target_res, rel_res) = match mode {
-                    0 => (0u64, rel_ptr),
-                    1 => (target_ptr, 0u64),
-                    2 => (target_ptr, rel_ptr),
-                    _ => (target_ptr, rel_ptr),
-                };
-                set_script(c, CTR_FINDSEC, SCRIPT_FINDSEC, &[target_res, rel_res]);
-                let syms = [
-                    base.wrapping_sub(0x10) as u64,
-                    (base + inside) as u64,
-                    (base + 0x40) as u64,
-                    (1u64 << 32) | (base + inside) as u64,
-                    0u64,
-                    (base + 0x3c) as u64,
-                ];
-                let sym_shift = (seed / 7) % 6;
-                let sym_script: Vec<u64> = (0..entries.len())
-                    .map(|i| syms[(i as u32 + sym_shift) as usize % 6])
+        fakes::boundary(a_dnas_rel_relocate_section, 180, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x003f_d2f8, 0);
+            arm(c);
+            zero_stack(c, 0x2b0);
+            c.pc = 0x003f_d2f8;
+            c.g[A0][0] = sx(REL);
+            c.g[A1][0] = sx(OTHER_A);
+            c.g[A2][0] = sx(OTHER_B);
+            c.g[A3][0] = sx(REMAP);
+            c.bus.write32(REL, IMAGE);
+            let mode = seed % 10;
+            let base = 0x0010_0000u32;
+            let inside = ((seed / 3) % 16) * 4;
+            c.bus.write32(REMAP, 0x40);
+            c.bus.write32(REMAP + 4, base);
+            c.bus.write32(REMAP + 8, REMAP_WORDS);
+            fill(c, &mut r, REMAP_WORDS, 16);
+            fill(c, &mut r, WORDS, 0x40);
+            c.bus
+                .write32(HEADER_A + ELF_SECTION_FILE_OFFSET, WORDS - IMAGE);
+            c.bus
+                .write32(HEADER_B + ELF_SECTION_FILE_OFFSET, ENTRIES - IMAGE);
+            let (entries, extra): (Vec<(u32, u32)>, u32) = if mode == 4 {
+                let mut v: Vec<(u32, u32)> = (0..34).map(|_i| (5u32, 0u32)).collect();
+                v.push((6, 0));
+                v.push((2, 0));
+                (v, 0)
+            } else if mode == 2 {
+                (Vec::new(), 4)
+            } else if mode >= 3 {
+                let rot = (seed / 10) as usize % 18;
+                let v: Vec<(u32, u32)> = (0..18usize)
+                    .map(|i| {
+                        (
+                            TYPE_CYCLE[(i + rot) % 18],
+                            ((i as u32 + seed / 3) % 6) as u32,
+                        )
+                    })
                     .collect();
-                set_script(c, CTR_GETSYM, SCRIPT_GETSYM, &sym_script);
-            },
-        );
+                let extra = if mode == 8 { (seed / 7) % 8 } else { 0 };
+                (v, extra)
+            } else {
+                (Vec::new(), 0)
+            };
+            c.bus.write32(
+                HEADER_B + ELF_SECTION_BYTES,
+                entries.len() as u32 * 8 + extra,
+            );
+            for (i, &(kind, sym)) in entries.iter().enumerate() {
+                let e = ENTRIES + i as u32 * 8;
+                c.bus.write32(e, i as u32 * 4 + (i as u32 % 4));
+                c.bus.write32(e + 4, (sym << 8) | (kind & 0xff));
+            }
+            let target_ptr = if seed / 10 % 2 == 1 {
+                0x0000_0001_0000_0000u64 | HEADER_A as u64
+            } else {
+                HEADER_A as u64
+            };
+            let rel_ptr = if seed / 11 % 2 == 1 {
+                0x0000_0001_0000_0000u64 | HEADER_B as u64
+            } else {
+                HEADER_B as u64
+            };
+            let (target_res, rel_res) = match mode {
+                0 => (0u64, rel_ptr),
+                1 => (target_ptr, 0u64),
+                2 => (target_ptr, rel_ptr),
+                _ => (target_ptr, rel_ptr),
+            };
+            set_script(c, CTR_FINDSEC, SCRIPT_FINDSEC, &[target_res, rel_res]);
+            let syms = [
+                base.wrapping_sub(0x10) as u64,
+                (base + inside) as u64,
+                (base + 0x40) as u64,
+                (1u64 << 32) | (base + inside) as u64,
+                0u64,
+                (base + 0x3c) as u64,
+            ];
+            let sym_shift = (seed / 7) % 6;
+            let sym_script: Vec<u64> = (0..entries.len())
+                .map(|i| syms[(i as u32 + sym_shift) as usize % 6])
+                .collect();
+            set_script(c, CTR_GETSYM, SCRIPT_GETSYM, &sym_script);
+        });
     }
 
     // --- SLogin_StepNop. -----------------------------------------------------------------------
     // Leaf, no calls; returns 0.
 
-    res_pair!(
-        old_step_nop,
-        new_step_nop,
-        ssx3_ee::s14::f_003f77f0__generated,
-        a_slogin_step_nop
-    );
+    res_pair!(new_step_nop, a_slogin_step_nop);
 
     #[test]
     fn slogin_step_nop_boundary() {
         fakes::boundary_mapped(
-            old_step_nop,
             new_step_nop,
             60,
             &|c, seed| {
@@ -2209,19 +2080,13 @@ mod tests {
         c.g[A0][0] = result;
     }
 
-    res_pair!(
-        old_cmd00,
-        new_cmd00,
-        ssx3_ee::s14::f_003f87f8__generated,
-        a_slogin_mc_sync_result_cmd00
-    );
+    res_pair!(new_cmd00, a_slogin_mc_sync_result_cmd00);
 
     #[test]
     fn slogin_mc_sync_result_cmd00_boundary() {
         const PHASES: [u32; 3] = [0, 1, 0x5a];
         const RESULTS: [u64; 6] = [0, 1, 3, 0x11, 0xffff_ffff_ffff_ffff, 0x0000_0001_0000_0000];
         fakes::boundary_mapped(
-            old_cmd00,
             new_cmd00,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2233,19 +2098,13 @@ mod tests {
         );
     }
 
-    res_pair!(
-        old_cmd01,
-        new_cmd01,
-        ssx3_ee::s14::f_003f8800__generated,
-        a_slogin_mc_sync_result_cmd01
-    );
+    res_pair!(new_cmd01, a_slogin_mc_sync_result_cmd01);
 
     #[test]
     fn slogin_mc_sync_result_cmd01_boundary() {
         const PHASES: [u32; 5] = [1, 1, 0, 2, 0xffff_fff1];
         const RESULTS: [u64; 7] = [0, 3, 0x11, 0x10, 7, 0xffff_ffff, 0x0000_0001_0000_0000];
         fakes::boundary_mapped(
-            old_cmd01,
             new_cmd01,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2257,12 +2116,7 @@ mod tests {
         );
     }
 
-    res_pair!(
-        old_cmd02,
-        new_cmd02,
-        ssx3_ee::s14::f_003f8838__generated,
-        a_slogin_mc_sync_result_cmd02
-    );
+    res_pair!(new_cmd02, a_slogin_mc_sync_result_cmd02);
 
     #[test]
     fn slogin_mc_sync_result_cmd02_boundary() {
@@ -2281,7 +2135,6 @@ mod tests {
             0x0000_0001_0000_0000,
         ];
         fakes::boundary_mapped(
-            old_cmd02,
             new_cmd02,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2293,12 +2146,7 @@ mod tests {
         );
     }
 
-    res_pair!(
-        old_cmd07,
-        new_cmd07,
-        ssx3_ee::s14::f_003f8880__generated,
-        a_slogin_mc_sync_result_cmd07
-    );
+    res_pair!(new_cmd07, a_slogin_mc_sync_result_cmd07);
 
     #[test]
     fn slogin_mc_sync_result_cmd07_boundary() {
@@ -2318,7 +2166,6 @@ mod tests {
             0x0000_0001_0000_0000,
         ];
         fakes::boundary_mapped(
-            old_cmd07,
             new_cmd07,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2330,19 +2177,13 @@ mod tests {
         );
     }
 
-    res_pair!(
-        old_cmd08,
-        new_cmd08,
-        ssx3_ee::s14::f_003f8908__generated,
-        a_slogin_mc_sync_result_cmd08
-    );
+    res_pair!(new_cmd08, a_slogin_mc_sync_result_cmd08);
 
     #[test]
     fn slogin_mc_sync_result_cmd08_boundary() {
         const PHASES: [u32; 6] = [0x18, 8, 0xc, 0x10, 0, 0x5a];
         const RESULTS: [u64; 8] = [0, 3, 4, 9, 0x11, 0x10, 1, 0x0000_0001_0000_0000];
         fakes::boundary_mapped(
-            old_cmd08,
             new_cmd08,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2354,19 +2195,13 @@ mod tests {
         );
     }
 
-    res_pair!(
-        old_cmd09,
-        new_cmd09,
-        ssx3_ee::s14::f_003f8968__generated,
-        a_slogin_mc_sync_result_cmd09
-    );
+    res_pair!(new_cmd09, a_slogin_mc_sync_result_cmd09);
 
     #[test]
     fn slogin_mc_sync_result_cmd09_boundary() {
         const PHASES: [u32; 6] = [0x19, 9, 0xd, 0x11, 0, 0x5a];
         const RESULTS: [u64; 8] = [0, 3, 4, 9, 0x11, 0x10, 2, 0x0000_0001_0000_0000];
         fakes::boundary_mapped(
-            old_cmd09,
             new_cmd09,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2378,19 +2213,13 @@ mod tests {
         );
     }
 
-    res_pair!(
-        old_cmd1a,
-        new_cmd1a,
-        ssx3_ee::s14::f_003f89c8__generated,
-        a_slogin_mc_sync_result_cmd1a
-    );
+    res_pair!(new_cmd1a, a_slogin_mc_sync_result_cmd1a);
 
     #[test]
     fn slogin_mc_sync_result_cmd1a_boundary() {
         const PHASES: [u32; 5] = [0x1a, 0x1a, 0, 0x19, 0x5a];
         const RESULTS: [u64; 8] = [0, 3, 9, 0x11, 0x10, 1, 0x1a, 0x0000_0001_0000_0000];
         fakes::boundary_mapped(
-            old_cmd1a,
             new_cmd1a,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2402,19 +2231,13 @@ mod tests {
         );
     }
 
-    res_pair!(
-        old_cmd05,
-        new_cmd05,
-        ssx3_ee::s14::f_003f8a08__generated,
-        a_slogin_mc_sync_result_cmd05
-    );
+    res_pair!(new_cmd05, a_slogin_mc_sync_result_cmd05);
 
     #[test]
     fn slogin_mc_sync_result_cmd05_boundary() {
         const PHASES: [u32; 5] = [5, 5, 0, 4, 0x5a];
         const RESULTS: [u64; 10] = [0, 3, 9, 0xe, 8, 0x11, 0x10, 1, 5, 0x0000_0001_0000_0000];
         fakes::boundary_mapped(
-            old_cmd05,
             new_cmd05,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2426,19 +2249,13 @@ mod tests {
         );
     }
 
-    res_pair!(
-        old_cmd06,
-        new_cmd06,
-        ssx3_ee::s14::f_003f8a58__generated,
-        a_slogin_mc_sync_result_cmd06
-    );
+    res_pair!(new_cmd06, a_slogin_mc_sync_result_cmd06);
 
     #[test]
     fn slogin_mc_sync_result_cmd06_boundary() {
         const PHASES: [u32; 6] = [0x16, 6, 0xe, 0xa, 0, 0x5a];
         const RESULTS: [u64; 10] = [0, 3, 4, 9, 0xd, 0x11, 0x10, 1, 6, 0x0000_0001_0000_0000];
         fakes::boundary_mapped(
-            old_cmd06,
             new_cmd06,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2450,12 +2267,7 @@ mod tests {
         );
     }
 
-    res_pair!(
-        old_cmd13,
-        new_cmd13,
-        ssx3_ee::s14::f_003f8ac0__generated,
-        a_slogin_mc_sync_result_cmd13
-    );
+    res_pair!(new_cmd13, a_slogin_mc_sync_result_cmd13);
 
     #[test]
     fn slogin_mc_sync_result_cmd13_boundary() {
@@ -2475,7 +2287,6 @@ mod tests {
             0x0000_0001_0000_0000,
         ];
         fakes::boundary_mapped(
-            old_cmd13,
             new_cmd13,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2487,19 +2298,13 @@ mod tests {
         );
     }
 
-    res_pair!(
-        old_cmd12,
-        new_cmd12,
-        ssx3_ee::s14::f_003f8b28__generated,
-        a_slogin_mc_sync_result_cmd12
-    );
+    res_pair!(new_cmd12, a_slogin_mc_sync_result_cmd12);
 
     #[test]
     fn slogin_mc_sync_result_cmd12_boundary() {
         const PHASES: [u32; 5] = [0x12, 0x12, 0, 0x11, 0x5a];
         const RESULTS: [u64; 9] = [0, 3, 4, 9, 0xd, 0x11, 0x10, 0x12, 0x0000_0001_0000_0000];
         fakes::boundary_mapped(
-            old_cmd12,
             new_cmd12,
             (PHASES.len() * RESULTS.len() * 2) as u32,
             &|c, seed| {
@@ -2529,53 +2334,40 @@ mod tests {
 
     fn fake_load_elf_open(c: &mut Cpu) {
         if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_load_elf_open),
-                ssx3_ee::s15::f_003fd558__generated,
-            );
+            return fall_back(c, prev_cell(fake_load_elf_open));
         }
-        fakes::fold(c, ssx3_ee::s15::f_003fd558__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_load_find_symbol(c: &mut Cpu) {
         if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_load_find_symbol),
-                ssx3_ee::s15::f_003fd758__generated,
-            );
+            return fall_back(c, prev_cell(fake_load_find_symbol));
         }
-        fakes::fold(c, ssx3_ee::s15::f_003fd758__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_load_relocate_all(c: &mut Cpu) {
         if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_load_relocate_all),
-                ssx3_ee::s15::f_003fd660__generated,
-            );
+            return fall_back(c, prev_cell(fake_load_relocate_all));
         }
-        fakes::fold(c, ssx3_ee::s15::f_003fd660__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm_load(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD558),
+                0x003f_d558,
                 fake_load_elf_open,
                 prev_cell(fake_load_elf_open),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD758),
+                0x003f_d758,
                 fake_load_find_symbol,
                 prev_cell(fake_load_find_symbol),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD660),
+                0x003f_d660,
                 fake_load_relocate_all,
                 prev_cell(fake_load_relocate_all),
             );
@@ -2782,16 +2574,11 @@ mod tests {
         }
     }
 
-    res_pair!(
-        old_load,
-        new_load,
-        ssx3_ee::s15::f_003fcfd8__generated,
-        a_dnas_rel_load
-    );
+    res_pair!(new_load, a_dnas_rel_load);
 
     #[test]
     fn dnas_rel_load_boundary() {
-        fakes::boundary(old_load, new_load, 96, &|c, seed| {
+        fakes::boundary(new_load, 96, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x003f_cfd8, 0);
             arm_load(c);
             c.pc = 0x003f_cfd8;

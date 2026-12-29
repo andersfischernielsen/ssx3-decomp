@@ -894,15 +894,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -927,11 +920,7 @@ mod tests {
     /// `Math_SinCos(angle, &sin, &cos)`: writes a sine and a cosine that depend on the angle.
     fn fake_sincos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sincos),
-                ssx3_ee::s10::f_0031be50__generated,
-            );
+            return fall_back(c, prev_cell(fake_sincos));
         }
         let angle = f32::from_bits(c.f[12]);
         let (s, k) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
@@ -941,40 +930,25 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-            fake_sincos,
-            prev_cell(fake_sincos),
-        );
+        hook(0x0031_be50, fake_sincos, prev_cell(fake_sincos));
         c.bus.write32(GATE, MAGIC);
     }
 
     #[test]
     fn empty_hook_boundary() {
-        run(
-            ssx3_ee::s10::f_003150b0__generated,
-            a_empty_hook,
-            0x0031_50b0,
-            20,
-            &|_, _, _| {},
-        );
+        run(a_empty_hook, 0x0031_50b0, 20, &|_, _, _| {});
     }
 
     /// `AnimData_Identity` stores `v0` (its first argument) for the comparison.
     #[test]
     fn identity_boundary() {
         const RES: u32 = DATA + 0x6000;
-        fn o(c: &mut Cpu) {
-            ssx3_ee::s10::f_003150b8__generated(c);
-            let v = c.g[V0][0] as u32;
-            c.bus.write32(RES, v);
-        }
         fn t(c: &mut Cpu) {
             a_identity(c);
             let v = c.g[V0][0] as u32;
             c.bus.write32(RES, v);
         }
-        run(o, t, 0x0031_50b8, 60, &|c, r, _| {
+        run(t, 0x0031_50b8, 60, &|c, r, _| {
             args(
                 c,
                 &[
@@ -1025,48 +999,28 @@ mod tests {
     /// Branches: the tables are written (seeds 0, 1), `initialize == 0` (2), another priority (3).
     #[test]
     fn tables_static_init_boundary() {
-        run(
-            ssx3_ee::s10::f_00315a20__generated,
-            a_tables_static_init,
-            0x0031_5a20,
-            60,
-            &static_init_fixture,
-        );
+        run(a_tables_static_init, 0x0031_5a20, 60, &static_init_fixture);
     }
 
     /// As the tables: the byte and word at `gp + 0x2860` and the table words.
     #[test]
     fn math_static_init_boundary() {
-        run(
-            ssx3_ee::s10::f_003150f8__generated,
-            a_math_static_init,
-            0x0031_50f8,
-            60,
-            &static_init_fixture,
-        );
+        run(a_math_static_init, 0x0031_50f8, 60, &static_init_fixture);
     }
 
     /// The stub calls the initialiser with `(1, 0xffff)` (the real body runs on both sides).
     #[test]
     fn math_global_ctors_boundary() {
-        run(
-            ssx3_ee::s10::f_00315a00__generated,
-            a_math_global_ctors,
-            0x0031_5a00,
-            20,
-            &|c, _, _| elf_image(c),
-        );
+        run(a_math_global_ctors, 0x0031_5a00, 20, &|c, _, _| {
+            elf_image(c)
+        });
     }
 
     #[test]
     fn tables_global_ctors_boundary() {
-        run(
-            ssx3_ee::s10::f_00316878__generated,
-            a_tables_global_ctors,
-            0x0031_6878,
-            20,
-            &|c, _, _| elf_image(c),
-        );
+        run(a_tables_global_ctors, 0x0031_6878, 20, &|c, _, _| {
+            elf_image(c)
+        });
     }
 
     /// `Math_SinCos` is faked (sine and cosine depend on the angle); the origin and the Z axis
@@ -1074,28 +1028,22 @@ mod tests {
     /// `f12` only, and the old body leaves the caller's stale `a2`/`a3` set.
     #[test]
     fn xform_set_rotation_z_boundary() {
-        run(
-            ssx3_ee::s10::f_003158e8__generated,
-            a_xform_set_rotation_z,
-            0x0031_58e8,
-            200,
-            &|c, r, seed| {
-                arm(c);
-                for k in 0..4 {
-                    c.bus.write32(T4VECT_ORIGIN + 4 * k, r.next_u32());
-                    c.bus.write32(T4VECT_ZAXIS + 4 * k, r.next_u32());
+        run(a_xform_set_rotation_z, 0x0031_58e8, 200, &|c, r, seed| {
+            arm(c);
+            for k in 0..4 {
+                c.bus.write32(T4VECT_ORIGIN + 4 * k, r.next_u32());
+                c.bus.write32(T4VECT_ZAXIS + 4 * k, r.next_u32());
+            }
+            if seed % 2 == 0 {
+                for (k, w) in [0, 0, 0x3f80_0000, 0].into_iter().enumerate() {
+                    c.bus.write32(T4VECT_ZAXIS + 4 * k as u32, w);
                 }
-                if seed % 2 == 0 {
-                    for (k, w) in [0, 0, 0x3f80_0000, 0].into_iter().enumerate() {
-                        c.bus.write32(T4VECT_ZAXIS + 4 * k as u32, w);
-                    }
-                }
-                for k in 0..0x20 {
-                    c.bus.write32(OBJ + 4 * k, r.next_u32());
-                }
-                args(c, &[OBJ]);
-                c.f[12] = r.f32(6.0);
-            },
-        );
+            }
+            for k in 0..0x20 {
+                c.bus.write32(OBJ + 4 * k, r.next_u32());
+            }
+            args(c, &[OBJ]);
+            c.f[12] = r.f32(6.0);
+        });
     }
 }

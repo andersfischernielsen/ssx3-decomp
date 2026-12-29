@@ -967,15 +967,8 @@ mod tests {
     /// the runs whose actor names `RIDER`, its `_vb$6cRider` word is then a live typed word with
     /// wrong bytes behind it (after every raw write; the choice is a hash of the seed, so it does
     /// not follow the fixtures' `seed % n` cases).
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1021,7 +1014,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1030,7 +1023,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
                 for k in 0..8 {
                     c.bus.write32(CNT + 4 * k, 0);
@@ -1156,7 +1149,6 @@ mod tests {
     #[test]
     fn think_gate_boundary() {
         run(
-            ssx3_ee::s00::f_0010b790__generated,
             a_computer_actor_rider_think_gate,
             0x0010_b790,
             2000,
@@ -1193,7 +1185,6 @@ mod tests {
     #[test]
     fn apply_difficulty_boundary() {
         run(
-            ssx3_ee::s00::f_0010c4f8__generated,
             a_computer_actor_rider_apply_difficulty,
             0x0010_c4f8,
             SEEDS,
@@ -1238,9 +1229,8 @@ mod tests {
     /// The forwarder: `InitDifficulty` (a fake) gets `this`, its `v0` comes back.
     #[test]
     fn init_difficulty_2_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010cab8__generated);
         store_v0!(t, a_computer_actor_rider_init_difficulty_2);
-        run(o, t, 0x0010_cab8, 100, &|c, r, _| {
+        run(t, 0x0010_cab8, 100, &|c, r, _| {
             arm(c);
             let v = pick(r, &[0, 1, 0xffff_ffff, 0x1234_5678]);
             put32(c, A_INIT_V0, v);
@@ -1256,7 +1246,6 @@ mod tests {
     #[test]
     fn reset_trick_counts_boundary() {
         run(
-            ssx3_ee::s00::f_0010d170__generated,
             a_computer_actor_rider_reset_trick_counts,
             0x0010_d170,
             SEEDS,
@@ -1330,9 +1319,8 @@ mod tests {
 
     #[test]
     fn should_reset_path_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010d1a0__generated);
         store_v0!(t, a_computer_actor_rider_should_reset_path);
-        run(o, t, 0x0010_d1a0, 3000, &|c, r, _| reset_fixture(c, r));
+        run(t, 0x0010_d1a0, 3000, &|c, r, _| reset_fixture(c, r));
     }
 
     /// Typed only, at 120 Hz: the stuck limit is 446 ticks (223 frames), so in main state 2 (one
@@ -1364,9 +1352,8 @@ mod tests {
     /// first complete one wins, none gives -1).
     #[test]
     fn find_human_rider_index_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010d8f8__generated);
         store_v0!(t, a_computer_actor_rider_find_human_rider_index);
-        run(o, t, 0x0010_d8f8, SEEDS, &|c, r, _| {
+        run(t, 0x0010_d8f8, SEEDS, &|c, r, _| {
             fill(c, r, AI, 0x40);
             fill(c, r, RIDER, 0x400);
             put32(c, AI + AI_RIDER, RIDER);
@@ -1407,25 +1394,22 @@ mod tests {
     /// above the threshold.
     #[test]
     fn is_far_behind_human_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010d938__generated);
         store_v0!(t, a_computer_actor_rider_is_far_behind_human);
-        run(o, t, 0x0010_d938, SEEDS, &|c, r, _| far_fixture(c, r));
+        run(t, 0x0010_d938, SEEDS, &|c, r, _| far_fixture(c, r));
     }
 
     #[test]
     fn is_far_ahead_of_human_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010d990__generated);
         store_v0!(t, a_computer_actor_rider_is_far_ahead_of_human);
-        run(o, t, 0x0010_d990, SEEDS, &|c, r, _| far_fixture(c, r));
+        run(t, 0x0010_d990, SEEDS, &|c, r, _| far_fixture(c, r));
     }
 
     /// With and without an opponent record, the id equal or not (sign-extended arguments, as the
     /// compiled callers pass an `int`).
     #[test]
     fn is_rival_target_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010d9e8__generated);
         store_v0!(t, a_computer_actor_rider_is_rival_target);
-        run(o, t, 0x0010_d9e8, SEEDS, &|c, r, _| {
+        run(t, 0x0010_d9e8, SEEDS, &|c, r, _| {
             fill(c, r, AI, 0x40);
             fill(c, r, RIDER, 0x400);
             put32(c, AI + AI_RIDER, RIDER);
@@ -1525,9 +1509,8 @@ mod tests {
 
     #[test]
     fn find_attack_target_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010dbf0__generated);
         store_v0!(t, a_computer_actor_rider_find_attack_target);
-        run(o, t, 0x0010_dbf0, 3000, &|c, r, _| attack_fixture(c, r));
+        run(t, 0x0010_dbf0, 3000, &|c, r, _| attack_fixture(c, r));
     }
 
     /// Two riders, the first a target on the right at tick 1200, unless the last
@@ -1586,14 +1569,13 @@ mod tests {
             (1079, RIDER + R_LAST_ATTACK, 1),
             (1080, RIDER + R_LAST_ATTACK, 0),
         ];
-        store_v0!(o, ssx3_ee::s00::f_0010dbf0__generated);
         store_v0!(t, a_computer_actor_rider_find_attack_target);
         let fixture = |c: &mut Cpu, r: &mut Rng, seed: u32| {
             let (last, side, _) = CASES[seed as usize];
             target_fixture(c, r, last);
             args(c, &[AI, side]);
         };
-        run(o, t, 0x0010_dbf0, CASES.len() as u32, &fixture);
+        run(t, 0x0010_dbf0, CASES.len() as u32, &fixture);
         for (seed, (last, _, attacks)) in CASES.into_iter().enumerate() {
             let mut c = crate::difftest::fresh();
             fixture(&mut c, &mut Rng(0x5e07_2804), seed as u32);
@@ -1615,7 +1597,6 @@ mod tests {
             (LIMIT | SIGN, 0),
             ((LIMIT - 1) | SIGN, 1),
         ];
-        store_v0!(o, ssx3_ee::s00::f_0010dbf0__generated);
         store_v0!(t, a_computer_actor_rider_find_attack_target);
         let fixture = |c: &mut Cpu, r: &mut Rng, seed: u32| {
             target_fixture(c, r, 0);
@@ -1625,7 +1606,7 @@ mod tests {
                 put32(c, RIDER + i * LINK_SIZE + LINK_ANGLE, other.0);
             }
         };
-        run(o, t, 0x0010_dbf0, CASES.len() as u32, &fixture);
+        run(t, 0x0010_dbf0, CASES.len() as u32, &fixture);
         for (seed, (error, attacks)) in CASES.into_iter().enumerate() {
             let mut c = crate::difftest::fresh();
             fixture(&mut c, &mut Rng(0x5e07_2805), seed as u32);
@@ -1640,29 +1621,23 @@ mod tests {
     /// negative, huge and an edge bit pattern; the counter answered by the fake.
     #[test]
     fn set_timed_event_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e028__generated,
-            a_rider_set_timed_event,
-            0x0010_e028,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, RIDER, 0x400);
-                let now = pick(r, &[0, 1000, 0xffff_ff00, 7, 0x7fff_ffff]);
-                put32(c, T_FC, now);
-                let mode = pick(r, &[0, 0, 1, 2, 5, 0xffff_ffff]);
-                let secs = if r.next_u32() % 8 == 0 {
-                    r.edge_f32()
-                } else {
-                    pickf(
-                        r,
-                        &[0.0, 0.5, 1.0, 2.0, 2.5, -1.0, 1.0e10, 0.0166, 30.0, -0.0],
-                    )
-                };
-                c.f[12] = secs;
-                args(c, &[RIDER, mode]);
-            },
-        );
+        run(a_rider_set_timed_event, 0x0010_e028, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, RIDER, 0x400);
+            let now = pick(r, &[0, 1000, 0xffff_ff00, 7, 0x7fff_ffff]);
+            put32(c, T_FC, now);
+            let mode = pick(r, &[0, 0, 1, 2, 5, 0xffff_ffff]);
+            let secs = if r.next_u32() % 8 == 0 {
+                r.edge_f32()
+            } else {
+                pickf(
+                    r,
+                    &[0.0, 0.5, 1.0, 2.0, 2.5, -1.0, 1.0e10, 0.0166, 30.0, -0.0],
+                )
+            };
+            c.f[12] = secs;
+            args(c, &[RIDER, mode]);
+        });
     }
 
     /// Typed only, at 120 Hz: one second is 120 ticks (60 frames converted), a negative duration

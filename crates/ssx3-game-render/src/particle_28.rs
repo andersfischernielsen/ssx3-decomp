@@ -563,11 +563,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::emitter_rings::adopt_quad_ring;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_28`).
     const GATE: u32 = DATA + 0x3a50;
@@ -608,11 +606,7 @@ mod tests {
     /// Gated `PS2GraphicsMan_UpdateViewMatrices` fake; leaves `v0 = 0`.
     fn fake_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update));
         }
         let n = c.bus.read32(CTRL_UPDATE).wrapping_add(1);
         c.bus.write32(CTRL_UPDATE, n);
@@ -627,11 +621,7 @@ mod tests {
     /// Gated `SprStream_BeginBlock` fake; hands out a rotating block pointer in the fixture.
     fn fake_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin));
         }
         let n = c.bus.read32(CTRL_BEGIN).wrapping_add(1);
         c.bus.write32(CTRL_BEGIN, n);
@@ -647,7 +637,7 @@ mod tests {
     /// Gated `SprStream_EndBlockAligned` fake; returns a rotating next pointer in the fixture.
     fn fake_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end), ssx3_ee::s12::f_0038f668__generated);
+            return fall_back(c, prev_cell(fake_end));
         }
         let n = c.bus.read32(CTRL_END).wrapping_add(1);
         c.bus.write32(CTRL_END, n);
@@ -663,21 +653,9 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
-                fake_update,
-                prev_cell(fake_update),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
-                fake_begin,
-                prev_cell(fake_begin),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
-                fake_end,
-                prev_cell(fake_end),
-            );
+            hook(0x0037_d968, fake_update, prev_cell(fake_update));
+            hook(0x0038_f460, fake_begin, prev_cell(fake_begin));
+            hook(0x0038_f668, fake_end, prev_cell(fake_end));
         });
     }
 
@@ -709,11 +687,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -731,7 +705,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_draw_emitter_boundary() {
         install_fakes();
-        fakes::boundary(old_emitter, new_emitter, 240, &|c, seed| {
+        fakes::boundary(new_emitter, 240, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_EMITTER);
             let disabled = seed % 8 == 0;
             let valid = (seed / 8) % 2 == 1;
@@ -793,7 +767,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_draw_dynamic_emitter_boundary() {
         install_fakes();
-        fakes::boundary(old_dynamic, new_dynamic, 320, &|c, seed| {
+        fakes::boundary(new_dynamic, 320, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_DYNAMIC);
             let disabled = seed % 16 == 0;
             let valid = (seed / 16) % 2 == 1;
@@ -871,16 +845,6 @@ mod tests {
         });
     }
 
-    pair!(
-        old_emitter,
-        new_emitter,
-        ssx3_ee::s12::f_00380518__generated,
-        a_ps2_graphics_man_draw_emitter
-    );
-    pair!(
-        old_dynamic,
-        new_dynamic,
-        ssx3_ee::s12::f_003807a0__generated,
-        a_ps2_graphics_man_draw_dynamic_emitter
-    );
+    pair!(new_emitter, a_ps2_graphics_man_draw_emitter);
+    pair!(new_dynamic, a_ps2_graphics_man_draw_dynamic_emitter);
 }

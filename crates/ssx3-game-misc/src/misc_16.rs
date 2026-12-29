@@ -989,7 +989,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_16`).
@@ -1094,14 +1093,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1366,17 +1365,13 @@ mod tests {
         c.pc = ENTRY_HUFF_PACK;
     }
 
-    fn old_huff_pack(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c9a48__generated(c);
-    }
-
     fn new_huff_pack(c: &mut Cpu) {
         a_huff_pack(c);
     }
 
     #[test]
     fn huff_pack_boundary() {
-        fakes::boundary(old_huff_pack, new_huff_pack, 72, &|c, seed| {
+        fakes::boundary(new_huff_pack, 72, &|c, seed| {
             let fixture_seed = if seed < 8 { 144 + seed } else { seed - 8 };
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_HUFF_PACK as u64, 0);
             huff_pack_fixture(c, &mut r, fixture_seed);
@@ -1443,12 +1438,6 @@ mod tests {
         c.pc = ENTRY_HUFF_ENCODE_BLOCK;
     }
 
-    fn old_huff_encode_block(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c9f60__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_huff_encode_block(c: &mut Cpu) {
         a_huff_encode_block(c);
         let v = c.g[V0][0];
@@ -1457,15 +1446,10 @@ mod tests {
 
     #[test]
     fn huff_encode_block_boundary() {
-        fakes::boundary(
-            old_huff_encode_block,
-            new_huff_encode_block,
-            48,
-            &|c, seed| {
-                let _r = prepare(c, seed, ENTRY_HUFF_ENCODE_BLOCK);
-                huff_encode_block_fixture(c, seed);
-            },
-        );
+        fakes::boundary(new_huff_encode_block, 48, &|c, seed| {
+            let _r = prepare(c, seed, ENTRY_HUFF_ENCODE_BLOCK);
+            huff_encode_block_fixture(c, seed);
+        });
     }
 
     // --- HUFF_encode. -------------------------------------------------------------------------
@@ -1533,12 +1517,6 @@ mod tests {
         c.pc = ENTRY_HUFF_ENCODE;
     }
 
-    fn old_huff_encode(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ca100__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_huff_encode(c: &mut Cpu) {
         a_huff_encode(c);
         let v = c.g[V0][0];
@@ -1547,7 +1525,7 @@ mod tests {
 
     #[test]
     fn huff_encode_boundary() {
-        fakes::boundary(old_huff_encode, new_huff_encode, 72, &|c, seed| {
+        fakes::boundary(new_huff_encode, 72, &|c, seed| {
             prepare(c, seed, ENTRY_HUFF_ENCODE);
             huff_encode_fixture(c, seed);
         });
@@ -1577,12 +1555,6 @@ mod tests {
         c.pc = ENTRY_REFPACK_UNPACKED;
     }
 
-    fn old_refpack_unpacked(c: &mut Cpu) {
-        ssx3_ee::s13::f_003b49b0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_refpack_unpacked(c: &mut Cpu) {
         a_refpack_get_unpacked_size(c);
         let v = c.g[V0][0];
@@ -1591,15 +1563,10 @@ mod tests {
 
     #[test]
     fn refpack_get_unpacked_size_boundary() {
-        fakes::boundary(
-            old_refpack_unpacked,
-            new_refpack_unpacked,
-            16,
-            &|c, seed| {
-                prepare(c, seed, ENTRY_REFPACK_UNPACKED);
-                refpack_unpacked_fixture(c, seed);
-            },
-        );
+        fakes::boundary(new_refpack_unpacked, 16, &|c, seed| {
+            prepare(c, seed, ENTRY_REFPACK_UNPACKED);
+            refpack_unpacked_fixture(c, seed);
+        });
     }
 
     // --- RefPack_GetSizes. --------------------------------------------------------------------
@@ -1696,12 +1663,6 @@ mod tests {
         c.pc = ENTRY_REFPACK_SIZES;
     }
 
-    fn old_refpack_sizes(c: &mut Cpu) {
-        ssx3_ee::s13::f_003b4d00__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_refpack_sizes(c: &mut Cpu) {
         a_refpack_get_sizes(c);
         let v = c.g[V0][0];
@@ -1711,7 +1672,6 @@ mod tests {
     #[test]
     fn refpack_get_sizes_boundary() {
         fakes::boundary_mapped(
-            old_refpack_sizes,
             new_refpack_sizes,
             18,
             &|c, seed| {
@@ -1731,10 +1691,6 @@ mod tests {
     // unwinds). Branches reached: the single halt path; not reached: the unreachable frame_dummy
     // tail.
 
-    fn old_exit_thread(c: &mut Cpu) {
-        ssx3_ee::s00::f_001001d0__generated(c);
-    }
-
     fn new_exit_thread(c: &mut Cpu) {
         a_exit_thread(c);
     }
@@ -1743,7 +1699,6 @@ mod tests {
     fn exit_thread_boundary() {
         FATAL.with(|f| f.set(0));
         fakes::boundary_mapped(
-            old_exit_thread,
             new_exit_thread,
             8,
             &|c, seed| {
@@ -1789,10 +1744,6 @@ mod tests {
         c.pc = ENTRY_DMAC_ADD;
     }
 
-    fn old_dmac_add(c: &mut Cpu) {
-        ssx3_ee::s12::f_00362058__generated(c);
-    }
-
     fn new_dmac_add(c: &mut Cpu) {
         a_dmac_table_add_handler(c);
     }
@@ -1800,7 +1751,6 @@ mod tests {
     #[test]
     fn dmac_table_add_handler_boundary() {
         fakes::boundary_mapped(
-            old_dmac_add,
             new_dmac_add,
             16,
             &|c, seed| {
@@ -1831,10 +1781,6 @@ mod tests {
         c.pc = ENTRY_DMAC_REMOVE;
     }
 
-    fn old_dmac_remove(c: &mut Cpu) {
-        ssx3_ee::s12::f_003620c8__generated(c);
-    }
-
     fn new_dmac_remove(c: &mut Cpu) {
         a_dmac_table_remove_handler(c);
     }
@@ -1842,7 +1788,6 @@ mod tests {
     #[test]
     fn dmac_table_remove_handler_boundary() {
         fakes::boundary_mapped(
-            old_dmac_remove,
             new_dmac_remove,
             16,
             &|c, seed| {
@@ -1928,17 +1873,13 @@ mod tests {
         c.pc = ENTRY_DMA_CHAIN;
     }
 
-    fn old_dma_chain(c: &mut Cpu) {
-        ssx3_ee::s12::f_00372198__generated(c);
-    }
-
     fn new_dma_chain(c: &mut Cpu) {
         a_dma_chain_patch_ref_tags(c);
     }
 
     #[test]
     fn dma_chain_patch_ref_tags_boundary() {
-        fakes::boundary(old_dma_chain, new_dma_chain, 16, &|c, seed| {
+        fakes::boundary(new_dma_chain, 16, &|c, seed| {
             prepare(c, seed, ENTRY_DMA_CHAIN);
             patch_fixture(c, seed);
         });

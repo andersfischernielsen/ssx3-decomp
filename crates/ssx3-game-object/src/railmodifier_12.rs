@@ -684,7 +684,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -726,7 +725,7 @@ mod tests {
         ($fake:ident, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -739,11 +738,7 @@ mod tests {
 
     fn fake_intersect_info_clear(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_intersect_info_clear),
-                ssx3_ee::s11::f_003513d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_intersect_info_clear));
         }
         let obj = c.g[A0][0] as u32;
         let vt = c.bus.read32(obj.wrapping_add(ANIM_VTABLE_FIELD));
@@ -754,11 +749,7 @@ mod tests {
 
     fn fake_intersect_reset_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_intersect_reset_matrix),
-                ssx3_ee::s12::f_003612c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_intersect_reset_matrix));
         }
         let obj = c.g[A0][0] as u32;
         let vt = c.bus.read32(obj.wrapping_add(ANIM_VTABLE_FIELD));
@@ -769,11 +760,7 @@ mod tests {
 
     fn fake_world_obj_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_obj_dtor),
-                ssx3_ee::s11::f_0034fbf0__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_obj_dtor));
         }
         let obj = c.g[A0][0] as u32;
         let vt = c.bus.read32(obj.wrapping_add(VTABLE_FIELD));
@@ -784,11 +771,7 @@ mod tests {
 
     fn fake_roller_init_body(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_roller_init_body),
-                ssx3_ee::s11::f_0035dde8__generated,
-            );
+            return fall_back(c, prev_cell(fake_roller_init_body));
         }
         let obj = c.g[A0][0] as u32;
         let word = c.bus.read32(obj.wrapping_add(ROLLER_COLLIDE_WORD));
@@ -801,7 +784,7 @@ mod tests {
         ($name:ident, $generated:ident, $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s12::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -815,9 +798,9 @@ mod tests {
         ($name:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s12::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
-                fakes::fold(c, ssx3_ee::s12::$generated);
+                fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
         };
     }
@@ -836,70 +819,46 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003513D0),
+            0x0035_13d0,
             fake_intersect_info_clear,
             prev_cell(fake_intersect_info_clear),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003612C0),
+            0x0036_12c0,
             fake_intersect_reset_matrix,
             prev_cell(fake_intersect_reset_matrix),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FBF0),
+            0x0034_fbf0,
             fake_world_obj_dtor,
             prev_cell(fake_world_obj_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035DDE8),
+            0x0035_dde8,
             fake_roller_init_body,
             prev_cell(fake_roller_init_body),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0035FE10),
+            0x0035_fe10,
             fake_world_objects_static_init,
             prev_cell(fake_world_objects_static_init),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00361E80),
+            0x0036_1e80,
             fake_intc_remove_vif_vu_handlers,
             prev_cell(fake_intc_remove_vif_vu_handlers),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00364CD0),
+            0x0036_4cd0,
             fake_material_setup,
             prev_cell(fake_material_setup),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003623D8),
-            fake_add_scissor,
-            prev_cell(fake_add_scissor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362660),
-            fake_add_zbuf,
-            prev_cell(fake_add_zbuf),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003626D8),
-            fake_add_test,
-            prev_cell(fake_add_test),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003625C0),
-            fake_add_clamp,
-            prev_cell(fake_add_clamp),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362478),
-            fold_add_alpha,
-            prev_cell(fold_add_alpha),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003627A8),
-            fold_finish,
-            prev_cell(fold_finish),
-        );
+        hook(0x0036_23d8, fake_add_scissor, prev_cell(fake_add_scissor));
+        hook(0x0036_2660, fake_add_zbuf, prev_cell(fake_add_zbuf));
+        hook(0x0036_26d8, fake_add_test, prev_cell(fake_add_test));
+        hook(0x0036_25c0, fake_add_clamp, prev_cell(fake_add_clamp));
+        hook(0x0036_2478, fold_add_alpha, prev_cell(fold_add_alpha));
+        hook(0x0036_27a8, fold_finish, prev_cell(fold_finish));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -913,12 +872,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -927,54 +881,14 @@ mod tests {
         };
     }
 
-    pair!(
-        old_ctor5,
-        new_ctor5,
-        ssx3_ee::s12::f_00361248__generated,
-        a_intersect_info_ctor_5
-    );
-    pair!(
-        old_ctor6,
-        new_ctor6,
-        ssx3_ee::s12::f_00361300__generated,
-        a_intersect_info_ctor_6
-    );
-    pair!(
-        old_conveyor,
-        new_conveyor,
-        ssx3_ee::s12::f_00361500__generated,
-        a_conveyor_node_ctor
-    );
-    pair!(
-        old_counter,
-        new_counter,
-        ssx3_ee::s12::f_00361530__generated,
-        a_counter_node_ctor
-    );
-    pair!(
-        old_roller,
-        new_roller,
-        ssx3_ee::s12::f_00361cd8__generated,
-        a_roller_modifier_v10
-    );
-    pair!(
-        old_global_ctors,
-        new_global_ctors,
-        ssx3_ee::s12::f_00361e10__generated,
-        a_world_objects_global_ctors
-    );
-    pair!(
-        old_shutdown,
-        new_shutdown,
-        ssx3_ee::s12::f_00361f40__generated,
-        a_intc_table_shutdown
-    );
-    pair!(
-        old_save_regs,
-        new_save_regs,
-        ssx3_ee::s12::f_00362120__generated,
-        a_intc_handler_save_regs
-    );
+    pair!(new_ctor5, a_intersect_info_ctor_5);
+    pair!(new_ctor6, a_intersect_info_ctor_6);
+    pair!(new_conveyor, a_conveyor_node_ctor);
+    pair!(new_counter, a_counter_node_ctor);
+    pair!(new_roller, a_roller_modifier_v10);
+    pair!(new_global_ctors, a_world_objects_global_ctors);
+    pair!(new_shutdown, a_intc_table_shutdown);
+    pair!(new_save_regs, a_intc_handler_save_regs);
 
     fn capture_restore(c: &mut Cpu) {
         let v = c.g[V0][0];
@@ -985,22 +899,12 @@ mod tests {
         }
     }
 
-    fn old_restore(c: &mut Cpu) {
-        ssx3_ee::s12::f_00362230__generated(c);
-        capture_restore(c);
-    }
-
     fn new_restore(c: &mut Cpu) {
         a_intc_handler_restore_regs(c);
         capture_restore(c);
     }
 
-    pair!(
-        old_alpha,
-        new_alpha,
-        ssx3_ee::s12::f_00362478__generated,
-        a_gs_pkt_add_alpha
-    );
+    pair!(new_alpha, a_gs_pkt_add_alpha);
 
     // --- Tests. --------------------------------------------------------------------------------
 
@@ -1010,7 +914,7 @@ mod tests {
     /// carrying the whole incoming `self` (all high-word patterns). Returns `self` whole.
     #[test]
     fn intersect_info_ctor_5_boundary() {
-        fakes::boundary(old_ctor5, new_ctor5, 48, &|c, seed| {
+        fakes::boundary(new_ctor5, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1248);
             fill(c, &mut r, OBJ, 0x100 / 4);
             put32(c, JOURNAL, r.next_u32());
@@ -1027,7 +931,7 @@ mod tests {
     /// whole incoming `self`, and the whole `self` returned.
     #[test]
     fn intersect_info_ctor_6_boundary() {
-        fakes::boundary(old_ctor6, new_ctor6, 48, &|c, seed| {
+        fakes::boundary(new_ctor6, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1300);
             fill(c, &mut r, OBJ, 0x100 / 4);
             put32(c, JOURNAL, r.next_u32());
@@ -1043,7 +947,7 @@ mod tests {
     /// forwarded to that call.
     #[test]
     fn conveyor_node_ctor_boundary() {
-        fakes::boundary(old_conveyor, new_conveyor, 48, &|c, seed| {
+        fakes::boundary(new_conveyor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1500);
             fill(c, &mut r, OBJ, 0x40 / 4);
             put32(c, JOURNAL, r.next_u32());
@@ -1066,7 +970,7 @@ mod tests {
     /// forwarded to that call.
     #[test]
     fn counter_node_ctor_boundary() {
-        fakes::boundary(old_counter, new_counter, 48, &|c, seed| {
+        fakes::boundary(new_counter, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1530);
             fill(c, &mut r, OBJ, 0x40 / 4);
             put32(c, JOURNAL, r.next_u32());
@@ -1088,7 +992,7 @@ mod tests {
     /// by the fake, then left in RAM), with the whole incoming `self` and `a1` forwarded.
     #[test]
     fn roller_modifier_v10_boundary() {
-        fakes::boundary(old_roller, new_roller, 48, &|c, seed| {
+        fakes::boundary(new_roller, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1cd8);
             fill(c, &mut r, OBJ, 0x40 / 4);
             put32(c, JOURNAL, r.next_u32());
@@ -1109,7 +1013,7 @@ mod tests {
     /// argument registers are overwritten and the callee's whole `v0` is returned.
     #[test]
     fn world_objects_global_ctors_boundary() {
-        fakes::boundary(old_global_ctors, new_global_ctors, 32, &|c, seed| {
+        fakes::boundary(new_global_ctors, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1e10);
             put32(c, JOURNAL, r.next_u32());
             c.g[A0][0] = full64(&mut r);
@@ -1123,7 +1027,7 @@ mod tests {
     /// `a0` table pointer (all high-word patterns); `a1`..`a3` are ignored by the callee.
     #[test]
     fn intc_table_shutdown_boundary() {
-        fakes::boundary(old_shutdown, new_shutdown, 32, &|c, seed| {
+        fakes::boundary(new_shutdown, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1f40);
             put32(c, JOURNAL, r.next_u32());
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -1139,7 +1043,6 @@ mod tests {
     #[test]
     fn intc_handler_save_regs_boundary() {
         fakes::boundary_mapped(
-            old_save_regs,
             new_save_regs,
             48,
             &|c, seed| {
@@ -1172,7 +1075,6 @@ mod tests {
     #[test]
     fn intc_handler_restore_regs_boundary() {
         fakes::boundary_mapped(
-            old_restore,
             new_restore,
             48,
             &|c, seed| {
@@ -1245,7 +1147,6 @@ mod tests {
     #[test]
     fn gs_pkt_add_alpha_boundary() {
         fakes::boundary_mapped(
-            old_alpha,
             new_alpha,
             160,
             &|c, seed| {
@@ -1311,9 +1212,6 @@ mod tests {
     const PKT: u32 = BASE + 0x8_2000;
     const GS_OBJ: u32 = BASE + 0x8_3000;
 
-    fn old_state_change(c: &mut Cpu) {
-        ssx3_ee::s12::f_00363c20__generated(c);
-    }
     fn new_state_change(c: &mut Cpu) {
         a_defer_man_emit_state_change(c);
     }
@@ -1321,7 +1219,6 @@ mod tests {
     #[test]
     fn defer_man_emit_state_change_boundary() {
         fakes::boundary_mapped(
-            old_state_change,
             new_state_change,
             240,
             &|c, seed| {

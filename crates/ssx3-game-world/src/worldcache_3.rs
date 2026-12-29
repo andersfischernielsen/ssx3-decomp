@@ -1161,9 +1161,7 @@ mod tests {
     const CACHE_HULL_COUNT: u32 = 0x3ec;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `worldcache_3`).
     const GATE: u32 = DATA + 0x4300;
@@ -1254,7 +1252,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident, $n:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let $n = $c.bus.read32(CFG_CALLS);
                 $c.bus.write32(CFG_CALLS, $n.wrapping_add(1));
@@ -1358,76 +1356,64 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x003a_7768, fake_alloc_block, prev_cell(fake_alloc_block));
+            hook(0x003a_7790, fake_free_block, prev_cell(fake_free_block));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7768),
-                fake_alloc_block,
-                prev_cell(fake_alloc_block),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7790),
-                fake_free_block,
-                prev_cell(fake_free_block),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6D50),
+                0x003a_6d50,
                 fake_streamman_ctor,
                 prev_cell(fake_streamman_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7010),
+                0x003a_7010,
                 fake_streamman_cancel,
                 prev_cell(fake_streamman_cancel),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7AA8),
+                0x003a_7aa8,
                 fake_world_memman_dtor,
                 prev_cell(fake_world_memman_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7B98),
+                0x003a_7b98,
                 fake_memman_free_section_allocator,
                 prev_cell(fake_memman_free_section_allocator),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7D80),
+                0x003a_7d80,
                 fake_section_table_dtor,
                 prev_cell(fake_section_table_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8230),
+                0x003a_8230,
                 fake_free_section_table,
                 prev_cell(fake_free_section_table),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8330),
+                0x003a_8330,
                 fake_release_all_hulls,
                 prev_cell(fake_release_all_hulls),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8528),
+                0x003a_8528,
                 fake_free_hull_page,
                 prev_cell(fake_free_hull_page),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8F80),
+                0x003a_8f80,
                 fake_streamer_ctor,
                 prev_cell(fake_streamer_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9188),
+                0x003a_9188,
                 fake_streamer_reset,
                 prev_cell(fake_streamer_reset),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9890),
+                0x003a_9890,
                 fake_streamer_is_section_unloaded,
                 prev_cell(fake_streamer_is_section_unloaded),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
         });
     }
 
@@ -1446,13 +1432,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                if c.pc == c.g[RA][0] as u32 {
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 if c.pc == c.g[RA][0] as u32 {
@@ -1463,10 +1443,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1490,16 +1467,11 @@ mod tests {
     // AllocBlock call. Event back-edge delivery is not reached (the 60 Hz fixture never makes
     // an event due).
 
-    pair_result!(
-        old_alloc,
-        new_alloc,
-        ssx3_ee::s13::f_003a7878__generated,
-        a_section_allocator_alloc
-    );
+    pair_result!(new_alloc, a_section_allocator_alloc);
 
     #[test]
     fn section_allocator_alloc_boundary() {
-        fakes::boundary(old_alloc, new_alloc, 192, &|c, seed| {
+        fakes::boundary(new_alloc, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_ALLOC);
             let scenario = seed % 12;
             let k = ((seed / 12) % 16) as u32;
@@ -1645,16 +1617,11 @@ mod tests {
     // loaded (call it); table/header/memman free calls present or absent; and callee unwind at
     // each call position. The loop back-edge event check is not reached (events off).
 
-    pair_void!(
-        old_free,
-        new_free,
-        ssx3_ee::s13::f_003a7e98__generated,
-        a_world_cache_free
-    );
+    pair_void!(new_free, a_world_cache_free);
 
     #[test]
     fn world_cache_free_boundary() {
-        fakes::boundary(old_free, new_free, 128, &|c, seed| {
+        fakes::boundary(new_free, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FREE);
             fill(c, &mut r, SELF, 0x400 / 4);
             for field in [
@@ -1709,16 +1676,11 @@ mod tests {
     // words cleared; callee unwind in Cancel and FreeHullPage. Event back-edge check not
     // reached (events off).
 
-    pair_void!(
-        old_release,
-        new_release,
-        ssx3_ee::s13::f_003a8330__generated,
-        a_c_world_cache_release_all_hulls
-    );
+    pair_void!(new_release, a_c_world_cache_release_all_hulls);
 
     #[test]
     fn c_world_cache_release_all_hulls_boundary() {
-        fakes::boundary(old_release, new_release, 64, &|c, seed| {
+        fakes::boundary(new_release, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_RELEASE);
             put_words(
                 c,
@@ -1759,16 +1721,11 @@ mod tests {
     // signed age/now comparison; callee unwind in FreeHullPage. Event back-edge check not
     // reached (events off).
 
-    pair_void!(
-        old_flush,
-        new_flush,
-        ssx3_ee::s13::f_003a88a8__generated,
-        a_c_world_cache_flush_hull_pages_2
-    );
+    pair_void!(new_flush, a_c_world_cache_flush_hull_pages_2);
 
     #[test]
     fn c_world_cache_flush_hull_pages_boundary() {
-        fakes::boundary(old_flush, new_flush, 280, &|c, seed| {
+        fakes::boundary(new_flush, 280, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FLUSH);
             fill(c, &mut r, SELF, 0x480 / 4);
             fill(c, &mut r, APP, 0x40 / 4);
@@ -1829,17 +1786,11 @@ mod tests {
     // non-negative -> table pointer; first section's root min/max copied; return 1. No guest
     // calls (boundary_mapped). Event back-edge checks not reached (events off).
 
-    pair_result!(
-        old_attach,
-        new_attach,
-        ssx3_ee::s13::f_003a9000__generated,
-        a_cworld_cache_streamer_attach_sdb
-    );
+    pair_result!(new_attach, a_cworld_cache_streamer_attach_sdb);
 
     #[test]
     fn cworld_cache_streamer_attach_sdb_boundary() {
         fakes::boundary_mapped(
-            old_attach,
             new_attach,
             96,
             &|c, seed| {
@@ -1893,16 +1844,11 @@ mod tests {
     // edges); return of the whole incoming `this` including high garbage; callee unwind at call
     // 0 and 1.
 
-    pair_result!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s13::f_003a7dd0__generated,
-        a_oc436_cworld_cache_ctor
-    );
+    pair_result!(new_ctor, a_oc436_cworld_cache_ctor);
 
     #[test]
     fn world_cache_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 80, &|c, seed| {
+        fakes::boundary(new_ctor, 80, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CTOR);
             let this = SELF;
             fill(c, &mut r, this, 0x1c00 / 4);
@@ -1948,16 +1894,11 @@ mod tests {
     // words included) and the function returns the whole incoming `self`; callee unwind at the
     // single call.
 
-    pair_result!(
-        old_streamer_ctor,
-        new_streamer_ctor,
-        ssx3_ee::s13::f_003a8f80__generated,
-        a_cworld_cache_streamer_ctor
-    );
+    pair_result!(new_streamer_ctor, a_cworld_cache_streamer_ctor);
 
     #[test]
     fn cworld_cache_streamer_ctor_boundary() {
-        fakes::boundary(old_streamer_ctor, new_streamer_ctor, 48, &|c, seed| {
+        fakes::boundary(new_streamer_ctor, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_STREAMER_CTOR);
             let this = F + 0x1000;
             if seed % 8 == 7 {
@@ -1977,16 +1918,11 @@ mod tests {
     // values; block link read before the free call; FreeBlock receives the pool and block;
     // callee unwind at call 0/1/2. Event back-edge check not reached (events off).
 
-    pair_void!(
-        old_free_all,
-        new_free_all,
-        ssx3_ee::s13::f_003a7818__generated,
-        a_section_allocator_free_all
-    );
+    pair_void!(new_free_all, a_section_allocator_free_all);
 
     #[test]
     fn section_allocator_free_all_boundary() {
-        fakes::boundary(old_free_all, new_free_all, 64, &|c, seed| {
+        fakes::boundary(new_free_all, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FREE_ALL);
             fill(c, &mut r, SELF, 0x40 / 4);
             let n = seed % 4;
@@ -2027,16 +1963,11 @@ mod tests {
     // table pointer reloaded after the destructor; slot cleared and left in `v0`; callee unwind
     // at call 0 and 1.
 
-    pair_result!(
-        old_free_table,
-        new_free_table,
-        ssx3_ee::s13::f_003a8230__generated,
-        a_world_cache_free_section_table_2
-    );
+    pair_result!(new_free_table, a_world_cache_free_section_table_2);
 
     #[test]
     fn world_cache_free_section_table_boundary() {
-        fakes::boundary(old_free_table, new_free_table, 96, &|c, seed| {
+        fakes::boundary(new_free_table, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FREE_TABLE);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, TABLE, 0x40 / 4);
@@ -2070,16 +2001,11 @@ mod tests {
     // the earlier slot; best marked state 4, FreeHullPage called with whole incoming self and
     // sign-extended best index, state cleared; v0 0x18 when none; callee unwind at the free.
 
-    pair_result!(
-        old_evict,
-        new_evict,
-        ssx3_ee::s13::f_003a89c8__generated,
-        a_cworld_cache_evict_lowest_priority_hull
-    );
+    pair_result!(new_evict, a_cworld_cache_evict_lowest_priority_hull);
 
     #[test]
     fn cworld_cache_evict_lowest_priority_hull_boundary() {
-        fakes::boundary(old_evict, new_evict, 160, &|c, seed| {
+        fakes::boundary(new_evict, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_EVICT);
             fill(c, &mut r, SELF, 0x500 / 4);
             let states = [3u32, 4, 3, 4, 5, 0xffff_ffff, 0, 1, 2, 0x8000_0000];
@@ -2119,17 +2045,11 @@ mod tests {
     // One path: returns to `ra` and leaves every register (v0 included) untouched. No guest
     // calls (boundary_mapped).
 
-    pair_result!(
-        old_dtor_stub,
-        new_dtor_stub,
-        ssx3_ee::s13::f_003a9180__generated,
-        a_cworld_cache_streamer_dtor_stub
-    );
+    pair_result!(new_dtor_stub, a_cworld_cache_streamer_dtor_stub);
 
     #[test]
     fn cworld_cache_streamer_dtor_stub_boundary() {
         fakes::boundary_mapped(
-            old_dtor_stub,
             new_dtor_stub,
             32,
             &|c, seed| {
@@ -2178,7 +2098,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(LD_GATE) != LD_MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -2244,66 +2164,18 @@ mod tests {
     fn arm_ld(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                ld_alloc,
-                prev_cell(ld_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                ld_new,
-                prev_cell(ld_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                ld_free,
-                prev_cell(ld_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                ld_memcpy,
-                prev_cell(ld_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                ld_strlen,
-                prev_cell(ld_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7A20),
-                ld_memman_ctor,
-                prev_cell(ld_memman_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7C88),
-                ld_table_ctor,
-                prev_cell(ld_table_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E18C8),
-                ld_file_load,
-                prev_cell(ld_file_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AAD98),
-                ld_chunk_create,
-                prev_cell(ld_chunk_create),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6E98),
-                ld_stream_init,
-                prev_cell(ld_stream_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9000),
-                ld_attach,
-                prev_cell(ld_attach),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A82C8),
-                ld_hull_slots,
-                prev_cell(ld_hull_slots),
-            );
+            hook(0x0031_7d70, ld_alloc, prev_cell(ld_alloc));
+            hook(0x0031_7e30, ld_new, prev_cell(ld_new));
+            hook(0x0031_7e98, ld_free, prev_cell(ld_free));
+            hook(0x0041_605c, ld_memcpy, prev_cell(ld_memcpy));
+            hook(0x0041_6810, ld_strlen, prev_cell(ld_strlen));
+            hook(0x003a_7a20, ld_memman_ctor, prev_cell(ld_memman_ctor));
+            hook(0x003a_7c88, ld_table_ctor, prev_cell(ld_table_ctor));
+            hook(0x003e_18c8, ld_file_load, prev_cell(ld_file_load));
+            hook(0x003a_ad98, ld_chunk_create, prev_cell(ld_chunk_create));
+            hook(0x003a_6e98, ld_stream_init, prev_cell(ld_stream_init));
+            hook(0x003a_9000, ld_attach, prev_cell(ld_attach));
+            hook(0x003a_82c8, ld_hull_slots, prev_cell(ld_hull_slots));
         });
         c.bus.write32(LD_GATE, LD_MAGIC);
     }
@@ -2344,7 +2216,7 @@ mod tests {
                     0x003a_9858,
                     0x003a_7f90,
                 ];
-                ssx3_ee::FUNCTIONS
+                ssx3_game_base::ports::ranges()
                     .iter()
                     .filter(|e| REAL.contains(&e.start))
                     .copied()
@@ -2459,12 +2331,7 @@ mod tests {
         });
     }
 
-    pair_result!(
-        old_load,
-        new_load,
-        ssx3_ee::s13::f_003a7fc0__generated,
-        a_world_cache_load
-    );
+    pair_result!(new_load, a_world_cache_load);
 
     fn in_child(test: &str, env: &str) {
         let name = format!(
@@ -2492,14 +2359,7 @@ mod tests {
     fn world_cache_load_boundary() {
         const CHILD_ENV: &str = "SSX3_WORLD_WORLDCACHE_3_LOAD_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
-            fakes::boundary_mapped(
-                old_load,
-                new_load,
-                120,
-                &|c, seed| setup_ld(c, seed),
-                ld_map,
-                &[],
-            );
+            fakes::boundary_mapped(new_load, 120, &|c, seed| setup_ld(c, seed), ld_map, &[]);
             return;
         }
         in_child("world_cache_load_boundary", CHILD_ENV);

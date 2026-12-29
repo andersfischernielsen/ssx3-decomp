@@ -88,10 +88,8 @@ mod tests {
     /// path in `paths`, named by its cycle cost. `a1` starts as noise.
     fn compare(
         entry: u32,
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         seeds: u32,
-        paths: &[u64],
         fixture: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         let setup = |c: &mut Cpu, seed: u32| {
@@ -101,8 +99,8 @@ mod tests {
             c.g[A0][0] = (r.next_u32() as u64) << 32 | OBJECT as u64;
             fixture(c, &mut r, seed);
         };
-        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
-        require_paths(old, seeds, paths, &setup);
+        fakes::boundary_mapped(typed, seeds, &setup, fakes::kernel_map, &[]);
+        require_paths(seeds, &setup);
     }
 
     // Every pairing of a snapshot and a last node, each either clear of the
@@ -115,15 +113,10 @@ mod tests {
         compare(
             0x0026_e5d0,
             |c| {
-                ssx3_ee::s07::f_0026e5d0__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_push_snapshot(c);
                 journal(c)
             },
             240,
-            &[13, 14],
             &|c, r, seed| {
                 let snapshots = [
                     OBJECT + 0x100,
@@ -180,15 +173,10 @@ mod tests {
         compare(
             0x0026_e9c0,
             |c| {
-                ssx3_ee::s07::f_0026e9c0__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_rewind_write(c);
                 journal(c)
             },
             4,
-            &[4],
             &|c, _, seed| {
                 let start = [0, DATA, 0x8000_0000, u32::MAX][seed as usize];
                 c.bus.write32(OBJECT + 4, start);
@@ -204,16 +192,10 @@ mod tests {
         compare(
             0x0026_f4a0,
             |c| {
-                ssx3_ee::s07::f_0026f4a0__generated(c);
-                assert_eq!(c.bus.read32(OBJECT), c.g[A1][0] as u32);
-                journal(c)
-            },
-            |c| {
                 a_set_state(c);
                 journal(c)
             },
             16,
-            &[2],
             &|c, _, seed| {
                 if seed % 2 == 1 {
                     adopt_replay(c, OBJECT);

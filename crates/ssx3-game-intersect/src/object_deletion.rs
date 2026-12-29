@@ -800,7 +800,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let n = journal(c, $tag, &[$($reg),*]);
                     let effect: fn(&mut Cpu, u32) = $effect;
@@ -812,7 +812,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -870,7 +870,6 @@ mod tests {
     // A scrambled machine at `entry`, the fakes armed, the game's image loaded (the v-tables),
     // the world set up, then `fix`.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -878,7 +877,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -933,7 +931,6 @@ mod tests {
 
     // --- Fence_dtor. -----------------------------------------------------------------------------
 
-    wrapped!(old_fence_dtor, ssx3_ee::s11::f_0034cb80__generated, false);
     wrapped!(typed_fence_dtor, a_fence_dtor, false);
 
     // Branches: the mesh handle zero (the manager is then not read: its word is junk on half of
@@ -946,34 +943,22 @@ mod tests {
     // slot-77 call or the base destructor.
     #[test]
     fn fence_dtor_boundary() {
-        run(
-            old_fence_dtor,
-            typed_fence_dtor,
-            0x0034_cb80,
-            SEEDS,
-            2,
-            &|c, r| {
-                fill(c, r, THIS, 0x80);
-                managers(c, r);
-                let handle = pick(r, &HANDLES);
-                put32(c, THIS + FENCE_MESH, handle);
-                if handle == 0 && r.next_u32() % 2 == 0 {
-                    put32(c, at(GAME_GP, GP_GRAPHICS_MAN), 0xdead_beef);
-                }
-                let this = junk(r, THIS);
-                let flags = pick_flags(r);
-                args64(c, &[this, flags]);
-            },
-        );
+        run(typed_fence_dtor, 0x0034_cb80, SEEDS, 2, &|c, r| {
+            fill(c, r, THIS, 0x80);
+            managers(c, r);
+            let handle = pick(r, &HANDLES);
+            put32(c, THIS + FENCE_MESH, handle);
+            if handle == 0 && r.next_u32() % 2 == 0 {
+                put32(c, at(GAME_GP, GP_GRAPHICS_MAN), 0xdead_beef);
+            }
+            let this = junk(r, THIS);
+            let flags = pick_flags(r);
+            args64(c, &[this, flags]);
+        });
     }
 
     // --- FlexBridge_dtor. ------------------------------------------------------------------------
 
-    wrapped!(
-        old_flex_bridge_dtor,
-        ssx3_ee::s11::f_00346568__generated,
-        false
-    );
     wrapped!(typed_flex_bridge_dtor, a_flex_bridge_dtor, false);
 
     // Branches: each of the three blocks null, a pointer or a negative word (freed with the
@@ -993,7 +978,6 @@ mod tests {
     #[test]
     fn flex_bridge_dtor_boundary() {
         run(
-            old_flex_bridge_dtor,
             typed_flex_bridge_dtor,
             0x0034_6568,
             2 * SEEDS,
@@ -1021,11 +1005,6 @@ mod tests {
 
     // --- FlexRail_dtor. --------------------------------------------------------------------------
 
-    wrapped!(
-        old_flex_rail_dtor,
-        ssx3_ee::s11::f_00347f90__generated,
-        false
-    );
     wrapped!(typed_flex_rail_dtor, a_flex_rail_dtor, false);
 
     // Branches: the edge block null, a pointer or a negative word (freed sign-extended); the tube
@@ -1037,40 +1016,28 @@ mod tests {
     // calls.
     #[test]
     fn flex_rail_dtor_boundary() {
-        run(
-            old_flex_rail_dtor,
-            typed_flex_rail_dtor,
-            0x0034_7f90,
-            SEEDS,
-            3,
-            &|c, r| {
-                fill(c, r, THIS, 0x80);
-                put_slot(c, r, TUBE_VT, TUBE_DTOR_SLOT, RAIL_TUBE_DTOR);
-                for tube in TUBES {
-                    fill(c, r, tube, 8);
-                    let vt = pick(r, &[RAIL_TUBE_VTABLE, TUBE_VT]);
-                    put32(c, tube, vt);
-                }
-                let edges = pick(r, &BLOCK_WORDS);
-                put32(c, THIS + RAIL_EDGES, edges);
-                let tube = pick(r, &[0, TUBES[0], TUBES[1], TUBES[1]]);
-                put32(c, THIS + RAIL_TUBE, tube);
-                let mutate = pick(r, &[0, 11, 12, 11]);
-                put32(c, MUTATE, mutate);
-                let this = junk(r, THIS);
-                let flags = pick_flags(r);
-                args64(c, &[this, flags]);
-            },
-        );
+        run(typed_flex_rail_dtor, 0x0034_7f90, SEEDS, 3, &|c, r| {
+            fill(c, r, THIS, 0x80);
+            put_slot(c, r, TUBE_VT, TUBE_DTOR_SLOT, RAIL_TUBE_DTOR);
+            for tube in TUBES {
+                fill(c, r, tube, 8);
+                let vt = pick(r, &[RAIL_TUBE_VTABLE, TUBE_VT]);
+                put32(c, tube, vt);
+            }
+            let edges = pick(r, &BLOCK_WORDS);
+            put32(c, THIS + RAIL_EDGES, edges);
+            let tube = pick(r, &[0, TUBES[0], TUBES[1], TUBES[1]]);
+            put32(c, THIS + RAIL_TUBE, tube);
+            let mutate = pick(r, &[0, 11, 12, 11]);
+            put32(c, MUTATE, mutate);
+            let this = junk(r, THIS);
+            let flags = pick_flags(r);
+            args64(c, &[this, flags]);
+        });
     }
 
     // --- FlexRail_ctor_2. ------------------------------------------------------------------------
 
-    wrapped!(
-        old_flex_rail_ctor,
-        ssx3_ee::s11::f_00347ea8__generated,
-        true
-    );
     wrapped!(typed_flex_rail_ctor, a_flex_rail_node_ctor_2, true);
 
     // Branches: the base constructor with `this`, `a1` and the stream whole (random upper
@@ -1087,34 +1054,26 @@ mod tests {
     // seed in seven unwinds at one of the four calls.
     #[test]
     fn flex_rail_node_ctor_2_boundary() {
-        run(
-            old_flex_rail_ctor,
-            typed_flex_rail_ctor,
-            0x0034_7ea8,
-            SEEDS,
-            4,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                fill(c, r, TUBE_MEM, 8);
-                fill(c, r, STREAM, 4);
-                put_slot(c, r, STREAM_VT, STREAM_READ, REPLAY_READ);
-                put32(c, STREAM, STREAM_VT);
-                let count = 1 + r.next_u32() % 5;
-                put32(c, WORDS + 4, count);
-                let mem = junk(r, TUBE_MEM);
-                put64(c, SCRIPT + 8 * 3, mem);
-                let built = pick(r, &[0, 0, 1, 0xffff_ffff]);
-                put32(c, at(GAME_GP, GP_TUBE_BUILT), built);
-                fill(c, r, at(GAME_GP, GP_TUBE_COLOR), 3);
-                let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
-                args64(c, &[this, a1, stream]);
-            },
-        );
+        run(typed_flex_rail_ctor, 0x0034_7ea8, SEEDS, 4, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            fill(c, r, TUBE_MEM, 8);
+            fill(c, r, STREAM, 4);
+            put_slot(c, r, STREAM_VT, STREAM_READ, REPLAY_READ);
+            put32(c, STREAM, STREAM_VT);
+            let count = 1 + r.next_u32() % 5;
+            put32(c, WORDS + 4, count);
+            let mem = junk(r, TUBE_MEM);
+            put64(c, SCRIPT + 8 * 3, mem);
+            let built = pick(r, &[0, 0, 1, 0xffff_ffff]);
+            put32(c, at(GAME_GP, GP_TUBE_BUILT), built);
+            fill(c, r, at(GAME_GP, GP_TUBE_COLOR), 3);
+            let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
+            args64(c, &[this, a1, stream]);
+        });
     }
 
     // --- PS2GraphicsMan_ctor. --------------------------------------------------------------------
 
-    wrapped!(old_ps2_gm_ctor, ssx3_ee::s13::f_00395288__generated, true);
     wrapped!(typed_ps2_gm_ctor, a_ps2_graphics_man_ctor, true);
 
     // Branches: none but the base constructor (faked: it leaves the real base v-table, a junk
@@ -1122,27 +1081,18 @@ mod tests {
     // whole as the result (not the callee's); one seed in seven unwinds in the base constructor.
     #[test]
     fn ps2_graphics_man_ctor_boundary() {
-        run(
-            old_ps2_gm_ctor,
-            typed_ps2_gm_ctor,
-            0x0039_5288,
-            SEEDS,
-            1,
-            &|c, r| {
-                fill(c, r, GM, 0x40);
-                let junk_vt = r.next_u32();
-                put32(c, GM + GM_VTABLE, junk_vt);
-                let this = junk(r, GM);
-                args64(c, &[this]);
-            },
-        );
+        run(typed_ps2_gm_ctor, 0x0039_5288, SEEDS, 1, &|c, r| {
+            fill(c, r, GM, 0x40);
+            let junk_vt = r.next_u32();
+            put32(c, GM + GM_VTABLE, junk_vt);
+            let this = junk(r, GM);
+            args64(c, &[this]);
+        });
     }
 
     // --- DeferredDelete_Push and GraphicsMan_DestroyGridMesh. ------------------------------------
 
-    wrapped!(old_push, ssx3_ee::s12::f_0036a1c0__generated, false);
     wrapped!(typed_push, a_deferred_delete_push, false);
-    wrapped!(old_destroy_mesh, ssx3_ee::s12::f_0036a190__generated, false);
     wrapped!(typed_destroy_mesh, a_graphics_man_destroy_grid_mesh, false);
 
     // The count (the list slot `table + count * 4` in 32 bits), the slot's old head and two nodes
@@ -1167,7 +1117,7 @@ mod tests {
 
     #[test]
     fn deferred_delete_push_boundary() {
-        run(old_push, typed_push, 0x0036_a1c0, SEEDS, 0, &|c, r| {
+        run(typed_push, 0x0036_a1c0, SEEDS, 0, &|c, r| {
             let node = deferred_fixture(c, r);
             args64(c, &[node]);
         });
@@ -1177,23 +1127,15 @@ mod tests {
     // the mesh is `a1`.
     #[test]
     fn graphics_man_destroy_grid_mesh_boundary() {
-        run(
-            old_destroy_mesh,
-            typed_destroy_mesh,
-            0x0036_a190,
-            SEEDS,
-            0,
-            &|c, r| {
-                let mesh = deferred_fixture(c, r);
-                let manager = word64(r);
-                args64(c, &[manager, mesh]);
-            },
-        );
+        run(typed_destroy_mesh, 0x0036_a190, SEEDS, 0, &|c, r| {
+            let mesh = deferred_fixture(c, r);
+            let manager = word64(r);
+            args64(c, &[manager, mesh]);
+        });
     }
 
     // --- RailTube_ctor. --------------------------------------------------------------------------
 
-    wrapped!(old_tube_ctor, ssx3_ee::s12::f_00372520__generated, true);
     wrapped!(typed_tube_ctor, a_rail_tube_ctor, true);
 
     // Branches: the built flag set (nothing but the three stores) or clear (the 0x106 vertices,
@@ -1205,34 +1147,27 @@ mod tests {
     // on `this`, the whole `this` as the result).
     #[test]
     fn rail_tube_ctor_boundary() {
-        run(
-            old_tube_ctor,
-            typed_tube_ctor,
-            0x0037_2520,
-            SEEDS,
-            0,
-            &|c, r| {
-                fill(c, r, TUBE_MEM, 8);
-                fill(c, r, at(GAME_GP, GP_TUBE_COLOR), 3);
-                let built = pick(r, &[0, 0, 0, 1, 0x8000_0000]);
-                put32(c, at(GAME_GP, GP_TUBE_BUILT), built);
-                let this = pick(
-                    r,
-                    &[
-                        TUBE_MEM,
-                        TUBE_MEM,
-                        at(GAME_GP, GP_TUBE_COLOR - 4),
-                        at(GAME_GP, GP_TUBE_BUILT - 4),
-                        at(GAME_GP, GP_TUBE_COLOR + 4),
-                        at(TUBE_TABLE, 0x10),
-                        at(TUBE_TABLE, 0x30 * 3 + 4),
-                        at(TUBE_TABLE, 0x30 * 0x105 - 4),
-                    ],
-                );
-                let count = word64(r);
-                let this = junk(r, this);
-                args64(c, &[this, count]);
-            },
-        );
+        run(typed_tube_ctor, 0x0037_2520, SEEDS, 0, &|c, r| {
+            fill(c, r, TUBE_MEM, 8);
+            fill(c, r, at(GAME_GP, GP_TUBE_COLOR), 3);
+            let built = pick(r, &[0, 0, 0, 1, 0x8000_0000]);
+            put32(c, at(GAME_GP, GP_TUBE_BUILT), built);
+            let this = pick(
+                r,
+                &[
+                    TUBE_MEM,
+                    TUBE_MEM,
+                    at(GAME_GP, GP_TUBE_COLOR - 4),
+                    at(GAME_GP, GP_TUBE_BUILT - 4),
+                    at(GAME_GP, GP_TUBE_COLOR + 4),
+                    at(TUBE_TABLE, 0x10),
+                    at(TUBE_TABLE, 0x30 * 3 + 4),
+                    at(TUBE_TABLE, 0x30 * 0x105 - 4),
+                ],
+            );
+            let count = word64(r);
+            let this = junk(r, this);
+            args64(c, &[this, count]);
+        });
     }
 }

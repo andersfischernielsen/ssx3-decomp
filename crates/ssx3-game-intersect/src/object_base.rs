@@ -631,7 +631,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let n = journal(c, $tag, &[$($reg),*]);
                     let effect: fn(&mut Cpu, u32) = $effect;
@@ -643,7 +643,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -709,15 +709,8 @@ mod tests {
     }
 
     /// A scrambled machine at `entry`, the fakes armed, the world set up, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        calls: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, calls: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -788,14 +781,13 @@ mod tests {
 
     // --- World_GetSecondsPerTick. ----------------------------------------------------------------
 
-    wrapped_f0!(old_seconds, ssx3_ee::s09::f_002d1c70__generated);
     wrapped_f0!(typed_seconds, a_world_get_seconds_per_tick);
 
     // Branches: the float at the world pointer's +0x14 (common and edge floats), the world
     // pointer at three places; the world pointer left in `v0`.
     #[test]
     fn world_get_seconds_per_tick_boundary() {
-        run(old_seconds, typed_seconds, 0x002d_1c70, 0, &|c, r, seed| {
+        run(typed_seconds, 0x002d_1c70, 0, &|c, r, seed| {
             let app = [WORLD, WORLD + 0x40, DATA + 0x30000][seed as usize % 3];
             put32(c, GAME_GP - GP_APP, app);
             let tick = fpick(r);
@@ -805,7 +797,6 @@ mod tests {
 
     // --- AnimObject_BaseCtor_2. ------------------------------------------------------------------
 
-    wrapped!(old_base_ctor, ssx3_ee::s11::f_0034dac8__generated, true);
     wrapped!(typed_base_ctor, a_anim_object_base_ctor_2, true);
 
     // Branches: the move-node constructor with `this + 0x14`, `a1` and the stream whole (random
@@ -818,22 +809,15 @@ mod tests {
     // in seven a callee unwinds at one of the six calls.
     #[test]
     fn anim_object_base_ctor_2_boundary() {
-        run(
-            old_base_ctor,
-            typed_base_ctor,
-            0x0034_dac8,
-            6,
-            &|c, r, seed| {
-                anim_object(c, r, seed);
-                let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
-                args64(c, &[this, a1, stream]);
-            },
-        );
+        run(typed_base_ctor, 0x0034_dac8, 6, &|c, r, seed| {
+            anim_object(c, r, seed);
+            let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
+            args64(c, &[this, a1, stream]);
+        });
     }
 
     // --- WorldObj_ctor_2. ------------------------------------------------------------------------
 
-    wrapped!(old_world_ctor, ssx3_ee::s11::f_0034fb90__generated, true);
     wrapped!(typed_world_ctor, a_world_obj_ctor_2, true);
 
     // Branches: the sync process's constructor with `this`, `a1` and the stream whole; the
@@ -842,22 +826,15 @@ mod tests {
     // `v0`); `this` whole as the result; one seed in seven unwinds at one of the two calls.
     #[test]
     fn world_obj_ctor_2_boundary() {
-        run(
-            old_world_ctor,
-            typed_world_ctor,
-            0x0034_fb90,
-            2,
-            &|c, r, _| {
-                fill(c, r, THIS, 0x40);
-                let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
-                args64(c, &[this, a1, stream]);
-            },
-        );
+        run(typed_world_ctor, 0x0034_fb90, 2, &|c, r, _| {
+            fill(c, r, THIS, 0x40);
+            let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
+            args64(c, &[this, a1, stream]);
+        });
     }
 
     // --- WorldObj_RunKillScript. -----------------------------------------------------------------
 
-    wrapped!(old_kill, ssx3_ee::s11::f_0034fcc0__generated, false);
     wrapped!(typed_kill, a_world_obj_run_kill_script, false);
 
     // Branches: the node reference at +0x18 (zero, one, the high bit, all ones, a pointer) passed
@@ -865,7 +842,7 @@ mod tests {
     // one seed in seven unwinds in the call.
     #[test]
     fn world_obj_run_kill_script_boundary() {
-        run(old_kill, typed_kill, 0x0034_fcc0, 1, &|c, r, _| {
+        run(typed_kill, 0x0034_fcc0, 1, &|c, r, _| {
             fill(c, r, THIS, 0x40);
             let node = pick(r, &[0, 1, 0x8000_0000, 0xffff_ffff, THIS, 0x7fff_ffff]);
             put32(c, THIS + WORLD_NODE_REF, node);
@@ -875,7 +852,6 @@ mod tests {
 
     // --- WorldObj_Save. --------------------------------------------------------------------------
 
-    wrapped!(old_save, ssx3_ee::s11::f_0034fe90__generated, false);
     wrapped!(typed_save, a_world_obj_save, false);
 
     // Branches: the process saver with `this` and the stream whole; the node reference written
@@ -883,7 +859,7 @@ mod tests {
     // stream with random upper halves on one seed in four; one seed in seven unwinds.
     #[test]
     fn world_obj_save_boundary() {
-        run(old_save, typed_save, 0x0034_fe90, 2, &|c, r, _| {
+        run(typed_save, 0x0034_fe90, 2, &|c, r, _| {
             fill(c, r, THIS, 0x40);
             args64(c, &[junk(r, THIS), junk(r, STREAM)]);
         });
@@ -891,7 +867,6 @@ mod tests {
 
     // --- SyncProcess_ctor_2. ---------------------------------------------------------------------
 
-    wrapped!(old_sync_ctor, ssx3_ee::s11::f_003548c0__generated, true);
     wrapped!(typed_sync_ctor, a_sync_process_ctor_2, true);
 
     // Branches: the typed process's constructor with `this`, `a1` and the stream whole; the
@@ -900,22 +875,15 @@ mod tests {
     // two calls.
     #[test]
     fn sync_process_ctor_2_boundary() {
-        run(
-            old_sync_ctor,
-            typed_sync_ctor,
-            0x0035_48c0,
-            2,
-            &|c, r, _| {
-                fill(c, r, THIS, 0x40);
-                let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
-                args64(c, &[this, a1, stream]);
-            },
-        );
+        run(typed_sync_ctor, 0x0035_48c0, 2, &|c, r, _| {
+            fill(c, r, THIS, 0x40);
+            let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
+            args64(c, &[this, a1, stream]);
+        });
     }
 
     // --- ModObj_ctor_2. --------------------------------------------------------------------------
 
-    wrapped!(old_mod_ctor, ssx3_ee::s11::f_003552d8__generated, true);
     wrapped!(typed_mod_ctor, a_mod_obj_ctor_2, true);
 
     // Branches: the world object's constructor with `this`, `a1` and the stream whole (its fake
@@ -929,33 +897,26 @@ mod tests {
     // after the flag).
     #[test]
     fn mod_obj_ctor_2_boundary() {
-        run(
-            old_mod_ctor,
-            typed_mod_ctor,
-            0x0035_52d8,
-            8,
-            &|c, r, seed| {
-                fill(c, r, THIS, 0x40);
-                let flag = if seed % 3 == 0 {
-                    0
-                } else {
-                    r.next_u32() | 0x100
-                };
-                put32(c, WORDS + 0x10, flag);
-                let block = pick(r, &[BLOCK, 0x8000_0000, 0xffff_fff0, 0, BLOCK]);
-                put32(c, WORDS + 0x3c, block);
-                let flags = r.next_u32();
-                put32(c, WORDS + 0x38, flags);
-                let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
-                args64(c, &[this, a1, stream]);
-                maybe_stale::<ModPart>(c, r, THIS);
-            },
-        );
+        run(typed_mod_ctor, 0x0035_52d8, 8, &|c, r, seed| {
+            fill(c, r, THIS, 0x40);
+            let flag = if seed % 3 == 0 {
+                0
+            } else {
+                r.next_u32() | 0x100
+            };
+            put32(c, WORDS + 0x10, flag);
+            let block = pick(r, &[BLOCK, 0x8000_0000, 0xffff_fff0, 0, BLOCK]);
+            put32(c, WORDS + 0x3c, block);
+            let flags = r.next_u32();
+            put32(c, WORDS + 0x38, flags);
+            let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
+            args64(c, &[this, a1, stream]);
+            maybe_stale::<ModPart>(c, r, THIS);
+        });
     }
 
     // --- ModObj_v36. -----------------------------------------------------------------------------
 
-    wrapped!(old_v36, ssx3_ee::s11::f_00356b08__generated, false);
     wrapped!(typed_v36, a_mod_obj_v36, false);
 
     // Branches: no block (the word at +0x1c zero: nothing is called); a block (a pointer, the high
@@ -964,7 +925,7 @@ mod tests {
     // one seed in seven unwinds.
     #[test]
     fn mod_obj_v36_boundary() {
-        run(old_v36, typed_v36, 0x0035_6b08, 1, &|c, r, _| {
+        run(typed_v36, 0x0035_6b08, 1, &|c, r, _| {
             fill(c, r, THIS, 0x40);
             let random = r.next_u32();
             let block = pick(r, &[0, BLOCK, 0x8000_0000, 0xffff_ffff, random]);

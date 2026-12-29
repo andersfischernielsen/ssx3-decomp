@@ -273,8 +273,7 @@ mod tests {
 
     fn fake_has_box(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            let real = ssx3_ee::s12::f_00360a10__generated;
-            return fall_back(c, prev_cell(fake_has_box), real);
+            return fall_back(c, prev_cell(fake_has_box));
         }
         let object = c.g[A0][0] as u32;
         let asked = c.bus.read32(ASKED);
@@ -411,7 +410,7 @@ mod tests {
         c.pc = GATHER_ALL;
         elf_image(c);
         put_margins(c);
-        let slot = std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00360A10);
+        let slot = 0x0036_0a10;
         hook(slot, fake_has_box, prev_cell(fake_has_box));
         c.bus.write32(GATE, MAGIC);
         let levels = 1 + (seed % 2) as i32;
@@ -488,20 +487,12 @@ mod tests {
 
     #[test]
     fn overlap_list_gather_all_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s11::f_00332db8__generated,
-            a_overlap_list_gather_all,
-            SEEDS,
-            &setup,
-            objects_only,
-            &[],
-        );
+        fakes::boundary_mapped(a_overlap_list_gather_all, SEEDS, &setup, objects_only, &[]);
     }
 
     #[test]
     fn overlap_list_gather_type2_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_00331450__generated,
             a_overlap_list_gather_type2,
             SEEDS,
             &|c, seed| {
@@ -534,20 +525,12 @@ mod tests {
     /// The value cores against the entries they were cut from: the same walks and tables.
     #[test]
     fn overlap_list_gather_all_box_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s11::f_00332db8__generated,
-            a_gather_all_box,
-            SEEDS,
-            &setup,
-            objects_only,
-            &[],
-        );
+        fakes::boundary_mapped(a_gather_all_box, SEEDS, &setup, objects_only, &[]);
     }
 
     #[test]
     fn overlap_list_gather_type2_box_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_00331450__generated,
             a_gather_type2_box,
             SEEDS,
             &|c, seed| {
@@ -631,14 +614,7 @@ mod tests {
         };
         for (clears, patches) in [(0, 1), (NODES, 0)] {
             let setup = clear(clears);
-            fakes::boundary_mapped(
-                ssx3_ee::s11::f_00332db8__generated,
-                a_overlap_list_gather_all,
-                1,
-                &setup,
-                objects_only,
-                &[],
-            );
+            fakes::boundary_mapped(a_overlap_list_gather_all, 1, &setup, objects_only, &[]);
             let mut c = crate::difftest::fresh();
             setup(&mut c, 0);
             a_overlap_list_gather_all(&mut c);

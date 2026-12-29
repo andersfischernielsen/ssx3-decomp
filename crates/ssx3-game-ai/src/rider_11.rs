@@ -825,7 +825,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -834,7 +834,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -922,10 +922,6 @@ mod tests {
 
     // --- Rider_UpdateSlewedParams. ---------------------------------------------------------
 
-    fn slewed_old(c: &mut Cpu) {
-        ssx3_ee::s00::f_001211f8__generated(c);
-    }
-
     fn slewed_new(c: &mut Cpu) {
         a_rider_update_slewed_params(c);
     }
@@ -936,7 +932,6 @@ mod tests {
     #[test]
     fn rider_update_slewed_params_boundary() {
         fakes::boundary_mapped(
-            slewed_old,
             slewed_new,
             500,
             &|c, seed| {
@@ -973,10 +968,6 @@ mod tests {
 
     // --- Rider_UpdateHeadingAndAudio. ------------------------------------------------------
 
-    fn heading_old(c: &mut Cpu) {
-        ssx3_ee::s00::f_00121950__generated(c);
-    }
-
     fn heading_new(c: &mut Cpu) {
         a_rider_update_heading_and_audio(c);
     }
@@ -991,7 +982,6 @@ mod tests {
     #[test]
     fn rider_update_heading_and_audio_boundary() {
         fakes::boundary_mapped(
-            heading_old,
             heading_new,
             800,
             &|c, seed| {
@@ -1068,10 +1058,6 @@ mod tests {
 
     // --- Rider_ComputeLOD. -----------------------------------------------------------------
 
-    fn lod_old(c: &mut Cpu) {
-        ssx3_ee::s00::f_00121f30__generated(c);
-    }
-
     fn lod_new(c: &mut Cpu) {
         a_rider_compute_lod(c);
     }
@@ -1085,7 +1071,6 @@ mod tests {
     #[test]
     fn rider_compute_lod_boundary() {
         fakes::boundary_mapped(
-            lod_old,
             lod_new,
             800,
             &|c, seed| {
@@ -1144,10 +1129,6 @@ mod tests {
 
     // --- Rider_RenderModel. ----------------------------------------------------------------
 
-    fn render_old(c: &mut Cpu) {
-        ssx3_ee::s00::f_00122448__generated(c);
-    }
-
     fn render_new(c: &mut Cpu) {
         a_rider_render_model(c);
     }
@@ -1161,7 +1142,6 @@ mod tests {
     #[test]
     fn rider_render_model_boundary() {
         fakes::boundary_mapped(
-            render_old,
             render_new,
             800,
             &|c, seed| {
@@ -1226,10 +1206,6 @@ mod tests {
     const OCC_COUNT: u32 = 0x10c;
     const OCC_MASK: u32 = 0x110;
     const OCC_INSTANCES: u32 = 0x8;
-
-    fn visibility_old(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s00::f_00122278__generated);
-    }
 
     fn visibility_new(c: &mut Cpu) {
         store_v0(c, a_rider_update_visibility);
@@ -1358,7 +1334,6 @@ mod tests {
     #[test]
     fn rider_update_visibility_boundary() {
         fakes::boundary_mapped(
-            visibility_old,
             visibility_new,
             1200,
             &|c, seed| {
@@ -1450,10 +1425,6 @@ mod tests {
 
     // --- Rider_GetStartMarkerPos. ----------------------------------------------------------
 
-    fn marker_old(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s00::f_00122c28__generated);
-    }
-
     fn marker_new(c: &mut Cpu) {
         store_v0(c, a_rider_get_start_marker_pos);
     }
@@ -1464,7 +1435,6 @@ mod tests {
     #[test]
     fn rider_get_start_marker_pos_boundary() {
         fakes::boundary_mapped(
-            marker_old,
             marker_new,
             400,
             &|c, seed| {
@@ -1492,10 +1462,6 @@ mod tests {
 
     // --- Rider_IsSpinningFast. -------------------------------------------------------------
 
-    fn spinning_old(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s00::f_00122c98__generated);
-    }
-
     fn spinning_new(c: &mut Cpu) {
         store_v0(c, a_rider_is_spinning_fast);
     }
@@ -1505,7 +1471,6 @@ mod tests {
     #[test]
     fn rider_is_spinning_fast_boundary() {
         fakes::boundary_mapped(
-            spinning_old,
             spinning_new,
             400,
             &|c, seed| {
@@ -1533,10 +1498,6 @@ mod tests {
 
     // --- Rider_UpdateDangerState. ----------------------------------------------------------
 
-    fn danger_old(c: &mut Cpu) {
-        ssx3_ee::s00::f_00122cf0__generated(c);
-    }
-
     fn danger_new(c: &mut Cpu) {
         a_rider_update_danger_state(c);
     }
@@ -1547,7 +1508,6 @@ mod tests {
     #[test]
     fn rider_update_danger_state_boundary() {
         fakes::boundary_mapped(
-            danger_old,
             danger_new,
             600,
             &|c, seed| {

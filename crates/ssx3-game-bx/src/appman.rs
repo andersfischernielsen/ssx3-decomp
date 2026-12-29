@@ -485,7 +485,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `appman`).
@@ -567,11 +566,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         note(c, J_DELETE, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = c.bus.read64(CFG_RET);
@@ -580,11 +575,7 @@ mod tests {
 
     fn fake_set_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_callback),
-                ssx3_ee::s10::f_00317478__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_callback));
         }
         let lanes = [
             c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0], c.g[T2][0],
@@ -597,7 +588,7 @@ mod tests {
 
     fn fake_expf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_expf), ssx3_ee::s15::f_0040d758__generated);
+            return fall_back(c, prev_cell(fake_expf));
         }
         let arg = c.f[12];
         note(c, J_EXPF, &[arg as u64, c.f[13] as u64]);
@@ -611,32 +602,15 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317478),
-                fake_set_callback,
-                prev_cell(fake_set_callback),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D758),
-                fake_expf,
-                prev_cell(fake_expf),
-            );
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0031_7478, fake_set_callback, prev_cell(fake_set_callback));
+            hook(0x0040_d758, fake_expf, prev_cell(fake_expf));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:expr) => {
             fn $new(c: &mut Cpu) {
                 ($adm)(c);
                 let v = c.g[V0][0];
@@ -649,17 +623,11 @@ mod tests {
     // Leaf. Seeds the object words, the gp-relative damp float, the global app pointer and
     // noncanonical high bits on `this`; compares the whole returned `this`.
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s10::f_00316cd0__generated,
-        a_app_ctor
-    );
+    pair!(new_ctor, a_app_ctor);
 
     #[test]
     fn app_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             64,
             &|c, seed| {
@@ -682,17 +650,11 @@ mod tests {
     // Leaf. Seeds the loading-module word and its neighbours; zero and whole-64-bit next values;
     // high bits on `this`; `v0` left untouched.
 
-    pair!(
-        old_next_state,
-        new_next_state,
-        ssx3_ee::s10::f_00316ef8__generated,
-        a_app_set_next_state
-    );
+    pair!(new_next_state, a_app_set_next_state);
 
     #[test]
     fn app_set_next_state_boundary() {
         fakes::boundary_mapped(
-            old_next_state,
             new_next_state,
             64,
             &|c, seed| {
@@ -722,16 +684,11 @@ mod tests {
         fakes::fake_call(c, target);
     }
 
-    pair!(
-        old_v02,
-        new_v02,
-        ssx3_ee::s10::f_00317400__generated,
-        a_app_v02
-    );
+    pair!(new_v02, a_app_v02);
 
     #[test]
     fn app_v02_boundary() {
-        fakes::boundary(old_v02, new_v02, 64, &|c, seed| {
+        fakes::boundary(new_v02, 64, &|c, seed| {
             c.pc = 0x0031_7400;
             let mut r = fakes::machine(c, seed, ENTRY_V02 as u64, 0);
             scramble_words(c, &mut r, V02_THIS, 0x10);
@@ -765,17 +722,11 @@ mod tests {
     // --- PS2ExecMan_ctor. ----------------------------------------------------------------------
     // Leaf. Seeds the three written words and neighbours; whole incoming `this` returned.
 
-    pair!(
-        old_exec_ctor,
-        new_exec_ctor,
-        ssx3_ee::s10::f_00317458__generated,
-        a_ps2_exec_man_ctor
-    );
+    pair!(new_exec_ctor, a_ps2_exec_man_ctor);
 
     #[test]
     fn ps2_exec_man_ctor_boundary() {
         fakes::boundary_mapped(
-            old_exec_ctor,
             new_exec_ctor,
             64,
             &|c, seed| {
@@ -793,17 +744,11 @@ mod tests {
     // Leaf. Raw `f12` bits (zero, negative, denormal, max, ordinary values) stored at `+0xc`;
     // the five cleared words and untouched `+4`/`+0x10` compared.
 
-    pair!(
-        old_load_init,
-        new_load_init,
-        ssx3_ee::s10::f_00317530__generated,
-        a_app_load_progress_init
-    );
+    pair!(new_load_init, a_app_load_progress_init);
 
     #[test]
     fn app_load_progress_init_boundary() {
         fakes::boundary_mapped(
-            old_load_init,
             new_load_init,
             96,
             &|c, seed| {
@@ -823,17 +768,11 @@ mod tests {
     // float words (including zero/denormal/max); the stored last target, scale, tick, target,
     // offset and `-1.5 / rate` decay, and the returned whole app pointer are compared.
 
-    pair!(
-        old_set_target,
-        new_set_target,
-        ssx3_ee::s10::f_00317550__generated,
-        a_app_load_progress_set_target
-    );
+    pair!(new_set_target, a_app_load_progress_set_target);
 
     #[test]
     fn app_load_progress_set_target_boundary() {
         fakes::boundary_mapped(
-            old_set_target,
             new_set_target,
             128,
             &|c, seed| {
@@ -864,17 +803,11 @@ mod tests {
     // --- App_LoadProgressComplete. -------------------------------------------------------------
     // Leaf. Clears scale and snaps load percent and offset to 100.0f; leaves `v0` untouched.
 
-    pair!(
-        old_complete,
-        new_complete,
-        ssx3_ee::s10::f_00317600__generated,
-        a_app_load_progress_complete
-    );
+    pair!(new_complete, a_app_load_progress_complete);
 
     #[test]
     fn app_load_progress_complete_boundary() {
         fakes::boundary_mapped(
-            old_complete,
             new_complete,
             64,
             &|c, seed| {
@@ -893,16 +826,11 @@ mod tests {
     // with whole `this` and `a1 = 1`, callee's `v0` returned); flags include high-bit-only and
     // noncanonical values; the global app pointer cleared and vtable restored.
 
-    pair!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s10::f_00316d28__generated,
-        a_app_dtor
-    );
+    pair!(new_dtor, a_app_dtor);
 
     #[test]
     fn app_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 96, &|c, seed| {
+        fakes::boundary(new_dtor, 96, &|c, seed| {
             c.pc = 0x0031_6d28;
             let mut r = fakes::machine(c, seed, ENTRY_DTOR as u64, 0);
             arm(c);
@@ -933,16 +861,11 @@ mod tests {
     // random word) into `a0` and forwards `a1`..`a3` and `t0`..`t3` whole (journaled by the
     // fake); the callee's whole `v0` is returned.
 
-    pair!(
-        old_set_cb,
-        new_set_cb,
-        ssx3_ee::s10::f_00317308__generated,
-        a_app_set_exec_callback
-    );
+    pair!(new_set_cb, a_app_set_exec_callback);
 
     #[test]
     fn app_set_exec_callback_boundary() {
-        fakes::boundary(old_set_cb, new_set_cb, 64, &|c, seed| {
+        fakes::boundary(new_set_cb, 64, &|c, seed| {
             c.pc = 0x0031_7308;
             let mut r = fakes::machine(c, seed, ENTRY_SET_CB as u64, 0);
             arm(c);
@@ -974,16 +897,11 @@ mod tests {
     // TimerPeriod and decay forms the `f12` argument (journaled by the expf fake); the result is
     // offset + scale * expf(f12), and the callee's whole `v0` is returned.
 
-    pair!(
-        old_update,
-        new_update,
-        ssx3_ee::s10::f_003175a0__generated,
-        a_app_load_progress_update
-    );
+    pair!(new_update, a_app_load_progress_update);
 
     #[test]
     fn app_load_progress_update_boundary() {
-        fakes::boundary(old_update, new_update, 64, &|c, seed| {
+        fakes::boundary(new_update, 64, &|c, seed| {
             c.pc = 0x0031_75a0;
             let mut r = fakes::machine(c, seed, ENTRY_UPDATE as u64, 0);
             arm(c);

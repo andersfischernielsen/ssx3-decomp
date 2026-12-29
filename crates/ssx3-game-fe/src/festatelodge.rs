@@ -803,7 +803,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f120;
     const MAGIC: u32 = 0x6e13_0003;
@@ -856,13 +855,13 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), ssx3_ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $target);
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!(ssx3_ee::$module::$slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }
@@ -1469,32 +1468,26 @@ mod tests {
         c.g[A2][0] = 0;
     }
 
-    fn boundary(old: GuestFn, typed: GuestFn, entry: u32, seeds: u32, fixture: fn(&mut Cpu, u32)) {
+    fn boundary(typed: GuestFn, entry: u32, seeds: u32, fixture: fn(&mut Cpu, u32)) {
         let fixture_setup = |c: &mut Cpu, seed| {
             setup(c, seed, entry);
             fixture(c, seed);
         };
         if matches!(entry, 0x001f_3cc8 | 0x001f_43d8) {
-            fakes::boundary_mapped(old, typed, seeds, &fixture_setup, fakes::kernel_map, &[]);
+            fakes::boundary_mapped(typed, seeds, &fixture_setup, fakes::kernel_map, &[]);
         } else {
-            fakes::boundary(old, typed, seeds, &fixture_setup);
+            fakes::boundary(typed, seeds, &fixture_setup);
         }
     }
 
     // Missing/present screen, signed player, live engine mutation, and every call unwind.
     #[test]
     fn lodge_init_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001f3790__generated,
-            lodge_init_a,
-            0x001f_3790,
-            36,
-            |c, seed| {
-                if seed >= 18 {
-                    c.bus.write32(UNWIND_AT, seed % 9);
-                }
-            },
-        );
+        boundary(lodge_init_a, 0x001f_3790, 36, |c, seed| {
+            if seed >= 18 {
+                c.bus.write32(UNWIND_AT, seed % 9);
+            }
+        });
     }
 
     fn notify_fixture(c: &mut Cpu, seed: u32) {
@@ -1504,20 +1497,11 @@ mod tests {
     // Both range edges, unrelated messages, and whole-register comparisons.
     #[test]
     fn lodge_notify_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s04::f_001f3cc8__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             lodge_notify_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        boundary(old, new, 0x001f_3cc8, 16, notify_fixture);
-    }
-
-    fn ctor_old(c: &mut Cpu) {
-        ssx3_ee::s04::f_001f3ff8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        boundary(new, 0x001f_3cc8, 16, notify_fixture);
     }
 
     fn ctor_new(c: &mut Cpu) {
@@ -1528,7 +1512,7 @@ mod tests {
     // Constructor-mutated engine, full-width this/result, mask truncation, both unwinds.
     #[test]
     fn rider_detail_ctor_boundary() {
-        boundary(ctor_old, ctor_new, 0x001f_3ff8, 18, |c, seed| {
+        boundary(ctor_new, 0x001f_3ff8, 18, |c, seed| {
             c.g[A1][0] = wide(ENGINE_A, seed);
             if seed >= 9 {
                 c.bus.write32(UNWIND_AT, seed % 2);
@@ -1539,83 +1523,61 @@ mod tests {
     // Missing screen still initializes; rewards zero/nonzero/wide truth and all unwinds.
     #[test]
     fn rider_detail_init_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001f4050__generated,
-            detail_init_a,
-            0x001f_4050,
-            36,
-            |c, seed| {
-                if seed >= 18 {
-                    c.bus.write32(UNWIND_AT, seed % 9);
-                }
-            },
-        );
+        boundary(detail_init_a, 0x001f_4050, 36, |c, seed| {
+            if seed >= 18 {
+                c.bus.write32(UNWIND_AT, seed % 9);
+            }
+        });
     }
 
     // Flag zero/nonzero, missing/present widget, live screen reads and all unwinds.
     #[test]
     fn rider_detail_render_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001f4380__generated,
-            detail_render_a,
-            0x001f_4380,
-            24,
-            |c, seed| {
-                if seed >= 12 {
-                    c.bus.write32(UNWIND_AT, seed % 3);
-                }
-            },
-        );
+        boundary(detail_render_a, 0x001f_4380, 24, |c, seed| {
+            if seed >= 12 {
+                c.bus.write32(UNWIND_AT, seed % 3);
+            }
+        });
     }
 
     // Both range edges and noncanonical whole-register message values.
     #[test]
     fn rider_detail_notify_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s04::f_001f43d8__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             detail_notify_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        boundary(old, new, 0x001f_43d8, 16, notify_fixture);
+        boundary(new, 0x001f_43d8, 16, notify_fixture);
     }
 
     // Every name, unmatched name, cached hash mutation, live virtual-table delta,
     // all level thresholds (including wide signed levels), and bounded unwinding.
     #[test]
     fn lodge_widget_created_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001f3840__generated,
-            lodge_created_a,
-            0x001f_3840,
-            72,
-            |c, seed| {
-                let choice = seed % 18;
-                let name = if choice < 9 {
-                    0x0046_edc0 + choice * 0x10
+        boundary(lodge_created_a, 0x001f_3840, 72, |c, seed| {
+            let choice = seed % 18;
+            let name = if choice < 9 {
+                0x0046_edc0 + choice * 0x10
+            } else {
+                0x0046_ee50
+            };
+            c.bus.write32(
+                ITEM + widget::CREATION_HASH,
+                if choice == 17 {
+                    0xdead_beef
                 } else {
-                    0x0046_ee50
-                };
-                c.bus.write32(
-                    ITEM + widget::CREATION_HASH,
-                    if choice == 17 {
-                        0xdead_beef
-                    } else {
-                        0x8a00_0000 | name
-                    },
-                );
-                c.bus.write64(
-                    LEVEL_ANSWER,
-                    [16, 17, 18, 19, 20, 21, u64::MAX, 0x1234_5678_0000_0012]
-                        [choice.saturating_sub(9) as usize % 8],
-                );
-                if seed >= 54 {
-                    c.bus.write32(UNWIND_AT, seed % 15);
-                }
-            },
-        );
+                    0x8a00_0000 | name
+                },
+            );
+            c.bus.write64(
+                LEVEL_ANSWER,
+                [16, 17, 18, 19, 20, 21, u64::MAX, 0x1234_5678_0000_0012]
+                    [choice.saturating_sub(9) as usize % 8],
+            );
+            if seed >= 54 {
+                c.bus.write32(UNWIND_AT, seed % 15);
+            }
+        });
     }
 
     // Null/widget/message/table guards; both confirmations; pending child; save
@@ -1623,40 +1585,34 @@ mod tests {
     // mutations; all eight constructor register words and its ninth stack word.
     #[test]
     fn lodge_widget_action_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001f3a38__generated,
-            lodge_action_a,
-            0x001f_3a38,
-            72,
-            |c, seed| {
-                let choice = seed % 12;
-                let id = [0, 6, 8, 1, 0, 6, 2, 3, 4, 5, 7, 0][choice as usize];
-                c.g[A2][0] = if choice == 10 {
-                    0x1234_5678_0000_0005
-                } else {
-                    5
-                };
-                if choice == 11 {
-                    c.g[A1][0] = 0;
-                }
-                c.bus.write32(ITEM + widget::ID, (id + 1) % 9);
-                c.bus.write32(MUTATED_ID, id);
-                if choice == 7 {
-                    c.bus.write32(ACTION_ENABLED + ((id + 1) % 9) * 4, 0);
-                }
-                c.bus.write32(
-                    THIS + state::CHILD,
-                    if choice == 4 || choice == 5 { POPUP } else { 0 },
-                );
-                c.bus.write8(
-                    THIS + state::PAD,
-                    [0, 7, 8, 31, 32, 0xff][seed as usize % 6],
-                );
-                if seed >= 48 {
-                    c.bus.write32(UNWIND_AT, seed % 9);
-                }
-            },
-        );
+        boundary(lodge_action_a, 0x001f_3a38, 72, |c, seed| {
+            let choice = seed % 12;
+            let id = [0, 6, 8, 1, 0, 6, 2, 3, 4, 5, 7, 0][choice as usize];
+            c.g[A2][0] = if choice == 10 {
+                0x1234_5678_0000_0005
+            } else {
+                5
+            };
+            if choice == 11 {
+                c.g[A1][0] = 0;
+            }
+            c.bus.write32(ITEM + widget::ID, (id + 1) % 9);
+            c.bus.write32(MUTATED_ID, id);
+            if choice == 7 {
+                c.bus.write32(ACTION_ENABLED + ((id + 1) % 9) * 4, 0);
+            }
+            c.bus.write32(
+                THIS + state::CHILD,
+                if choice == 4 || choice == 5 { POPUP } else { 0 },
+            );
+            c.bus.write8(
+                THIS + state::PAD,
+                [0, 7, 8, 31, 32, 0xff][seed as usize % 6],
+            );
+            if seed >= 48 {
+                c.bus.write32(UNWIND_AT, seed % 9);
+            }
+        });
     }
 
     // Every event; all pending/child-id branches; message guards; save modes 1/2;
@@ -1664,42 +1620,35 @@ mod tests {
     // null/full-width replacement handles, confirmation ABI and each call unwind.
     #[test]
     fn lodge_child_event_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001f3cf0__generated,
-            lodge_child_a,
-            0x001f_3cf0,
-            96,
-            |c, seed| {
-                let choice = seed % 24;
-                let event =
-                    [0x0f, 0x10, 0x15, 0x16, 0x16, 0x1234_5678_0000_0010][choice as usize / 4];
-                let id = [6, 0x10, 0x11, 0xffff_ffff][choice as usize % 4];
-                c.g[A2][0] = event;
-                c.bus
-                    .write32(ITEM + MESSAGE_ID, if choice == 16 { 1 } else { 0 });
-                c.bus.write32(THIS + state::CHILD_ID, id);
-                c.bus.write32(
-                    CHILD_ID_ANSWER,
-                    if event == 0x10 {
-                        [0x10, 0x11, 6, 0xffff_ffff][choice as usize % 4]
-                    } else {
-                        id
-                    },
-                );
-                c.bus.write64(
-                    NEXT_ANSWER,
-                    [0, POPUP as u64, 0x1234_5678_0000_0000][(seed / 24) as usize % 3],
-                );
-                c.bus.write32(
-                    THIS + state::CHILD_PENDING,
-                    if choice == 17 { 0 } else { 1 },
-                );
-                c.bus.write8(THIS + state::PAD_MASK, 0x81);
-                if seed >= 72 {
-                    c.bus.write32(UNWIND_AT, seed % 9);
-                }
-            },
-        );
+        boundary(lodge_child_a, 0x001f_3cf0, 96, |c, seed| {
+            let choice = seed % 24;
+            let event = [0x0f, 0x10, 0x15, 0x16, 0x16, 0x1234_5678_0000_0010][choice as usize / 4];
+            let id = [6, 0x10, 0x11, 0xffff_ffff][choice as usize % 4];
+            c.g[A2][0] = event;
+            c.bus
+                .write32(ITEM + MESSAGE_ID, if choice == 16 { 1 } else { 0 });
+            c.bus.write32(THIS + state::CHILD_ID, id);
+            c.bus.write32(
+                CHILD_ID_ANSWER,
+                if event == 0x10 {
+                    [0x10, 0x11, 6, 0xffff_ffff][choice as usize % 4]
+                } else {
+                    id
+                },
+            );
+            c.bus.write64(
+                NEXT_ANSWER,
+                [0, POPUP as u64, 0x1234_5678_0000_0000][(seed / 24) as usize % 3],
+            );
+            c.bus.write32(
+                THIS + state::CHILD_PENDING,
+                if choice == 17 { 0 } else { 1 },
+            );
+            c.bus.write8(THIS + state::PAD_MASK, 0x81);
+            if seed >= 72 {
+                c.bus.write32(UNWIND_AT, seed % 9);
+            }
+        });
     }
 
     // Ignored/wide events still acquire the backend; accepted/rejected character;
@@ -1707,75 +1656,63 @@ mod tests {
     // name lengths; signed player, live commit table and every call unwind.
     #[test]
     fn rider_detail_child_event_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001f4108__generated,
-            detail_child_a,
-            0x001f_4108,
-            48,
-            |c, seed| {
-                let choice = seed % 8;
-                c.g[A2][0] = if choice == 6 {
-                    0x1234_5678_0000_0016
-                } else if choice == 7 {
-                    0x15
+        boundary(detail_child_a, 0x001f_4108, 48, |c, seed| {
+            let choice = seed % 8;
+            c.g[A2][0] = if choice == 6 {
+                0x1234_5678_0000_0016
+            } else if choice == 7 {
+                0x15
+            } else {
+                0x16
+            };
+            c.bus.write32(
+                ITEM + MESSAGE_ID,
+                if choice < 2 { 0x8a12_bc34 } else { 0x1234_5678 },
+            );
+            c.bus
+                .write32(HASH_CHILD_ID, if choice == 5 { 7 } else { 0 });
+            c.bus.write32(ITEM + POPUP_CHARACTER, 0xffff_ff81);
+            c.bus.write32(ITEM + POPUP_CHARACTER_ACCEPTED, choice & 1);
+            c.bus
+                .write32(ITEM + POPUP_NAME_ACCEPTED, if choice == 2 { 0 } else { 1 });
+            c.bus.write64(
+                LENGTH_ANSWER,
+                if choice == 3 {
+                    0
+                } else if choice == 4 {
+                    0x1234_5678_0000_0000
                 } else {
-                    0x16
-                };
-                c.bus.write32(
-                    ITEM + MESSAGE_ID,
-                    if choice < 2 { 0x8a12_bc34 } else { 0x1234_5678 },
-                );
-                c.bus
-                    .write32(HASH_CHILD_ID, if choice == 5 { 7 } else { 0 });
-                c.bus.write32(ITEM + POPUP_CHARACTER, 0xffff_ff81);
-                c.bus.write32(ITEM + POPUP_CHARACTER_ACCEPTED, choice & 1);
-                c.bus
-                    .write32(ITEM + POPUP_NAME_ACCEPTED, if choice == 2 { 0 } else { 1 });
-                c.bus.write64(
-                    LENGTH_ANSWER,
-                    if choice == 3 {
-                        0
-                    } else if choice == 4 {
-                        0x1234_5678_0000_0000
-                    } else {
-                        4
-                    },
-                );
-                if seed >= 32 {
-                    c.bus.write32(UNWIND_AT, seed % 7);
-                }
-            },
-        );
+                    4
+                },
+            );
+            if seed >= 32 {
+                c.bus.write32(UNWIND_AT, seed % 7);
+            }
+        });
     }
 
     // All ids plus display-name and unmatched widgets; cached creation hash,
     // full-width slot forwarding, signed-byte character conversion and unwinds.
     #[test]
     fn rider_detail_widget_created_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001f4218__generated,
-            detail_created_a,
-            0x001f_4218,
-            36,
-            |c, seed| {
-                let choice = seed % 9;
-                c.bus.write32(
-                    ITEM + widget::CREATION_HASH,
-                    if choice == 8 {
-                        0xdead_beef
-                    } else {
-                        0x8a00_0000 | (0x0046_ef50 + choice * 0x10)
-                    },
-                );
-                c.bus.write64(
-                    CHARACTER_ANSWER,
-                    [0x7f, 0x80, 0xff, 0x1234_5678_0000_0181][seed as usize % 4],
-                );
-                if seed >= 27 {
-                    c.bus.write32(UNWIND_AT, seed % 16);
-                }
-            },
-        );
+        boundary(detail_created_a, 0x001f_4218, 36, |c, seed| {
+            let choice = seed % 9;
+            c.bus.write32(
+                ITEM + widget::CREATION_HASH,
+                if choice == 8 {
+                    0xdead_beef
+                } else {
+                    0x8a00_0000 | (0x0046_ef50 + choice * 0x10)
+                },
+            );
+            c.bus.write64(
+                CHARACTER_ANSWER,
+                [0x7f, 0x80, 0xff, 0x1234_5678_0000_0181][seed as usize % 4],
+            );
+            if seed >= 27 {
+                c.bus.write32(UNWIND_AT, seed % 16);
+            }
+        });
     }
 
     // Null/unknown/wide messages; disabled widget; keyboard (all ten disabled
@@ -1783,66 +1720,60 @@ mod tests {
     // arguments; next/back handles, post-animation id mutation and every unwind.
     #[test]
     fn rider_detail_widget_action_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001f4400__generated,
-            detail_action_a,
-            0x001f_4400,
-            126,
-            |c, seed| {
-                let choice = if (84..105).contains(&seed) {
-                    0
-                } else if (105..114).contains(&seed) {
-                    4
-                } else if (114..120).contains(&seed) {
-                    12
-                } else if seed >= 120 {
-                    6
+        boundary(detail_action_a, 0x001f_4400, 126, |c, seed| {
+            let choice = if (84..105).contains(&seed) {
+                0
+            } else if (105..114).contains(&seed) {
+                4
+            } else if (114..120).contains(&seed) {
+                12
+            } else if seed >= 120 {
+                6
+            } else {
+                seed % 14
+            };
+            c.g[A2][0] =
+                [5, 5, 5, 5, 5, 5, 6, 6, 7, 0x1234_5678_0000_0005, 5, 5, 5, 5][choice as usize];
+            c.bus.write32(
+                ITEM + widget::ID,
+                if choice == 0 {
+                    14
+                } else if choice < 6 {
+                    11
                 } else {
-                    seed % 14
+                    9
+                },
+            );
+            c.bus.write64(
+                COUNT_ANSWER,
+                [
+                    1,
+                    0,
+                    u64::MAX,
+                    1,
+                    0x1234_5678_0000_0000,
+                    0x8000_0000_0000_0001,
+                ][choice as usize % 6],
+            );
+            if choice == 10 {
+                c.bus.write32(ACTION_ENABLED + 9 * 4, 0);
+            }
+            if choice == 11 {
+                c.g[A1][0] = 0;
+            }
+            if seed >= 84 {
+                let unwind = if seed < 105 {
+                    seed - 84
+                } else if seed < 114 {
+                    seed - 105
+                } else if seed < 120 {
+                    seed - 114
+                } else {
+                    (seed - 120) % 2
                 };
-                c.g[A2][0] =
-                    [5, 5, 5, 5, 5, 5, 6, 6, 7, 0x1234_5678_0000_0005, 5, 5, 5, 5][choice as usize];
-                c.bus.write32(
-                    ITEM + widget::ID,
-                    if choice == 0 {
-                        14
-                    } else if choice < 6 {
-                        11
-                    } else {
-                        9
-                    },
-                );
-                c.bus.write64(
-                    COUNT_ANSWER,
-                    [
-                        1,
-                        0,
-                        u64::MAX,
-                        1,
-                        0x1234_5678_0000_0000,
-                        0x8000_0000_0000_0001,
-                    ][choice as usize % 6],
-                );
-                if choice == 10 {
-                    c.bus.write32(ACTION_ENABLED + 9 * 4, 0);
-                }
-                if choice == 11 {
-                    c.g[A1][0] = 0;
-                }
-                if seed >= 84 {
-                    let unwind = if seed < 105 {
-                        seed - 84
-                    } else if seed < 114 {
-                        seed - 105
-                    } else if seed < 120 {
-                        seed - 114
-                    } else {
-                        (seed - 120) % 2
-                    };
-                    c.bus.write32(UNWIND_AT, unwind);
-                }
-            },
-        );
+                c.bus.write32(UNWIND_AT, unwind);
+            }
+        });
     }
 
     // Seven attributes, independent queries, table mutation between queries,
@@ -1850,15 +1781,11 @@ mod tests {
     // constructor-mutated engine, and every external-call unwind.
     #[test]
     fn buy_attrib_ctor_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s04::f_001f4728__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             buy_attrib_ctor_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        boundary(old, new, 0x001f_4728, 40, |c, seed| {
+        boundary(new, 0x001f_4728, 40, |c, seed| {
             c.g[A1][0] = wide(ENGINE_A, seed);
             if seed >= 20 {
                 c.bus.write32(UNWIND_AT, seed % 19);
@@ -1876,39 +1803,23 @@ mod tests {
     // Whole flags and self, base vtable visible to destructor, return and unwind.
     #[test]
     fn lodge_dtor_boundary() {
-        boundary(
-            ssx3_ee::s05::f_00220d70__generated,
-            lodge_dtor_a,
-            0x0022_0d70,
-            10,
-            destructor_fixture,
-        );
+        boundary(lodge_dtor_a, 0x0022_0d70, 10, destructor_fixture);
     }
 
     // Same destructor interface on the rider-detail concrete state.
     #[test]
     fn rider_detail_dtor_boundary() {
-        boundary(
-            ssx3_ee::s05::f_00220dd0__generated,
-            detail_dtor_a,
-            0x0022_0dd0,
-            10,
-            destructor_fixture,
-        );
+        boundary(detail_dtor_a, 0x0022_0dd0, 10, destructor_fixture);
     }
 
     // Null engine replaces caller payload; full-width result; call unwind.
     #[test]
     fn lodge_ctor_2_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_00220d38__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             lodge_ctor_2_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        boundary(old, new, 0x0022_0d38, 12, |c, seed| {
+        boundary(new, 0x0022_0d38, 12, |c, seed| {
             if seed >= 6 {
                 c.bus.write32(UNWIND_AT, 0);
             }
@@ -1918,15 +1829,11 @@ mod tests {
     // Rider-detail vtable, null engine, full-width result and call unwind.
     #[test]
     fn rider_detail_ctor_2_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_00220d98__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             detail_ctor_2_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        boundary(old, new, 0x0022_0d98, 12, |c, seed| {
+        boundary(new, 0x0022_0d98, 12, |c, seed| {
             if seed >= 6 {
                 c.bus.write32(UNWIND_AT, 0);
             }

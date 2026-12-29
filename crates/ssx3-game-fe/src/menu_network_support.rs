@@ -1008,7 +1008,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                        return fall_back(c, prev_cell($name));
                     }
                     let at = record(c, $target, &[$($argument),*]);
                     let result = fake_answer(c, $target, at);
@@ -1018,7 +1018,7 @@ mod tests {
 
             fn arm(c: &mut Cpu) {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$override),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$override)),
                     $name,
                     prev_cell($name),
                 );)*
@@ -1275,11 +1275,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $shard:ident, $oracle:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::$shard::$oracle(c);
-                observe(c);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 observe(c);
@@ -1287,67 +1283,19 @@ mod tests {
         };
     }
 
-    pair!(
-        old_reset,
-        new_reset,
-        s01,
-        f_0014de28__generated,
-        reset_adapter
-    );
-    pair!(
-        old_phase,
-        new_phase,
-        s01,
-        f_0014de68__generated,
-        phase_adapter
-    );
-    pair!(
-        old_close,
-        new_close,
-        s06,
-        f_00255cc8__generated,
-        close_adapter
-    );
-    pair!(
-        old_comm_destroy,
-        new_comm_destroy,
-        s06,
-        f_00256c50__generated,
-        comm_destroy_adapter
-    );
-    pair!(
-        old_lobby_update,
-        new_lobby_update,
-        s06,
-        f_0025ac50__generated,
-        lobby_update_adapter
-    );
-    pair!(
-        old_lobby_destroy,
-        new_lobby_destroy,
-        s06,
-        f_0025b688__generated,
-        lobby_destroy_adapter
-    );
-    pair!(
-        old_connect,
-        new_connect,
-        s07,
-        f_00263828__generated,
-        connect_adapter
-    );
-    pair!(
-        old_setup,
-        new_setup,
-        s07,
-        f_00263cf0__generated,
-        setup_adapter
-    );
+    pair!(new_reset, reset_adapter);
+    pair!(new_phase, phase_adapter);
+    pair!(new_close, close_adapter);
+    pair!(new_comm_destroy, comm_destroy_adapter);
+    pair!(new_lobby_update, lobby_update_adapter);
+    pair!(new_lobby_destroy, lobby_destroy_adapter);
+    pair!(new_connect, connect_adapter);
+    pair!(new_setup, setup_adapter);
 
     #[test]
     fn be_reset_player_profile_boundary() {
         // Optional library, signed low byte, noncanonical upper words, both unwinds.
-        fakes::boundary(old_reset, new_reset, 48, &|c, seed| {
+        fakes::boundary(new_reset, 48, &|c, seed| {
             setup(c, seed, 0x0014_de28);
             c.bus.write32(
                 global(c, BE_LIBRARY_GP),
@@ -1365,7 +1313,7 @@ mod tests {
     #[test]
     fn be_library_set_phase_boundary() {
         // Every pair of phases, exact 64-bit equality, exit mutations, both unwinds.
-        fakes::boundary(old_phase, new_phase, 108, &|c, seed| {
+        fakes::boundary(new_phase, 108, &|c, seed| {
             setup(c, seed, 0x0014_de68);
             let case = seed % 18;
             let phase = case % 3;
@@ -1385,7 +1333,7 @@ mod tests {
     #[test]
     fn c_comm_system_close_channel_boundary() {
         // Open/closed, disconnect clears/replaces its slot, this deltas, both unwinds.
-        fakes::boundary(old_close, new_close, 72, &|c, seed| {
+        fakes::boundary(new_close, 72, &|c, seed| {
             setup(c, seed, 0x0025_5cc8);
             let case = seed % 6;
             let channel = seed / 6 % 4;
@@ -1403,7 +1351,6 @@ mod tests {
     fn c_game_comm_destroy_boundary() {
         // Null/present singleton, destructor mutation and unwind before the clear.
         fakes::boundary_mapped(
-            old_comm_destroy,
             new_comm_destroy,
             24,
             &|c, seed| {
@@ -1579,7 +1526,7 @@ mod tests {
         // signs and signed zero, absent/present lookup and buddy, setup/channel
         // cleanup, sorting, aliased timer/dt, null/multiple messages, callback
         // list replacement, live field mutation, t0 callback journal and unwinds.
-        fakes::boundary(old_lobby_update, new_lobby_update, 162, &lobby_fixture);
+        fakes::boundary(new_lobby_update, 162, &lobby_fixture);
     }
 
     #[test]
@@ -1587,7 +1534,6 @@ mod tests {
         // Missing lobby/comm; disconnect removes or replaces the singleton;
         // the destructor changes the comm singleton; unwind at every call.
         fakes::boundary_mapped(
-            old_lobby_destroy,
             new_lobby_destroy,
             72,
             &|c, seed| {
@@ -1620,7 +1566,6 @@ mod tests {
         // timeout signs, signed zero, denormal and timer/dt alias; both alloc
         // unwinds and disconnect unwind.
         fakes::boundary_mapped(
-            old_connect,
             new_connect,
             84,
             &|c, seed| {
@@ -1730,6 +1675,6 @@ mod tests {
         // disconnected buddy, optional comm destruction, changing globals and
         // virtual table, full-width interface/module handles, t0-t1 presence
         // journal, and unwind before each step of the launch.
-        fakes::boundary(old_setup, new_setup, 100, &game_setup_fixture);
+        fakes::boundary(new_setup, 100, &game_setup_fixture);
     }
 }

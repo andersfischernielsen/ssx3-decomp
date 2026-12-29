@@ -737,7 +737,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -777,14 +776,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -816,7 +815,7 @@ mod tests {
         fake_get_trigger_info s08 OVERRIDE_002B63D0 f_002b63d0__generated |c| {
             // The real `GetTriggerInfo`, folded: the typed side runs its core in Rust. The
             // fixtures keep to the types that call nothing (banked, unresolved, out of range).
-            fakes::fold(c, ssx3_ee::s08::f_002b63d0__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         fake_get_instance s07 OVERRIDE_0028B180 f_0028b180__generated |c| {
             let v = c.bus.read32(CFG + CFG_AUDIO);
@@ -849,20 +848,10 @@ mod tests {
 
     // --- Harness and wrappers. -----------------------------------------------------------------
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b7848__generated(c);
-    }
     fn new_update(c: &mut Cpu) {
         a_c_world_sound_update(c);
     }
 
-    fn old_falloff(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b82b8__generated(c);
-        let f0 = c.f[0];
-        let f13 = c.f[13];
-        c.bus.write32(RESULT, f0);
-        c.bus.write32(RESULT + 4, f13);
-    }
     fn new_falloff(c: &mut Cpu) {
         a_world_sound_compute_falloff(c);
         let f0 = c.f[0];
@@ -871,27 +860,16 @@ mod tests {
         c.bus.write32(RESULT + 4, f13);
     }
 
-    fn old_play(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b5f60__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_play(c: &mut Cpu) {
         a_world_trigger_manager_play_trigger_sound(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_ids(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b8190__generated(c);
-    }
     fn new_ids(c: &mut Cpu) {
         a_world_sound_get_trigger_ids(c);
     }
 
-    fn old_stop(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b5758__generated(c);
-    }
     fn new_stop(c: &mut Cpu) {
         a_world_trigger_instance_stop(c);
     }
@@ -903,14 +881,8 @@ mod tests {
     }
 
     /// A call-making fixture with the module's gated fakes armed.
-    fn run_calls(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        setup: fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run_calls(typed: fn(&mut Cpu), entry: u32, seeds: u32, setup: fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -920,15 +892,8 @@ mod tests {
     }
 
     /// A leaf fixture (no guest callees).
-    fn run_leaf(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        setup: fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_leaf(typed: fn(&mut Cpu), entry: u32, seeds: u32, setup: fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -983,32 +948,22 @@ mod tests {
     fn entries_past_the_list_are_the_words_after_it() {
         use crate::sound_state::{WorldSoundList, adopt_stale};
         const LISTS: u32 = DATA + 0x2_0000;
-        run_calls(
-            |c| {
-                c.release_object(LISTS);
-                c.release_object(LISTS + WS_LIST_STRIDE);
-                old_update(c);
-            },
-            new_update,
-            UPDATE_ENTRY,
-            8,
-            |c, r, seed| {
-                setup_update(c, r, 0);
-                for at in (0..2 * WS_LIST_STRIDE).step_by(4) {
-                    put(c, LISTS + at, r.next_u32());
-                }
-                put(c, LISTS, [68, 72][seed as usize % 2]);
-                adopt_stale::<WorldSoundList>(c, LISTS);
-                adopt_stale::<WorldSoundList>(c, LISTS + WS_LIST_STRIDE);
-                put(c, CFG + CFG_MUTATE, 0);
-                set_args(c, &[LISTS, DATA + 0x2_2000, 0]);
-            },
-        );
+        run_calls(new_update, UPDATE_ENTRY, 8, |c, r, seed| {
+            setup_update(c, r, 0);
+            for at in (0..2 * WS_LIST_STRIDE).step_by(4) {
+                put(c, LISTS + at, r.next_u32());
+            }
+            put(c, LISTS, [68, 72][seed as usize % 2]);
+            adopt_stale::<WorldSoundList>(c, LISTS);
+            adopt_stale::<WorldSoundList>(c, LISTS + WS_LIST_STRIDE);
+            put(c, CFG + CFG_MUTATE, 0);
+            set_args(c, &[LISTS, DATA + 0x2_2000, 0]);
+        });
     }
 
     #[test]
     fn c_world_sound_update_boundary() {
-        run_calls(old_update, new_update, UPDATE_ENTRY, 60, setup_update);
+        run_calls(new_update, UPDATE_ENTRY, 60, setup_update);
     }
 
     // --- WorldSound_ComputeFalloff. ------------------------------------------------------------
@@ -1038,7 +993,7 @@ mod tests {
 
     #[test]
     fn world_sound_compute_falloff_boundary() {
-        run_leaf(old_falloff, new_falloff, FALLOFF_ENTRY, 240, setup_falloff);
+        run_leaf(new_falloff, FALLOFF_ENTRY, 240, setup_falloff);
     }
 
     // --- cWorldSound_GetTriggerIds. ------------------------------------------------------------
@@ -1094,7 +1049,7 @@ mod tests {
 
     #[test]
     fn c_world_sound_get_trigger_ids_boundary() {
-        run_leaf(old_ids, new_ids, IDS_ENTRY, 160, setup_ids);
+        run_leaf(new_ids, IDS_ENTRY, 160, setup_ids);
     }
 
     // --- WorldTriggerInstance_Stop. ------------------------------------------------------------
@@ -1156,7 +1111,7 @@ mod tests {
 
     #[test]
     fn world_trigger_instance_stop_boundary() {
-        run_calls(old_stop, new_stop, STOP_ENTRY, 80, setup_stop);
+        run_calls(new_stop, STOP_ENTRY, 80, setup_stop);
     }
 
     // --- WorldTriggerManager_PlayTriggerSound. -------------------------------------------------
@@ -1293,6 +1248,6 @@ mod tests {
 
     #[test]
     fn world_trigger_manager_play_trigger_sound_boundary() {
-        run_calls(old_play, new_play, PLAY_ENTRY, 120, setup_play);
+        run_calls(new_play, PLAY_ENTRY, 120, setup_play);
     }
 }

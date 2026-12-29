@@ -17,10 +17,6 @@
 //!    lost), [`Engine::set_surface_size`] (resized).
 //!
 
-// The generated EE code.
-#[cfg(feature = "ee-threads")]
-extern crate ssx3_ee_threads as ssx3_ee;
-
 mod boot;
 mod debug;
 pub mod plugins;

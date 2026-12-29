@@ -155,7 +155,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $addr);
                 }
@@ -164,15 +164,15 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(std::ptr::addr_of_mut!($slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
     }
 
     gates! {
-        (fake_script_func, GET_OBJECT_SCRIPT_FUNC, ssx3_ee::s13::OVERRIDE_003A6B78, ssx3_ee::s13::f_003a6b78__generated),
-        (fake_call_func, CALL_FUNC, ssx3_ee::s10::OVERRIDE_00309C88, ssx3_ee::s10::f_00309c88__generated),
+        (fake_script_func, GET_OBJECT_SCRIPT_FUNC, ssx3_ee::s13::OVERRIDE_003A6B78, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_call_func, CALL_FUNC, ssx3_ee::s10::OVERRIDE_00309C88, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {
@@ -224,7 +224,6 @@ mod tests {
     #[test]
     fn has_obj_script3_boundary() {
         fakes::boundary(
-            |c| keep(c, ssx3_ee::s10::f_0030a2e8__generated),
             |c| keep(c, a_has_obj_script3),
             SEEDS,
             &scripted(0x0030_a2e8, &man_and_object),
@@ -236,7 +235,6 @@ mod tests {
     #[test]
     fn run_obj_script3_boundary() {
         fakes::boundary(
-            |c| keep(c, ssx3_ee::s10::f_0030a548__generated),
             |c| keep(c, a_run_obj_script3),
             2 * SEEDS,
             &scripted(0x0030_a548, &man_and_object),

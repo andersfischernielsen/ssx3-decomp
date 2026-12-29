@@ -758,7 +758,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -913,7 +912,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -924,7 +923,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -950,7 +949,7 @@ mod tests {
         };
         fake_footer s14 OVERRIDE_003E2610 f_003e2610__generated |c| {
             if c.bus.read32(CFG_REAL_FOOTER) != 0 {
-                return fall_back(c, prev_cell(fake_footer), ssx3_ee::s14::f_003e2610__generated);
+                return fall_back(c, prev_cell(fake_footer));
             }
             let (a1, a2) = (c.g[A1][0], c.g[A2][0]);
             let ja0 = jv_big(c);
@@ -966,7 +965,7 @@ mod tests {
         };
         fake_find s14 OVERRIDE_003E2CE0 f_003e2ce0__generated |c| {
             if c.bus.read32(CFG_REAL_FIND) != 0 {
-                return fall_back(c, prev_cell(fake_find), ssx3_ee::s14::f_003e2ce0__generated);
+                return fall_back(c, prev_cell(fake_find));
             }
             let (a0, a1, a2, a3, t0) =
                 (c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]);
@@ -981,7 +980,7 @@ mod tests {
         };
         fake_ea_find s14 OVERRIDE_003E2768 f_003e2768__generated |c| {
             if c.bus.read32(CFG_REAL_FIND) != 0 {
-                return fall_back(c, prev_cell(fake_ea_find), ssx3_ee::s14::f_003e2768__generated);
+                return fall_back(c, prev_cell(fake_ea_find));
             }
             let (a0, a1, a2, a3, t0) =
                 (c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]);
@@ -1139,12 +1138,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:expr) => {
             fn $new(c: &mut Cpu) {
                 ($adm)(c);
                 let v = c.g[V0][0];
@@ -1157,17 +1151,11 @@ mod tests {
     // Leaf. Branch: none. Both words (`+4 = 0`, `+0 = 0xffffffff`) are written; the whole
     // incoming `self` lane (nonzero high bits) is returned and compared.
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s10::f_00316898__generated,
-        a_big_file_ctor
-    );
+    pair!(new_ctor, a_big_file_ctor);
 
     #[test]
     fn big_file_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             24,
             &|c, seed| {
@@ -1186,17 +1174,11 @@ mod tests {
     // Leaf. Branch: none. The four link words (0, 4, 8, c) are cleared, the block size at +0x10 is
     // set to 16, and the whole incoming `self` lane is returned and compared.
 
-    pair!(
-        old_block_ctor,
-        new_block_ctor,
-        ssx3_ee::s10::f_00316a00__generated,
-        a_block_man_ctor
-    );
+    pair!(new_block_ctor, a_block_man_ctor);
 
     #[test]
     fn block_man_ctor_boundary() {
         fakes::boundary_mapped(
-            old_block_ctor,
             new_block_ctor,
             24,
             &|c, seed| {
@@ -1216,17 +1198,11 @@ mod tests {
     // sizes 0, 1, -1, 0x80000000 and 0x80000002 (align -1 gives the MIN/-1 divide special case);
     // high bits of the size lane are ignored; result is the sign-extended product low word.
 
-    pair!(
-        old_align,
-        new_align,
-        ssx3_ee::s10::f_00316a20__generated,
-        a_block_man_align_size
-    );
+    pair!(new_align, a_block_man_align_size);
 
     #[test]
     fn block_man_align_size_boundary() {
         fakes::boundary_mapped(
-            old_align,
             new_align,
             54,
             &|c, seed| {
@@ -1260,16 +1236,11 @@ mod tests {
     // garbage values (type 1 with high bits, type 2 with high bits, negative high bits). The
     // whole `base` lane is forwarded to the type fake and journaled.
 
-    pair!(
-        old_header_size,
-        new_header_size,
-        ssx3_ee::s14::f_003e2580__generated,
-        a_big_file_get_header_size
-    );
+    pair!(new_header_size, a_big_file_get_header_size);
 
     #[test]
     fn big_file_get_header_size_boundary() {
-        fakes::boundary(old_header_size, new_header_size, 144, &|c, seed| {
+        fakes::boundary(new_header_size, 144, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_HEADER_SIZE);
             for i in 0..4u32 {
                 put32(c, BASE + 4 * i, r.next_u32());
@@ -1310,16 +1281,11 @@ mod tests {
     // low-word addition with high garbage in the callee answer. Both words are poison-filled so
     // skipped or misplaced stores show in RAM.
 
-    pair!(
-        old_footer,
-        new_footer,
-        ssx3_ee::s14::f_003e2610__generated,
-        a_big_file_get_footer
-    );
+    pair!(new_footer, a_big_file_get_footer);
 
     #[test]
     fn big_file_get_footer_boundary() {
-        fakes::boundary(old_footer, new_footer, 270, &|c, seed| {
+        fakes::boundary(new_footer, 270, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FOOTER);
             let sizes = [8u32, 0x10, 0x20, 0x30];
             let size = sizes[((seed / 9) % 4) as usize];
@@ -1373,17 +1339,11 @@ mod tests {
         }
     }
 
-    pair!(
-        old_footer_version,
-        new_footer_version,
-        ssx3_ee::s14::f_003e2740__generated,
-        a_big_file_get_footer_version
-    );
+    pair!(new_footer_version, a_big_file_get_footer_version);
 
     #[test]
     fn big_file_get_footer_version_boundary() {
         fakes::boundary_mapped(
-            old_footer_version,
             new_footer_version,
             240,
             &|c, seed| {
@@ -1418,16 +1378,11 @@ mod tests {
     // EAFile_BigFindEntry and journaled; the whole 64-bit callee return (zero, low pointer, high
     // bits, negative) is returned and compared.
 
-    pair!(
-        old_find_entry,
-        new_find_entry,
-        ssx3_ee::s14::f_003e2ce0__generated,
-        a_big_file_find_entry
-    );
+    pair!(new_find_entry, a_big_file_find_entry);
 
     #[test]
     fn big_file_find_entry_boundary() {
-        fakes::boundary(old_find_entry, new_find_entry, 48, &|c, seed| {
+        fakes::boundary(new_find_entry, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FIND);
             let rets: [u64; 6] = [
                 0,
@@ -1504,17 +1459,11 @@ mod tests {
         }
     }
 
-    pair!(
-        old_offset,
-        new_offset,
-        ssx3_ee::s14::f_003e2d00__generated,
-        a_big_file_get_entry_offset
-    );
+    pair!(new_offset, a_big_file_get_entry_offset);
 
     #[test]
     fn big_file_get_entry_offset_boundary() {
         fakes::boundary_mapped(
-            old_offset,
             new_offset,
             144,
             &|c, seed| {
@@ -1527,17 +1476,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_offset_2,
-        new_offset_2,
-        ssx3_ee::s14::f_003e2d30__generated,
-        a_big_file_get_entry_offset_2
-    );
+    pair!(new_offset_2, a_big_file_get_entry_offset_2);
 
     #[test]
     fn big_file_get_entry_offset_2_boundary() {
         fakes::boundary_mapped(
-            old_offset_2,
             new_offset_2,
             144,
             &|c, seed| {
@@ -1550,17 +1493,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_by_index,
-        new_by_index,
-        ssx3_ee::s14::f_003e2d60__generated,
-        a_big_file_get_entry_data_by_index
-    );
+    pair!(new_by_index, a_big_file_get_entry_data_by_index);
 
     #[test]
     fn big_file_get_entry_data_by_index_boundary() {
         fakes::boundary_mapped(
-            old_by_index,
             new_by_index,
             120,
             &|c, seed| {
@@ -1573,17 +1510,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_by_index_2,
-        new_by_index_2,
-        ssx3_ee::s14::f_003e2da8__generated,
-        a_big_file_get_entry_data_by_index_2
-    );
+    pair!(new_by_index_2, a_big_file_get_entry_data_by_index_2);
 
     #[test]
     fn big_file_get_entry_data_by_index_2_boundary() {
         fakes::boundary_mapped(
-            old_by_index_2,
             new_by_index_2,
             120,
             &|c, seed| {
@@ -1601,16 +1532,11 @@ mod tests {
     // sign-extended, high-only nonzero, random) added to the base low word with wrapping and
     // sign-extended; whole base/name lanes are forwarded to the offset fake.
 
-    pair!(
-        old_entry_data,
-        new_entry_data,
-        ssx3_ee::s14::f_003e2df0__generated,
-        a_big_file_get_entry_data
-    );
+    pair!(new_entry_data, a_big_file_get_entry_data);
 
     #[test]
     fn big_file_get_entry_data_boundary() {
-        fakes::boundary(old_entry_data, new_entry_data, 60, &|c, seed| {
+        fakes::boundary(new_entry_data, 60, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_DATA);
             let offsets: [u64; 6] = [
                 0,
@@ -1634,16 +1560,11 @@ mod tests {
     // --- BigFile_GetEntryData_2. ---------------------------------------------------------------
     // The same branches through the second offset fake.
 
-    pair!(
-        old_entry_data_2,
-        new_entry_data_2,
-        ssx3_ee::s14::f_003e2e20__generated,
-        a_big_file_get_entry_data_2
-    );
+    pair!(new_entry_data_2, a_big_file_get_entry_data_2);
 
     #[test]
     fn big_file_get_entry_data_2_boundary() {
-        fakes::boundary(old_entry_data_2, new_entry_data_2, 60, &|c, seed| {
+        fakes::boundary(new_entry_data_2, 60, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_DATA_2);
             let offsets: [u64; 6] = [
                 0,
@@ -1671,16 +1592,11 @@ mod tests {
     // whole v0. Uncovered: the back-edge event delivery (native charges no cycles, so the 60 Hz
     // fixture never makes an event due) and the S0+1 == 0 pointer-wrap exit.
 
-    pair!(
-        old_list,
-        new_list,
-        ssx3_ee::s14::f_003e2e50__generated,
-        a_big_file_get_entry_data_list
-    );
+    pair!(new_list, a_big_file_get_entry_data_list);
 
     #[test]
     fn big_file_get_entry_data_list_boundary() {
-        fakes::boundary(old_list, new_list, 36, &|c, seed| {
+        fakes::boundary(new_list, 36, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_LIST);
             let names = [
                 "alpha",
@@ -1716,16 +1632,11 @@ mod tests {
     // +8, including a high byte >= 0x80 for sign extension), type >= 4, and high-lane garbage
     // values. The whole base lane is forwarded to the type fake and journaled.
 
-    pair!(
-        old_entry_count,
-        new_entry_count,
-        ssx3_ee::s14::f_003e2ee0__generated,
-        a_big_file_get_entry_count
-    );
+    pair!(new_entry_count, a_big_file_get_entry_count);
 
     #[test]
     fn big_file_get_entry_count_boundary() {
-        fakes::boundary(old_entry_count, new_entry_count, 144, &|c, seed| {
+        fakes::boundary(new_entry_count, 144, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_COUNT);
             for i in 0..4u32 {
                 put32(c, BASE + 4 * i, r.next_u32());
@@ -1763,16 +1674,11 @@ mod tests {
     // nonzero entry pointers and high bits on base/index/dst. Whole index lane forwarded as `a2`
     // with `a1 = 0`, `a3 = 0`, `t0 = 0`.
 
-    pair!(
-        old_entry_name,
-        new_entry_name,
-        ssx3_ee::s14::f_003e2f70__generated,
-        a_big_file_get_entry_name
-    );
+    pair!(new_entry_name, a_big_file_get_entry_name);
 
     #[test]
     fn big_file_get_entry_name_boundary() {
-        fakes::boundary(old_entry_name, new_entry_name, 48, &|c, seed| {
+        fakes::boundary(new_entry_name, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_NAME);
             let entries: [u64; 5] = [
                 0,
@@ -1794,16 +1700,11 @@ mod tests {
     // --- BigFile_GetEntryName_2. ---------------------------------------------------------------
     // The same branches through EAFile_BigFindEntry.
 
-    pair!(
-        old_entry_name_2,
-        new_entry_name_2,
-        ssx3_ee::s14::f_003e2fc8__generated,
-        a_big_file_get_entry_name_2
-    );
+    pair!(new_entry_name_2, a_big_file_get_entry_name_2);
 
     #[test]
     fn big_file_get_entry_name_2_boundary() {
-        fakes::boundary(old_entry_name_2, new_entry_name_2, 48, &|c, seed| {
+        fakes::boundary(new_entry_name_2, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_NAME_2);
             let entries: [u64; 5] = [
                 0,
@@ -1827,16 +1728,11 @@ mod tests {
     // (`this`, `path`, `memclass`) are forwarded and journaled; the whole incoming `this` lane
     // (not the callee's return) is returned.
 
-    pair!(
-        old_ctor_2,
-        new_ctor_2,
-        ssx3_ee::s10::f_003168b0__generated,
-        a_big_file_ctor_2
-    );
+    pair!(new_ctor_2, a_big_file_ctor_2);
 
     #[test]
     fn big_file_ctor_2_boundary() {
-        fakes::boundary(old_ctor_2, new_ctor_2, 48, &|c, seed| {
+        fakes::boundary(new_ctor_2, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CTOR_2);
             for i in 0..8u32 {
                 put32(c, SELF + 4 * i, r.next_u32());
@@ -1854,16 +1750,11 @@ mod tests {
     // Delete), with high flags bits and high-bit-only flags; whole `this` lane forwarded to both
     // callees; the last callee's whole v0 is left and compared.
 
-    pair!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s10::f_003168e8__generated,
-        a_big_file_dtor
-    );
+    pair!(new_dtor, a_big_file_dtor);
 
     #[test]
     fn big_file_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 72, &|c, seed| {
+        fakes::boundary(new_dtor, 72, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_DTOR);
             for i in 0..8u32 {
                 put32(c, SELF + 4 * i, r.next_u32());
@@ -1891,16 +1782,11 @@ mod tests {
     // sign-extended handle and 0x64; whole 64-bit callee result zero -> 0 vs nonzero, including
     // high-only nonzero -> 1); the mounted word is always cleared.
 
-    pair!(
-        old_unmount,
-        new_unmount,
-        ssx3_ee::s10::f_00316930__generated,
-        a_big_file_unmount
-    );
+    pair!(new_unmount, a_big_file_unmount);
 
     #[test]
     fn big_file_unmount_boundary() {
-        fakes::boundary(old_unmount, new_unmount, 60, &|c, seed| {
+        fakes::boundary(new_unmount, 60, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_UNMOUNT);
             let mounted = [0u32, 1, 0x11, 0xffff_ffff, 0x8000_0000, r.next_u32()];
             let handles = [0u32, 1, 0x1234, 0x8000_0000, 0xffff_ffff, r.next_u32()];
@@ -1930,16 +1816,11 @@ mod tests {
     // store and the final read; mounted word prior values and sign-extended return; whole path
     // and memclass lanes forwarded (including memclass high bits stored low at gp-0x278).
 
-    pair!(
-        old_mount,
-        new_mount,
-        ssx3_ee::s10::f_00316978__generated,
-        a_big_file_mount
-    );
+    pair!(new_mount, a_big_file_mount);
 
     #[test]
     fn big_file_mount_boundary() {
-        fakes::boundary(old_mount, new_mount, 96, &|c, seed| {
+        fakes::boundary(new_mount, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_MOUNT);
             put_ascii(c, PATH, "arch.big");
             let exists: [u64; 4] = [0, 1, 0xdead_beef_0000_0000, 0xffff_ffff_ffff_ffff];

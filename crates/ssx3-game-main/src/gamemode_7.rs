@@ -858,7 +858,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::gamemode::{GameModeMan, RaceHandler};
@@ -950,7 +949,7 @@ mod tests {
         ($name:ident, $shard:ident, $generated:ident, |$c:ident| $body:block) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let $c = c;
                 let v0: u64 = $body;
@@ -1034,77 +1033,36 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
+            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get,
-                prev_cell(fake_be_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_iface,
-                prev_cell(fake_be_iface),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001455D0),
+                0x0014_55d0,
                 fake_special_field,
                 prev_cell(fake_special_field),
             );
+            hook(0x0014_6e98, fake_human_rider, prev_cell(fake_human_rider));
+            hook(0x0014_7398, fake_character, prev_cell(fake_character));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00146E98),
-                fake_human_rider,
-                prev_cell(fake_human_rider),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147398),
-                fake_character,
-                prev_cell(fake_character),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147410),
+                0x0014_7410,
                 fake_alt_character,
                 prev_cell(fake_alt_character),
             );
+            hook(0x0014_5750, fake_rival, prev_cell(fake_rival));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145750),
-                fake_rival,
-                prev_cell(fake_rival),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147D20),
+                0x0014_7d20,
                 fake_raise_difficulty,
                 prev_cell(fake_raise_difficulty),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147E18),
+                0x0014_7e18,
                 fake_lower_difficulty,
                 prev_cell(fake_lower_difficulty),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140C68),
-                fake_vtable,
-                prev_cell(fake_vtable),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012A250),
-                fake_race_active,
-                prev_cell(fake_race_active),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00122D78),
-                fake_estimate,
-                prev_cell(fake_estimate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00238BF8),
-                fake_sort_time,
-                prev_cell(fake_sort_time),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023C770),
-                fake_shuffle,
-                prev_cell(fake_shuffle),
-            );
+            hook(0x0014_0c68, fake_vtable, prev_cell(fake_vtable));
+            hook(0x0012_a250, fake_race_active, prev_cell(fake_race_active));
+            hook(0x0012_2d78, fake_estimate, prev_cell(fake_estimate));
+            hook(0x0023_8bf8, fake_sort_time, prev_cell(fake_sort_time));
+            hook(0x0023_c770, fake_shuffle, prev_cell(fake_shuffle));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1127,10 +1085,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1156,9 +1111,7 @@ mod tests {
     // fixture; unwind returns are not reached.
 
     pair_void!(
-        old_gm_handler7_on_rider_finished,
         new_gm_handler7_on_rider_finished,
-        ssx3_ee::s06::f_0023c2d8__generated,
         a_gm_handler7_on_rider_finished
     );
 
@@ -1240,7 +1193,6 @@ mod tests {
     #[test]
     fn gm_handler7_on_rider_finished_boundary() {
         fakes::boundary(
-            old_gm_handler7_on_rider_finished,
             new_gm_handler7_on_rider_finished,
             160,
             &gm7_finished_fixture,
@@ -1253,12 +1205,7 @@ mod tests {
     // delta positive/negative; every store in the final manager clear. Event back edges are
     // never due; unwind returns are not reached.
 
-    pair_void!(
-        old_gm_handler_unused_reset,
-        new_gm_handler_unused_reset,
-        ssx3_ee::s06::f_0023c618__generated,
-        a_gm_handler_unused_reset
-    );
+    pair_void!(new_gm_handler_unused_reset, a_gm_handler_unused_reset);
 
     fn c618_reset_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, 0x0023_c618);
@@ -1310,12 +1257,7 @@ mod tests {
 
     #[test]
     fn gm_handler_unused_reset_boundary() {
-        fakes::boundary(
-            old_gm_handler_unused_reset,
-            new_gm_handler_unused_reset,
-            180,
-            &c618_reset_fixture,
-        );
+        fakes::boundary(new_gm_handler_unused_reset, 180, &c618_reset_fixture);
     }
 
     // --- GMHandler0_PickOpponents (0x00239938). ----------------------------------------------
@@ -1325,12 +1267,7 @@ mod tests {
     // unwind returns not reached. The n <= 0 fill guard is unreachable (at most two of 0..9 are
     // excluded, so n is 8..10).
 
-    pair_void!(
-        old_gm_handler0_pick_opponents,
-        new_gm_handler0_pick_opponents,
-        ssx3_ee::s06::f_00239938__generated,
-        a_gm_handler0_pick_opponents
-    );
+    pair_void!(new_gm_handler0_pick_opponents, a_gm_handler0_pick_opponents);
 
     fn pick_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, 0x0023_9938);
@@ -1375,12 +1312,7 @@ mod tests {
 
     #[test]
     fn gm_handler0_pick_opponents_boundary() {
-        fakes::boundary(
-            old_gm_handler0_pick_opponents,
-            new_gm_handler0_pick_opponents,
-            240,
-            &pick_fixture,
-        );
+        fakes::boundary(new_gm_handler0_pick_opponents, 240, &pick_fixture);
     }
 
     // --- GMHandler1_OnRiderFinished (0x0023a760). --------------------------------------------
@@ -1394,9 +1326,7 @@ mod tests {
     // returns not reached.
 
     pair_void!(
-        old_gm_handler1_on_rider_finished,
         new_gm_handler1_on_rider_finished,
-        ssx3_ee::s06::f_0023a760__generated,
         a_gm_handler1_on_rider_finished
     );
 
@@ -1593,12 +1523,7 @@ mod tests {
 
     #[test]
     fn gm_handler1_on_rider_finished_boundary() {
-        fakes::boundary(
-            old_gm_handler1_on_rider_finished,
-            new_gm_handler1_on_rider_finished,
-            200,
-            &a760_fixture,
-        );
+        fakes::boundary(new_gm_handler1_on_rider_finished, 200, &a760_fixture);
     }
 
     /// A rider who is out has 6000 s at every rate; one who finishes keeps the finish tick, also
@@ -1627,12 +1552,7 @@ mod tests {
     // the scan's matches against both manager character entries, the append arm and the
     // 10-slot full exit (characters in 0..9 vs out of range); the last-candidate scan exit.
 
-    pair_void!(
-        old_gm_handler8_pick_opponents,
-        new_gm_handler8_pick_opponents,
-        ssx3_ee::s06::f_0023b0a8__generated,
-        a_gm_handler8_pick_opponents
-    );
+    pair_void!(new_gm_handler8_pick_opponents, a_gm_handler8_pick_opponents);
 
     fn b0a8_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, 0x0023_b0a8);
@@ -1672,29 +1592,18 @@ mod tests {
 
     #[test]
     fn gm_handler8_pick_opponents_boundary() {
-        fakes::boundary(
-            old_gm_handler8_pick_opponents,
-            new_gm_handler8_pick_opponents,
-            120,
-            &b0a8_fixture,
-        );
+        fakes::boundary(new_gm_handler8_pick_opponents, 120, &b0a8_fixture);
     }
 
     // --- GMHandler1_v07 (0x0023ac10). --------------------------------------------------------
     // Leaf (no guest calls; boundary_mapped with the kernel map and no skip). The only path is
     // the tail return to `ra`; the incoming `ra` varies with the seed.
 
-    pair_void!(
-        old_gm_handler1_v07_0023ac10,
-        new_gm_handler1_v07_0023ac10,
-        ssx3_ee::s06::f_0023ac10__generated,
-        gm_handler1_v07_0023ac10
-    );
+    pair_void!(new_gm_handler1_v07_0023ac10, gm_handler1_v07_0023ac10);
 
     #[test]
     fn gm_handler1_v07_0023ac10_boundary() {
         fakes::boundary_mapped(
-            old_gm_handler1_v07_0023ac10,
             new_gm_handler1_v07_0023ac10,
             16,
             &|c, seed| {

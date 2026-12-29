@@ -834,7 +834,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -932,11 +931,7 @@ mod tests {
 
     fn fake_irradiance_ref_get_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_irradiance_ref_get_entry),
-                ssx3_ee::s09::f_002ee010__generated,
-            );
+            return fall_back(c, prev_cell(fake_irradiance_ref_get_entry));
         }
         journal(c, &[c.g[A0][0]]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_ENTRY_RET);
@@ -951,44 +946,28 @@ mod tests {
 
     fn fake_world_painter_get_irradiance_name0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_painter_get_irradiance_name0),
-                ssx3_ee::s09::f_002ef0e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_painter_get_irradiance_name0));
         }
         fake_name(c, CFG_NAME0_RET);
     }
 
     fn fake_world_painter_get_irradiance_name1(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_painter_get_irradiance_name1),
-                ssx3_ee::s09::f_002ef140__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_painter_get_irradiance_name1));
         }
         fake_name(c, CFG_NAME1_RET);
     }
 
     fn fake_world_painter_get_irradiance_name2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_painter_get_irradiance_name2),
-                ssx3_ee::s09::f_002ef198__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_painter_get_irradiance_name2));
         }
         fake_name(c, CFG_NAME2_RET);
     }
 
     fn fake_irradiance_get_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_irradiance_get_entry),
-                ssx3_ee::s12::f_0038abf8__generated,
-            );
+            return fall_back(c, prev_cell(fake_irradiance_get_entry));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_ENTRY_RET);
@@ -997,7 +976,7 @@ mod tests {
 
     fn fake_logf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_logf), ssx3_ee::s15::f_0040da10__generated);
+            return fall_back(c, prev_cell(fake_logf));
         }
         c.f[0] = c.f[12] ^ c.bus.read32(CFG + CFG_LOG_XOR);
         c.pc = c.g[RA][0] as u32;
@@ -1005,7 +984,7 @@ mod tests {
 
     fn fake_expf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_expf), ssx3_ee::s15::f_0040d758__generated);
+            return fall_back(c, prev_cell(fake_expf));
         }
         c.f[0] = c.f[12] ^ c.bus.read32(CFG + CFG_EXP_XOR);
         c.pc = c.g[RA][0] as u32;
@@ -1014,42 +993,33 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EE010),
+                0x002e_e010,
                 fake_irradiance_ref_get_entry,
                 prev_cell(fake_irradiance_ref_get_entry),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EF0E8),
+                0x002e_f0e8,
                 fake_world_painter_get_irradiance_name0,
                 prev_cell(fake_world_painter_get_irradiance_name0),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EF140),
+                0x002e_f140,
                 fake_world_painter_get_irradiance_name1,
                 prev_cell(fake_world_painter_get_irradiance_name1),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EF198),
+                0x002e_f198,
                 fake_world_painter_get_irradiance_name2,
                 prev_cell(fake_world_painter_get_irradiance_name2),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038ABF8),
+                0x0038_abf8,
                 fake_irradiance_get_entry,
                 prev_cell(fake_irradiance_get_entry),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040DA10),
-                fake_logf,
-                prev_cell(fake_logf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D758),
-                fake_expf,
-                prev_cell(fake_expf),
-            );
+            hook(0x0040_da10, fake_logf, prev_cell(fake_logf));
+            hook(0x0040_d758, fake_expf, prev_cell(fake_expf));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1074,14 +1044,6 @@ mod tests {
     enum Data {
         Sun,
         Weather,
-    }
-
-    /// The old body runs on the block: a live typed object (the data, the query) is written back
-    /// first.
-    fn released(c: &mut Cpu, old: fn(&mut Cpu)) {
-        c.release_object(OBJ);
-        c.release_object(HOLDER);
-        old(c);
     }
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
@@ -1164,12 +1126,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let f = c.f[0];
-                c.bus.write32(RESULT, f);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let f = c.f[0];
@@ -1179,12 +1136,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1197,17 +1149,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed object holding other words than its
     // block, edge float bits. The old body's virtual getter call is dropped from the comparison.
 
-    pair_f0!(
-        old_sun_flare_intensity,
-        new_sun_flare_intensity,
-        |c| released(c, ssx3_ee::s09::f_002ee268__generated),
-        a_world_painter_sun_flare_intensity
-    );
+    pair_f0!(new_sun_flare_intensity, a_world_painter_sun_flare_intensity);
 
     #[test]
     fn world_painter_sun_flare_intensity_boundary() {
         fakes::boundary_mapped(
-            old_sun_flare_intensity,
             new_sun_flare_intensity,
             64,
             &|c, seed| {
@@ -1222,37 +1168,27 @@ mod tests {
     // Branches: none; gp edge values (including gp + 0x24c0 wrapping negative), whole 64-bit a0
     // sign-extended and journaled by the fake, whole 64-bit v0 marker preserved.
 
-    pair_u64!(
-        old_irradiance_get_override,
-        new_irradiance_get_override,
-        ssx3_ee::s09::f_002ee2f8__generated,
-        a_irradiance_get_override
-    );
+    pair_u64!(new_irradiance_get_override, a_irradiance_get_override);
 
     #[test]
     fn irradiance_get_override_boundary() {
-        fakes::boundary(
-            old_irradiance_get_override,
-            new_irradiance_get_override,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002e_e2f8);
-                let gp = match seed % 4 {
-                    0 => GAME_GP,
-                    1 => 0x7fff_dc00,
-                    2 => 0,
-                    _ => r.next_u32(),
-                };
-                c.g[GP][0] = sx(gp);
-                put64(c, CFG + CFG_ENTRY_RET, full64(&mut r));
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+        fakes::boundary(new_irradiance_get_override, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002e_e2f8);
+            let gp = match seed % 4 {
+                0 => GAME_GP,
+                1 => 0x7fff_dc00,
+                2 => 0,
+                _ => r.next_u32(),
+            };
+            c.g[GP][0] = sx(gp);
+            put64(c, CFG + CFG_ENTRY_RET, full64(&mut r));
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 
     // --- WorldPainter_GetIrradiance0/1/2. ------------------------------------------------------
@@ -1260,44 +1196,29 @@ mod tests {
     // ignored incoming lanes), forwarded whole to IrradianceRef_GetEntry whose whole v0 is
     // returned. The fake journals the whole forwarded a0.
 
-    pair_u64!(
-        old_get_irradiance0,
-        new_get_irradiance0,
-        ssx3_ee::s09::f_002ee318__generated,
-        a_world_painter_get_irradiance0
-    );
+    pair_u64!(new_get_irradiance0, a_world_painter_get_irradiance0);
 
     #[test]
     fn world_painter_get_irradiance0_boundary() {
-        fakes::boundary(old_get_irradiance0, new_get_irradiance0, 48, &|c, seed| {
+        fakes::boundary(new_get_irradiance0, 48, &|c, seed| {
             setup_irradiance_wrapper(c, seed, 0x002e_e318, CFG_NAME0_RET);
         });
     }
 
-    pair_u64!(
-        old_get_irradiance1,
-        new_get_irradiance1,
-        ssx3_ee::s09::f_002ee340__generated,
-        a_world_painter_get_irradiance1
-    );
+    pair_u64!(new_get_irradiance1, a_world_painter_get_irradiance1);
 
     #[test]
     fn world_painter_get_irradiance1_boundary() {
-        fakes::boundary(old_get_irradiance1, new_get_irradiance1, 48, &|c, seed| {
+        fakes::boundary(new_get_irradiance1, 48, &|c, seed| {
             setup_irradiance_wrapper(c, seed, 0x002e_e340, CFG_NAME1_RET);
         });
     }
 
-    pair_u64!(
-        old_get_irradiance2,
-        new_get_irradiance2,
-        ssx3_ee::s09::f_002ee368__generated,
-        a_world_painter_get_irradiance2
-    );
+    pair_u64!(new_get_irradiance2, a_world_painter_get_irradiance2);
 
     #[test]
     fn world_painter_get_irradiance2_boundary() {
-        fakes::boundary(old_get_irradiance2, new_get_irradiance2, 48, &|c, seed| {
+        fakes::boundary(new_get_irradiance2, 48, &|c, seed| {
             setup_irradiance_wrapper(c, seed, 0x002e_e368, CFG_NAME2_RET);
         });
     }
@@ -1306,17 +1227,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_weather30,
-        new_weather30,
-        |c| released(c, ssx3_ee::s09::f_002ee6f0__generated),
-        a_world_painter_get_weather30
-    );
+    pair_f0!(new_weather30, a_world_painter_get_weather30);
 
     #[test]
     fn world_painter_get_weather30_boundary() {
         fakes::boundary_mapped(
-            old_weather30,
             new_weather30,
             64,
             &|c, seed| {
@@ -1331,17 +1246,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_sun_elevation,
-        new_sun_elevation,
-        |c| released(c, ssx3_ee::s09::f_002ee070__generated),
-        a_world_painter_get_sun_elevation
-    );
+    pair_f0!(new_sun_elevation, a_world_painter_get_sun_elevation);
 
     #[test]
     fn world_painter_get_sun_elevation_boundary() {
         fakes::boundary_mapped(
-            old_sun_elevation,
             new_sun_elevation,
             64,
             &|c, seed| {
@@ -1356,17 +1265,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_sun_azimuth,
-        new_sun_azimuth,
-        |c| released(c, ssx3_ee::s09::f_002ee0b8__generated),
-        a_world_painter_get_sun_azimuth
-    );
+    pair_f0!(new_sun_azimuth, a_world_painter_get_sun_azimuth);
 
     #[test]
     fn world_painter_get_sun_azimuth_boundary() {
         fakes::boundary_mapped(
-            old_sun_azimuth,
             new_sun_azimuth,
             64,
             &|c, seed| {
@@ -1381,17 +1284,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_sun_red,
-        new_sun_red,
-        |c| released(c, ssx3_ee::s09::f_002ee100__generated),
-        a_world_painter_get_sun_red
-    );
+    pair_f0!(new_sun_red, a_world_painter_get_sun_red);
 
     #[test]
     fn world_painter_get_sun_red_boundary() {
         fakes::boundary_mapped(
-            old_sun_red,
             new_sun_red,
             64,
             &|c, seed| {
@@ -1406,17 +1303,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_sun_green,
-        new_sun_green,
-        |c| released(c, ssx3_ee::s09::f_002ee148__generated),
-        a_world_painter_get_sun_green
-    );
+    pair_f0!(new_sun_green, a_world_painter_get_sun_green);
 
     #[test]
     fn world_painter_get_sun_green_boundary() {
         fakes::boundary_mapped(
-            old_sun_green,
             new_sun_green,
             64,
             &|c, seed| {
@@ -1431,17 +1322,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_sun_blue,
-        new_sun_blue,
-        |c| released(c, ssx3_ee::s09::f_002ee190__generated),
-        a_world_painter_get_sun_blue
-    );
+    pair_f0!(new_sun_blue, a_world_painter_get_sun_blue);
 
     #[test]
     fn world_painter_get_sun_blue_boundary() {
         fakes::boundary_mapped(
-            old_sun_blue,
             new_sun_blue,
             64,
             &|c, seed| {
@@ -1456,17 +1341,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_sun_intensity,
-        new_sun_intensity,
-        |c| released(c, ssx3_ee::s09::f_002ee1d8__generated),
-        a_world_painter_get_sun_intensity
-    );
+    pair_f0!(new_sun_intensity, a_world_painter_get_sun_intensity);
 
     #[test]
     fn world_painter_get_sun_intensity_boundary() {
         fakes::boundary_mapped(
-            old_sun_intensity,
             new_sun_intensity,
             64,
             &|c, seed| {
@@ -1481,17 +1360,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_sun_size,
-        new_sun_size,
-        |c| released(c, ssx3_ee::s09::f_002ee2b0__generated),
-        a_world_painter_get_sun_size
-    );
+    pair_f0!(new_sun_size, a_world_painter_get_sun_size);
 
     #[test]
     fn world_painter_get_sun_size_boundary() {
         fakes::boundary_mapped(
-            old_sun_size,
             new_sun_size,
             64,
             &|c, seed| {
@@ -1510,69 +1383,62 @@ mod tests {
     // exponent/sign exp xor), so a wrong argument or operation order changes the result.
 
     pair_f0!(
-        old_compute_colour_factor,
         new_compute_colour_factor,
-        ssx3_ee::s09::f_002edf00__generated,
         a_world_painter_compute_colour_factor
     );
 
     #[test]
     fn world_painter_compute_colour_factor_boundary() {
-        fakes::boundary(
-            old_compute_colour_factor,
-            new_compute_colour_factor,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002e_df00);
-                for (off, bits) in [
-                    (GP_WEIGHT_R, 0x3e99_1687u32),
-                    (GP_WEIGHT_G, 0x3f16_45a2),
-                    (GP_WEIGHT_B, 0x3de9_78d5),
-                    (GP_COLOUR_LOW, 0x3dcc_cccd),
-                    (GP_COLOUR_HIGH, 0x3ee6_6666),
-                    (GP_GAMMA_DENOM, 0x3eb3_3333),
-                    (GP_GAMMA_SCALE, 0x3f19_a14e),
-                ] {
-                    put32(c, GAME_GP.wrapping_sub(off), bits);
-                }
-                let (cr, cg, cb) = match seed % 8 {
-                    0 => (0.0f32, 0.0f32, 0.0f32),
-                    1 => (0.05, 0.02, 0.01),
-                    2 => (1.0, 1.0, 1.0),
-                    3 => (0.8, 0.5, 0.4),
-                    4 => (0.3, 0.3, 0.3),
-                    5 => (0.5, 0.2, 0.1),
-                    6 => (0.2, 0.4, 0.6),
-                    _ => (0.4, 0.1, 0.2),
-                };
-                put32(c, COLOUR, r.next_u32());
-                put32(c, COLOUR + 4, cr.to_bits());
-                put32(c, COLOUR + 8, cg.to_bits());
-                put32(c, COLOUR + 0xc, cb.to_bits());
-                let exp_xor = match (seed / 8) % 3 {
-                    0 => 0u32,
-                    1 => 0x8000_0000,
-                    _ => 0x4000_0000,
-                };
-                let log_xor = ((seed / 24) % 4) * 0x0012_3456;
-                put32(c, CFG + CFG_LOG_XOR, log_xor);
-                put32(c, CFG + CFG_EXP_XOR, exp_xor);
-                c.g[A0][0] = high_bits(&mut r, seed) | COLOUR as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+        fakes::boundary(new_compute_colour_factor, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002e_df00);
+            for (off, bits) in [
+                (GP_WEIGHT_R, 0x3e99_1687u32),
+                (GP_WEIGHT_G, 0x3f16_45a2),
+                (GP_WEIGHT_B, 0x3de9_78d5),
+                (GP_COLOUR_LOW, 0x3dcc_cccd),
+                (GP_COLOUR_HIGH, 0x3ee6_6666),
+                (GP_GAMMA_DENOM, 0x3eb3_3333),
+                (GP_GAMMA_SCALE, 0x3f19_a14e),
+            ] {
+                put32(c, GAME_GP.wrapping_sub(off), bits);
+            }
+            let (cr, cg, cb) = match seed % 8 {
+                0 => (0.0f32, 0.0f32, 0.0f32),
+                1 => (0.05, 0.02, 0.01),
+                2 => (1.0, 1.0, 1.0),
+                3 => (0.8, 0.5, 0.4),
+                4 => (0.3, 0.3, 0.3),
+                5 => (0.5, 0.2, 0.1),
+                6 => (0.2, 0.4, 0.6),
+                _ => (0.4, 0.1, 0.2),
+            };
+            put32(c, COLOUR, r.next_u32());
+            put32(c, COLOUR + 4, cr.to_bits());
+            put32(c, COLOUR + 8, cg.to_bits());
+            put32(c, COLOUR + 0xc, cb.to_bits());
+            let exp_xor = match (seed / 8) % 3 {
+                0 => 0u32,
+                1 => 0x8000_0000,
+                _ => 0x4000_0000,
+            };
+            let log_xor = ((seed / 24) % 4) * 0x0012_3456;
+            put32(c, CFG + CFG_LOG_XOR, log_xor);
+            put32(c, CFG + CFG_EXP_XOR, exp_xor);
+            c.g[A0][0] = high_bits(&mut r, seed) | COLOUR as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 
     // --- IrradianceRef_GetEntry. ---------------------------------------------------------------
     // Branches: resolved key 0x123400 (stored index, no resolve); unresolved with first byte zero
     // (default index from gp + 0x12d4, with nonzero later name bytes); unresolved with nonzero
-    // first byte (1, 0x80, 0xff, 0x42): the old body calls the real `IrradianceRef_Resolve` port
-    // (its `Irradiance_FindIndex` and `strcmp` calls are dropped from the old side's log; the typed
-    // side runs the name core) and re-reads the index it stored. The irradiance database at
+    // first byte (1, 0x80, 0xff, 0x42): the name resolved (the old body called
+    // `IrradianceRef_Resolve`, whose `Irradiance_FindIndex` and `strcmp` calls the map drops; the
+    // typed side runs the name core) and the stored index read again. The irradiance database at
     // 0x5047f8 holds 0, 1, 3, 4 or -1 names, NUL-terminated within their eight bytes (junk after
     // the NUL on odd seeds), with the reference's name at each position or nowhere (index 0).
     // Index/default words cover 0, +-1, sign-bit words and random values; the whole v0 marker
@@ -1580,12 +1446,7 @@ mod tests {
     // `WpLighting` name field (each of the eight) and then write other words into its block: the
     // typed side must read and write the typed field.
 
-    pair_u64!(
-        old_get_entry,
-        new_get_entry,
-        ssx3_ee::s09::f_002ee010__generated,
-        a_irradiance_ref_get_entry
-    );
+    pair_u64!(new_get_entry, a_irradiance_ref_get_entry);
 
     /// The resolver the typed side folds into the name core.
     const IRRADIANCE_REF_RESOLVE: u32 = 0x002e_dfd0;
@@ -1605,7 +1466,6 @@ mod tests {
     #[test]
     fn irradiance_ref_get_entry_boundary() {
         fakes::boundary_mapped(
-            old_get_entry,
             new_get_entry,
             120,
             &|c, seed| {
@@ -1687,17 +1547,11 @@ mod tests {
     // 0x158 and returns *pointer * (1 - fade), with the fake mutating the slot fade during the
     // call so the fade must be read afterwards.
 
-    pair_f0!(
-        old_weather08,
-        new_weather08,
-        |c| released(c, ssx3_ee::s09::f_002ee448__generated),
-        a_world_painter_get_weather08
-    );
+    pair_f0!(new_weather08, a_world_painter_get_weather08);
 
     #[test]
     fn world_painter_get_weather08_boundary() {
         fakes::boundary_mapped(
-            old_weather08,
             new_weather08,
             64,
             &|c, seed| {
@@ -1718,17 +1572,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_weather10,
-        new_weather10,
-        |c| released(c, ssx3_ee::s09::f_002ee4c0__generated),
-        a_world_painter_get_weather10
-    );
+    pair_f0!(new_weather10, a_world_painter_get_weather10);
 
     #[test]
     fn world_painter_get_weather10_boundary() {
         fakes::boundary_mapped(
-            old_weather10,
             new_weather10,
             64,
             &|c, seed| {
@@ -1743,17 +1591,11 @@ mod tests {
     // Branches: none; returns the weather value * (1 - fade); half of the seeds with a live typed
     // weather object holding other words than its block.
 
-    pair_f0!(
-        old_weather18,
-        new_weather18,
-        |c| released(c, ssx3_ee::s09::f_002ee508__generated),
-        a_world_painter_get_weather18
-    );
+    pair_f0!(new_weather18, a_world_painter_get_weather18);
 
     #[test]
     fn world_painter_get_weather18_boundary() {
         fakes::boundary_mapped(
-            old_weather18,
             new_weather18,
             64,
             &|c, seed| {
@@ -1768,17 +1610,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_weather38,
-        new_weather38,
-        |c| released(c, ssx3_ee::s09::f_002ee5b8__generated),
-        a_world_painter_get_weather38
-    );
+    pair_f0!(new_weather38, a_world_painter_get_weather38);
 
     #[test]
     fn world_painter_get_weather38_boundary() {
         fakes::boundary_mapped(
-            old_weather38,
             new_weather38,
             64,
             &|c, seed| {
@@ -1793,17 +1629,11 @@ mod tests {
     // Branches: gp+0xa70 nonzero (1, 0xffffffff) returns 0 with no call; zero calls weather slot
     // 0x198 and returns the pointed float.
 
-    pair_f0!(
-        old_weather48,
-        new_weather48,
-        |c| released(c, ssx3_ee::s09::f_002ee600__generated),
-        a_world_painter_get_weather48
-    );
+    pair_f0!(new_weather48, a_world_painter_get_weather48);
 
     #[test]
     fn world_painter_get_weather48_boundary() {
         fakes::boundary_mapped(
-            old_weather48,
             new_weather48,
             64,
             &|c, seed| {
@@ -1824,17 +1654,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_weather50,
-        new_weather50,
-        |c| released(c, ssx3_ee::s09::f_002ee660__generated),
-        a_world_painter_get_weather50
-    );
+    pair_f0!(new_weather50, a_world_painter_get_weather50);
 
     #[test]
     fn world_painter_get_weather50_boundary() {
         fakes::boundary_mapped(
-            old_weather50,
             new_weather50,
             64,
             &|c, seed| {
@@ -1849,17 +1673,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_weather40,
-        new_weather40,
-        |c| released(c, ssx3_ee::s09::f_002ee6a8__generated),
-        a_world_painter_get_weather40
-    );
+    pair_f0!(new_weather40, a_world_painter_get_weather40);
 
     #[test]
     fn world_painter_get_weather40_boundary() {
         fakes::boundary_mapped(
-            old_weather40,
             new_weather40,
             64,
             &|c, seed| {
@@ -1874,17 +1692,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_weather58,
-        new_weather58,
-        |c| released(c, ssx3_ee::s09::f_002ee738__generated),
-        a_world_painter_get_weather58
-    );
+    pair_f0!(new_weather58, a_world_painter_get_weather58);
 
     #[test]
     fn world_painter_get_weather58_boundary() {
         fakes::boundary_mapped(
-            old_weather58,
             new_weather58,
             64,
             &|c, seed| {
@@ -1899,17 +1711,11 @@ mod tests {
     // Branches: none; views 0..7, odd seeds with a live typed
     // object holding other words than its block, edge float bits.
 
-    pair_f0!(
-        old_weather60,
-        new_weather60,
-        |c| released(c, ssx3_ee::s09::f_002ee780__generated),
-        a_world_painter_get_weather60
-    );
+    pair_f0!(new_weather60, a_world_painter_get_weather60);
 
     #[test]
     fn world_painter_get_weather60_boundary() {
         fakes::boundary_mapped(
-            old_weather60,
             new_weather60,
             64,
             &|c, seed| {
@@ -1950,10 +1756,6 @@ mod tests {
                 c.bus.write32(out.wrapping_add(4 * k), bits);
             }
         }
-    }
-
-    fn old_sample_surface_colours(c: &mut Cpu) {
-        ssx3_ee::s09::f_002edb20__generated(c);
     }
 
     fn setup_sample_surface_colours(c: &mut Cpu, seed: u32) {
@@ -2020,7 +1822,6 @@ mod tests {
     #[test]
     fn world_painter_sample_surface_colours_boundary() {
         fakes::boundary(
-            old_sample_surface_colours,
             a_world_painter_sample_surface_colours,
             160,
             &setup_sample_surface_colours,

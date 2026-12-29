@@ -112,7 +112,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
     use crate::difftest::{DATA, Rng, fresh};
-    use ssx3_ee::s15;
     use ssx3_ee_rt::cpu::reg::V0;
 
     const MAGIC: u64 = 0x5e0a_4c07;
@@ -126,15 +125,36 @@ mod tests {
     }
 
     const CASES: [(GuestFn, GuestFn, Answer); 5] = [
-        (s15::f_0040f8a0__generated, a_fabsf, Answer::Float),
-        (s15::f_0040f8c0__generated, a_finitef, Answer::Word),
-        (s15::f_0040f8e8__generated, a_floorf, Answer::Float),
-        (s15::f_0040f9d0__generated, a_isnanf, Answer::Word),
-        (s15::f_0040fb58__generated, a_copysignf, Answer::Float),
+        (
+            ssx3_game_base::difftest::fakes::deleted_body,
+            a_fabsf,
+            Answer::Float,
+        ),
+        (
+            ssx3_game_base::difftest::fakes::deleted_body,
+            a_finitef,
+            Answer::Word,
+        ),
+        (
+            ssx3_game_base::difftest::fakes::deleted_body,
+            a_floorf,
+            Answer::Float,
+        ),
+        (
+            ssx3_game_base::difftest::fakes::deleted_body,
+            a_isnanf,
+            Answer::Word,
+        ),
+        (
+            ssx3_game_base::difftest::fakes::deleted_body,
+            a_copysignf,
+            Answer::Float,
+        ),
     ];
 
     /// Every function over every exponent and sign with each single fraction bit, the fractions
-    /// next to it, all ones and none, small whole numbers and halves, and random bits.
+    /// next to it, all ones and none, small whole numbers and halves, and random bits. Each
+    /// function's answers are its recorded outcome.
     #[test]
     fn every_exponent_matches_the_original() {
         let mut inputs = vec![];
@@ -153,24 +173,22 @@ mod tests {
         for _ in 0..50_000 {
             inputs.extend([r.next_u32(), r.f32(1000.0)]);
         }
-        let mut machines = [fresh(), fresh()];
-        for (n, (original, typed, answer)) in CASES.into_iter().enumerate() {
+        let mut c = fresh();
+        for (n, (_, typed, answer)) in CASES.into_iter().enumerate() {
+            let mut digest = crate::difftest::vectors::Digest::default();
             for (i, &x) in inputs.iter().enumerate() {
                 let y = inputs[(i * 7 + 3) % inputs.len()];
-                let [a, b] = [0, 1].map(|side| {
-                    let c = &mut machines[side];
-                    c.f[0] = 0x1234_5678;
-                    c.g[V0][0] = 0x1234_5678_9abc_def0;
-                    c.f[12] = x;
-                    c.f[13] = y;
-                    [original, typed][side](c);
-                    match answer {
-                        Answer::Float => c.f[0] as u64,
-                        Answer::Word => c.g[V0][0],
-                    }
+                c.f[0] = 0x1234_5678;
+                c.g[V0][0] = 0x1234_5678_9abc_def0;
+                c.f[12] = x;
+                c.f[13] = y;
+                typed(&mut c);
+                digest.u64(match answer {
+                    Answer::Float => c.f[0] as u64,
+                    Answer::Word => c.g[V0][0],
                 });
-                assert_eq!(a, b, "case {n}: f({x:#010x}, {y:#010x})");
             }
+            crate::difftest::vectors::check_outcome(n as u32, &digest);
         }
     }
 
@@ -194,7 +212,6 @@ mod tests {
     #[test]
     fn all_are_leaves() {
         fakes::boundary_mapped(
-            |c| keep_results(c, 0),
             |c| keep_results(c, 1),
             100,
             &|c, seed| {

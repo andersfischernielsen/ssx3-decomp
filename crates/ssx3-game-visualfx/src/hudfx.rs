@@ -193,11 +193,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `hudfx`).
     const GATE: u32 = DATA + 0x3eb0;
@@ -243,11 +241,7 @@ mod tests {
     /// argument registers like the real callee, and returns 0.
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_sprintf));
         }
         c.g[V0][0] = 0;
         for r in [A0, A1, A2, A3] {
@@ -259,11 +253,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-                prev_cell(fake_sprintf),
-            );
+            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -278,12 +268,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -293,10 +278,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -307,17 +289,11 @@ mod tests {
     // Leaf. Branches: none; 32 seeds cover the 32-bit `0x34` store at this+0, the whole 64-bit
     // `this` returned in v0 with high bits, and arbitrary words around the object.
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s00::f_00116fa8__generated,
-        a_chudfx_ctor
-    );
+    pair!(new_ctor, a_chudfx_ctor);
 
     #[test]
     fn chudfx_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             32,
             &|c, seed| {
@@ -341,16 +317,11 @@ mod tests {
     // truncated to 32-bit words, edge float decay bits stored at +4, and shared-buffer strings of
     // length 0..9 copied by the real `cHUDFX_SetText` loop.
 
-    pair_void!(
-        old_show_number,
-        new_show_number,
-        ssx3_ee::s00::f_001170a8__generated,
-        a_chudfx_show_number
-    );
+    pair_void!(new_show_number, a_chudfx_show_number);
 
     #[test]
     fn chudfx_show_number_boundary() {
-        fakes::boundary(old_show_number, new_show_number, 48, &|c, seed| {
+        fakes::boundary(new_show_number, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0011_70a8);
             fill(c, &mut r, OBJ, 0x200 / 4);
             let n = (seed % 10) as usize;
@@ -371,16 +342,11 @@ mod tests {
     // the negated decay in f20 (edge floats including +/-0, denormals and exponent-255 patterns),
     // and the real copy loop over seeded strings of length 0..9.
 
-    pair_void!(
-        old_show_delayed,
-        new_show_delayed,
-        ssx3_ee::s00::f_00117138__generated,
-        a_chudfx_show_delayed_00117138
-    );
+    pair_void!(new_show_delayed, a_chudfx_show_delayed_00117138);
 
     #[test]
     fn chudfx_show_delayed_00117138_boundary() {
-        fakes::boundary(old_show_delayed, new_show_delayed, 48, &|c, seed| {
+        fakes::boundary(new_show_delayed, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0011_7138);
             fill(c, &mut r, OBJ, 0x200 / 4);
             let n = (seed % 10) as usize;

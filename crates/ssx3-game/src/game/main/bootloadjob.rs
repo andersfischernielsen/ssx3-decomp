@@ -446,12 +446,8 @@ mod tests {
             v
         });
         register_functions(t);
-        // SAFETY: the child process runs this one test, single-threaded.
-        unsafe {
-            ssx3_ee::s05::OVERRIDE_00228EE0 = slot_stub;
-            ssx3_ee::s05::OVERRIDE_00228C08 = slot_stub;
-            ssx3_ee::s05::OVERRIDE_00228A78 = slot_stub;
-            ssx3_ee::s05::OVERRIDE_00226B60 = slot_stub;
+        for addr in [0x0022_8ee0, 0x0022_8c08, 0x0022_8a78, 0x0022_6b60] {
+            ssx3_game_base::ports::set(addr, slot_stub);
         }
     }
 
@@ -492,27 +488,12 @@ mod tests {
             .write32(crate::difftest::GAME_GP.wrapping_add(0xda4), DATA + 0x3000);
     }
 
-    /// The generated body, with `v0` put back (a job restores its host's registers). Its entry is
-    /// recorded here, as `boot_load` records its own.
-    fn boot_old(c: &mut Cpu) {
-        let v0 = c.g[V0][0];
-        ssx3_ee_rt::prof::enter(c, 0x0022_82d0);
-        ssx3_ee::s05::f_002282d0__generated(c);
-        c.g[V0][0] = v0;
-    }
-
     fn boot_typed(c: &mut Cpu) {
         let app = c.g[A0][0] as u32;
         run_job(c, move |mut cx| async move {
             let _ = boot_load(&mut cx, app, false).await;
         });
         c.pc = crate::difftest::RA;
-    }
-
-    fn net_old(c: &mut Cpu) {
-        let v0 = c.g[V0][0];
-        ssx3_ee::s05::f_00228ee0__generated(c);
-        c.g[V0][0] = v0;
     }
 
     fn net_typed(c: &mut Cpu) {
@@ -551,7 +532,7 @@ mod tests {
     #[test]
     fn ssx_load_net_modules_typed_matches() {
         in_child("ssx_load_net_modules_typed_matches", || {
-            boundary(net_old, net_typed, 120, &net_setup);
+            boundary(net_typed, 120, &net_setup);
         });
     }
 
@@ -560,7 +541,7 @@ mod tests {
     #[test]
     fn ssxapp_boot_load_typed_matches() {
         in_child("ssxapp_boot_load_typed_matches", || {
-            boundary(boot_old, boot_typed, 160, &boot_setup);
+            boundary(boot_typed, 160, &boot_setup);
         });
     }
 }

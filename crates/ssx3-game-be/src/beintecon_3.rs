@@ -147,10 +147,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (n47, list `list-n47-be`).
     const GATE: u32 = DATA + 0x3e90;
@@ -209,7 +207,7 @@ mod tests {
         ($fake:ident, $gen:ident, $cfg:expr) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::s01::$gen);
+                    return fall_back(c, prev_cell($fake));
                 }
                 if check_unwind(c) {
                     return;
@@ -226,11 +224,7 @@ mod tests {
 
     fn fake_set_equipped(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_equipped),
-                ssx3_ee::s01::f_00151c90__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_equipped));
         }
         if check_unwind(c) {
             return;
@@ -246,26 +240,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014BDB8),
-                fake_get_db,
-                prev_cell(fake_get_db),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC50),
-                fake_table4,
-                prev_cell(fake_table4),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC40),
-                fake_table4_count,
-                prev_cell(fake_table4_count),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151C90),
-                fake_set_equipped,
-                prev_cell(fake_set_equipped),
-            );
+            hook(0x0014_bdb8, fake_get_db, prev_cell(fake_get_db));
+            hook(0x0014_dc50, fake_table4, prev_cell(fake_table4));
+            hook(0x0014_dc40, fake_table4_count, prev_cell(fake_table4_count));
+            hook(0x0015_1c90, fake_set_equipped, prev_cell(fake_set_equipped));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -292,11 +270,6 @@ mod tests {
         }
     }
 
-    fn old_ensure(c: &mut Cpu) {
-        ssx3_ee::s01::f_001521f0__generated(c);
-        record_result(c);
-    }
-
     fn new_ensure(c: &mut Cpu) {
         a_be_ensure_default_bolts_equipped(c);
         record_result(c);
@@ -321,7 +294,6 @@ mod tests {
     #[test]
     fn be_ensure_default_bolts_equipped_boundary() {
         fakes::boundary_mapped(
-            old_ensure,
             new_ensure,
             400,
             &|c, seed| {

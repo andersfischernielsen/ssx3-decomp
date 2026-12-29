@@ -751,7 +751,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -760,7 +760,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -773,14 +773,8 @@ mod tests {
 
     // A scrambled machine at `entry` (the game image for the `.lit4` floats), the fakes armed,
     // the counters cleared, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -809,9 +803,7 @@ mod tests {
         };
     }
 
-    wrapped_v0!(old_tri, ssx3_ee::s10::f_0032aa28__generated);
     wrapped_v0!(new_tri, a_rider_sphere_tree_collide_triangle2);
-    wrapped_v0!(old_box, ssx3_ee::s10::f_0032b2b8__generated);
     wrapped_v0!(new_box, a_rider_sphere_tree_collide_box);
 
     // --- Scripts. ----------------------------------------------------------------------------
@@ -916,7 +908,7 @@ mod tests {
 
     #[test]
     fn collide_box() {
-        run(old_box, new_box, 0x0032_b2b8, &box_fix);
+        run(new_box, 0x0032_b2b8, &box_fix);
     }
 
     // --- RiderSphereTree_CollideTriangle2. ---------------------------------------------------
@@ -1129,7 +1121,7 @@ mod tests {
 
     #[test]
     fn collide_triangle2() {
-        run(old_tri, new_tri, 0x0032_aa28, &tri_fix);
+        run(new_tri, 0x0032_aa28, &tri_fix);
     }
 
     // --- RiderSphereTree_Scale. --------------------------------------------------------------
@@ -1183,7 +1175,6 @@ mod tests {
     #[test]
     fn scale() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_00329b90__generated,
             a_rider_sphere_tree_scale,
             SEEDS,
             &|c, seed| {

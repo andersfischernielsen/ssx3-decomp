@@ -1094,7 +1094,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1186,14 +1185,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1212,13 +1211,13 @@ mod tests {
         fake_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| answer(c, 0);
         fake_str_copy s10 OVERRIDE_00317FE8 f_00317fe8__generated |c| {
             if c.bus.read32(CFG + CFG_REAL_STR) != 0 {
-                return fall_back(c, prev_cell(fake_str_copy), ssx3_ee::s10::f_00317fe8__generated);
+                return fall_back(c, prev_cell(fake_str_copy));
             }
             answer(c, 0)
         };
         fake_str_dtor s10 OVERRIDE_00318260 f_00318260__generated |c| {
             if c.bus.read32(CFG + CFG_REAL_STR) != 0 {
-                return fall_back(c, prev_cell(fake_str_dtor), ssx3_ee::s10::f_00318260__generated);
+                return fall_back(c, prev_cell(fake_str_dtor));
             }
             answer(c, 0)
         };
@@ -1304,13 +1303,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1322,14 +1320,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1347,12 +1343,11 @@ mod tests {
     // --- cSharedLoginMan_McRead. ----------------------------------------------------------------
     // Branches: no branch; card manager null or a pointer, state word overwritten with 6.
 
-    wrapped!(old_mc_read, ssx3_ee::s07::f_00266298__generated);
     wrapped!(new_mc_read, a_c_shared_login_man_mc_read);
 
     #[test]
     fn c_shared_login_man_mc_read_boundary() {
-        run_calls(old_mc_read, new_mc_read, 0x0026_6298, 12, &|c, r, seed| {
+        run_calls(new_mc_read, 0x0026_6298, 12, &|c, r, seed| {
             put32(
                 c,
                 GAME_GP + GP_CARD_MANAGER,
@@ -1373,76 +1368,61 @@ mod tests {
     // --- cSharedLoginMan_McWrite. ---------------------------------------------------------------
     // Branches: none; state word overwritten with 0xe.
 
-    wrapped!(old_mc_write, ssx3_ee::s07::f_002662c0__generated);
     wrapped!(new_mc_write, a_c_shared_login_man_mc_write);
 
     #[test]
     fn c_shared_login_man_mc_write_boundary() {
-        run_calls(
-            old_mc_write,
-            new_mc_write,
-            0x0026_62c0,
-            12,
-            &|c, r, seed| {
-                put32(
-                    c,
-                    GAME_GP + GP_CARD_MANAGER,
-                    if seed % 3 == 0 {
-                        0
-                    } else {
-                        MC_CARD + 4 * (seed % 4)
-                    },
-                );
-                put32(c, GAME_GP + GP_LOGIN_STATE, r.next_u32());
-                c.g[A0][0] = 0;
-                c.g[A1][0] = sx(MC_NAME + 4 * seed);
-                c.g[A2][0] = sx(17 + seed);
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_mc_write, 0x0026_62c0, 12, &|c, r, seed| {
+            put32(
+                c,
+                GAME_GP + GP_CARD_MANAGER,
+                if seed % 3 == 0 {
+                    0
+                } else {
+                    MC_CARD + 4 * (seed % 4)
+                },
+            );
+            put32(c, GAME_GP + GP_LOGIN_STATE, r.next_u32());
+            c.g[A0][0] = 0;
+            c.g[A1][0] = sx(MC_NAME + 4 * seed);
+            c.g[A2][0] = sx(17 + seed);
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_McFlush. ---------------------------------------------------------------
     // Branches: none; state word overwritten with 7.
 
-    wrapped!(old_mc_flush, ssx3_ee::s07::f_00266320__generated);
     wrapped!(new_mc_flush, a_c_shared_login_man_mc_flush);
 
     #[test]
     fn c_shared_login_man_mc_flush_boundary() {
-        run_calls(
-            old_mc_flush,
-            new_mc_flush,
-            0x0026_6320,
-            12,
-            &|c, r, seed| {
-                put32(
-                    c,
-                    GAME_GP + GP_CARD_MANAGER,
-                    if seed % 3 == 0 {
-                        0
-                    } else {
-                        MC_CARD + 4 * (seed % 4)
-                    },
-                );
-                put32(c, GAME_GP + GP_LOGIN_STATE, r.next_u32());
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_mc_flush, 0x0026_6320, 12, &|c, r, seed| {
+            put32(
+                c,
+                GAME_GP + GP_CARD_MANAGER,
+                if seed % 3 == 0 {
+                    0
+                } else {
+                    MC_CARD + 4 * (seed % 4)
+                },
+            );
+            put32(c, GAME_GP + GP_LOGIN_STATE, r.next_u32());
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cSharedLoginMan_McCb_State0F. ----------------------------------------------------------
     // Leaf: no branches; sets v0 = 0xf and the gp+0x2e4 state word.
 
-    wrapped!(old_state0f, ssx3_ee::s07::f_00266348__generated);
     wrapped!(new_state0f, a_shared_login_man_mc_cb_state_0f);
 
     #[test]
     fn shared_login_man_mc_cb_state_0f_boundary() {
-        run_leaf(old_state0f, new_state0f, 0x0026_6348, 16, &|c, r, _seed| {
+        run_leaf(new_state0f, 0x0026_6348, 16, &|c, r, _seed| {
             put32(c, GAME_GP + GP_LOGIN_STATE, r.next_u32());
         });
     }
@@ -1453,7 +1433,6 @@ mod tests {
     #[test]
     fn c_shared_login_man_mc_get_found_name_boundary() {
         run_calls(
-            ssx3_ee::s07::f_00266550__generated,
             a_c_shared_login_man_mc_get_found_name,
             0x0026_6550,
             12,
@@ -1479,40 +1458,33 @@ mod tests {
     // whole 64-bit v0 returned by the allocator is forwarded and returned (noncanonical upper
     // words included).
 
-    wrapped!(old_tib_alloc, ssx3_ee::s07::f_00266728__generated);
     wrapped!(new_tib_alloc, a_tib_ext_mem_alloc);
 
     #[test]
     fn tib_ext_mem_alloc_boundary() {
-        run_calls(
-            old_tib_alloc,
-            new_tib_alloc,
-            0x0026_6728,
-            32,
-            &|c, r, seed| {
-                let kind = match seed % 7 {
-                    0 => 0x20,
-                    1 => 0x1_0000_0020,
-                    2 => 0,
-                    3 => 0x0000_0020_0000_0000u64,
-                    4 => 0xffff_ffff_ffff_ffff,
-                    5 => 0xffff_ffff_ffff_ffdf,
-                    _ => join_hi(r.next_u32(), r.next_u32()),
-                };
-                let size = match seed % 5 {
-                    0 => 0,
-                    1 => 0xffff_fc00,
-                    2 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                let ans = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
-                cfg64(c, CFG_ANS_NEW, ans);
-                c.g[A0][0] = sx(r.next_u32());
-                c.g[A1][0] = sx(size);
-                c.g[A2][0] = kind;
-                c.g[A3][0] = sx(r.next_u32());
-            },
-        );
+        run_calls(new_tib_alloc, 0x0026_6728, 32, &|c, r, seed| {
+            let kind = match seed % 7 {
+                0 => 0x20,
+                1 => 0x1_0000_0020,
+                2 => 0,
+                3 => 0x0000_0020_0000_0000u64,
+                4 => 0xffff_ffff_ffff_ffff,
+                5 => 0xffff_ffff_ffff_ffdf,
+                _ => join_hi(r.next_u32(), r.next_u32()),
+            };
+            let size = match seed % 5 {
+                0 => 0,
+                1 => 0xffff_fc00,
+                2 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            let ans = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
+            cfg64(c, CFG_ANS_NEW, ans);
+            c.g[A0][0] = sx(r.next_u32());
+            c.g[A1][0] = sx(size);
+            c.g[A2][0] = kind;
+            c.g[A3][0] = sx(r.next_u32());
+        });
     }
 
     // --- TibExtMemFree. -------------------------------------------------------------------------
@@ -1521,27 +1493,21 @@ mod tests {
 
     #[test]
     fn tib_ext_mem_free_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00266760__generated,
-            a_tib_ext_mem_free,
-            0x0026_6760,
-            32,
-            &|c, r, seed| {
-                let ptr = match seed % 7 {
-                    0 => 0,
-                    1 => 0,
-                    2 => 0x1_0000_0000,
-                    3 => 0xffff_ffff_ffff_ffff,
-                    4 => sx(ALLOC_BUF),
-                    5 => join_hi(r.next_u32(), 0),
-                    _ => join_hi(r.next_u32(), r.next_u32()),
-                };
-                c.g[A0][0] = sx(r.next_u32());
-                c.g[A1][0] = ptr;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(a_tib_ext_mem_free, 0x0026_6760, 32, &|c, r, seed| {
+            let ptr = match seed % 7 {
+                0 => 0,
+                1 => 0,
+                2 => 0x1_0000_0000,
+                3 => 0xffff_ffff_ffff_ffff,
+                4 => sx(ALLOC_BUF),
+                5 => join_hi(r.next_u32(), 0),
+                _ => join_hi(r.next_u32(), r.next_u32()),
+            };
+            c.g[A0][0] = sx(r.next_u32());
+            c.g[A1][0] = ptr;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cUsbKeyboard_ctor. ---------------------------------------------------------------------
@@ -1550,37 +1516,30 @@ mod tests {
     // whole self lane; the constructor returns the whole self register, and the fifth init
     // argument (t0 = 0) is journaled by the fake.
 
-    wrapped!(old_usb_ctor, ssx3_ee::s07::f_002667e8__generated);
     wrapped!(new_usb_ctor, a_c_usb_keyboard_ctor);
 
     #[test]
     fn c_usb_keyboard_ctor_boundary() {
-        run_calls(
-            old_usb_ctor,
-            new_usb_ctor,
-            0x0026_67e8,
-            32,
-            &|c, r, seed| {
-                let this = join_hi(if seed % 4 == 0 { r.next_u32() } else { 0 }, USB_KB);
-                fill(c, r, USB_KB, 0x464 / 4);
-                put32(c, USB_KB + USB_KB_ENABLED, r.next_u32());
-                let init = match seed % 7 {
-                    0 => sx(0xffff_ffff),
-                    1 => 0,
-                    2 => 1,
-                    3 => 0x0000_0001_0000_0000,
-                    4 => 0xffff_ffff_0000_0000,
-                    5 => 0xffff_ffff_ffff_ffff,
-                    _ => join_hi(r.next_u32(), r.next_u32()),
-                };
-                cfg64(c, CFG_ANS_INIT, init);
-                c.g[A0][0] = this;
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-                c.g[T0][0] = sx(r.next_u32());
-            },
-        );
+        run_calls(new_usb_ctor, 0x0026_67e8, 32, &|c, r, seed| {
+            let this = join_hi(if seed % 4 == 0 { r.next_u32() } else { 0 }, USB_KB);
+            fill(c, r, USB_KB, 0x464 / 4);
+            put32(c, USB_KB + USB_KB_ENABLED, r.next_u32());
+            let init = match seed % 7 {
+                0 => sx(0xffff_ffff),
+                1 => 0,
+                2 => 1,
+                3 => 0x0000_0001_0000_0000,
+                4 => 0xffff_ffff_0000_0000,
+                5 => 0xffff_ffff_ffff_ffff,
+                _ => join_hi(r.next_u32(), r.next_u32()),
+            };
+            cfg64(c, CFG_ANS_INIT, init);
+            c.g[A0][0] = this;
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+            c.g[T0][0] = sx(r.next_u32());
+        });
     }
 
     // --- cUsbKeyboard_OnConnect. ----------------------------------------------------------------
@@ -1589,30 +1548,24 @@ mod tests {
 
     #[test]
     fn usb_keyboard_on_connect_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_002668a8__generated,
-            a_usb_keyboard_on_connect,
-            0x0026_68a8,
-            24,
-            &|c, r, seed| {
-                let keyboard = join_hi(
-                    if seed % 3 == 0 { r.next_u32() } else { 0 },
-                    r.next_u32() & 0x0fff_ffff,
-                );
-                let on = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff_ffff_ffff,
-                    3 => 0x1_0000_0000,
-                    4 => sx(r.next_u32()),
-                    _ => join_hi(r.next_u32(), r.next_u32()),
-                };
-                c.g[A0][0] = keyboard;
-                c.g[A1][0] = on;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(a_usb_keyboard_on_connect, 0x0026_68a8, 24, &|c, r, seed| {
+            let keyboard = join_hi(
+                if seed % 3 == 0 { r.next_u32() } else { 0 },
+                r.next_u32() & 0x0fff_ffff,
+            );
+            let on = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff_ffff_ffff,
+                3 => 0x1_0000_0000,
+                4 => sx(r.next_u32()),
+                _ => join_hi(r.next_u32(), r.next_u32()),
+            };
+            c.g[A0][0] = keyboard;
+            c.g[A1][0] = on;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cUsbKeyboard_Update. -------------------------------------------------------------------
@@ -1628,139 +1581,133 @@ mod tests {
 
     #[test]
     fn usb_keyboard_update_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_002668e8__generated,
-            a_usb_keyboard_update,
-            0x0026_68e8,
-            64,
-            &|c, r, seed| {
-                // A buffer around the object so negative ring indices stay in fixture memory.
-                fill(c, r, USB_KB - 0x100, (0x100 + 0x464) / 4);
-                put32(
-                    c,
-                    USB_KB + USB_KB_ENABLED,
-                    if seed % 8 == 0 {
-                        0
-                    } else {
-                        1 + r.next_u32() % 3
-                    },
-                );
-                for i in 0..8u32 {
-                    let v = match (seed as usize / 3 + i as usize) % 4 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 2,
-                        _ => r.next_u32() & 3,
-                    };
-                    put32(c, CFG + CFG_CONN + 4 * i, v);
-                }
-                // Make sure every pattern has a connected port for some seeds.
-                if seed % 5 == 1 {
-                    put32(c, CFG + CFG_CONN, 1);
-                }
-                let max_ans = match seed % 9 {
-                    0 => 0,
-                    1 => 0xffff_ffff_ffff_ffff,
-                    2 => 1,
-                    3 => 2,
-                    4 => 8,
-                    5 => 0x1_0000_0000,
-                    6 => 0x1_0000_0002,
-                    7 => sx(0xffff_fffe),
-                    _ => (r.next_u32() % 9) as u64,
-                };
-                cfg64(c, CFG_ANS_GETMAX, max_ans);
-                for i in 0..8u32 {
-                    let p = if (seed as usize / 2 + i as usize) % 3 == 0 {
-                        0
-                    } else {
-                        KB_DATA_BASE + 0x100 * i
-                    };
-                    put32(c, CFG + CFG_GETDATA + 4 * i, p);
-                    let d = KB_DATA_BASE + 0x100 * i;
-                    fill(c, r, d, 0x40 / 4);
-                    let led = if (seed + i) % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() | 1
-                    };
-                    put32(c, d, led);
-                    let len = match (seed as usize + i as usize) % 7 {
-                        0 => 0,
-                        1 => 0xffff_ffff,
-                        2 => 1,
-                        3 => 2,
-                        4 => 3,
-                        5 => 5,
-                        _ => r.next_u32() % 4,
-                    };
-                    put32(c, d + KB_DATA_COUNT, len);
-                }
-                let pairs: [(u8, u8); 16] = [
-                    (0, 0),
-                    (b'A', 0),
-                    (0, 0x1c),
-                    (b'B', 0x9c),
-                    (b'C', 0),
-                    (0, 0x55),
-                    (b'D', 0x2a),
-                    (0, 0),
-                    (b'E', 0),
-                    (0, 0),
-                    (b'F', 0x3b),
-                    (0x7f, 0),
-                    (0, 0x80),
-                    (b'G', 0x1e),
-                    (0, 0),
-                    (b'H', 0x0e),
-                ];
-                for (i, (a, b)) in pairs.iter().enumerate() {
-                    c.bus.write8(CFG + CFG_KEY_PAIRS + 2 * i as u32, *a);
-                    c.bus.write8(CFG + CFG_KEY_PAIRS + 2 * i as u32 + 1, *b);
-                }
-                put32(c, CFG + CFG_KEY_IDX, 0);
-                let down = match seed % 5 {
+        run_calls(a_usb_keyboard_update, 0x0026_68e8, 64, &|c, r, seed| {
+            // A buffer around the object so negative ring indices stay in fixture memory.
+            fill(c, r, USB_KB - 0x100, (0x100 + 0x464) / 4);
+            put32(
+                c,
+                USB_KB + USB_KB_ENABLED,
+                if seed % 8 == 0 {
+                    0
+                } else {
+                    1 + r.next_u32() % 3
+                },
+            );
+            for i in 0..8u32 {
+                let v = match (seed as usize / 3 + i as usize) % 4 {
                     0 => 0,
                     1 => 1,
-                    2 => 0xffff_ffff_ffff_ffff,
-                    3 => 0x1_0000_0000,
-                    _ => join_hi(r.next_u32(), r.next_u32()),
+                    2 => 2,
+                    _ => r.next_u32() & 3,
                 };
-                cfg64(c, CFG_ANS_DOWN, down);
-                for i in 0..8u32 {
-                    let slot = USB_KB + i * USB_KB_SLOT_SIZE;
-                    let count: i32 = match (seed as usize + i as usize) % 9 {
-                        0 => 0,
-                        1 => -1,
-                        2 => -5,
-                        3 => 64,
-                        4 => 70,
-                        5 => 127,
-                        6 => -70,
-                        7 => (r.next_u32() % 200) as i32 - 100,
-                        _ => (r.next_u32() % 300) as i32,
-                    };
-                    let start: i32 = match (seed as usize + 2 * i as usize) % 5 {
-                        0 => count,
-                        1 => count - 64,
-                        2 => count + 10,
-                        3 => count - 1,
-                        _ => count - (r.next_u32() % 70) as i32,
-                    };
-                    put32(c, slot, count as u32);
-                    put32(c, slot + 4, start as u32);
-                    put32(
-                        c,
-                        slot + USB_KB_SLOT_FLAGS,
-                        if (seed + i) % 3 == 0 { 0 } else { r.next_u32() },
-                    );
-                }
-                c.g[A0][0] = sx(USB_KB);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                put32(c, CFG + CFG_CONN + 4 * i, v);
+            }
+            // Make sure every pattern has a connected port for some seeds.
+            if seed % 5 == 1 {
+                put32(c, CFG + CFG_CONN, 1);
+            }
+            let max_ans = match seed % 9 {
+                0 => 0,
+                1 => 0xffff_ffff_ffff_ffff,
+                2 => 1,
+                3 => 2,
+                4 => 8,
+                5 => 0x1_0000_0000,
+                6 => 0x1_0000_0002,
+                7 => sx(0xffff_fffe),
+                _ => (r.next_u32() % 9) as u64,
+            };
+            cfg64(c, CFG_ANS_GETMAX, max_ans);
+            for i in 0..8u32 {
+                let p = if (seed as usize / 2 + i as usize) % 3 == 0 {
+                    0
+                } else {
+                    KB_DATA_BASE + 0x100 * i
+                };
+                put32(c, CFG + CFG_GETDATA + 4 * i, p);
+                let d = KB_DATA_BASE + 0x100 * i;
+                fill(c, r, d, 0x40 / 4);
+                let led = if (seed + i) % 2 == 0 {
+                    0
+                } else {
+                    r.next_u32() | 1
+                };
+                put32(c, d, led);
+                let len = match (seed as usize + i as usize) % 7 {
+                    0 => 0,
+                    1 => 0xffff_ffff,
+                    2 => 1,
+                    3 => 2,
+                    4 => 3,
+                    5 => 5,
+                    _ => r.next_u32() % 4,
+                };
+                put32(c, d + KB_DATA_COUNT, len);
+            }
+            let pairs: [(u8, u8); 16] = [
+                (0, 0),
+                (b'A', 0),
+                (0, 0x1c),
+                (b'B', 0x9c),
+                (b'C', 0),
+                (0, 0x55),
+                (b'D', 0x2a),
+                (0, 0),
+                (b'E', 0),
+                (0, 0),
+                (b'F', 0x3b),
+                (0x7f, 0),
+                (0, 0x80),
+                (b'G', 0x1e),
+                (0, 0),
+                (b'H', 0x0e),
+            ];
+            for (i, (a, b)) in pairs.iter().enumerate() {
+                c.bus.write8(CFG + CFG_KEY_PAIRS + 2 * i as u32, *a);
+                c.bus.write8(CFG + CFG_KEY_PAIRS + 2 * i as u32 + 1, *b);
+            }
+            put32(c, CFG + CFG_KEY_IDX, 0);
+            let down = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff_ffff_ffff,
+                3 => 0x1_0000_0000,
+                _ => join_hi(r.next_u32(), r.next_u32()),
+            };
+            cfg64(c, CFG_ANS_DOWN, down);
+            for i in 0..8u32 {
+                let slot = USB_KB + i * USB_KB_SLOT_SIZE;
+                let count: i32 = match (seed as usize + i as usize) % 9 {
+                    0 => 0,
+                    1 => -1,
+                    2 => -5,
+                    3 => 64,
+                    4 => 70,
+                    5 => 127,
+                    6 => -70,
+                    7 => (r.next_u32() % 200) as i32 - 100,
+                    _ => (r.next_u32() % 300) as i32,
+                };
+                let start: i32 = match (seed as usize + 2 * i as usize) % 5 {
+                    0 => count,
+                    1 => count - 64,
+                    2 => count + 10,
+                    3 => count - 1,
+                    _ => count - (r.next_u32() % 70) as i32,
+                };
+                put32(c, slot, count as u32);
+                put32(c, slot + 4, start as u32);
+                put32(
+                    c,
+                    slot + USB_KB_SLOT_FLAGS,
+                    if (seed + i) % 3 == 0 { 0 } else { r.next_u32() },
+                );
+            }
+            c.g[A0][0] = sx(USB_KB);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cUsbKeyboard_GetKey. -------------------------------------------------------------------
@@ -1771,93 +1718,86 @@ mod tests {
     // large/negative read; pair byte 0 and non-zero for each output; read increment wrapping
     // 0x7fffffff -> 0x80000000; both output words start as -1; return 0/1.
 
-    wrapped!(old_usb_get_key, ssx3_ee::s07::f_00266ba8__generated);
     wrapped!(new_usb_get_key, a_c_usb_keyboard_get_key);
 
     #[test]
     fn c_usb_keyboard_get_key_boundary() {
-        run_calls(
-            old_usb_get_key,
-            new_usb_get_key,
-            0x0026_6ba8,
-            48,
-            &|c, r, seed| {
-                fill(c, r, GETKEY_KB, 0x500 / 4);
-                let (max_full, ch_full): (u64, i64) = match seed % 12 {
-                    0 => (4, 0),
-                    1 => (4, 1),
-                    2 => (4, 4),
-                    3 => (4, 5),
-                    4 => (4, -1),
-                    5 => (0, 0),
-                    6 => (sx(0xffff_fffe), 0),
-                    7 => (0x1_0000_0001, 0x1_0000_0000),
-                    8 => (0x1_0000_0001, 3),
-                    9 => (4, 0x1_0000_0000),
-                    10 => (0xffff_ffff_0000_0004, 0),
-                    _ => (4, sx(0xffff_ffff) as i64),
+        run_calls(new_usb_get_key, 0x0026_6ba8, 48, &|c, r, seed| {
+            fill(c, r, GETKEY_KB, 0x500 / 4);
+            let (max_full, ch_full): (u64, i64) = match seed % 12 {
+                0 => (4, 0),
+                1 => (4, 1),
+                2 => (4, 4),
+                3 => (4, 5),
+                4 => (4, -1),
+                5 => (0, 0),
+                6 => (sx(0xffff_fffe), 0),
+                7 => (0x1_0000_0001, 0x1_0000_0000),
+                8 => (0x1_0000_0001, 3),
+                9 => (4, 0x1_0000_0000),
+                10 => (0xffff_ffff_0000_0004, 0),
+                _ => (4, sx(0xffff_ffff) as i64),
+            };
+            cfg64(c, CFG_ANS_GETMAX, max_full);
+            put32(
+                c,
+                GETKEY_KB + USB_KB_ENABLED,
+                if seed % 6 == 0 { 0 } else { r.next_u32() | 1 },
+            );
+            for i in 0..5u32 {
+                let chan = GETKEY_KB + i * USB_KB_SLOT_SIZE;
+                let read: i32 = match (seed as usize + i as usize) % 8 {
+                    0 => 0,
+                    1 => -1,
+                    2 => -5,
+                    3 => 70,
+                    4 => 0x7fff_ffff,
+                    5 => (r.next_u32() % 100) as i32,
+                    6 => -((r.next_u32() % 200) as i32),
+                    _ => (r.next_u32() % 64) as i32,
                 };
-                cfg64(c, CFG_ANS_GETMAX, max_full);
-                put32(
-                    c,
-                    GETKEY_KB + USB_KB_ENABLED,
-                    if seed % 6 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                for i in 0..5u32 {
-                    let chan = GETKEY_KB + i * USB_KB_SLOT_SIZE;
-                    let read: i32 = match (seed as usize + i as usize) % 8 {
-                        0 => 0,
-                        1 => -1,
-                        2 => -5,
-                        3 => 70,
-                        4 => 0x7fff_ffff,
-                        5 => (r.next_u32() % 100) as i32,
-                        6 => -((r.next_u32() % 200) as i32),
-                        _ => (r.next_u32() % 64) as i32,
+                let count: i32 = match (seed as usize + 2 * i as usize) % 5 {
+                    0 => read,
+                    1 => read.wrapping_add(1),
+                    2 => read.wrapping_add(3),
+                    3 => read.wrapping_sub(2),
+                    _ => read.wrapping_add((r.next_u32() % 5) as i32),
+                };
+                put32(c, chan, count as u32);
+                put32(c, chan + 4, read as u32);
+                for j in 0..0x80u32 {
+                    let v = if (seed as usize + i as usize + j as usize) % 4 == 0 {
+                        0
+                    } else {
+                        r.next_u32() as u8
                     };
-                    let count: i32 = match (seed as usize + 2 * i as usize) % 5 {
-                        0 => read,
-                        1 => read.wrapping_add(1),
-                        2 => read.wrapping_add(3),
-                        3 => read.wrapping_sub(2),
-                        _ => read.wrapping_add((r.next_u32() % 5) as i32),
+                    c.bus.write8(chan + 8 + j, v);
+                }
+            }
+            // Force each output-byte combination on some queued channel.
+            if max_full as i64 > 0 && ch_full >= 0 && ch_full < max_full as i64 {
+                let low = ch_full as u32;
+                if low < 5 {
+                    let chan = GETKEY_KB + low * USB_KB_SLOT_SIZE;
+                    put32(c, chan, 1);
+                    put32(c, chan + 4, 0);
+                    let (a, b) = match (seed / 12) % 4 {
+                        0 => (0u8, 0u8),
+                        1 => (b'x', 0u8),
+                        2 => (0u8, 0x2a),
+                        _ => (b'y', 0x1c),
                     };
-                    put32(c, chan, count as u32);
-                    put32(c, chan + 4, read as u32);
-                    for j in 0..0x80u32 {
-                        let v = if (seed as usize + i as usize + j as usize) % 4 == 0 {
-                            0
-                        } else {
-                            r.next_u32() as u8
-                        };
-                        c.bus.write8(chan + 8 + j, v);
-                    }
+                    c.bus.write8(chan + 8, a);
+                    c.bus.write8(chan + 9, b);
                 }
-                // Force each output-byte combination on some queued channel.
-                if max_full as i64 > 0 && ch_full >= 0 && ch_full < max_full as i64 {
-                    let low = ch_full as u32;
-                    if low < 5 {
-                        let chan = GETKEY_KB + low * USB_KB_SLOT_SIZE;
-                        put32(c, chan, 1);
-                        put32(c, chan + 4, 0);
-                        let (a, b) = match (seed / 12) % 4 {
-                            0 => (0u8, 0u8),
-                            1 => (b'x', 0u8),
-                            2 => (0u8, 0x2a),
-                            _ => (b'y', 0x1c),
-                        };
-                        c.bus.write8(chan + 8, a);
-                        c.bus.write8(chan + 9, b);
-                    }
-                }
-                put32(c, GETKEY_KEY, 0x1234_5678);
-                put32(c, GETKEY_MOD, 0x1234_5678);
-                c.g[A0][0] = sx(GETKEY_KB);
-                c.g[A1][0] = ch_full as u64;
-                c.g[A2][0] = sx(GETKEY_KEY);
-                c.g[A3][0] = sx(GETKEY_MOD);
-            },
-        );
+            }
+            put32(c, GETKEY_KEY, 0x1234_5678);
+            put32(c, GETKEY_MOD, 0x1234_5678);
+            c.g[A0][0] = sx(GETKEY_KB);
+            c.g[A1][0] = ch_full as u64;
+            c.g[A2][0] = sx(GETKEY_KEY);
+            c.g[A3][0] = sx(GETKEY_MOD);
+        });
     }
 
     // --- cVoipMan_Create. -----------------------------------------------------------------------
@@ -1865,24 +1805,17 @@ mod tests {
     // result is forwarded to the constructor, both store gp+0x304 with the constructor's low
     // word and return the constructor's whole v0.
 
-    wrapped!(old_voip_create, ssx3_ee::s07::f_00266ca0__generated);
     wrapped!(new_voip_create, a_c_voip_man_create);
 
     #[test]
     fn c_voip_man_create_boundary() {
-        run_calls(
-            old_voip_create,
-            new_voip_create,
-            0x0026_6ca0,
-            16,
-            &|c, r, seed| {
-                let ans = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, ALLOC_BUF);
-                cfg64(c, CFG_ANS_ALLOC, ans);
-                put32(c, GAME_GP + GP_VOIP_MANAGER, 0xdead_beef);
-                c.g[A0][0] = sx(r.next_u32());
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
+        run_calls(new_voip_create, 0x0026_6ca0, 16, &|c, r, seed| {
+            let ans = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, ALLOC_BUF);
+            cfg64(c, CFG_ANS_ALLOC, ans);
+            put32(c, GAME_GP + GP_VOIP_MANAGER, 0xdead_beef);
+            c.g[A0][0] = sx(r.next_u32());
+            c.g[A1][0] = sx(r.next_u32());
+        });
     }
 
     // --- cVoipMan_Destroy. ----------------------------------------------------------------------
@@ -1891,25 +1824,19 @@ mod tests {
 
     #[test]
     fn c_voip_man_destroy_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00266cd8__generated,
-            a_c_voip_man_destroy,
-            0x0026_6cd8,
-            24,
-            &|c, r, seed| {
-                let p: u32 = match seed % 4 {
-                    0 => 0,
-                    1 => VOIP_OBJ,
-                    2 => ALLOC_BUF,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, GAME_GP + GP_VOIP_MANAGER, p);
-                c.g[A0][0] = sx(r.next_u32());
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(a_c_voip_man_destroy, 0x0026_6cd8, 24, &|c, r, seed| {
+            let p: u32 = match seed % 4 {
+                0 => 0,
+                1 => VOIP_OBJ,
+                2 => ALLOC_BUF,
+                _ => r.next_u32() | 1,
+            };
+            put32(c, GAME_GP + GP_VOIP_MANAGER, p);
+            c.g[A0][0] = sx(r.next_u32());
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cVoipMan_dtor. -------------------------------------------------------------------------
@@ -1918,28 +1845,22 @@ mod tests {
 
     #[test]
     fn voip_man_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00266d10__generated,
-            a_voip_man_dtor,
-            0x0026_6d10,
-            32,
-            &|c, r, seed| {
-                let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, VOIP_OBJ);
-                let flags = match seed % 7 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x1_0000_0000,
-                    5 => 0x1_0000_0001,
-                    _ => join_hi(r.next_u32(), r.next_u32()),
-                };
-                c.g[A0][0] = this;
-                c.g[A1][0] = flags;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(a_voip_man_dtor, 0x0026_6d10, 32, &|c, r, seed| {
+            let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, VOIP_OBJ);
+            let flags = match seed % 7 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0x1_0000_0000,
+                5 => 0x1_0000_0001,
+                _ => join_hi(r.next_u32(), r.next_u32()),
+            };
+            c.g[A0][0] = this;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cVoipMan_Start. ------------------------------------------------------------------------
@@ -1951,53 +1872,47 @@ mod tests {
 
     #[test]
     fn c_voip_man_start_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00266d58__generated,
-            a_c_voip_man_start,
-            0x0026_6d58,
-            64,
-            &|c, r, seed| {
-                fill(c, r, VOIP_OBJ, 0x10 / 4);
-                put32(
-                    c,
-                    VOIP_OBJ,
-                    if seed % 4 == 0 { r.next_u32() | 1 } else { 0 },
-                );
-                let level: u32 = match seed % 8 {
-                    0 => 0,
-                    1 => 9,
-                    2 => 10,
-                    3 => 11,
-                    4 => 0x8000_0000,
-                    5 => 0x7fff_ffff,
-                    6 => 100,
-                    _ => r.next_u32() % 20,
-                };
-                put32(c, GAME_GP + GP_VOICE_LEVEL, level);
-                if seed % 5 == 0 {
-                    put32(c, CFG + CFG_SETLVL_FLAG, 1);
-                    put32(c, CFG + CFG_SETLVL_VALUE, if level < 10 { 20 } else { 3 });
-                } else {
-                    put32(c, CFG + CFG_SETLVL_FLAG, 0);
-                }
-                let opt = match seed % 5 {
-                    0 => r.next_u32() & !(1u32 << 18),
-                    1 => r.next_u32() | (1u32 << 18),
-                    2 => 1u32 << 18,
-                    3 => 0,
-                    _ => r.next_u32(),
-                };
-                put32(c, OPTION_WORD_ADDR, opt);
-                let be = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, ALLOC_BUF);
-                cfg64(c, CFG_ANS_BE, be);
-                let this = join_hi(if seed % 4 == 0 { r.next_u32() } else { 0 }, VOIP_OBJ);
-                let peer = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
-                c.g[A0][0] = this;
-                c.g[A1][0] = peer;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(a_c_voip_man_start, 0x0026_6d58, 64, &|c, r, seed| {
+            fill(c, r, VOIP_OBJ, 0x10 / 4);
+            put32(
+                c,
+                VOIP_OBJ,
+                if seed % 4 == 0 { r.next_u32() | 1 } else { 0 },
+            );
+            let level: u32 = match seed % 8 {
+                0 => 0,
+                1 => 9,
+                2 => 10,
+                3 => 11,
+                4 => 0x8000_0000,
+                5 => 0x7fff_ffff,
+                6 => 100,
+                _ => r.next_u32() % 20,
+            };
+            put32(c, GAME_GP + GP_VOICE_LEVEL, level);
+            if seed % 5 == 0 {
+                put32(c, CFG + CFG_SETLVL_FLAG, 1);
+                put32(c, CFG + CFG_SETLVL_VALUE, if level < 10 { 20 } else { 3 });
+            } else {
+                put32(c, CFG + CFG_SETLVL_FLAG, 0);
+            }
+            let opt = match seed % 5 {
+                0 => r.next_u32() & !(1u32 << 18),
+                1 => r.next_u32() | (1u32 << 18),
+                2 => 1u32 << 18,
+                3 => 0,
+                _ => r.next_u32(),
+            };
+            put32(c, OPTION_WORD_ADDR, opt);
+            let be = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, ALLOC_BUF);
+            cfg64(c, CFG_ANS_BE, be);
+            let this = join_hi(if seed % 4 == 0 { r.next_u32() } else { 0 }, VOIP_OBJ);
+            let peer = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
+            c.g[A0][0] = this;
+            c.g[A1][0] = peer;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cVoipMan_Stop. -------------------------------------------------------------------------
@@ -2006,25 +1921,19 @@ mod tests {
 
     #[test]
     fn c_voip_man_stop_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00266df8__generated,
-            a_c_voip_man_stop,
-            0x0026_6df8,
-            24,
-            &|c, r, seed| {
-                fill(c, r, VOIP_OBJ, 0x10 / 4);
-                if seed % 3 == 0 {
-                    put32(c, VOIP_OBJ, 0);
-                } else {
-                    put32(c, VOIP_OBJ, r.next_u32() | 1);
-                }
-                let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, VOIP_OBJ);
-                c.g[A0][0] = this;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(a_c_voip_man_stop, 0x0026_6df8, 24, &|c, r, seed| {
+            fill(c, r, VOIP_OBJ, 0x10 / 4);
+            if seed % 3 == 0 {
+                put32(c, VOIP_OBJ, 0);
+            } else {
+                put32(c, VOIP_OBJ, r.next_u32() | 1);
+            }
+            let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, VOIP_OBJ);
+            c.g[A0][0] = this;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cVoipMan_Activate. ---------------------------------------------------------------------
@@ -2034,60 +1943,54 @@ mod tests {
 
     #[test]
     fn c_voip_man_activate_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00266e30__generated,
-            a_c_voip_man_activate,
-            0x0026_6e30,
-            64,
-            &|c, r, seed| {
-                fill(c, r, VOIP_OBJ, 0x10 / 4);
-                let call_path = seed % 2 == 1;
-                if call_path {
-                    put32(c, VOIP_OBJ, r.next_u32() | 1);
-                    put32(c, VOIP_OBJ + 4, 0);
-                } else {
-                    match (seed / 2) % 3 {
-                        0 => {
-                            put32(c, VOIP_OBJ, 0);
-                            put32(c, VOIP_OBJ + 4, 0);
-                        }
-                        1 => {
-                            put32(c, VOIP_OBJ, r.next_u32() | 1);
-                            put32(c, VOIP_OBJ + 4, r.next_u32() | 1);
-                        }
-                        _ => {
-                            put32(c, VOIP_OBJ, r.next_u32() | 1);
-                            put32(c, VOIP_OBJ + 4, 0);
-                        }
+        run_calls(a_c_voip_man_activate, 0x0026_6e30, 64, &|c, r, seed| {
+            fill(c, r, VOIP_OBJ, 0x10 / 4);
+            let call_path = seed % 2 == 1;
+            if call_path {
+                put32(c, VOIP_OBJ, r.next_u32() | 1);
+                put32(c, VOIP_OBJ + 4, 0);
+            } else {
+                match (seed / 2) % 3 {
+                    0 => {
+                        put32(c, VOIP_OBJ, 0);
+                        put32(c, VOIP_OBJ + 4, 0);
+                    }
+                    1 => {
+                        put32(c, VOIP_OBJ, r.next_u32() | 1);
+                        put32(c, VOIP_OBJ + 4, r.next_u32() | 1);
+                    }
+                    _ => {
+                        put32(c, VOIP_OBJ, r.next_u32() | 1);
+                        put32(c, VOIP_OBJ + 4, 0);
                     }
                 }
-                let level: u32 = if call_path {
-                    match seed % 6 {
-                        0 => 10,
-                        1 => 11,
-                        2 => 100,
-                        3 => 0x7fff_ffff,
-                        4 => r.next_u32() | 10,
-                        _ => 10 + r.next_u32() % 50,
-                    }
-                } else {
-                    match seed % 6 {
-                        0 => 0,
-                        1 => 9,
-                        2 => 0x8000_0000,
-                        3 => 0xffff_ffff,
-                        4 => r.next_u32() % 10,
-                        _ => 0,
-                    }
-                };
-                put32(c, GAME_GP + GP_VOICE_LEVEL, level);
-                let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, VOIP_OBJ);
-                c.g[A0][0] = this;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+            }
+            let level: u32 = if call_path {
+                match seed % 6 {
+                    0 => 10,
+                    1 => 11,
+                    2 => 100,
+                    3 => 0x7fff_ffff,
+                    4 => r.next_u32() | 10,
+                    _ => 10 + r.next_u32() % 50,
+                }
+            } else {
+                match seed % 6 {
+                    0 => 0,
+                    1 => 9,
+                    2 => 0x8000_0000,
+                    3 => 0xffff_ffff,
+                    4 => r.next_u32() % 10,
+                    _ => 0,
+                }
+            };
+            put32(c, GAME_GP + GP_VOICE_LEVEL, level);
+            let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, VOIP_OBJ);
+            c.g[A0][0] = this;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cVoipMan_Deactivate. -------------------------------------------------------------------
@@ -2096,35 +1999,29 @@ mod tests {
 
     #[test]
     fn voip_man_deactivate_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00266e88__generated,
-            a_voip_man_deactivate,
-            0x0026_6e88,
-            48,
-            &|c, r, seed| {
-                fill(c, r, VOIP_OBJ, 0x10 / 4);
-                if seed % 2 == 1 {
-                    put32(c, VOIP_OBJ, r.next_u32() | 1);
-                    put32(c, VOIP_OBJ + 4, r.next_u32() | 1);
-                } else {
-                    match (seed / 2) % 2 {
-                        0 => {
-                            put32(c, VOIP_OBJ, 0);
-                            put32(c, VOIP_OBJ + 4, r.next_u32() | 1);
-                        }
-                        _ => {
-                            put32(c, VOIP_OBJ, r.next_u32() | 1);
-                            put32(c, VOIP_OBJ + 4, 0);
-                        }
+        run_calls(a_voip_man_deactivate, 0x0026_6e88, 48, &|c, r, seed| {
+            fill(c, r, VOIP_OBJ, 0x10 / 4);
+            if seed % 2 == 1 {
+                put32(c, VOIP_OBJ, r.next_u32() | 1);
+                put32(c, VOIP_OBJ + 4, r.next_u32() | 1);
+            } else {
+                match (seed / 2) % 2 {
+                    0 => {
+                        put32(c, VOIP_OBJ, 0);
+                        put32(c, VOIP_OBJ + 4, r.next_u32() | 1);
+                    }
+                    _ => {
+                        put32(c, VOIP_OBJ, r.next_u32() | 1);
+                        put32(c, VOIP_OBJ + 4, 0);
                     }
                 }
-                let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, VOIP_OBJ);
-                c.g[A0][0] = this;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+            }
+            let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, VOIP_OBJ);
+            c.g[A0][0] = this;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cVoipMan_SetVolume. --------------------------------------------------------------------
@@ -2133,26 +2030,20 @@ mod tests {
 
     #[test]
     fn c_voip_man_set_volume_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00266f58__generated,
-            a_c_voip_man_set_volume,
-            0x0026_6f58,
-            32,
-            &|c, r, seed| {
-                put32(c, CFG + CFG_SETLVL_FLAG, 0);
-                fill(c, r, VOIP_OBJ, 0x10 / 4);
-                put32(
-                    c,
-                    VOIP_OBJ,
-                    if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                put32(c, GAME_GP + GP_VOICE_LEVEL, 0xdead_beef);
-                c.g[A0][0] = sx(VOIP_OBJ);
-                c.g[A1][0] = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
-                c.g[A2][0] = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(a_c_voip_man_set_volume, 0x0026_6f58, 32, &|c, r, seed| {
+            put32(c, CFG + CFG_SETLVL_FLAG, 0);
+            fill(c, r, VOIP_OBJ, 0x10 / 4);
+            put32(
+                c,
+                VOIP_OBJ,
+                if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
+            );
+            put32(c, GAME_GP + GP_VOICE_LEVEL, 0xdead_beef);
+            c.g[A0][0] = sx(VOIP_OBJ);
+            c.g[A1][0] = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
+            c.g[A2][0] = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cVoipMan_GetStatus. --------------------------------------------------------------------
@@ -2161,83 +2052,63 @@ mod tests {
 
     #[test]
     fn c_voip_man_get_status_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00266f90__generated,
-            a_c_voip_man_get_status,
-            0x0026_6f90,
-            32,
-            &|c, r, seed| {
-                fill(c, r, VOIP_OBJ, 0x10 / 4);
-                put32(
-                    c,
-                    VOIP_OBJ,
-                    if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                c.g[A0][0] = sx(VOIP_OBJ);
-                c.g[A1][0] = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
-                c.g[A2][0] = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(a_c_voip_man_get_status, 0x0026_6f90, 32, &|c, r, seed| {
+            fill(c, r, VOIP_OBJ, 0x10 / 4);
+            put32(
+                c,
+                VOIP_OBJ,
+                if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
+            );
+            c.g[A0][0] = sx(VOIP_OBJ);
+            c.g[A1][0] = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
+            c.g[A2][0] = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, r.next_u32());
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cDSockChannel_Base_v05. ----------------------------------------------------------------
     // Leaf: no branches; lwc1 of the gp-0x4a5c constant is compared through f0 bits.
 
-    wrapped_f0!(old_dsock_base, ssx3_ee::s07::f_00267dd8__generated);
     wrapped_f0!(new_dsock_base, a_dsock_channel_base_v05);
 
     #[test]
     fn dsock_channel_base_v05_boundary() {
-        run_leaf(
-            old_dsock_base,
-            new_dsock_base,
-            0x0026_7dd8,
-            24,
-            &|c, r, seed| {
-                let bits = match seed % 8 {
-                    0 => 0,
-                    1 => 0x3f80_0000,
-                    2 => 0xbf80_0000,
-                    3 => 0x7f7f_ffff,
-                    4 => 0x0080_0000,
-                    5 => 0x8000_0000,
-                    6 => r.next_u32(),
-                    _ => r.edge_f32(),
-                };
-                put32(c, DSOCK_LIT4_ADDR, bits);
-            },
-        );
+        run_leaf(new_dsock_base, 0x0026_7dd8, 24, &|c, r, seed| {
+            let bits = match seed % 8 {
+                0 => 0,
+                1 => 0x3f80_0000,
+                2 => 0xbf80_0000,
+                3 => 0x7f7f_ffff,
+                4 => 0x0080_0000,
+                5 => 0x8000_0000,
+                6 => r.next_u32(),
+                _ => r.edge_f32(),
+            };
+            put32(c, DSOCK_LIT4_ADDR, bits);
+        });
     }
 
     // --- cDSockChannel_IsConnected. -------------------------------------------------------------
     // Leaf: no branches; state word 2 returns 1, 0/1/3/other return 0.
 
-    wrapped!(old_dsock_conn, ssx3_ee::s07::f_00267e00__generated);
     wrapped!(new_dsock_conn, a_dsock_channel_is_connected);
 
     #[test]
     fn dsock_channel_is_connected_boundary() {
-        run_leaf(
-            old_dsock_conn,
-            new_dsock_conn,
-            0x0026_7e00,
-            32,
-            &|c, r, seed| {
-                let state = match seed % 8 {
-                    0 => 2,
-                    1 => 0,
-                    2 => 1,
-                    3 => 3,
-                    4 => 0xffff_fffe,
-                    5 => 0x8000_0000,
-                    6 => 0x0000_0002,
-                    _ => r.next_u32(),
-                };
-                put32(c, DSOCK_THIS + 0xc, state);
-                c.g[A0][0] = sx(DSOCK_THIS);
-            },
-        );
+        run_leaf(new_dsock_conn, 0x0026_7e00, 32, &|c, r, seed| {
+            let state = match seed % 8 {
+                0 => 2,
+                1 => 0,
+                2 => 1,
+                3 => 3,
+                4 => 0xffff_fffe,
+                5 => 0x8000_0000,
+                6 => 0x0000_0002,
+                _ => r.next_u32(),
+            };
+            put32(c, DSOCK_THIS + 0xc, state);
+            c.g[A0][0] = sx(DSOCK_THIS);
+        });
     }
 
     // --- Deleting destructors: NetEvent_dtor, NetEvent102_dtor, NetEvent102Base_dtor,
@@ -2265,70 +2136,47 @@ mod tests {
 
     #[test]
     fn net_event_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00267e18__generated,
-            a_net_event_dtor,
-            0x0026_7e18,
-            32,
-            &|c, r, seed| dtor_fix(c, r, seed),
-        );
+        run_calls(a_net_event_dtor, 0x0026_7e18, 32, &|c, r, seed| {
+            dtor_fix(c, r, seed)
+        });
     }
 
     #[test]
     fn net_event102_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00267e98__generated,
-            a_net_event102_dtor,
-            0x0026_7e98,
-            32,
-            &|c, r, seed| dtor_fix(c, r, seed),
-        );
+        run_calls(a_net_event102_dtor, 0x0026_7e98, 32, &|c, r, seed| {
+            dtor_fix(c, r, seed)
+        });
     }
 
     #[test]
     fn net_event102_base_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00267f28__generated,
-            a_net_event102_base_dtor,
-            0x0026_7f28,
-            32,
-            &|c, r, seed| dtor_fix(c, r, seed),
-        );
+        run_calls(a_net_event102_base_dtor, 0x0026_7f28, 32, &|c, r, seed| {
+            dtor_fix(c, r, seed)
+        });
     }
 
     #[test]
     fn net_error_event_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00267fb8__generated,
-            a_net_error_event_dtor,
-            0x0026_7fb8,
-            32,
-            &|c, r, seed| dtor_fix(c, r, seed),
-        );
+        run_calls(a_net_error_event_dtor, 0x0026_7fb8, 32, &|c, r, seed| {
+            dtor_fix(c, r, seed)
+        });
     }
 
     // --- NetEvent_Clone. ------------------------------------------------------------------------
     // Branches: none; allocator gets (8, 0x480488, 0x20000000, 0), allocator's whole v0 is
     // returned, source word copied to +0 and 0x004812b0 written at +4 of the low32 pointer.
 
-    wrapped!(old_net_clone, ssx3_ee::s07::f_00267e48__generated);
     wrapped!(new_net_clone, a_net_event_clone);
 
     #[test]
     fn net_event_clone_boundary() {
-        run_calls(
-            old_net_clone,
-            new_net_clone,
-            0x0026_7e48,
-            16,
-            &|c, r, seed| {
-                fill(c, r, CLONE_SRC, 0x40 / 4);
-                let ans = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, ALLOC_BUF);
-                cfg64(c, CFG_ANS_ALLOC, ans);
-                c.g[A0][0] = join_hi(if seed % 4 == 0 { r.next_u32() } else { 0 }, CLONE_SRC);
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
+        run_calls(new_net_clone, 0x0026_7e48, 16, &|c, r, seed| {
+            fill(c, r, CLONE_SRC, 0x40 / 4);
+            let ans = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, ALLOC_BUF);
+            cfg64(c, CFG_ANS_ALLOC, ans);
+            c.g[A0][0] = join_hi(if seed % 4 == 0 { r.next_u32() } else { 0 }, CLONE_SRC);
+            c.g[A1][0] = sx(r.next_u32());
+        });
     }
 
     // --- NetEvent102_Clone, NetEvent102Base_Clone, NetErrorEvent_Clone. -------------------------
@@ -2345,46 +2193,31 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    wrapped!(old_net102_clone, ssx3_ee::s07::f_00267ec8__generated);
     wrapped!(new_net102_clone, a_net_event102_clone);
 
     #[test]
     fn net_event102_clone_boundary() {
-        run_calls(
-            old_net102_clone,
-            new_net102_clone,
-            0x0026_7ec8,
-            16,
-            &|c, r, seed| event_clone_fix(c, r, seed),
-        );
+        run_calls(new_net102_clone, 0x0026_7ec8, 16, &|c, r, seed| {
+            event_clone_fix(c, r, seed)
+        });
     }
 
-    wrapped!(old_net102_base_clone, ssx3_ee::s07::f_00267f58__generated);
     wrapped!(new_net102_base_clone, a_net_event102_base_clone);
 
     #[test]
     fn net_event102_base_clone_boundary() {
-        run_calls(
-            old_net102_base_clone,
-            new_net102_base_clone,
-            0x0026_7f58,
-            16,
-            &|c, r, seed| event_clone_fix(c, r, seed),
-        );
+        run_calls(new_net102_base_clone, 0x0026_7f58, 16, &|c, r, seed| {
+            event_clone_fix(c, r, seed)
+        });
     }
 
-    wrapped!(old_net_err_clone, ssx3_ee::s07::f_00267fe8__generated);
     wrapped!(new_net_err_clone, a_net_error_event_clone);
 
     #[test]
     fn net_error_event_clone_boundary() {
-        run_calls(
-            old_net_err_clone,
-            new_net_err_clone,
-            0x0026_7fe8,
-            16,
-            &|c, r, seed| event_clone_fix(c, r, seed),
-        );
+        run_calls(new_net_err_clone, 0x0026_7fe8, 16, &|c, r, seed| {
+            event_clone_fix(c, r, seed)
+        });
     }
 
     // --- ChatEvent_dtor. ------------------------------------------------------------------------
@@ -2393,28 +2226,22 @@ mod tests {
 
     #[test]
     fn chat_event_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00268048__generated,
-            a_chat_event_dtor,
-            0x0026_8048,
-            24,
-            &|c, r, seed| {
-                fill(c, r, CHAT_DTOR_OBJ, 0x20 / 4);
-                let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, CHAT_DTOR_OBJ);
-                let flags = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x1_0000_0000,
-                    _ => join_hi(r.next_u32(), r.next_u32()),
-                };
-                c.g[A0][0] = this;
-                c.g[A1][0] = flags;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(a_chat_event_dtor, 0x0026_8048, 24, &|c, r, seed| {
+            fill(c, r, CHAT_DTOR_OBJ, 0x20 / 4);
+            let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, CHAT_DTOR_OBJ);
+            let flags = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0x1_0000_0000,
+                _ => join_hi(r.next_u32(), r.next_u32()),
+            };
+            c.g[A0][0] = this;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- ChatEvent_Clone. -----------------------------------------------------------------------
@@ -2425,7 +2252,6 @@ mod tests {
     // the source texts are 0..3, so every copy shares its buffer; not reached: the negative
     // (shared empty string) count, whose `AssignCStr` detour is covered by the bx tests.
 
-    wrapped!(old_chat_clone, ssx3_ee::s07::f_002680a8__generated);
     wrapped!(new_chat_clone, a_chat_event_clone);
 
     fn chat_clone_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
@@ -2438,7 +2264,6 @@ mod tests {
     #[test]
     fn chat_event_clone_boundary() {
         fakes::boundary_mapped(
-            old_chat_clone,
             new_chat_clone,
             16,
             &|c, seed| {
@@ -2478,28 +2303,22 @@ mod tests {
 
     #[test]
     fn net_event_e2_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s07::f_00268158__generated,
-            a_net_event_e2_dtor,
-            0x0026_8158,
-            24,
-            &|c, r, seed| {
-                fill(c, r, CHAT_DTOR_OBJ, 0x20 / 4);
-                let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, CHAT_DTOR_OBJ);
-                let flags = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x1_0000_0000,
-                    _ => join_hi(r.next_u32(), r.next_u32()),
-                };
-                c.g[A0][0] = this;
-                c.g[A1][0] = flags;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(a_net_event_e2_dtor, 0x0026_8158, 24, &|c, r, seed| {
+            fill(c, r, CHAT_DTOR_OBJ, 0x20 / 4);
+            let this = join_hi(if seed % 3 == 0 { r.next_u32() } else { 0 }, CHAT_DTOR_OBJ);
+            let flags = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0x1_0000_0000,
+                _ => join_hi(r.next_u32(), r.next_u32()),
+            };
+            c.g[A0][0] = this;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 }
 
@@ -2508,7 +2327,6 @@ mod delete_path_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::login_fakes::*;
-    use crate::ssx3_ee::s07;
 
     const LONGEST: usize = 0x4f;
 
@@ -2521,7 +2339,6 @@ mod delete_path_tests {
     fn row(seeds: u32) -> Row {
         Row {
             entry: 0x0026_6240,
-            old: s07::f_00266240__generated,
             table: TYPED,
             seeds,
             fixture: delete_path,

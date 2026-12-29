@@ -397,7 +397,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -406,7 +406,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open this machine's
             /// gate.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -427,12 +427,7 @@ mod tests {
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $typed:ident, $old_fn:expr, $typed_fn:expr) => {
-            fn $old(c: &mut Cpu) {
-                $old_fn(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($typed:ident, $typed_fn:expr) => {
             fn $typed(c: &mut Cpu) {
                 $typed_fn(c);
                 let v = c.g[V0][0];
@@ -441,48 +436,16 @@ mod tests {
         };
     }
 
-    pair_v0!(
-        global_ctor_old,
-        global_ctor_typed,
-        ssx3_ee::s02::f_00179fa8__generated,
-        a_camera_consts_global_ctor_9fa8
-    );
-    pair_v0!(
-        debug_menu_old,
-        debug_menu_typed,
-        ssx3_ee::s04::f_001dcd00__generated,
-        a_debug_menu_v01
-    );
-    pair_v0!(
-        ellipse_old,
-        ellipse_typed,
-        ssx3_ee::s02::f_00171a20__generated,
-        a_camera_ellipse_bound_obj_read
-    );
-    pair_v0!(
-        box_old,
-        box_typed,
-        ssx3_ee::s02::f_00171b10__generated,
-        a_camera_box_bound_obj_read_2
-    );
-    pair_v0!(
-        line_old,
-        line_typed,
-        ssx3_ee::s02::f_00171c00__generated,
-        a_camera_line_bound_obj_read
-    );
+    pair_v0!(global_ctor_typed, a_camera_consts_global_ctor_9fa8);
+    pair_v0!(debug_menu_typed, a_debug_menu_v01);
+    pair_v0!(ellipse_typed, a_camera_ellipse_bound_obj_read);
+    pair_v0!(box_typed, a_camera_box_bound_obj_read_2);
+    pair_v0!(line_typed, a_camera_line_bound_obj_read);
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), this
     /// module's fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -504,7 +467,6 @@ mod tests {
     #[test]
     fn camera_consts_static_init_9798_boundary() {
         run(
-            ssx3_ee::s02::f_00179798__generated,
             a_camera_consts_static_init_9798,
             0x0017_9798,
             SEEDS,
@@ -539,13 +501,7 @@ mod tests {
     /// whole 64-bit `v0`.
     #[test]
     fn camera_consts_global_ctor_9fa8_boundary() {
-        run(
-            global_ctor_old,
-            global_ctor_typed,
-            0x0017_9fa8,
-            SEEDS,
-            &|_, _, _| {},
-        );
+        run(global_ctor_typed, 0x0017_9fa8, SEEDS, &|_, _, _| {});
     }
 
     /// Both flag branches: even flags free the background manager at `this + 0x8c10` with flag
@@ -553,22 +509,16 @@ mod tests {
     /// whole 64-bit answer.
     #[test]
     fn debug_menu_v01_boundary() {
-        run(
-            debug_menu_old,
-            debug_menu_typed,
-            0x001d_cd00,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x10 / 4);
-                let flags = if seed % 2 == 0 {
-                    r.next_u32() & !1
-                } else {
-                    r.next_u32() | 1
-                };
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(flags);
-            },
-        );
+        run(debug_menu_typed, 0x001d_cd00, SEEDS, &|c, r, seed| {
+            fill(c, r, OBJ, 0x10 / 4);
+            let flags = if seed % 2 == 0 {
+                r.next_u32() & !1
+            } else {
+                r.next_u32() | 1
+            };
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(flags);
+        });
     }
 
     /// Five method-table fields, two vector reads then three word reads; the method-table
@@ -576,38 +526,20 @@ mod tests {
     /// extreme.
     #[test]
     fn camera_ellipse_bound_obj_read_boundary() {
-        run(
-            ellipse_old,
-            ellipse_typed,
-            0x0017_1a20,
-            SEEDS,
-            &fixture_bound_reader,
-        );
+        run(ellipse_typed, 0x0017_1a20, SEEDS, &fixture_bound_reader);
     }
 
     /// Same straight-line field reads with type 1; the sum is the sign-extended low word.
     #[test]
     fn camera_box_bound_obj_read_boundary() {
-        run(
-            box_old,
-            box_typed,
-            0x0017_1b10,
-            SEEDS,
-            &fixture_bound_reader,
-        );
+        run(box_typed, 0x0017_1b10, SEEDS, &fixture_bound_reader);
     }
 
     /// The five field reads plus the two line end points (`+0x2c`, `+0x38`) through the vector
     /// reader, with type 2.
     #[test]
     fn camera_line_bound_obj_read_boundary() {
-        run(
-            line_old,
-            line_typed,
-            0x0017_1c00,
-            SEEDS,
-            &fixture_bound_reader,
-        );
+        run(line_typed, 0x0017_1c00, SEEDS, &fixture_bound_reader);
     }
 
     fn fixture_bound_reader(c: &mut Cpu, r: &mut Rng, seed: u32) {

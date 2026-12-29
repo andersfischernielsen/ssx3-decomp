@@ -435,10 +435,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `wscriptcache_5`).
     const GATE: u32 = DATA + 0x43a0;
@@ -469,11 +467,7 @@ mod tests {
 
     fn fake_world_static_init_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_static_init_destroy),
-                ssx3_ee::s13::f_003ad290__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_static_init_destroy));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WORLD_STATIC_INIT_DESTROY, ra);
@@ -483,7 +477,7 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AD290),
+                0x003a_d290,
                 fake_world_static_init_destroy,
                 prev_cell(fake_world_static_init_destroy),
             );
@@ -494,12 +488,7 @@ mod tests {
     // --- Wrappers storing each result in RESULT. -----------------------------------------------
 
     macro_rules! wrapper {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -508,30 +497,10 @@ mod tests {
         };
     }
 
-    wrapper!(
-        old_world_static_init_destroy,
-        new_world_static_init_destroy,
-        ssx3_ee::s13::f_003ad290__generated,
-        a_world_static_init_destroy
-    );
-    wrapper!(
-        old_world_global_ctors,
-        new_world_global_ctors,
-        ssx3_ee::s13::f_003adda0__generated,
-        a_world_global_ctors
-    );
-    wrapper!(
-        old_shp_normalize_bpp,
-        new_shp_normalize_bpp,
-        ssx3_ee::s13::f_003b2528__generated,
-        a_shp_normalize_bpp
-    );
-    wrapper!(
-        old_shp_calc_image_size,
-        new_shp_calc_image_size,
-        ssx3_ee::s13::f_003b2558__generated,
-        a_shp_calc_image_size
-    );
+    wrapper!(new_world_static_init_destroy, a_world_static_init_destroy);
+    wrapper!(new_world_global_ctors, a_world_global_ctors);
+    wrapper!(new_shp_normalize_bpp, a_shp_normalize_bpp);
+    wrapper!(new_shp_calc_image_size, a_shp_calc_image_size);
 
     // --- World_StaticInitDestroy. ---------------------------------------------------------------
     // Branches reached over the 32 seeds (seed % 8): priority != 0xffff (4, 5, 6, 7) returns
@@ -545,7 +514,6 @@ mod tests {
     fn world_static_init_destroy_boundary() {
         const ENTRY: u32 = 0x003a_d290;
         fakes::boundary_mapped(
-            old_world_static_init_destroy,
             new_world_static_init_destroy,
             32,
             &|c, seed| {
@@ -581,18 +549,13 @@ mod tests {
     #[test]
     fn world_global_ctors_boundary() {
         const ENTRY: u32 = 0x003a_dda0;
-        fakes::boundary(
-            old_world_global_ctors,
-            new_world_global_ctors,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY, false);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_world_global_ctors, 16, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY, false);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- SHP_NormalizeBpp. ----------------------------------------------------------------------
@@ -603,36 +566,31 @@ mod tests {
     #[test]
     fn shp_normalize_bpp_boundary() {
         const ENTRY: u32 = 0x003b_2528;
-        fakes::boundary(
-            old_shp_normalize_bpp,
-            new_shp_normalize_bpp,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY, true);
-                let bpp = match seed % 16 {
-                    0 => 0u64,
-                    1 => 4,
-                    2 => 8,
-                    3 => 15,
-                    4 => 16,
-                    5 => 24,
-                    6 => 32,
-                    7 => 555,
-                    8 => 1555,
-                    9 => 8888,
-                    10 => 17,
-                    11 => 1,
-                    12 => 556,
-                    13 => 0x0000_0001_0000_0004u64,
-                    14 => 0x0000_0001_0000_0000u64 | r.next_u32() as u64,
-                    _ => full64(&mut r),
-                };
-                c.g[A0][0] = bpp;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_shp_normalize_bpp, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY, true);
+            let bpp = match seed % 16 {
+                0 => 0u64,
+                1 => 4,
+                2 => 8,
+                3 => 15,
+                4 => 16,
+                5 => 24,
+                6 => 32,
+                7 => 555,
+                8 => 1555,
+                9 => 8888,
+                10 => 17,
+                11 => 1,
+                12 => 556,
+                13 => 0x0000_0001_0000_0004u64,
+                14 => 0x0000_0001_0000_0000u64 | r.next_u32() as u64,
+                _ => full64(&mut r),
+            };
+            c.g[A0][0] = bpp;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- SHP_CalcImageSize. ---------------------------------------------------------------------
@@ -698,7 +656,6 @@ mod tests {
     fn shp_calc_image_size_boundary() {
         const ENTRY: u32 = 0x003b_2558;
         fakes::boundary(
-            old_shp_calc_image_size,
             new_shp_calc_image_size,
             CALC_CASES.len() as u32,
             &|c, seed| {

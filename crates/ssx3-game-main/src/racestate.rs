@@ -282,7 +282,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 
     /// `Ai` field offsets the fixtures write as guest bytes.
@@ -327,11 +326,7 @@ mod tests {
 
     fn fake_ai_set_race_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ai_set_race_state),
-                ssx3_ee::s00::f_00113b10__generated,
-            );
+            return fall_back(c, prev_cell(fake_ai_set_race_state));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AI_SET_RACE_STATE, ra);
@@ -340,9 +335,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00113B10),
+                0x0011_3b10,
                 fake_ai_set_race_state,
                 prev_cell(fake_ai_set_race_state),
             );
@@ -363,12 +357,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -386,41 +375,26 @@ mod tests {
     // pointer with zero/noncanonical high words, distinct incoming `a0`, and journals the call's
     // whole `a0` and `a1 = 2`; `v0` compared.
 
-    pair_u64!(
-        old_game_init_update,
-        new_game_init_update,
-        ssx3_ee::s00::f_00113cc0__generated,
-        a_race_state_game_init_update
-    );
+    pair_u64!(new_game_init_update, a_race_state_game_init_update);
 
     #[test]
     fn race_state_game_init_update_boundary() {
-        fakes::boundary(
-            old_game_init_update,
-            new_game_init_update,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0011_3cc0);
-                fill(c, &mut r, STATE, 0x40);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = state_ptr(&mut r, seed);
-            },
-        );
+        fakes::boundary(new_game_init_update, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0011_3cc0);
+            fill(c, &mut r, STATE, 0x40);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = state_ptr(&mut r, seed);
+        });
     }
 
     // --- RaceStateFreeride_Update (0x00113cf0). ----------------------------------------------
     // Branches: none (one unconditional AI_SetRaceState call). Same fixture, call `a1 = 5`.
 
-    pair_u64!(
-        old_freeride_update,
-        new_freeride_update,
-        ssx3_ee::s00::f_00113cf0__generated,
-        a_race_state_freeride_update
-    );
+    pair_u64!(new_freeride_update, a_race_state_freeride_update);
 
     #[test]
     fn race_state_freeride_update_boundary() {
-        fakes::boundary(old_freeride_update, new_freeride_update, 32, &|c, seed| {
+        fakes::boundary(new_freeride_update, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0011_3cf0);
             fill(c, &mut r, STATE, 0x40);
             c.g[A0][0] = full64(&mut r);
@@ -435,39 +409,29 @@ mod tests {
     // pointer varies (call forwards it as whole `a0`). Not reached: the configured-rate guard
     // (60 Hz boundary) and an unwinding callee.
 
-    pair_u64!(
-        old_countdown_update,
-        new_countdown_update,
-        ssx3_ee::s00::f_00113d48__generated,
-        a_race_state_countdown_update
-    );
+    pair_u64!(new_countdown_update, a_race_state_countdown_update);
 
     #[test]
     fn race_state_countdown_update_boundary() {
-        fakes::boundary(
-            old_countdown_update,
-            new_countdown_update,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0011_3d48);
-                fill(c, &mut r, STATE, 0x40);
-                c.g[A0][0] = full64(&mut r);
-                let state_full = state_ptr(&mut r, seed);
-                c.g[A1][0] = state_full;
-                let state = state_full as u32;
-                let timer = match seed % 8 {
-                    0 => 1u32,
-                    1 => 2,
-                    2 => 0x7fff_ffff,
-                    3 => 0,
-                    4 => 0xffff_ffff,
-                    5 => 0x8000_0000,
-                    6 => 0xffff_fffe,
-                    _ => 2 + r.next_u32() % 1000,
-                };
-                put32(c, state.wrapping_add(AI_COUNTDOWN_FRAMES), timer);
-            },
-        );
+        fakes::boundary(new_countdown_update, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0011_3d48);
+            fill(c, &mut r, STATE, 0x40);
+            c.g[A0][0] = full64(&mut r);
+            let state_full = state_ptr(&mut r, seed);
+            c.g[A1][0] = state_full;
+            let state = state_full as u32;
+            let timer = match seed % 8 {
+                0 => 1u32,
+                1 => 2,
+                2 => 0x7fff_ffff,
+                3 => 0,
+                4 => 0xffff_ffff,
+                5 => 0x8000_0000,
+                6 => 0xffff_fffe,
+                _ => 2 + r.next_u32() % 1000,
+            };
+            put32(c, state.wrapping_add(AI_COUNTDOWN_FRAMES), timer);
+        });
     }
 
     /// One countdown tick of the typed body; bumps the AI frame counter (+0x08) as the game's
@@ -549,17 +513,11 @@ mod tests {
     // Leaf (boundary_mapped, kernel map, no skip): straight-line no-op, no branches, no calls,
     // no writes; `ra` low word and the other registers vary with the seed, `v0` preserved.
 
-    pair_u64!(
-        old_game_init_enter,
-        new_game_init_enter,
-        ssx3_ee::s00::f_00113cb8__generated,
-        a_race_state_game_init_enter
-    );
+    pair_u64!(new_game_init_enter, a_race_state_game_init_enter);
 
     #[test]
     fn race_state_game_init_enter_boundary() {
         fakes::boundary_mapped(
-            old_game_init_enter,
             new_game_init_enter,
             16,
             &|c, seed| {
@@ -577,17 +535,11 @@ mod tests {
     // Leaf: straight-line no-op, no branches, no calls, no writes; `ra` low word varies, `v0`
     // preserved.
 
-    pair_u64!(
-        old_game_init_exit,
-        new_game_init_exit,
-        ssx3_ee::s00::f_00113ce0__generated,
-        a_race_state_game_init_exit
-    );
+    pair_u64!(new_game_init_exit, a_race_state_game_init_exit);
 
     #[test]
     fn race_state_game_init_exit_boundary() {
         fakes::boundary_mapped(
-            old_game_init_exit,
             new_game_init_exit,
             16,
             &|c, seed| {
@@ -606,17 +558,11 @@ mod tests {
     // pointer low word sweeps the fixture object on aligned offsets and the high word varies;
     // `v0` preserved.
 
-    pair_u64!(
-        old_freeride_enter,
-        new_freeride_enter,
-        ssx3_ee::s00::f_00113ce8__generated,
-        a_race_state_freeride_enter
-    );
+    pair_u64!(new_freeride_enter, a_race_state_freeride_enter);
 
     #[test]
     fn race_state_freeride_enter_boundary() {
         fakes::boundary_mapped(
-            old_freeride_enter,
             new_freeride_enter,
             16,
             &|c, seed| {
@@ -633,17 +579,11 @@ mod tests {
     // --- RaceStateFreeride_Exit (0x00113d10). -------------------------------------------------
     // Leaf: straight-line no-op, no branches, no calls, no writes; `v0` preserved.
 
-    pair_u64!(
-        old_freeride_exit,
-        new_freeride_exit,
-        ssx3_ee::s00::f_00113d10__generated,
-        a_race_state_freeride_exit
-    );
+    pair_u64!(new_freeride_exit, a_race_state_freeride_exit);
 
     #[test]
     fn race_state_freeride_exit_boundary() {
         fakes::boundary_mapped(
-            old_freeride_exit,
             new_freeride_exit,
             16,
             &|c, seed| {
@@ -662,17 +602,11 @@ mod tests {
     // is set to 180 as the generated body leaves it. Pointer low word sweeps aligned offsets,
     // high word varies.
 
-    pair_u64!(
-        old_countdown_enter,
-        new_countdown_enter,
-        ssx3_ee::s00::f_00113d38__generated,
-        a_race_state_countdown_enter
-    );
+    pair_u64!(new_countdown_enter, a_race_state_countdown_enter);
 
     #[test]
     fn race_state_countdown_enter_boundary() {
         fakes::boundary_mapped(
-            old_countdown_enter,
             new_countdown_enter,
             16,
             &|c, seed| {
@@ -690,17 +624,11 @@ mod tests {
     // Leaf: straight-line single 32-bit store of zero at `a1 + 0x1c`, no branches, no calls; `v0`
     // preserved. Pointer low word sweeps aligned offsets, high word varies.
 
-    pair_u64!(
-        old_countdown_exit,
-        new_countdown_exit,
-        ssx3_ee::s00::f_00113d80__generated,
-        a_race_state_countdown_exit
-    );
+    pair_u64!(new_countdown_exit, a_race_state_countdown_exit);
 
     #[test]
     fn race_state_countdown_exit_boundary() {
         fakes::boundary_mapped(
-            old_countdown_exit,
             new_countdown_exit,
             16,
             &|c, seed| {

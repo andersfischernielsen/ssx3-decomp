@@ -903,9 +903,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, elf_image, fresh};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `cubicspline_7`).
@@ -964,7 +963,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 if $c.bus.read32(CFG + CFG_UNWIND) == $target {
                     $c.g[V0][0] = 0;
@@ -980,7 +979,7 @@ mod tests {
     gated_fake!(
         fake_consolidate,
         0x0031_eee8,
-        ssx3_ee::s10::f_0031eee8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let av = c.bus.read32(CFG + CFG_CONS_AV);
             if av != 0 {
@@ -994,7 +993,7 @@ mod tests {
     gated_fake!(
         fake_malloc,
         0x0031_e818,
-        ssx3_ee::s10::f_0031e818__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             if c.bus.read64(CFG + CFG_JOURNAL_MODE) != 0 {
                 let heap = c.g[A0][0] as u32;
@@ -1009,7 +1008,7 @@ mod tests {
     gated_fake!(
         fake_free,
         0x0031_ed60,
-        ssx3_ee::s10::f_0031ed60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_FREE);
             c.g[V0][0] = ans;
@@ -1018,7 +1017,7 @@ mod tests {
     gated_fake!(
         fake_getreent,
         0x0041_5fb8,
-        ssx3_ee::s15::f_00415fb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_GETREENT);
             c.g[V0][0] = ans;
@@ -1027,7 +1026,7 @@ mod tests {
     gated_fake!(
         fake_memset,
         0x003e_6448,
-        ssx3_ee::s14::f_003e6448__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_MEMSET);
             c.g[V0][0] = ans;
@@ -1036,7 +1035,7 @@ mod tests {
     gated_fake!(
         fake_memalign,
         0x0031_f2c8,
-        ssx3_ee::s10::f_0031f2c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_MEMALIGN);
             c.g[V0][0] = ans;
@@ -1045,7 +1044,7 @@ mod tests {
     gated_fake!(
         fake_systrim,
         0x0031_e6d8,
-        ssx3_ee::s10::f_0031e6d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_SYSTRIM);
             c.g[V0][0] = ans;
@@ -1054,7 +1053,7 @@ mod tests {
     gated_fake!(
         fake_ialloc,
         0x0031_f858,
-        ssx3_ee::s10::f_0031f858__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let chunks = c.g[T0][0];
             c.bus.write64(CFG + CFG_T0J, chunks);
@@ -1068,7 +1067,7 @@ mod tests {
     gated_fake!(
         fake_alloc,
         0x0031_d660,
-        ssx3_ee::s10::f_0031d660__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let spline = c.g[A0][0] as u32;
             let flags = c.bus.read64(CFG + CFG_ALLOC_FLAGS);
@@ -1084,7 +1083,7 @@ mod tests {
     gated_fake!(
         fake_spline_free,
         0x0031_d790,
-        ssx3_ee::s10::f_0031d790__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_SPLINE_FREE);
             c.g[V0][0] = ans;
@@ -1093,7 +1092,7 @@ mod tests {
     gated_fake!(
         fake_delete,
         0x0031_7e50,
-        ssx3_ee::s10::f_00317e50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_DELETE);
             c.g[V0][0] = ans;
@@ -1102,7 +1101,7 @@ mod tests {
     gated_fake!(
         fake_evaluate,
         0x0031_dee0,
-        ssx3_ee::s10::f_0031dee0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let n = c.bus.read32(CFG + CFG_EVAL_COUNT);
             c.bus.write32(CFG + CFG_EVAL_COUNT, n.wrapping_add(1));
@@ -1114,77 +1113,23 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031EEE8),
-                fake_consolidate,
-                prev_cell(fake_consolidate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031E818),
-                fake_malloc,
-                prev_cell(fake_malloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031ED60),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FB8),
-                fake_getreent,
-                prev_cell(fake_getreent),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031F2C8),
-                fake_memalign,
-                prev_cell(fake_memalign),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031E6D8),
-                fake_systrim,
-                prev_cell(fake_systrim),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031F858),
-                fake_ialloc,
-                prev_cell(fake_ialloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031D660),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031D790),
-                fake_spline_free,
-                prev_cell(fake_spline_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031DEE0),
-                fake_evaluate,
-                prev_cell(fake_evaluate),
-            );
+            hook(0x0031_eee8, fake_consolidate, prev_cell(fake_consolidate));
+            hook(0x0031_e818, fake_malloc, prev_cell(fake_malloc));
+            hook(0x0031_ed60, fake_free, prev_cell(fake_free));
+            hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
+            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+            hook(0x0031_f2c8, fake_memalign, prev_cell(fake_memalign));
+            hook(0x0031_e6d8, fake_systrim, prev_cell(fake_systrim));
+            hook(0x0031_f858, fake_ialloc, prev_cell(fake_ialloc));
+            hook(0x0031_d660, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0031_d790, fake_spline_free, prev_cell(fake_spline_free));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0031_dee0, fake_evaluate, prev_cell(fake_evaluate));
         });
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1200,17 +1145,12 @@ mod tests {
     // misaligned tail split (> MINSIZE) and no-split; mmapped-tail early return; whole 64-bit
     // heap/bytes/pointer lanes and unwind at malloc/free/getreent.
 
-    pair!(
-        old_memalign_offset,
-        new_memalign_offset,
-        ssx3_ee::s10::f_0031f4e8__generated,
-        a_dlheap_memalign_offset
-    );
+    pair!(new_memalign_offset, a_dlheap_memalign_offset);
 
     #[test]
     fn dlheap_memalign_offset_boundary() {
         install();
-        fakes::boundary(old_memalign_offset, new_memalign_offset, 120, &|c, seed| {
+        fakes::boundary(new_memalign_offset, 120, &|c, seed| {
             base(c, seed, 0x0031_f4e8);
             let sub = (seed / 8) as usize;
             let kind = seed % 8;
@@ -1314,17 +1254,12 @@ mod tests {
     // Branches: straight tail call to DLHeap_Free forwarding whole heap/pointer lanes, return
     // value pass-through (including high garbage and zero), unwind at the callee.
 
-    pair!(
-        old_free_wrapper,
-        new_free_wrapper,
-        ssx3_ee::s10::f_0031f7f0__generated,
-        a_dlheap_free_wrapper
-    );
+    pair!(new_free_wrapper, a_dlheap_free_wrapper);
 
     #[test]
     fn dlheap_free_wrapper_boundary() {
         install();
-        fakes::boundary(old_free_wrapper, new_free_wrapper, 32, &|c, seed| {
+        fakes::boundary(new_free_wrapper, 32, &|c, seed| {
             base(c, seed, 0x0031_f7f0);
             let mut ans = 0xdead_beef_cafe_babeu64 ^ ((seed as u64) << 8);
             if seed % 3 == 0 {
@@ -1349,99 +1284,79 @@ mod tests {
     // Branches: size word stored in the 0x20 frame and passed as a2; a3 = 3; a3 chunks forwarded
     // in t0 (journaled); whole return value pass-through; unwind at IAlloc.
 
-    pair!(
-        old_independent_calloc,
-        new_independent_calloc,
-        ssx3_ee::s10::f_0031f810__generated,
-        a_dlheap_independent_calloc
-    );
+    pair!(new_independent_calloc, a_dlheap_independent_calloc);
 
     #[test]
     fn dlheap_independent_calloc_boundary() {
         install();
-        fakes::boundary(
-            old_independent_calloc,
-            new_independent_calloc,
-            32,
-            &|c, seed| {
-                base(c, seed, 0x0031_f810);
-                let mut ans = 0xdead_beef_1234_5678u64.wrapping_add(seed as u64);
-                if seed % 5 == 0 {
-                    ans = 0;
+        fakes::boundary(new_independent_calloc, 32, &|c, seed| {
+            base(c, seed, 0x0031_f810);
+            let mut ans = 0xdead_beef_1234_5678u64.wrapping_add(seed as u64);
+            if seed % 5 == 0 {
+                ans = 0;
+            }
+            cfg64(c, CFG_IALLOC, ans);
+            cfg32(c, CFG_UNWIND, if seed % 7 == 0 { 0x0031_f858 } else { 0 });
+            let mut heap = (F + 0x1000) as u64;
+            if seed % 2 == 0 {
+                heap |= 0xdead_beef_0000_0000;
+            }
+            let n = 1 + (seed as u64 % 5);
+            let mut size = 0x20u64 + (seed as u64 % 7) * 0x10;
+            if seed % 3 == 0 {
+                size |= 0xdead_beef_0000_0000;
+            }
+            let chunks = if seed % 4 == 0 {
+                0
+            } else {
+                let mut p = (F + 0x3000) as u64;
+                if seed % 2 == 1 {
+                    p |= 0xabcd_0000_0000_0000;
                 }
-                cfg64(c, CFG_IALLOC, ans);
-                cfg32(c, CFG_UNWIND, if seed % 7 == 0 { 0x0031_f858 } else { 0 });
-                let mut heap = (F + 0x1000) as u64;
-                if seed % 2 == 0 {
-                    heap |= 0xdead_beef_0000_0000;
-                }
-                let n = 1 + (seed as u64 % 5);
-                let mut size = 0x20u64 + (seed as u64 % 7) * 0x10;
-                if seed % 3 == 0 {
-                    size |= 0xdead_beef_0000_0000;
-                }
-                let chunks = if seed % 4 == 0 {
-                    0
-                } else {
-                    let mut p = (F + 0x3000) as u64;
-                    if seed % 2 == 1 {
-                        p |= 0xabcd_0000_0000_0000;
-                    }
-                    p
-                };
-                c.g[A0][0] = heap;
-                c.g[A1][0] = n;
-                c.g[A2][0] = size;
-                c.g[A3][0] = chunks;
-                c.pc = 0x0031_f810;
-            },
-        );
+                p
+            };
+            c.g[A0][0] = heap;
+            c.g[A1][0] = n;
+            c.g[A2][0] = size;
+            c.g[A3][0] = chunks;
+            c.pc = 0x0031_f810;
+        });
     }
 
     // --- DLHeap_IndependentComalloc (0x0031f838). ----------------------------------------------
     // Branches: sizes a2 passed through, a3 = 0, chunks in t0 (journaled), whole return value
     // pass-through, unwind at IAlloc.
 
-    pair!(
-        old_independent_comalloc,
-        new_independent_comalloc,
-        ssx3_ee::s10::f_0031f838__generated,
-        a_dlheap_independent_comalloc
-    );
+    pair!(new_independent_comalloc, a_dlheap_independent_comalloc);
 
     #[test]
     fn dlheap_independent_comalloc_boundary() {
         install();
-        fakes::boundary(
-            old_independent_comalloc,
-            new_independent_comalloc,
-            32,
-            &|c, seed| {
-                base(c, seed, 0x0031_f838);
-                let mut ans = 0xdead_beef_8765_4321u64.wrapping_add(seed as u64);
-                if seed % 6 == 0 {
-                    ans = 0;
-                }
-                cfg64(c, CFG_IALLOC, ans);
-                cfg32(c, CFG_UNWIND, if seed % 7 == 0 { 0x0031_f858 } else { 0 });
-                let sizes = F + 0x3000;
-                c.bus.write32(sizes, 0x30 + (seed % 5) * 0x10);
-                let mut heap = (F + 0x1000) as u64;
-                if seed % 2 == 0 {
-                    heap |= 0xdead_beef_0000_0000;
-                }
-                let n = 1 + (seed as u64 % 4);
-                let mut chunks = (F + 0x4000) as u64;
-                if seed % 3 == 0 {
-                    chunks |= 0xabcd_0000_0000_0000;
-                }
-                c.g[A0][0] = heap;
-                c.g[A1][0] = n;
-                c.g[A2][0] = sizes as u64;
-                c.g[A3][0] = chunks;
-                c.pc = 0x0031_f838;
-            },
-        );
+        fakes::boundary(new_independent_comalloc, 32, &|c, seed| {
+            base(c, seed, 0x0031_f838);
+            let mut ans = 0xdead_beef_8765_4321u64.wrapping_add(seed as u64);
+            if seed % 6 == 0 {
+                ans = 0;
+            }
+            cfg64(c, CFG_IALLOC, ans);
+            cfg32(c, CFG_UNWIND, if seed % 7 == 0 { 0x0031_f858 } else { 0 });
+            let sizes = F + 0x3000;
+            c.bus.write32(sizes, 0x30 + (seed % 5) * 0x10);
+            let mut heap = (F + 0x1000) as u64;
+            if seed % 2 == 0 {
+                heap |= 0xdead_beef_0000_0000;
+            }
+            let n = 1 + (seed as u64 % 4);
+            let mut chunks = (F + 0x4000) as u64;
+            if seed % 3 == 0 {
+                chunks |= 0xabcd_0000_0000_0000;
+            }
+            c.g[A0][0] = heap;
+            c.g[A1][0] = n;
+            c.g[A2][0] = sizes as u64;
+            c.g[A3][0] = chunks;
+            c.pc = 0x0031_f838;
+        });
     }
 
     // --- DLHeap_IAlloc (0x0031f858). ------------------------------------------------------------
@@ -1454,17 +1369,12 @@ mod tests {
     // journals; unwind at consolidate/malloc/memset. Unreached: impossible tiny request2size
     // after the overflow check.
 
-    pair!(
-        old_ialloc,
-        new_ialloc,
-        ssx3_ee::s10::f_0031f858__generated,
-        a_dlheap_ialloc
-    );
+    pair!(new_ialloc, a_dlheap_ialloc);
 
     #[test]
     fn dlheap_ialloc_boundary() {
         install();
-        fakes::boundary(old_ialloc, new_ialloc, 160, &|c, seed| {
+        fakes::boundary(new_ialloc, 160, &|c, seed| {
             base(c, seed, 0x0031_f858);
             let kind = seed % 8;
             let sub = (seed / 8) as usize;
@@ -1599,17 +1509,12 @@ mod tests {
     // Branches: max_fast clear consolidate call and skip; align read from av+0x35c whole
     // sign-extended into a1; whole return value; unwind at consolidate/memalign.
 
-    pair!(
-        old_valloc,
-        new_valloc,
-        ssx3_ee::s10::f_0031faa8__generated,
-        a_dlheap_valloc
-    );
+    pair!(new_valloc, a_dlheap_valloc);
 
     #[test]
     fn dlheap_valloc_boundary() {
         install();
-        fakes::boundary(old_valloc, new_valloc, 40, &|c, seed| {
+        fakes::boundary(new_valloc, 40, &|c, seed| {
             base(c, seed, 0x0031_faa8);
             let sub = (seed / 8) as usize;
             let heap_ptr = F + 0x1000;
@@ -1652,17 +1557,12 @@ mod tests {
     // page-multiple rounding of bytes (including negative/wrapping threshold words); whole
     // return value; unwind at consolidate/memalign.
 
-    pair!(
-        old_pvalloc,
-        new_pvalloc,
-        ssx3_ee::s10::f_0031fb00__generated,
-        a_dlheap_pvalloc
-    );
+    pair!(new_pvalloc, a_dlheap_pvalloc);
 
     #[test]
     fn dlheap_pvalloc_boundary() {
         install();
-        fakes::boundary(old_pvalloc, new_pvalloc, 40, &|c, seed| {
+        fakes::boundary(new_pvalloc, 40, &|c, seed| {
             base(c, seed, 0x0031_fb00);
             let sub = (seed / 8) as usize;
             let heap_ptr = F + 0x1000;
@@ -1708,17 +1608,12 @@ mod tests {
     // Branches: straight consolidate then SysTrim, av whole sign-extended into a1/a2, whole
     // return value; unwind at consolidate/systrim.
 
-    pair!(
-        old_trim,
-        new_trim,
-        ssx3_ee::s10::f_0031fb68__generated,
-        a_dlheap_trim
-    );
+    pair!(new_trim, a_dlheap_trim);
 
     #[test]
     fn dlheap_trim_boundary() {
         install();
-        fakes::boundary(old_trim, new_trim, 32, &|c, seed| {
+        fakes::boundary(new_trim, 32, &|c, seed| {
             base(c, seed, 0x0031_fb68);
             let sub = (seed / 8) as usize;
             let heap_ptr = F + 0x1000;
@@ -1758,17 +1653,12 @@ mod tests {
     // empty, single-element self-loop stop, two- and three-element walks; whole 64-bit heap and
     // output pointer lanes, unaligned output pointer and high garbage; unwind at consolidate.
 
-    pair!(
-        old_mallinfo,
-        new_mallinfo,
-        ssx3_ee::s10::f_0031fc20__generated,
-        a_dlheap_mallinfo
-    );
+    pair!(new_mallinfo, a_dlheap_mallinfo);
 
     #[test]
     fn dlheap_mallinfo_boundary() {
         install();
-        fakes::boundary(old_mallinfo, new_mallinfo, 64, &|c, seed| {
+        fakes::boundary(new_mallinfo, 64, &|c, seed| {
             base(c, seed, 0x0031_fc20);
             let sub = (seed / 8) as usize;
             let heap_ptr = F + 0x1000;
@@ -1871,12 +1761,7 @@ mod tests {
     // consolidate. Unreached: the MXFAST request2size < 0x10 arm is impossible for accepted
     // values 1..80.
 
-    pair!(
-        old_mallopt,
-        new_mallopt,
-        ssx3_ee::s10::f_0031fe30__generated,
-        a_dlheap_mallopt
-    );
+    pair!(new_mallopt, a_dlheap_mallopt);
 
     /// The jump table the old body dispatches through (`.rodata`).
     const MALLOPT_TABLE: u32 = 0x0048_db50;
@@ -1892,22 +1777,9 @@ mod tests {
     ];
 
     #[test]
-    fn mallopt_table_holds_the_case_labels() {
-        // The real table is laid over the image only with the oracle (live runs): a replay's
-        // image holds hash words there.
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let mut c = fresh();
-        elf_image(&mut c);
-        let table = [0, 1, 2, 3, 4, 5].map(|i| c.bus.read32(MALLOPT_TABLE + 4 * i));
-        assert_eq!(table, MALLOPT_LABELS);
-    }
-
-    #[test]
     fn dlheap_mallopt_boundary() {
         install();
-        fakes::boundary(old_mallopt, new_mallopt, 96, &|c, seed| {
+        fakes::boundary(new_mallopt, 96, &|c, seed| {
             base(c, seed, 0x0031_fe30);
             let params: [u64; 12] = [
                 1,
@@ -1971,17 +1843,12 @@ mod tests {
     // Branches: straight tail call to DLHeap_Malloc with whole heap/bytes lanes, whole return
     // value pass-through, unwind at malloc.
 
-    pair!(
-        old_malloc_wrapper,
-        new_malloc_wrapper,
-        ssx3_ee::s10::f_00320038__generated,
-        a_dlheap_malloc_wrapper
-    );
+    pair!(new_malloc_wrapper, a_dlheap_malloc_wrapper);
 
     #[test]
     fn dlheap_malloc_wrapper_boundary() {
         install();
-        fakes::boundary(old_malloc_wrapper, new_malloc_wrapper, 32, &|c, seed| {
+        fakes::boundary(new_malloc_wrapper, 32, &|c, seed| {
             base(c, seed, 0x0032_0038);
             let mut ans = 0xdead_beef_1357_9bdfu64 ^ ((seed as u64) << 7);
             if seed % 4 == 0 {
@@ -2009,17 +1876,12 @@ mod tests {
     // Branches: free-only (flags low bit clear) and free+delete (bit 0 set, flags variants 0..3
     // plus high garbage); whole v0 left by the last callee; unwind at free and at delete.
 
-    pair!(
-        old_csi_spline_dtor,
-        new_csi_spline_dtor,
-        ssx3_ee::s10::f_0031d618__generated,
-        a_ccsi_cubic_spline_dtor
-    );
+    pair!(new_csi_spline_dtor, a_ccsi_cubic_spline_dtor);
 
     #[test]
     fn ccsi_cubic_spline_dtor_boundary() {
         install();
-        fakes::boundary(old_csi_spline_dtor, new_csi_spline_dtor, 32, &|c, seed| {
+        fakes::boundary(new_csi_spline_dtor, 32, &|c, seed| {
             base(c, seed, 0x0031_d618);
             cfg64(
                 c,
@@ -2064,78 +1926,70 @@ mod tests {
     // unwind at Alloc.
 
     pair!(
-        old_init_with_start_slope,
         new_init_with_start_slope,
-        ssx3_ee::s10::f_0031d738__generated,
         a_c_csi_cubic_spline_init_with_start_slope
     );
 
     #[test]
     fn c_csi_cubic_spline_init_with_start_slope_boundary() {
         install();
-        fakes::boundary(
-            old_init_with_start_slope,
-            new_init_with_start_slope,
-            40,
-            &|c, seed| {
-                base(c, seed, 0x0031_d738);
-                let spline_base = F + 0x1000;
-                let data = F + 0x2000;
-                let mut spline = spline_base as u64;
-                if seed % 4 == 0 {
-                    spline |= 0xdead_beef_0000_0000;
-                }
-                let mut count = (seed as u64 % 7) + 1;
-                if seed % 5 == 0 {
-                    count = 0;
-                }
-                if seed % 3 == 0 {
-                    count |= 0xdead_beef_0000_0000;
-                }
-                cfg64(
-                    c,
-                    CFG_ALLOC_FLAGS,
-                    (0x1234_5600u64 + seed as u64 * 4)
-                        | if seed % 2 == 0 { 0x8000_0000 } else { 0 },
-                );
-                cfg64(c, CFG_ALLOC_DATA, data as u64);
-                cfg64(c, CFG_ALLOC_V, 0xdead_beef_0000_0000 | seed as u64);
-                cfg32(
-                    c,
-                    CFG_F12_GARBAGE,
-                    0x3f80_0000 ^ seed.wrapping_mul(0x0101_0101),
-                );
-                cfg32(
-                    c,
-                    CFG_F13_GARBAGE,
-                    0xbf80_0000 ^ seed.wrapping_mul(0x0101_0101),
-                );
-                cfg32(c, CFG_UNWIND, if seed % 7 == 0 { CSPLINE_ALLOC } else { 0 });
-                c.bus.write32(spline_base, 0xffff_fffe);
-                c.bus.write32(spline_base + 4, 0);
-                c.bus.write32(spline_base + 8, 0);
-                c.bus.write32(data + 0x10, 0);
-                let starts = [
-                    0x0000_0000u32,
-                    0x3f80_0000,
-                    0xbf00_0000,
-                    0x7f7f_ffff,
-                    0x8000_0000,
-                ];
-                let ends = [
-                    0x4000_0000u32,
-                    0xc040_0000,
-                    0x0000_0000,
-                    0xff7f_ffff,
-                    0x3f00_0000,
-                ];
-                c.g[A0][0] = spline;
-                c.g[A1][0] = count;
-                c.f[12] = starts[seed as usize % starts.len()];
-                c.f[13] = ends[(seed as usize / 2) % ends.len()];
-                c.pc = 0x0031_d738;
-            },
-        );
+        fakes::boundary(new_init_with_start_slope, 40, &|c, seed| {
+            base(c, seed, 0x0031_d738);
+            let spline_base = F + 0x1000;
+            let data = F + 0x2000;
+            let mut spline = spline_base as u64;
+            if seed % 4 == 0 {
+                spline |= 0xdead_beef_0000_0000;
+            }
+            let mut count = (seed as u64 % 7) + 1;
+            if seed % 5 == 0 {
+                count = 0;
+            }
+            if seed % 3 == 0 {
+                count |= 0xdead_beef_0000_0000;
+            }
+            cfg64(
+                c,
+                CFG_ALLOC_FLAGS,
+                (0x1234_5600u64 + seed as u64 * 4) | if seed % 2 == 0 { 0x8000_0000 } else { 0 },
+            );
+            cfg64(c, CFG_ALLOC_DATA, data as u64);
+            cfg64(c, CFG_ALLOC_V, 0xdead_beef_0000_0000 | seed as u64);
+            cfg32(
+                c,
+                CFG_F12_GARBAGE,
+                0x3f80_0000 ^ seed.wrapping_mul(0x0101_0101),
+            );
+            cfg32(
+                c,
+                CFG_F13_GARBAGE,
+                0xbf80_0000 ^ seed.wrapping_mul(0x0101_0101),
+            );
+            cfg32(c, CFG_UNWIND, if seed % 7 == 0 { CSPLINE_ALLOC } else { 0 });
+            c.bus.write32(spline_base, 0xffff_fffe);
+            c.bus.write32(spline_base + 4, 0);
+            c.bus.write32(spline_base + 8, 0);
+            c.bus.write32(data + 0x10, 0);
+            let starts = [
+                0x0000_0000u32,
+                0x3f80_0000,
+                0xbf00_0000,
+                0x7f7f_ffff,
+                0x8000_0000,
+            ];
+            let ends = [
+                0x4000_0000u32,
+                0xc040_0000,
+                0x0000_0000,
+                0xff7f_ffff,
+                0x3f00_0000,
+            ];
+            c.g[A0][0] = spline;
+            c.g[A1][0] = count;
+            c.f[12] = starts[seed as usize % starts.len()];
+            c.f[13] = ends[(seed as usize / 2) % ends.len()];
+            c.pc = 0x0031_d738;
+        });
     }
 
     // --- cCSICubicSpline_SampleRange (0x0031e0e0). ---------------------------------------------
@@ -2144,17 +1998,12 @@ mod tests {
     // with f12 = t (including 0.01 step range); f13 is carried untouched; last callee's whole v0
     // is returned; unwind at Evaluate. Fixture keeps positive steps and bounded ranges.
 
-    pair!(
-        old_sample_range,
-        new_sample_range,
-        ssx3_ee::s10::f_0031e0e0__generated,
-        a_c_csi_cubic_spline_sample_range
-    );
+    pair!(new_sample_range, a_c_csi_cubic_spline_sample_range);
 
     #[test]
     fn c_csi_cubic_spline_sample_range_boundary() {
         install();
-        fakes::boundary(old_sample_range, new_sample_range, 80, &|c, seed| {
+        fakes::boundary(new_sample_range, 80, &|c, seed| {
             base(c, seed, 0x0031_e0e0);
             let this_base = F + 0x1000;
             let data = F + 0x2000;

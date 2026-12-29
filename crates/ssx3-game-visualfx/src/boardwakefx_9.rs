@@ -708,7 +708,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
     use crate::fx_buffers::WakeLines;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -770,11 +769,7 @@ mod tests {
 
     fn fake_noise(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_noise),
-                ssx3_ee::s09::f_002d1928__generated,
-            );
+            return fall_back(c, prev_cell(fake_noise));
         }
         if c.bus.read32(CFG + CFG_NOISE_UNWIND) != 0 {
             c.pc = 0xdead_0000;
@@ -788,22 +783,14 @@ mod tests {
     fn arm_noise(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1928),
-                fake_noise,
-                prev_cell(fake_noise),
-            );
+            hook(0x002d_1928, fake_noise, prev_cell(fake_noise));
         });
         put32(c, GATE, MAGIC);
     }
 
     fn fake_draw_rotated(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_rotated),
-                ssx3_ee::s12::f_003781a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_rotated));
         }
         c.bus.write64(JOURNAL, c.g[T2][0]);
         let mut off = 8u32;
@@ -826,11 +813,7 @@ mod tests {
     fn arm_draw_flare(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003781A0),
-                fake_draw_rotated,
-                prev_cell(fake_draw_rotated),
-            );
+            hook(0x0037_81a0, fake_draw_rotated, prev_cell(fake_draw_rotated));
         });
         put32(c, GATE, MAGIC);
     }
@@ -842,10 +825,6 @@ mod tests {
     // (length 0) and nonzero; edge width/alpha/noise values; heads 0..3; high halves in both
     // pointer arguments. Not reached: the loop back-edge event delivery (no fixture makes an
     // event due: native code charges no cycles and the old body stays far below the budget).
-
-    fn old_build_trail(c: &mut Cpu) {
-        ssx3_ee::s09::f_002ddd30__generated(c);
-    }
 
     fn new_build_trail(c: &mut Cpu) {
         a_board_wake_fx_build_trail(c);
@@ -867,24 +846,16 @@ mod tests {
     }
 
     fn build_trail_boundary(typed: fn(&mut Cpu)) {
-        fakes::boundary(old_build_trail, typed, 96, &build_trail_setup);
+        fakes::boundary(typed, 96, &build_trail_setup);
     }
 
-    /// The VU0 registers (VF0..VF31, ACC, Q and the integer registers; not the MAC/status/clip
-    /// flags) the adapter leaves against the old body's, over the boundary fixtures. Without the
-    /// oracle the typed side's whole outcome is checked against its recorded digest.
+    /// The adapter over the boundary fixtures: its whole outcome (the VU0 registers included)
+    /// is checked against its recorded digest.
     #[test]
     fn board_wake_fx_build_trail_vu0_residue() {
-        let replay = crate::difftest::vectors::replay();
         for seed in 0..crate::difftest::seed_count(96) {
-            let r = crate::difftest::compare(old_build_trail, new_build_trail, &|c| {
-                build_trail_setup(c, seed)
-            });
-            let hard: Vec<&String> = r
-                .hard
-                .iter()
-                .filter(|m| replay || m.starts_with("vf") || m.starts_with("vu0"))
-                .collect();
+            let r = crate::difftest::compare(new_build_trail, &|c| build_trail_setup(c, seed));
+            let hard: Vec<&String> = r.hard.iter().collect();
             assert!(hard.is_empty(), "seed {seed}: {hard:#?}");
         }
     }
@@ -979,10 +950,6 @@ mod tests {
     // positive and negative renderer slot delta; DrawRotatedSprites returning and unwinding;
     // high halves in both arguments. The one-call stack buffers are journalled by the fake.
 
-    fn old_draw_flare(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e2868__generated(c);
-    }
-
     fn new_draw_flare(c: &mut Cpu) {
         a_lens_fx_draw_flare_quad(c);
     }
@@ -1001,7 +968,7 @@ mod tests {
     }
 
     fn draw_flare_quad_boundary(typed: fn(&mut Cpu)) {
-        fakes::boundary(old_draw_flare, typed, 128, &|c, seed| {
+        fakes::boundary(typed, 128, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002e_2868, 0);
             c.pc = 0x002e_2868;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1123,11 +1090,7 @@ mod tests {
 
     fn fake_spawn_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spawn_at),
-                ssx3_ee::s12::f_003717c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spawn_at));
         }
         c.bus.write64(E_LOG, c.g[A0][0]);
         c.bus.write64(E_LOG + 0x08, c.g[T0][0]);
@@ -1153,11 +1116,7 @@ mod tests {
 
     fn fake_get_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_velocity),
-                ssx3_ee::s01::f_00140910__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_velocity));
         }
         let n = c.bus.read32(E_CTL + E_CTL_CALLS);
         put32(c, E_CTL + E_CTL_CALLS, n + 1);
@@ -1180,37 +1139,16 @@ mod tests {
     /// The real scatter, folded: its calls and its subtree stay out of the old side's trace.
     fn fake_scatter_fold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_scatter_fold),
-                ssx3_ee::s09::f_002de398__generated,
-            );
+            return fall_back(c, prev_cell(fake_scatter_fold));
         }
-        fakes::fold(c, ssx3_ee::s09::f_002de398__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn arm_emitter8(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
-            fake_spawn_at,
-            prev_cell(fake_spawn_at),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140910),
-            fake_get_velocity,
-            prev_cell(fake_get_velocity),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DE398),
-            fake_scatter_fold,
-            prev_cell(fake_scatter_fold),
-        );
+        hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
+        hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
+        hook(0x002d_e398, fake_scatter_fold, prev_cell(fake_scatter_fold));
         put32(c, GATE, MAGIC);
-    }
-
-    fn old_emitter8(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e1f70__generated(c);
     }
 
     fn new_emitter8(c: &mut Cpu) {
@@ -1219,7 +1157,7 @@ mod tests {
 
     #[test]
     fn dynamic_spray_fx_update_emitter8_boundary() {
-        fakes::boundary(old_emitter8, new_emitter8, 288, &|c, seed| {
+        fakes::boundary(new_emitter8, 288, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002e_1f70, 0);
             c.pc = 0x002e_1f70;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

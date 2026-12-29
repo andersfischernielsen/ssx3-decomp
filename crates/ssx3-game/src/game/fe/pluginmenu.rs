@@ -417,10 +417,10 @@ pub fn install() {
 
 /// Wrap the function in a slot: what it held (the hand-written port) is what `prev` calls.
 fn chain(addr: u32, f: GuestFn, prev: &Prev) {
-    let was = ssx3_ee::get_override(addr).expect("plugin menu: no function to wrap");
+    let was = ssx3_game_base::ports::get(addr).expect("plugin menu: no function to wrap");
     prev.set_for_host(was);
     assert!(
-        ssx3_ee::set_override(addr, f),
+        ssx3_game_base::ports::set(addr, f),
         "plugin menu: {addr:#x} has no override slot"
     );
 }
@@ -1260,7 +1260,6 @@ mod tests {
             return crate::difftest::fakes::fall_back(
                 c,
                 crate::difftest::fakes::prev_cell(fake_async_load_into),
-                ssx3_ee::s14::f_003df748__generated,
             );
         }
         let entry = c.g[A0][0] as u32;
@@ -1276,7 +1275,6 @@ mod tests {
             return crate::difftest::fakes::fall_back(
                 c,
                 crate::difftest::fakes::prev_cell(fake_new_buffer),
-                ssx3_ee::s10::f_00317e30__generated,
             );
         }
         c.g[V0][0] = 0x0180_0000;
@@ -1286,15 +1284,11 @@ mod tests {
     fn hook_loader() {
         use crate::difftest::fakes::{hook, prev_cell};
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF748),
+            0x003d_f748,
             fake_async_load_into,
             prev_cell(fake_async_load_into),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_new_buffer,
-            prev_cell(fake_new_buffer),
-        );
+        hook(0x0031_7e30, fake_new_buffer, prev_cell(fake_new_buffer));
     }
 
     #[test]

@@ -977,13 +977,11 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{adopt_stale, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use ssx3_game_base::race::{Rider, RiderMetrix};
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::WScriptCacheEntry;
-    use std::ptr::addr_of_mut;
 
     const GP_WORLD: u32 = 0x16c8;
 
@@ -1116,12 +1114,6 @@ mod tests {
         c.g[A1][0] = high | id as u64;
     }
 
-    fn old_create(c: &mut Cpu) {
-        ssx3_ee::s06::f_00230430__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_create(c: &mut Cpu) {
         a_game_module_create_section_script_table(c);
         let v = c.g[V0][0];
@@ -1137,9 +1129,7 @@ mod tests {
     fn game_module_create_section_script_table_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_5_CREATE_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
-            fakes::boundary(old_create, new_create, 224, &|c, seed| {
-                setup_create(c, seed)
-            });
+            fakes::boundary(new_create, 224, &|c, seed| setup_create(c, seed));
             return;
         }
         in_child(
@@ -1206,12 +1196,6 @@ mod tests {
         c.g[A0][0] = sx(ENTER_SELF);
     }
 
-    fn old_enter(c: &mut Cpu) {
-        ssx3_ee::s06::f_00230050__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_enter(c: &mut Cpu) {
         a_game_module_enter(c);
         let v = c.g[V0][0];
@@ -1225,7 +1209,7 @@ mod tests {
     fn game_module_enter_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_5_ENTER_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
-            fakes::boundary(old_enter, new_enter, 64, &|c, seed| setup_enter(c, seed));
+            fakes::boundary(new_enter, 64, &|c, seed| setup_enter(c, seed));
             return;
         }
         in_child("game_module_enter_boundary", CHILD_ENV);
@@ -1237,12 +1221,12 @@ mod tests {
         FnEntry {
             start: 0x0023_70a0,
             end: 0x0023_7140,
-            f: ssx3_ee::s06::f_002370a0,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_70a0)),
         },
         FnEntry {
             start: 0x0024_2518,
             end: 0x0024_253c,
-            f: ssx3_ee::s06::f_00242518,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0024_2518)),
         },
     ];
 
@@ -1298,11 +1282,7 @@ mod tests {
 
     fn fake_input_sync_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_input_sync_dtor),
-                ssx3_ee::s06::f_002370a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_input_sync_dtor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1310,11 +1290,7 @@ mod tests {
 
     fn fake_occlusion_man_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_occlusion_man_dtor),
-                ssx3_ee::s06::f_00242518__generated,
-            );
+            return fall_back(c, prev_cell(fake_occlusion_man_dtor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1324,12 +1300,12 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002370A0),
+                0x0023_70a0,
                 fake_input_sync_dtor,
                 prev_cell(fake_input_sync_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00242518),
+                0x0024_2518,
                 fake_occlusion_man_dtor,
                 prev_cell(fake_occlusion_man_dtor),
             );
@@ -1524,12 +1500,6 @@ mod tests {
         c.next_event = if seed & 8 != 0 { 0 } else { c.next_event };
     }
 
-    fn old_unload(c: &mut Cpu) {
-        ssx3_ee::s06::f_0022fa98__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_unload(c: &mut Cpu) {
         a_game_module_unload(c);
         let v = c.g[V0][0];
@@ -1549,7 +1519,6 @@ mod tests {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_5_UNLOAD_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
             fakes::boundary_mapped(
-                old_unload,
                 new_unload,
                 64,
                 &|c, seed| setup_unload(c, seed),
@@ -1594,12 +1563,6 @@ mod tests {
         c.g[A0][0] = sx(C_GAME);
     }
 
-    fn old_cancel(c: &mut Cpu) {
-        ssx3_ee::s06::f_00231280__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_cancel(c: &mut Cpu) {
         a_game_module_cancel_overlay_state(c);
         let v = c.g[V0][0];
@@ -1614,7 +1577,7 @@ mod tests {
     fn game_module_cancel_overlay_state_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_5_CANCEL_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
-            fakes::boundary(old_cancel, new_cancel, 64, &|c, seed| setup_cancel(c, seed));
+            fakes::boundary(new_cancel, 64, &|c, seed| setup_cancel(c, seed));
             return;
         }
         in_child("game_module_cancel_overlay_state_boundary", CHILD_ENV);
@@ -1643,11 +1606,7 @@ mod tests {
 
     fn fake_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_named),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_named));
         }
         let p = c.bus.read32(L_NEXT);
         c.bus.write32(L_NEXT, p.wrapping_add(0x80));
@@ -1658,7 +1617,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s10::f_00317e98__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1667,11 +1626,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1687,11 +1642,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strlen),
-                ssx3_ee::s15::f_00416810__generated,
-            );
+            return fall_back(c, prev_cell(fake_strlen));
         }
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
@@ -1706,11 +1657,7 @@ mod tests {
     /// `func_00144BC0(iface)`: the race record.
     fn fake_race_record(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_race_record),
-                ssx3_ee::s01::f_00144bc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_race_record));
         }
         c.g[V0][0] = L_REC as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1720,11 +1667,7 @@ mod tests {
     /// `func_0022D278(sectionMan, id)`: not loaded for the first `L_LIMIT` queries.
     fn fake_section_loaded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_section_loaded),
-                ssx3_ee::s05::f_0022d278__generated,
-            );
+            return fall_back(c, prev_cell(fake_section_loaded));
         }
         let n = c.bus.read32(L_CNT);
         c.bus.write32(L_CNT, n.wrapping_add(1));
@@ -1736,33 +1679,13 @@ mod tests {
     fn arm_load(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7e30, fake_alloc_named, prev_cell(fake_alloc_named));
+            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x0014_4bc0, fake_race_record, prev_cell(fake_race_record));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_alloc_named,
-                prev_cell(fake_alloc_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BC0),
-                fake_race_record,
-                prev_cell(fake_race_record),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D278),
+                0x0022_d278,
                 fake_section_loaded,
                 prev_cell(fake_section_loaded),
             );
@@ -1798,7 +1721,7 @@ mod tests {
                     0x0041_605c,
                     0x0041_6810,
                 ];
-                ssx3_ee::FUNCTIONS
+                ssx3_game_base::ports::ranges()
                     .iter()
                     .filter(|e| REAL.contains(&e.start))
                     .copied()
@@ -1883,10 +1806,6 @@ mod tests {
         c.g[A0][0] = sx(L_SELF);
     }
 
-    fn old_load(c: &mut Cpu) {
-        ssx3_ee::s06::f_0022f6b0__generated(c);
-    }
-
     fn new_load(c: &mut Cpu) {
         a_game_module_load_world(c);
     }
@@ -1900,17 +1819,9 @@ mod tests {
     fn game_module_load_world_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_5_LOAD_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
-            fakes::boundary_mapped(
-                old_load,
-                new_load,
-                36,
-                &|c, seed| setup_load(c, seed),
-                load_map,
-                &[],
-            );
+            fakes::boundary_mapped(new_load, 36, &|c, seed| setup_load(c, seed), load_map, &[]);
             // And with each call in turn not coming back, those inside the strings too.
             fakes::boundary_mapped_unwinding(
-                old_load,
                 new_load,
                 1164,
                 97,
@@ -1940,7 +1851,7 @@ mod tests {
     #[test]
     fn game_module_enter_unwinds() {
         fakes::in_child(module_path!(), "game_module_enter_unwinds", || {
-            fakes::boundary_unwinding(old_enter, new_enter, 100, &|c, seed| {
+            fakes::boundary_unwinding(new_enter, 100, &|c, seed| {
                 c.pc = 0x0023_0050;
                 let mut r = fakes::machine(c, seed, 0x23_0050, 9);
                 no_callees();

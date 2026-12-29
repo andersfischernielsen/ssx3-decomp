@@ -513,9 +513,7 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     const TEXTURE_SIZE: u32 = TextureElement::STRIDE;
     const TEXTURE_HASH: u32 = 0x1c;
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f070;
@@ -598,7 +596,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -608,7 +606,7 @@ mod tests {
     fake!(
         fake_list_count,
         PREV_LIST_COUNT,
-        ee::s13::f_003979c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, LIST_COUNT, 1);
             assert_eq!(args[0], sx(SELF + MENU_ITEMS));
@@ -626,7 +624,7 @@ mod tests {
     fake!(
         fake_show,
         PREV_SHOW,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SHOW, 8);
             if c.bus.read32(FLAGS) & MUTATE_ICONS != 0 {
@@ -673,7 +671,7 @@ mod tests {
     fake!(
         fake_string,
         PREV_STRING,
-        ee::s13::f_003a0c50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SET_STRING, 8);
             assert_eq!(args[1], EMPTY_STRING);
@@ -687,7 +685,7 @@ mod tests {
     fake!(
         fake_hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, HASH, 8);
             assert!([DISABLE_KEY, ENABLE_KEY, BUY_KEY].contains(&args[0]));
@@ -704,7 +702,7 @@ mod tests {
     fake!(
         fake_text_id,
         PREV_TEXT_ID,
-        ee::s13::f_003a1000__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SET_TEXT_ID, 8);
             c.bus.write64(args[0] as u32 + WIDGET_COLOR, args[1]);
@@ -717,7 +715,7 @@ mod tests {
     fake!(
         fake_price,
         PREV_PRICE,
-        ee::s03::f_00198ae8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SONG_PRICE, 2);
             c.g[V0][0] = c.bus.read64(PRICE_ANSWER);
@@ -733,7 +731,7 @@ mod tests {
     fake!(
         fake_set_playlist,
         PREV_SET_PLAYLIST,
-        ee::s08::f_002b4070__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SET_PLAYLIST, 8);
             if c.bus.read32(FLAGS) & MUTATE_MODE != 0 {
@@ -747,7 +745,7 @@ mod tests {
     fake!(
         fake_be,
         PREV_BE,
-        ee::s01::f_0014dc80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, BE_GET, 0);
             c.g[V0][0] = 0x1234_5678_8123_4567;
@@ -757,7 +755,7 @@ mod tests {
     fake!(
         fake_interface,
         PREV_INTERFACE,
-        ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, BE_INTERFACE, 8);
             assert_eq!(args[1], 4);
@@ -776,7 +774,7 @@ mod tests {
     fake!(
         fake_set_channel,
         PREV_SET_CHANNEL,
-        ee::s07::f_00287558__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SET_CHANNEL_ENABLED, 8);
             if c.bus.read32(FLAGS) & MUTATE_MODE != 0 {
@@ -789,7 +787,7 @@ mod tests {
     fake!(
         fake_in_game,
         PREV_IN_GAME,
-        ee::s07::f_0028b1b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, IS_IN_GAME, 0);
             c.g[V0][0] = c.bus.read64(IN_GAME_ANSWER);
@@ -803,7 +801,7 @@ mod tests {
     fake!(
         fake_tag,
         PREV_TAG,
-        ee::s08::f_002b49e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SONG_TAG, 1);
             c.g[V0][0] = c.bus.read64(TAG_ANSWER);
@@ -816,7 +814,7 @@ mod tests {
     fake!(
         fake_current,
         PREV_CURRENT,
-        ee::s08::f_002b4af0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CURRENT_SONG_ENABLED, 1);
             c.g[V0][0] = c.bus.read64(CURRENT_ANSWER);
@@ -826,7 +824,7 @@ mod tests {
     fake!(
         fake_select,
         PREV_SELECT,
-        ee::s07::f_0028d488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SELECT_SONG, 1);
             c.bus.write32(AUDIO + AUDIO_FADE_STATE, 0x7654_3210);
@@ -836,7 +834,7 @@ mod tests {
     fake!(
         fake_play,
         PREV_PLAY,
-        ee::s07::f_0028cf98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, PLAY_MUSIC, 5);
             assert_eq!(args[4], 0);
@@ -846,7 +844,7 @@ mod tests {
     fake!(
         fake_get_volume,
         PREV_GET_VOLUME,
-        ee::s07::f_00287920__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, GET_CHANNEL_VOLUME, 8);
             assert_eq!(args[1], 1);
@@ -861,7 +859,7 @@ mod tests {
     fake!(
         fake_set_volume,
         PREV_SET_VOLUME,
-        ee::s07::f_00287700__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SET_CHANNEL_VOLUME, 8);
             assert_eq!(args[1], 2);
@@ -875,7 +873,7 @@ mod tests {
     fake!(
         fake_clear,
         PREV_CLEAR,
-        ee::s08::f_002b3eb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CLEAR_PLAYLIST, 8);
             if c.bus.read32(FLAGS) & MUTATE_CLEAR != 0 {
@@ -889,7 +887,7 @@ mod tests {
     fake!(
         fake_enable,
         PREV_ENABLE,
-        ee::s08::f_002b3fe8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, ENABLE_SONG, 8);
             assert!((args[1] as i64) >= 0 && args[1] < 66);
@@ -908,7 +906,7 @@ mod tests {
     fake!(
         fake_empty,
         PREV_EMPTY,
-        ee::s08::f_002b4060__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, EMPTY_PLAYLIST_HOOK, 8);
         }
@@ -932,19 +930,15 @@ mod tests {
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(UNWIND_AT, u32::MAX);
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003A4A88),
-            fake_show,
-            &PREV_SHOW,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003979C0),
-            fake_list_count,
-            &PREV_LIST_COUNT,
-        );
+        fakes::hook(0x003a_4a88, fake_show, &PREV_SHOW);
+        fakes::hook(0x0039_79c0, fake_list_count, &PREV_LIST_COUNT);
         macro_rules! hook {
             ($slot:path, $fake:ident, $previous:ident) => {
-                fakes::hook(addr_of_mut!($slot), $fake, &$previous);
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    &$previous,
+                );
             };
         }
         hook!(ee::s13::OVERRIDE_003A0C50, fake_string, PREV_STRING);
@@ -1003,11 +997,6 @@ mod tests {
         c.bus.write32(BASE + 0x12c, c.f[15]);
     }
 
-    fn old_sort(c: &mut Cpu) {
-        ee::s02::f_00197ad8__generated(c);
-        leaf_passthrough(c);
-    }
-
     fn new_sort(c: &mut Cpu) {
         sort_adapter(c);
         leaf_passthrough(c);
@@ -1018,7 +1007,6 @@ mod tests {
     #[test]
     fn sort_song_list_boundary() {
         fakes::boundary_mapped(
-            old_sort,
             new_sort,
             32,
             &|c, seed| {
@@ -1034,10 +1022,6 @@ mod tests {
         );
     }
 
-    fn old_icons(c: &mut Cpu) {
-        outcome(c, ee::s02::f_00197ca0__generated);
-    }
-
     fn new_icons(c: &mut Cpu) {
         outcome(c, icons_adapter);
     }
@@ -1046,7 +1030,7 @@ mod tests {
     // negative/wrapping indices, callback mutations and every full-list unwind.
     #[test]
     fn update_song_icons_boundary() {
-        fakes::boundary(old_icons, new_icons, 48, &|c, seed| {
+        fakes::boundary(new_icons, 48, &|c, seed| {
             setup(c, seed, 0x0019_7ca0);
             let (first, count) = if seed >= 16 {
                 (0, 8)
@@ -1083,10 +1067,6 @@ mod tests {
                 c.bus.write32(UNWIND_AT, seed - 16);
             }
         });
-    }
-
-    fn old_buttons(c: &mut Cpu) {
-        outcome(c, ee::s03::f_00198340__generated);
     }
 
     fn new_buttons(c: &mut Cpu) {
@@ -1201,11 +1181,7 @@ mod tests {
     // callback object/mask/credit mutations and every call-site unwind.
     #[test]
     fn update_buttons_boundary() {
-        fakes::boundary(old_buttons, new_buttons, 78, &setup_buttons);
-    }
-
-    fn old_mode(c: &mut Cpu) {
-        outcome(c, ee::s07::f_0028bf78__generated);
+        fakes::boundary(new_buttons, 78, &setup_buttons);
     }
 
     fn new_mode(c: &mut Cpu) {
@@ -1321,7 +1297,7 @@ mod tests {
     // live config/playlist/active mutations; all four call-chain unwind sets.
     #[test]
     fn set_music_mode_boundary() {
-        fakes::boundary(old_mode, new_mode, 112, &setup_mode);
+        fakes::boundary(new_mode, 112, &setup_mode);
     }
 
     fn texture_result(c: &mut Cpu, body: GuestFn) {
@@ -1330,10 +1306,6 @@ mod tests {
         // a3 is untouched by this leaf, including on loop and early exits.
         c.bus.write64(UNTOUCHED, c.g[A3][0]);
         leaf_passthrough(c);
-    }
-
-    fn old_texture(c: &mut Cpu) {
-        texture_result(c, ee::s13::f_00398380__generated);
     }
 
     fn new_texture(c: &mut Cpu) {
@@ -1345,7 +1317,6 @@ mod tests {
     #[test]
     fn texture_set_find_boundary() {
         fakes::boundary_mapped(
-            old_texture,
             new_texture,
             32,
             &|c, seed| {
@@ -1383,10 +1354,6 @@ mod tests {
         );
     }
 
-    fn old_scroll(c: &mut Cpu) {
-        outcome(c, ee::s13::f_0039b760__generated);
-    }
-
     fn new_scroll(c: &mut Cpu) {
         outcome(c, scroll_adapter);
     }
@@ -1395,7 +1362,7 @@ mod tests {
     // of every touched field and an unwind before either post-call byte store.
     #[test]
     fn reset_scroll_boundary() {
-        fakes::boundary(old_scroll, new_scroll, 24, &|c, seed| {
+        fakes::boundary(new_scroll, 24, &|c, seed| {
             setup(c, seed, 0x0039_b760);
             c.g[A1][0] = [0, 1, 0xff, 0x100, u64::MAX, 0x1234_5678_8000_0081][seed as usize % 6];
             c.bus
@@ -1415,10 +1382,6 @@ mod tests {
         });
     }
 
-    fn old_channel(c: &mut Cpu) {
-        outcome(c, ee::s07::f_00287558__generated);
-    }
-
     fn new_channel(c: &mut Cpu) {
         outcome(c, channel_adapter);
     }
@@ -1428,7 +1391,7 @@ mod tests {
     // and both getter/setter unwinds. The entire passthrough ABI is journaled.
     #[test]
     fn set_music_channel_enabled_boundary() {
-        fakes::boundary(old_channel, new_channel, 48, &|c, seed| {
+        fakes::boundary(new_channel, 48, &|c, seed| {
             setup(c, seed, 0x0028_7558);
             c.g[A0][0] = wide(seed, AUDIO);
             c.g[A1][0] = [0, 1, 0x1234_5678_0000_0000, u64::MAX][seed as usize % 4];
@@ -1464,10 +1427,6 @@ mod tests {
         });
     }
 
-    fn old_playlist(c: &mut Cpu) {
-        outcome(c, ee::s08::f_002b4070__generated);
-    }
-
     fn new_playlist(c: &mut Cpu) {
         outcome(c, playlist_adapter);
     }
@@ -1477,7 +1436,7 @@ mod tests {
     // every call of a four-song list, including its empty-playlist hook.
     #[test]
     fn set_playlist_mask_boundary() {
-        fakes::boundary(old_playlist, new_playlist, 48, &|c, seed| {
+        fakes::boundary(new_playlist, 48, &|c, seed| {
             setup(c, seed, 0x002b_4070);
             c.g[A0][0] = wide(seed, AUDIO + AUDIO_PLAYER);
             c.g[A1][0] =

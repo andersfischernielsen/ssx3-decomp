@@ -405,26 +405,14 @@ mod tests {
     const LOAD_TRIGGERS: u32 = 8;
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-            fake_sincos,
-            prev_cell(fake_sincos),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C170),
-            fake_load_file,
-            prev_cell(fake_load_file),
-        );
+        hook(0x0031_be50, fake_sincos, prev_cell(fake_sincos));
+        hook(0x0016_c170, fake_load_file, prev_cell(fake_load_file));
         c.bus.write32(GATE, MAGIC);
     }
 
     fn fake_sincos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sincos),
-                ssx3_ee::s10::f_0031be50__generated,
-            );
+            return fall_back(c, prev_cell(fake_sincos));
         }
         let x = FpuF32(c.f[12]);
         let sp = c.g[A0][0] as u32;
@@ -437,11 +425,7 @@ mod tests {
 
     fn fake_load_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_load_file),
-                ssx3_ee::s02::f_0016c170__generated,
-            );
+            return fall_back(c, prev_cell(fake_load_file));
         }
         c.g[V0][0] = c.bus.read64(LOAD_ERR);
         c.pc = c.g[RA][0] as u32;
@@ -567,7 +551,6 @@ mod tests {
     #[test]
     fn camera_box_bound_obj_clamp_point_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_0016f068__generated,
             a_camera_box_bound_obj_clamp_point,
             SEEDS,
             &|c, seed| {
@@ -583,12 +566,6 @@ mod tests {
         );
     }
 
-    fn old_load(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016cdc8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(LOAD_RES, v);
-    }
-
     fn typed_load(c: &mut Cpu) {
         a_camera_trigger_man_load(c);
         let v = c.g[V0][0];
@@ -600,7 +577,7 @@ mod tests {
     /// entering it; the loop continuing and exiting. Unreached: none.
     #[test]
     fn camera_trigger_man_load_boundary() {
-        fakes::boundary(old_load, typed_load, SEEDS, &|c, seed| {
+        fakes::boundary(typed_load, SEEDS, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x5e32_001c_0002, 0);
             c.pc = 0x0016_cdc8;
             arm(c);

@@ -93,7 +93,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `bestate`).
     const GATE: u32 = DATA + 0x3280;
@@ -129,10 +128,6 @@ mod tests {
     // Leaf, straight line (no branches, no calls): loads each of the ten singleton pointers
     // and clears its `bIsActive` word, with distinct and aliased singletons.
 
-    fn old_exit(c: &mut Cpu) {
-        ssx3_ee::s01::f_00153200__generated(c);
-    }
-
     fn new_exit(c: &mut Cpu) {
         a_be_race_state_on_exit(c);
     }
@@ -140,7 +135,6 @@ mod tests {
     #[test]
     fn be_race_state_on_exit_boundary() {
         fakes::boundary_mapped(
-            old_exit,
             new_exit,
             32,
             &|c, seed| {
@@ -158,10 +152,6 @@ mod tests {
     // Leaf, straight line (no branches, no calls): loads each of the eight singleton pointers
     // and sets its `bIsActive` word to 1, with distinct and aliased singletons.
 
-    fn old_enter(c: &mut Cpu) {
-        ssx3_ee::s01::f_00153258__generated(c);
-    }
-
     fn new_enter(c: &mut Cpu) {
         a_be_race_state_on_enter(c);
     }
@@ -169,7 +159,6 @@ mod tests {
     #[test]
     fn be_race_state_on_enter_boundary() {
         fakes::boundary_mapped(
-            old_enter,
             new_enter,
             32,
             &|c, seed| {

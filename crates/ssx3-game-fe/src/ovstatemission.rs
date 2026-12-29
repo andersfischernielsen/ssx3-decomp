@@ -355,7 +355,6 @@ mod tests {
     use crate::difftest::fakes;
     use crate::difftest::{self, DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f018;
@@ -584,13 +583,13 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$prev, $generated);
+                        return fakes::fall_back(c, &$prev);
                     }
                     fake(c, $target);
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $name, &$prev);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$prev);)*
             }
         };
     }
@@ -600,147 +599,147 @@ mod tests {
             hash,
             PREV_HASH,
             ssx3_ee::s10::OVERRIDE_00317670,
-            ssx3_ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STR_HASH
         ),
         (
             create_screen,
             PREV_CREATE,
             ssx3_ee::s13::OVERRIDE_00397CC0,
-            ssx3_ee::s13::f_00397cc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             CREATE_SCREEN
         ),
         (
             start_frame,
             PREV_START,
             ssx3_ee::s13::OVERRIDE_0039C870,
-            ssx3_ee::s13::f_0039c870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             START_FRAME
         ),
         (
             find_object,
             PREV_FIND,
             ssx3_ee::s13::OVERRIDE_0039D860,
-            ssx3_ee::s13::f_0039d860__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FIND_OBJECT
         ),
         (
             selected_data,
             PREV_SELECTED,
             ssx3_ee::s13::OVERRIDE_0039A708,
-            ssx3_ee::s13::f_0039a708__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SELECTED_DATA
         ),
         (
             lookup_frame,
             PREV_LOOKUP,
             ssx3_ee::s13::OVERRIDE_0039C778,
-            ssx3_ee::s13::f_0039c778__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LOOKUP_FRAME
         ),
         (
             base_activate,
             PREV_ACTIVATE,
             ssx3_ee::s13::OVERRIDE_0039E4C0,
-            ssx3_ee::s13::f_0039e4c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             BASE_ACTIVATE
         ),
         (
             push_state,
             PREV_PUSH,
             ssx3_ee::s13::OVERRIDE_0039F400,
-            ssx3_ee::s13::f_0039f400__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PUSH_STATE
         ),
         (
             empty_init,
             PREV_EMPTY_INIT,
             ssx3_ee::s03::OVERRIDE_001A34A0,
-            ssx3_ee::s03::f_001a34a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             EMPTY_INIT_HOOK
         ),
         (
             empty,
             PREV_EMPTY,
             ssx3_ee::s03::OVERRIDE_001A34A8,
-            ssx3_ee::s03::f_001a34a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             EMPTY_HOOK
         ),
         (
             path_exists,
             PREV_EXISTS,
             ssx3_ee::s10::OVERRIDE_00317F38,
-            ssx3_ee::s10::f_00317f38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PATH_EXISTS
         ),
         (
             mount,
             PREV_MOUNT,
             ssx3_ee::s14::OVERRIDE_003DED50,
-            ssx3_ee::s14::f_003ded50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MOUNT_ARCHIVE
         ),
         (
             unmount,
             PREV_UNMOUNT,
             ssx3_ee::s14::OVERRIDE_003DEDC0,
-            ssx3_ee::s14::f_003dedc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UNMOUNT_ARCHIVE
         ),
         (
             delete,
             PREV_DELETE,
             ssx3_ee::s10::OVERRIDE_00317E50,
-            ssx3_ee::s10::f_00317e50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             DELETE
         ),
         (
             get_be,
             PREV_BE,
             ssx3_ee::s01::OVERRIDE_0014DC80,
-            ssx3_ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_BE
         ),
         (
             get_interface,
             PREV_INTERFACE,
             ssx3_ee::s01::OVERRIDE_0014DD58,
-            ssx3_ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_INTERFACE
         ),
         (
             get_human,
             PREV_HUMAN,
             ssx3_ee::s01::OVERRIDE_00146E98,
-            ssx3_ee::s01::f_00146e98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_HUMAN_RIDER
         ),
         (
             peak_locked,
             PREV_PEAK,
             ssx3_ee::s01::OVERRIDE_00146008,
-            ssx3_ee::s01::f_00146008__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             IS_PEAK_LOCKED
         ),
         (
             cancel,
             PREV_CANCEL,
             ssx3_ee::s03::OVERRIDE_001A38C0,
-            ssx3_ee::s03::f_001a38c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             CANCEL_FILE
         ),
         (
             next_state,
             PREV_NEXT,
             ssx3_ee::s03::OVERRIDE_001A0830,
-            ssx3_ee::s03::f_001a0830__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FE_NEXT_STATE
         ),
         (
             previous_state,
             PREV_PREVIOUS,
             ssx3_ee::s03::OVERRIDE_001A16C0,
-            ssx3_ee::s03::f_001a16c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FE_PREVIOUS_STATE
         ),
     );
@@ -786,35 +785,21 @@ mod tests {
     // ready-bit preservation and call-unwind prefixes.
     #[test]
     fn on_create_screen_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a3258__generated,
-            on_create_screen_a,
-            64,
-            &|c, seed| {
-                setup(c, seed, 0x001a_3258, 4, 6);
-                c.g[A0][0] = wide(STATE, seed);
-            },
-        );
+        fakes::boundary(on_create_screen_a, 64, &|c, seed| {
+            setup(c, seed, 0x001a_3258, 4, 6);
+            c.g[A0][0] = wide(STATE, seed);
+        });
     }
 
     // Missing widget, missing frame, valid/zero frames and wide low-ffff non-sentinels;
     // previous-state forwarding, live screen replacement and early unwinds.
     #[test]
     fn on_activate_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a3308__generated,
-            on_activate_a,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x001a_3308, 12, 8);
-                c.g[A0][0] = wide(STATE, seed);
-                c.g[A1][0] = wide(FOUND, seed ^ 1);
-            },
-        );
-    }
-
-    fn old_ctor(c: &mut Cpu) {
-        result_wrapper(c, ssx3_ee::s03::f_001a3590__generated);
+        fakes::boundary(on_activate_a, 96, &|c, seed| {
+            setup(c, seed, 0x001a_3308, 12, 8);
+            c.g[A0][0] = wide(STATE, seed);
+            c.g[A1][0] = wide(FOUND, seed ^ 1);
+        });
     }
 
     fn new_ctor(c: &mut Cpu) {
@@ -825,7 +810,7 @@ mod tests {
     // whole-width this return and unwinds at either legacy boundary.
     #[test]
     fn manager_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 36, &|c, seed| {
+        fakes::boundary(new_ctor, 36, &|c, seed| {
             setup(c, seed, 0x001a_3590, 6, 2);
             c.g[A0][0] = wide(MANAGER, seed);
         });
@@ -835,16 +820,11 @@ mod tests {
     // flag words; reload the archive handle after exists, and stop on any unwind.
     #[test]
     fn manager_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a35e8__generated,
-            manager_dtor_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, 0x001a_35e8, 12, 3);
-                c.g[A0][0] = wide(MANAGER, seed);
-                c.g[A1][0] = wide((seed / 3) % 4, seed);
-            },
-        );
+        fakes::boundary(manager_dtor_a, 48, &|c, seed| {
+            setup(c, seed, 0x001a_35e8, 12, 3);
+            c.g[A0][0] = wide(MANAGER, seed);
+            c.g[A1][0] = wide((seed / 3) % 4, seed);
+        });
     }
 
     // Every field in all five records is surrounded by randomized untouched data;
@@ -852,7 +832,6 @@ mod tests {
     #[test]
     fn manager_init_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001a3648__generated,
             manager_init_a,
             32,
             &|c, seed| {
@@ -870,38 +849,32 @@ mod tests {
     // Action 9 covers sentinel and masked frames. Others and null widgets do nothing.
     #[test]
     fn on_widget_action_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a33a0__generated,
-            on_widget_action_a,
-            192,
-            &|c, seed| {
-                let mut r = setup(c, seed, 0x001a_33a0, 48, 5);
-                let actions = [5, 6, 9, 3, 7, 12, 0x1234_5678_0000_0005, u64::MAX];
-                let action = actions[(seed % 8) as usize];
-                let delta = if (seed / 8) & 1 == 0 { -28i16 } else { 36 };
-                c.bus.write16(VTABLE + CUSTOM_NEXT_SLOT * 8, delta as u16);
-                c.bus
-                    .write32(VTABLE + CUSTOM_NEXT_SLOT * 8 + 4, FE_NEXT_STATE);
-                c.bus
-                    .write16(VTABLE + CUSTOM_PREVIOUS_SLOT * 8, (-delta) as u16);
-                c.bus
-                    .write32(VTABLE + CUSTOM_PREVIOUS_SLOT * 8 + 4, FE_PREVIOUS_STATE);
-                c.bus.write32(WIDGET + WIDGET_DATA, r.next_u32());
-                c.g[A0][0] = wide(STATE, seed);
-                c.g[A1][0] = if (seed / 48) % 2 == 0 {
-                    wide(WIDGET, seed ^ 1)
-                } else {
-                    0
-                };
-                c.g[A2][0] = action;
-            },
-        );
+        fakes::boundary(on_widget_action_a, 192, &|c, seed| {
+            let mut r = setup(c, seed, 0x001a_33a0, 48, 5);
+            let actions = [5, 6, 9, 3, 7, 12, 0x1234_5678_0000_0005, u64::MAX];
+            let action = actions[(seed % 8) as usize];
+            let delta = if (seed / 8) & 1 == 0 { -28i16 } else { 36 };
+            c.bus.write16(VTABLE + CUSTOM_NEXT_SLOT * 8, delta as u16);
+            c.bus
+                .write32(VTABLE + CUSTOM_NEXT_SLOT * 8 + 4, FE_NEXT_STATE);
+            c.bus
+                .write16(VTABLE + CUSTOM_PREVIOUS_SLOT * 8, (-delta) as u16);
+            c.bus
+                .write32(VTABLE + CUSTOM_PREVIOUS_SLOT * 8 + 4, FE_PREVIOUS_STATE);
+            c.bus.write32(WIDGET + WIDGET_DATA, r.next_u32());
+            c.g[A0][0] = wide(STATE, seed);
+            c.g[A1][0] = if (seed / 48) % 2 == 0 {
+                wide(WIDGET, seed ^ 1)
+            } else {
+                0
+            };
+            c.g[A2][0] = action;
+        });
     }
 
     #[test]
     fn empty_init_hook_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001a34a0__generated,
             empty_init_hook_a,
             8,
             &|c, seed| {
@@ -915,7 +888,6 @@ mod tests {
     #[test]
     fn empty_hook_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001a34a8__generated,
             empty_hook_a,
             8,
             &|c, seed| {
@@ -926,10 +898,6 @@ mod tests {
         );
     }
 
-    fn old_flags(c: &mut Cpu) {
-        result_wrapper(c, ssx3_ee::s03::f_001a34b8__generated);
-    }
-
     fn new_flags(c: &mut Cpu) {
         result_wrapper(c, get_max_rider_state_flags_a);
     }
@@ -938,7 +906,7 @@ mod tests {
     // negative/wide callee answers, whole-width interface/rider forwarding and unwinds.
     #[test]
     fn get_max_rider_state_flags_boundary() {
-        fakes::boundary(old_flags, new_flags, 120, &|c, seed| {
+        fakes::boundary(new_flags, 120, &|c, seed| {
             setup(c, seed, 0x001a_34b8, 10, 10);
         });
     }
@@ -948,27 +916,21 @@ mod tests {
     // each call can terminate the caller by unwinding.
     #[test]
     fn manager_cancel_all_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a3698__generated,
-            manager_cancel_all_a,
-            60,
-            &|c, seed| {
-                setup(c, seed, 0x001a_3698, 5, 5);
-                for index in 0..ASYNC_SLOT_COUNT {
-                    c.bus.write32(
-                        MANAGER + index * ASYNC_SLOT_SIZE + ASYNC_STATE,
-                        (seed + index) % 5,
-                    );
-                }
-                c.g[A0][0] = wide(MANAGER, seed);
-            },
-        );
+        fakes::boundary(manager_cancel_all_a, 60, &|c, seed| {
+            setup(c, seed, 0x001a_3698, 5, 5);
+            for index in 0..ASYNC_SLOT_COUNT {
+                c.bus.write32(
+                    MANAGER + index * ASYNC_SLOT_SIZE + ASYNC_STATE,
+                    (seed + index) % 5,
+                );
+            }
+            c.g[A0][0] = wide(MANAGER, seed);
+        });
     }
 
     #[test]
     fn on_widget_created_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001a3300__generated,
             on_widget_created_a,
             8,
             &|c, seed| {

@@ -957,18 +957,8 @@ mod tests {
         c.bus.write32(RET, v);
     }
 
-    fn old_has_path(c: &mut Cpu) {
-        ssx3_ee::s00::f_0010bc98__generated(c);
-        store_v0(c);
-    }
-
     fn new_has_path(c: &mut Cpu) {
         a_computer_actor_rider_has_path_event_0f(c);
-        store_v0(c);
-    }
-
-    fn old_aggr(c: &mut Cpu) {
-        ssx3_ee::s00::f_0010c450__generated(c);
         store_v0(c);
     }
 
@@ -979,15 +969,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1264,7 +1247,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1273,7 +1256,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
                 for k in 0..32 {
                     c.bus.write32(CNT + 4 * k, 0);
@@ -1374,7 +1357,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_load_state_boundary() {
         run(
-            ssx3_ee::s00::f_0010a8e8__generated,
             a_computer_actor_rider_load_state,
             0x0010_a8e8,
             300,
@@ -1399,7 +1381,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_think_board_press_boundary() {
         run(
-            ssx3_ee::s00::f_0010ad78__generated,
             a_computer_actor_rider_think_board_press,
             0x0010_ad78,
             1500,
@@ -1436,31 +1417,25 @@ mod tests {
     /// included) below and above the marker's speed minus the margin (2.0), none found.
     #[test]
     fn computer_actor_rider_think_railslide_boundary() {
-        run(
-            ssx3_ee::s00::f_0010aed8__generated,
-            think_railslide_on_used_stack,
-            0x0010_aed8,
-            3000,
-            &|c, r| {
-                arm(c);
-                tables(c, r);
-                fill(c, r, THIS, 0x400);
-                fill(c, r, RIDER, 0x400);
-                fill(c, r, PAD, 4);
-                put32(c, THIS + AI_RIDER, RIDER);
-                rq(c, r, RIDER + R_UP);
-                rq(c, r, RIDER + R_VELOCITY);
-                let state = pick(r, &[3, 4, 0, 1, 2, 5, 0xffff_ffff]);
-                put32(c, RIDER + R_STATE, state);
-                let m = rp(r, &[0.0, 1.0, 5.0, 10.0, -3.0, 2.0, 100.0]);
-                put32(c, THIS + AI_MARKER_DIST, m);
-                let lean = rf(r);
-                put32(c, THIS + AI_LEAN, lean);
-                put_lit(c, LIT_RAIL_DEAD_ZONE, 0.1);
-                put_lit(c, LIT_RAIL_SPEED_MARGIN, 2.0);
-                args(c, &[THIS, PAD]);
-            },
-        );
+        run(think_railslide_on_used_stack, 0x0010_aed8, 3000, &|c, r| {
+            arm(c);
+            tables(c, r);
+            fill(c, r, THIS, 0x400);
+            fill(c, r, RIDER, 0x400);
+            fill(c, r, PAD, 4);
+            put32(c, THIS + AI_RIDER, RIDER);
+            rq(c, r, RIDER + R_UP);
+            rq(c, r, RIDER + R_VELOCITY);
+            let state = pick(r, &[3, 4, 0, 1, 2, 5, 0xffff_ffff]);
+            put32(c, RIDER + R_STATE, state);
+            let m = rp(r, &[0.0, 1.0, 5.0, 10.0, -3.0, 2.0, 100.0]);
+            put32(c, THIS + AI_MARKER_DIST, m);
+            let lean = rf(r);
+            put32(c, THIS + AI_LEAN, lean);
+            put_lit(c, LIT_RAIL_DEAD_ZONE, 0.1);
+            put_lit(c, LIT_RAIL_SPEED_MARGIN, 2.0);
+            args(c, &[THIS, PAD]);
+        });
     }
 
     // --- HasPathEvent0F. ---------------------------------------------------------------------------
@@ -1470,7 +1445,7 @@ mod tests {
     /// `this` delta, `f12` / `f13` recorded.
     #[test]
     fn computer_actor_rider_has_path_event_0f_boundary() {
-        run(old_has_path, new_has_path, 0x0010_bc98, 800, &|c, r| {
+        run(new_has_path, 0x0010_bc98, 800, &|c, r| {
             arm(c);
             tables(c, r);
             fill(c, r, THIS, 0x400);
@@ -1490,7 +1465,7 @@ mod tests {
     /// (the ELF image).
     #[test]
     fn computer_actor_rider_get_aggression_mode_boundary() {
-        run(old_aggr, new_aggr, 0x0010_c450, 600, &|c, r| {
+        run(new_aggr, 0x0010_c450, 600, &|c, r| {
             elf_image(c);
             let level = pick(r, &[0, 1, 2, 3, 4, 5, 6, 0xffff_ffff, 100, 1, 2, 3, 4]);
             let mode = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 1, 2]);
@@ -1509,7 +1484,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_init_difficulty_boundary() {
         run(
-            ssx3_ee::s00::f_0010c758__generated,
             a_computer_actor_rider_init_difficulty,
             0x0010_c758,
             3000,
@@ -1549,7 +1523,6 @@ mod tests {
     #[test]
     fn computer_actor_rider_set_attribs_for_peak_boundary() {
         run(
-            ssx3_ee::s00::f_0010c9a8__generated,
             a_computer_actor_rider_set_attribs_for_peak,
             0x0010_c9a8,
             400,
@@ -1585,41 +1558,23 @@ mod tests {
     /// Straight-line: the sound `(a, b)`, the speech's `a3` / `t0` of 1 / 1, event 1.
     #[test]
     fn rider_report_rider_hit1_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e2e8__generated,
-            a_rider_report_rider_hit1,
-            0x0010_e2e8,
-            60,
-            &hit_fixture,
-        );
+        run(a_rider_report_rider_hit1, 0x0010_e2e8, 60, &hit_fixture);
     }
 
     /// Straight-line: the sound `(b, a)`, the speech's `a3` / `t0` of 0 / 0, event 2.
     #[test]
     fn rider_report_rider_hit2_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e3a8__generated,
-            a_rider_report_rider_hit2,
-            0x0010_e3a8,
-            60,
-            &hit_fixture,
-        );
+        run(a_rider_report_rider_hit2, 0x0010_e3a8, 60, &hit_fixture);
     }
 
     /// Straight-line: the bump sound, the speech's `a3` / `t0` of 0 / 1, the hit-boost sound, event
     /// 3, the knockdown metric's boost (a random float, `f0`) passed in `f12` of the boost.
     #[test]
     fn rider_report_rider_hit3_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e468__generated,
-            a_rider_report_rider_hit3,
-            0x0010_e468,
-            100,
-            &|c, r| {
-                hit_fixture(c, r);
-                put32(c, RIDER_B + R_METRIX, METRIX + 0x40 * (r.next_u32() % 4));
-            },
-        );
+        run(a_rider_report_rider_hit3, 0x0010_e468, 100, &|c, r| {
+            hit_fixture(c, r);
+            put32(c, RIDER_B + R_METRIX, METRIX + 0x40 * (r.next_u32() % 4));
+        });
     }
 
     // --- Rider_v13 / Rider_v14. --------------------------------------------------------------------
@@ -1640,24 +1595,12 @@ mod tests {
     /// 1.0 in `f12` of the sound, the rider and line passed to the speech.
     #[test]
     fn rider_v13_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e770__generated,
-            a_rider_v13,
-            0x0010_e770,
-            200,
-            &sfx_fixture,
-        );
+        run(a_rider_v13, 0x0010_e770, 200, &sfx_fixture);
     }
 
     /// The same for `+0x2ec`, sound 1 and line 2.
     #[test]
     fn rider_v14_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e7d0__generated,
-            a_rider_v14,
-            0x0010_e7d0,
-            200,
-            &sfx_fixture,
-        );
+        run(a_rider_v14, 0x0010_e7d0, 200, &sfx_fixture);
     }
 }

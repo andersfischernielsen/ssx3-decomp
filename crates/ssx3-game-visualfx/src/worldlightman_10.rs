@@ -432,12 +432,10 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::world::World;
-    use std::ptr::addr_of_mut;
 
     const QUERY_OBJECT: u32 = 0x08;
 
@@ -487,7 +485,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -497,7 +495,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $( hook(addr_of_mut!($slot), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
                 });
                 c.bus.write32(GATE, MAGIC);
             }
@@ -505,19 +503,15 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_0011b698, 0x0011_b698, ssx3_ee::s00::OVERRIDE_0011B698, ssx3_ee::s00::f_0011b698__generated;
-        fake_0011b978, 0x0011_b978, ssx3_ee::s00::OVERRIDE_0011B978, ssx3_ee::s00::f_0011b978__generated;
-        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated;
-        fake_002f1148, 0x002f_1148, ssx3_ee::s09::OVERRIDE_002F1148, ssx3_ee::s09::f_002f1148__generated;
-        fake_002c0a58, 0x002c_0a58, ssx3_ee::s08::OVERRIDE_002C0A58, ssx3_ee::s08::f_002c0a58__generated;
+        fake_0011b698, 0x0011_b698, ssx3_ee::s00::OVERRIDE_0011B698, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_0011b978, 0x0011_b978, ssx3_ee::s00::OVERRIDE_0011B978, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002f1148, 0x002f_1148, ssx3_ee::s09::OVERRIDE_002F1148, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002c0a58, 0x002c_0a58, ssx3_ee::s08::OVERRIDE_002C0A58, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     macro_rules! pair_u32 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -526,11 +520,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -545,12 +535,7 @@ mod tests {
     // ELF image for the gp-relative literal pool the old body reads, and fills the destination
     // records randomly so every store is observed.
 
-    pair_u32!(
-        old_static_init2,
-        new_static_init2,
-        ssx3_ee::s10::f_002fa640__generated,
-        a_attached_emitter_type_data_static_init2
-    );
+    pair_u32!(new_static_init2, a_attached_emitter_type_data_static_init2);
 
     fn static_init2_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_INIT2);
@@ -575,7 +560,6 @@ mod tests {
     #[test]
     fn attached_emitter_type_data_static_init2_boundary() {
         fakes::boundary_mapped(
-            old_static_init2,
             new_static_init2,
             32,
             &|c, seed| static_init2_fixture(c, seed),
@@ -598,12 +582,7 @@ mod tests {
         }
     }
 
-    pair_u32!(
-        old_ctors2,
-        new_ctors2,
-        ssx3_ee::s10::f_002fae18__generated,
-        a_attached_emitter_type_data_global_ctors2
-    );
+    pair_u32!(new_ctors2, a_attached_emitter_type_data_global_ctors2);
 
     fn ctors2_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_CTORS2);
@@ -619,7 +598,6 @@ mod tests {
     #[test]
     fn attached_emitter_type_data_global_ctors2_boundary() {
         fakes::boundary_mapped(
-            old_ctors2,
             new_ctors2,
             12,
             &|c, seed| ctors2_fixture(c, seed),
@@ -635,12 +613,7 @@ mod tests {
     // call with the sign-extended this+0xb0 pointer, no copy; table word writes; ResetAttackFX
     // call with the whole incoming this; whole-64-bit pointer upper words preserved.
 
-    pair_u64!(
-        old_ctor_fx,
-        new_ctor_fx,
-        ssx3_ee::s09::f_002f0e88__generated,
-        a_rider_base_ctor_attack_fx
-    );
+    pair_u64!(new_ctor_fx, a_rider_base_ctor_attack_fx);
 
     fn ctor_fx_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_CTOR_FX);
@@ -672,7 +645,6 @@ mod tests {
     #[test]
     fn rider_base_ctor_attack_fx_boundary() {
         fakes::boundary_mapped(
-            old_ctor_fx,
             new_ctor_fx,
             32,
             &|c, seed| ctor_fx_fixture(c, seed),
@@ -687,12 +659,7 @@ mod tests {
     // Rider dtor with the sign-extended *this pointer and a1 = 0; bit 0 deletes the whole
     // incoming this; live v0 (delete callee's result, or zero) returned.
 
-    pair_u64!(
-        old_dtor_fx,
-        new_dtor_fx,
-        ssx3_ee::s09::f_002f0fe8__generated,
-        a_rider_base_dtor_attack_fx
-    );
+    pair_u64!(new_dtor_fx, a_rider_base_dtor_attack_fx);
 
     fn dtor_fx_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_DTOR_FX);
@@ -726,7 +693,6 @@ mod tests {
     #[test]
     fn rider_base_dtor_attack_fx_boundary() {
         fakes::boundary_mapped(
-            old_dtor_fx,
             new_dtor_fx,
             32,
             &|c, seed| dtor_fx_fixture(c, seed),
@@ -742,7 +708,6 @@ mod tests {
     #[test]
     fn rider_base_reset_attack_fx_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f1148__generated,
             a_rider_base_reset_attack_fx,
             24,
             &|c, seed| {
@@ -768,12 +733,7 @@ mod tests {
     // fixture varies pNash (zero, pointer, high-word-only, random), this upper words, and the
     // query object word.
 
-    pair_u64!(
-        old_wlm_ctor,
-        new_wlm_ctor,
-        ssx3_ee::s09::f_002f5180__generated,
-        a_world_light_man_ctor
-    );
+    pair_u64!(new_wlm_ctor, a_world_light_man_ctor);
 
     fn wlm_ctor_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_WLM_CTOR);
@@ -819,7 +779,6 @@ mod tests {
     #[test]
     fn world_light_man_ctor_boundary() {
         fakes::boundary_mapped(
-            old_wlm_ctor,
             new_wlm_ctor,
             32,
             &|c, seed| wlm_ctor_fixture(c, seed),

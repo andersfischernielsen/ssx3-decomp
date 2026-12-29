@@ -987,7 +987,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1129,7 +1128,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let v: u64 = $body;
                 $c.g[V0][0] = v;
@@ -1152,11 +1151,7 @@ mod tests {
 
     fn fake_002b6cf8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002b6cf8),
-                ssx3_ee::s08::f_002b6cf8__generated,
-            );
+            return fall_back(c, prev_cell(fake_002b6cf8));
         }
         fakes::fold(c, fold_region_bounds);
     }
@@ -1171,13 +1166,9 @@ mod tests {
     /// `spatial_key_from_aabb_value` (proven against this body in the intersect crate).
     fn fake_00328f28(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00328f28),
-                ssx3_ee::s10::f_00328f28__generated,
-            );
+            return fall_back(c, prev_cell(fake_00328f28));
         }
-        fakes::fold(c, ssx3_ee::s10::f_00328f28__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     gated_fake!(fake_00328c20, s10, f_00328c20__generated, |c| {
@@ -1191,13 +1182,9 @@ mod tests {
     /// boxes in Rust (`calc_audio_volume_box_value`), so the old body's call is not compared.
     fn fake_002b6f40(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002b6f40),
-                ssx3_ee::s08::f_002b6f40__generated,
-            );
+            return fall_back(c, prev_cell(fake_002b6f40));
         }
-        fakes::fold(c, ssx3_ee::s08::f_002b6f40__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     gated_fake!(fake_00317d70, s10, f_00317d70__generated, |c| {
@@ -1284,135 +1271,41 @@ mod tests {
     /// `trigger_to_patch_value` (the fixtures keep to the types that call nothing).
     fn fake_002b63d0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002b63d0),
-                ssx3_ee::s08::f_002b63d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_002b63d0));
         }
-        fakes::fold(c, ssx3_ee::s08::f_002b63d0__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B6CF8),
-                fake_002b6cf8,
-                prev_cell(fake_002b6cf8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B1C8),
-                fake_0028b1c8,
-                prev_cell(fake_0028b1c8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328F28),
-                fake_00328f28,
-                prev_cell(fake_00328f28),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328C20),
-                fake_00328c20,
-                prev_cell(fake_00328c20),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B6F40),
-                fake_002b6f40,
-                prev_cell(fake_002b6f40),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_00317d70,
-                prev_cell(fake_00317d70),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B58D0),
-                fake_002b58d0,
-                prev_cell(fake_002b58d0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317F38),
-                fake_00317f38,
-                prev_cell(fake_00317f38),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E22F0),
-                fake_003e22f0,
-                prev_cell(fake_003e22f0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_00317e30,
-                prev_cell(fake_00317e30),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_004166f4,
-                prev_cell(fake_004166f4),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B6628),
-                fake_002b6628,
-                prev_cell(fake_002b6628),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B5E68),
-                fake_002b5e68,
-                prev_cell(fake_002b5e68),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B6900),
-                fake_002b6900,
-                prev_cell(fake_002b6900),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B6C90),
-                fake_002b6c90,
-                prev_cell(fake_002b6c90),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B4BE0),
-                fake_002b4be0,
-                prev_cell(fake_002b4be0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_00317e98,
-                prev_cell(fake_00317e98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_00317e50,
-                prev_cell(fake_00317e50),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002523A8),
-                fake_002523a8,
-                prev_cell(fake_002523a8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B5758),
-                fake_002b5758,
-                prev_cell(fake_002b5758),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B63D0),
-                fake_002b63d0,
-                prev_cell(fake_002b63d0),
-            );
+            hook(0x002b_6cf8, fake_002b6cf8, prev_cell(fake_002b6cf8));
+            hook(0x0028_b1c8, fake_0028b1c8, prev_cell(fake_0028b1c8));
+            hook(0x0032_8f28, fake_00328f28, prev_cell(fake_00328f28));
+            hook(0x0032_8c20, fake_00328c20, prev_cell(fake_00328c20));
+            hook(0x002b_6f40, fake_002b6f40, prev_cell(fake_002b6f40));
+            hook(0x0031_7d70, fake_00317d70, prev_cell(fake_00317d70));
+            hook(0x002b_58d0, fake_002b58d0, prev_cell(fake_002b58d0));
+            hook(0x0031_7f38, fake_00317f38, prev_cell(fake_00317f38));
+            hook(0x003e_22f0, fake_003e22f0, prev_cell(fake_003e22f0));
+            hook(0x0031_7e30, fake_00317e30, prev_cell(fake_00317e30));
+            hook(0x0041_66f4, fake_004166f4, prev_cell(fake_004166f4));
+            hook(0x002b_6628, fake_002b6628, prev_cell(fake_002b6628));
+            hook(0x002b_5e68, fake_002b5e68, prev_cell(fake_002b5e68));
+            hook(0x002b_6900, fake_002b6900, prev_cell(fake_002b6900));
+            hook(0x002b_6c90, fake_002b6c90, prev_cell(fake_002b6c90));
+            hook(0x002b_4be0, fake_002b4be0, prev_cell(fake_002b4be0));
+            hook(0x0031_7e98, fake_00317e98, prev_cell(fake_00317e98));
+            hook(0x0031_7e50, fake_00317e50, prev_cell(fake_00317e50));
+            hook(0x0025_23a8, fake_002523a8, prev_cell(fake_002523a8));
+            hook(0x002b_5758, fake_002b5758, prev_cell(fake_002b5758));
+            hook(0x002b_63d0, fake_002b63d0, prev_cell(fake_002b63d0));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1429,7 +1322,6 @@ mod tests {
     #[test]
     fn cworld_sound_calc_audio_volume_box_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002b6f40__generated,
             a_cworld_sound_calc_audio_volume_box,
             120,
             &|c, seed| {
@@ -1490,7 +1382,6 @@ mod tests {
     #[test]
     fn cworld_sound_compute_region_bounds_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002b6cf8__generated,
             a_cworld_sound_compute_region_bounds,
             160,
             &|c, seed| {
@@ -1584,84 +1475,74 @@ mod tests {
 
     #[test]
     fn c_world_sound_insert_emitter_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002b7318__generated,
-            a_c_world_sound_insert_emitter,
-            120,
-            &|c, seed| {
-                c.pc = 0x002b_7318;
-                let mut r = mach(c, seed, 0x002b_7318);
-                let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][(seed % 4) as usize];
-                let margin = [0.2f32, 0.05, 0.5][((seed / 4) % 3) as usize];
-                let span = [10.0f32, 3000.0, 40000.0][((seed / 12) % 3) as usize];
-                c.bus.write32(GAME_GP - GP_KEY_SCALE, factor.to_bits());
-                c.bus.write32(GAME_GP - GP_KEY_MARGIN, margin.to_bits());
+        fakes::boundary(a_c_world_sound_insert_emitter, 120, &|c, seed| {
+            c.pc = 0x002b_7318;
+            let mut r = mach(c, seed, 0x002b_7318);
+            let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][(seed % 4) as usize];
+            let margin = [0.2f32, 0.05, 0.5][((seed / 4) % 3) as usize];
+            let span = [10.0f32, 3000.0, 40000.0][((seed / 12) % 3) as usize];
+            c.bus.write32(GAME_GP - GP_KEY_SCALE, factor.to_bits());
+            c.bus.write32(GAME_GP - GP_KEY_MARGIN, margin.to_bits());
+            c.bus
+                .write32(GAME_GP - GP_BOX_INIT_LO, 10000.0f32.to_bits());
+            c.bus
+                .write32(GAME_GP - GP_BOX_INIT_HI, (-10000.0f32).to_bits());
+            c.bus.write32(C_GAME, IE_GAME);
+            c.bus.write32(IE_GAME + GAME_NASH, IE_NASH);
+            random_words(c, &mut r, IE_ENTRY, 0x10);
+            random_words(c, &mut r, IE_NASH, 0x40);
+            let case = seed % 12;
+            // The entry's upper half goes along to the hash.
+            let entry = match case {
+                0 => 0u64,
+                _ => ((seed as u64 % 3) * 0xdead_beef) << 32 | IE_ENTRY as u64,
+            };
+            c.bus
+                .write32(IE_ENTRY + IA_INSTANCE, if case == 1 { 0 } else { IE_OBJ });
+            c.bus.write32(IE_ENTRY + IA_AUDIO_DATA, IE_AUDIO);
+            // The instance's world translation.
+            for i in 0..3u32 {
                 c.bus
-                    .write32(GAME_GP - GP_BOX_INIT_LO, 10000.0f32.to_bits());
-                c.bus
-                    .write32(GAME_GP - GP_BOX_INIT_HI, (-10000.0f32).to_bits());
-                c.bus.write32(C_GAME, IE_GAME);
-                c.bus.write32(IE_GAME + GAME_NASH, IE_NASH);
-                random_words(c, &mut r, IE_ENTRY, 0x10);
-                random_words(c, &mut r, IE_NASH, 0x40);
-                let case = seed % 12;
-                // The entry's upper half goes along to the hash.
-                let entry = match case {
-                    0 => 0u64,
-                    _ => ((seed as u64 % 3) * 0xdead_beef) << 32 | IE_ENTRY as u64,
-                };
-                c.bus
-                    .write32(IE_ENTRY + IA_INSTANCE, if case == 1 { 0 } else { IE_OBJ });
-                c.bus.write32(IE_ENTRY + IA_AUDIO_DATA, IE_AUDIO);
-                // The instance's world translation.
-                for i in 0..3u32 {
+                    .write32(IE_OBJ + INSTANCE_TRANSFORM + 4 * i, r.f32(span * 0.05));
+            }
+            let num_vol = if case == 2 { 0 } else { 1 + seed % 3 };
+            let num_coll = seed % 3;
+            c.bus.write32(IE_AUDIO + AUDIO_DATA_COLLISIONS, num_coll);
+            c.bus.write32(IE_AUDIO + AUDIO_DATA_VOLUMES, num_vol);
+            let mut cur = IE_AUDIO + AUDIO_DATA_RECORDS + 4 * num_coll;
+            for i in 0..num_vol {
+                let typ = [0u32, 3, 2][((seed + i) % 3) as usize];
+                random_words(c, &mut r, cur, 12);
+                c.bus.write32(cur, typ);
+                for k in 0..3u32 {
+                    // The centre's sign follows the seed (all eight octants).
+                    let sign = if (seed >> k) & 1 == 0 { 1.0f32 } else { -1.0 };
+                    let m = f32::from_bits(r.f32(span * 0.25)).abs();
                     c.bus
-                        .write32(IE_OBJ + INSTANCE_TRANSFORM + 4 * i, r.f32(span * 0.05));
+                        .write32(cur + VOL_POS + 4 * k, (sign * (span * 0.25 + m)).to_bits());
                 }
-                let num_vol = if case == 2 { 0 } else { 1 + seed % 3 };
-                let num_coll = seed % 3;
-                c.bus.write32(IE_AUDIO + AUDIO_DATA_COLLISIONS, num_coll);
-                c.bus.write32(IE_AUDIO + AUDIO_DATA_VOLUMES, num_vol);
-                let mut cur = IE_AUDIO + AUDIO_DATA_RECORDS + 4 * num_coll;
-                for i in 0..num_vol {
-                    let typ = [0u32, 3, 2][((seed + i) % 3) as usize];
-                    random_words(c, &mut r, cur, 12);
-                    c.bus.write32(cur, typ);
-                    for k in 0..3u32 {
-                        // The centre's sign follows the seed (all eight octants).
-                        let sign = if (seed >> k) & 1 == 0 { 1.0f32 } else { -1.0 };
-                        let m = f32::from_bits(r.f32(span * 0.25)).abs();
-                        c.bus
-                            .write32(cur + VOL_POS + 4 * k, (sign * (span * 0.25 + m)).to_bits());
-                    }
-                    let radius = 1.0 + f32::from_bits(r.f32(span * 0.1)).abs();
-                    c.bus.write32(cur + VOL_RADIUS0, radius.to_bits());
-                    cur += match typ {
-                        0 => VOL_SIZE_SPHERE,
-                        2 => VOL_SIZE_CONE,
-                        _ => VOL_SIZE_AMBIENT,
-                    };
-                }
-                let this = 0x0000_0001_0000_1234u64;
-                set_args64(c, &[this, entry]);
-            },
-        );
+                let radius = 1.0 + f32::from_bits(r.f32(span * 0.1)).abs();
+                c.bus.write32(cur + VOL_RADIUS0, radius.to_bits());
+                cur += match typ {
+                    0 => VOL_SIZE_SPHERE,
+                    2 => VOL_SIZE_CONE,
+                    _ => VOL_SIZE_AMBIENT,
+                };
+            }
+            let this = 0x0000_0001_0000_1234u64;
+            set_args64(c, &[this, entry]);
+        });
     }
 
     // --- WorldTriggerManager_CreateInstance. --------------------------------------------------
     // Branches: existing global (no calls) and absent global (alloc + ctor + store); full
     // 64-bit allocator/constructor answers pass through to the call and result. 80 seeds.
 
-    v0_pair!(
-        old_create_instance,
-        new_create_instance,
-        ssx3_ee::s08::f_002b4b08__generated,
-        a_world_trigger_manager_create_instance
-    );
+    v0_pair!(new_create_instance, a_world_trigger_manager_create_instance);
 
     #[test]
     fn world_trigger_manager_create_instance_boundary() {
-        fakes::boundary(old_create_instance, new_create_instance, 80, &|c, seed| {
+        fakes::boundary(new_create_instance, 80, &|c, seed| {
             c.pc = 0x002b_4b08;
             let _r = mach(c, seed, 0x002b_4b08);
             let exists = if seed % 2 == 0 {
@@ -1696,85 +1577,78 @@ mod tests {
     // the cursor strides and table stores. 160 seeds.
 
     v0_pair!(
-        old_load_trigger_info,
         new_load_trigger_info,
-        ssx3_ee::s08::f_002b5a18__generated,
         a_world_trigger_manager_load_trigger_info
     );
 
     #[test]
     fn world_trigger_manager_load_trigger_info_boundary() {
-        fakes::boundary(
-            old_load_trigger_info,
-            new_load_trigger_info,
-            160,
-            &|c, seed| {
-                c.pc = 0x002b_5a18;
-                let mut r = mach(c, seed, 0x002b_5a18);
-                random_words(c, &mut r, LTI_MGR, 0xd1);
-                random_words(c, &mut r, LTI_FILE, 0x100);
-                random_words(c, &mut r, LTI_TABLE, 0x80);
-                c.bus.write32(GAME_GP.wrapping_add(GP_STR_P5H), LTI_PATH);
-                c.bus.write32(C_FILEPTR, LTI_FILE);
-                c.bus.write32(C_TABLEPTR, LTI_TABLE);
-                let case = seed % 12;
-                if case == 0 {
-                    c.bus.write32(C_EXISTS, 0);
-                } else {
-                    c.bus.write32(C_EXISTS, 1);
-                    let flag = if case == 1 {
-                        match (seed / 12) % 4 {
-                            0 => 1u8,
-                            1 => 0x7fu8,
-                            2 => 0x80u8,
-                            _ => 0xffu8,
-                        }
-                    } else {
-                        0u8
-                    };
-                    c.bus.write8(LTI_FILE, flag);
-                    let count: u32 = match case {
-                        2 => 0,
-                        3 => 0xffff_ffff,
-                        4 => 0x7fff_ffff,
-                        5 => 1,
-                        6 => 2,
-                        7 => 3,
-                        8 => 4,
-                        9 => 5,
-                        10 => 1,
-                        _ => 2 + seed % 3,
-                    };
-                    c.bus.write32(LTI_FILE + 8, count);
-                    let n = if case == 2 || case == 3 || case == 4 {
-                        0
-                    } else {
-                        count.min(5)
-                    };
-                    let mut cur = LTI_FILE + 0xc;
-                    for i in 0..n {
-                        let typ = if i + 1 == n && seed % 3 == 0 {
-                            5u32
-                        } else {
-                            [1u32, 2, 3, 4][((seed as usize) + i as usize) % 4]
-                        };
-                        c.bus.write32(cur, typ);
-                        let words = match typ {
-                            1 => 6u32,
-                            2 => 14,
-                            3 => 12,
-                            4 => 4,
-                            _ => 1,
-                        };
-                        for w in 1..words {
-                            c.bus.write32(cur.wrapping_add(4 * w), r.next_u32());
-                        }
-                        cur = cur.wrapping_add(4 * words);
+        fakes::boundary(new_load_trigger_info, 160, &|c, seed| {
+            c.pc = 0x002b_5a18;
+            let mut r = mach(c, seed, 0x002b_5a18);
+            random_words(c, &mut r, LTI_MGR, 0xd1);
+            random_words(c, &mut r, LTI_FILE, 0x100);
+            random_words(c, &mut r, LTI_TABLE, 0x80);
+            c.bus.write32(GAME_GP.wrapping_add(GP_STR_P5H), LTI_PATH);
+            c.bus.write32(C_FILEPTR, LTI_FILE);
+            c.bus.write32(C_TABLEPTR, LTI_TABLE);
+            let case = seed % 12;
+            if case == 0 {
+                c.bus.write32(C_EXISTS, 0);
+            } else {
+                c.bus.write32(C_EXISTS, 1);
+                let flag = if case == 1 {
+                    match (seed / 12) % 4 {
+                        0 => 1u8,
+                        1 => 0x7fu8,
+                        2 => 0x80u8,
+                        _ => 0xffu8,
                     }
+                } else {
+                    0u8
+                };
+                c.bus.write8(LTI_FILE, flag);
+                let count: u32 = match case {
+                    2 => 0,
+                    3 => 0xffff_ffff,
+                    4 => 0x7fff_ffff,
+                    5 => 1,
+                    6 => 2,
+                    7 => 3,
+                    8 => 4,
+                    9 => 5,
+                    10 => 1,
+                    _ => 2 + seed % 3,
+                };
+                c.bus.write32(LTI_FILE + 8, count);
+                let n = if case == 2 || case == 3 || case == 4 {
+                    0
+                } else {
+                    count.min(5)
+                };
+                let mut cur = LTI_FILE + 0xc;
+                for i in 0..n {
+                    let typ = if i + 1 == n && seed % 3 == 0 {
+                        5u32
+                    } else {
+                        [1u32, 2, 3, 4][((seed as usize) + i as usize) % 4]
+                    };
+                    c.bus.write32(cur, typ);
+                    let words = match typ {
+                        1 => 6u32,
+                        2 => 14,
+                        3 => 12,
+                        4 => 4,
+                        _ => 1,
+                    };
+                    for w in 1..words {
+                        c.bus.write32(cur.wrapping_add(4 * w), r.next_u32());
+                    }
+                    cur = cur.wrapping_add(4 * words);
                 }
-                set_args(c, &[LTI_MGR]);
-            },
-        );
+            }
+            set_args(c, &[LTI_MGR]);
+        });
     }
 
     // --- WorldTriggerManager_GetTriggerName. --------------------------------------------------
@@ -1783,83 +1657,76 @@ mod tests {
     // full 64-bit answer), other types (return 0). 160 seeds.
 
     v0_pair!(
-        old_get_trigger_name,
         new_get_trigger_name,
-        ssx3_ee::s08::f_002b65b0__generated,
         a_world_trigger_manager_get_trigger_name
     );
 
     #[test]
     fn world_trigger_manager_get_trigger_name_boundary() {
-        fakes::boundary(
-            old_get_trigger_name,
-            new_get_trigger_name,
-            160,
-            &|c, seed| {
-                c.pc = 0x002b_65b0;
-                let mut r = mach(c, seed, 0x002b_65b0);
-                zero_words(c, GTN_MGR, 0x30);
-                zero_words(c, GTN_TABLE, 0x20);
-                zero_words(c, GTN_DATA, 0x100);
-                let count = match seed % 5 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 3,
-                    _ => 5,
-                };
-                c.bus.write32(GTN_MGR + WTM_NUM_TRIGGERS, count);
-                c.bus.write32(GTN_MGR + WTM_TRIGGER_TABLE, GTN_TABLE);
-                for i in 0..count {
-                    let typ = if i == 0 {
-                        if seed % 11 == 0 {
-                            0u32
-                        } else if seed % 2 == 0 {
-                            3
-                        } else {
-                            4
-                        }
+        fakes::boundary(new_get_trigger_name, 160, &|c, seed| {
+            c.pc = 0x002b_65b0;
+            let mut r = mach(c, seed, 0x002b_65b0);
+            zero_words(c, GTN_MGR, 0x30);
+            zero_words(c, GTN_TABLE, 0x20);
+            zero_words(c, GTN_DATA, 0x100);
+            let count = match seed % 5 {
+                0 => 0u32,
+                1 => 1,
+                2 => 3,
+                _ => 5,
+            };
+            c.bus.write32(GTN_MGR + WTM_NUM_TRIGGERS, count);
+            c.bus.write32(GTN_MGR + WTM_TRIGGER_TABLE, GTN_TABLE);
+            for i in 0..count {
+                let typ = if i == 0 {
+                    if seed % 11 == 0 {
+                        0u32
+                    } else if seed % 2 == 0 {
+                        3
                     } else {
-                        match ((seed as usize) + i as usize) % 10 {
-                            7 => 2u32,
-                            8 => 0,
-                            9 => 1,
-                            n if n % 2 == 0 => 3,
-                            _ => 4,
-                        }
-                    };
-                    let data = GTN_DATA + i * 0x30;
-                    c.bus.write32(GTN_TABLE + i * 8, typ);
-                    c.bus.write32(GTN_TABLE + i * 8 + 4, data);
-                    for w in 0..12u32 {
-                        c.bus.write32(data + 4 * w, r.next_u32() | 0x0101_0101);
+                        4
                     }
-                    // 31 characters fill the name; some are shorter.
-                    let end = if seed % 4 == 0 { r.next_u32() % 31 } else { 31 };
-                    c.bus.write8(data + 0x10 + end, 0);
-                }
-                let idx: u64 = match seed % 10 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => count as u64,
-                    4 => 0xffff_ffff_ffff_ffffu64,
-                    5 => 0x0000_0001_0000_0000u64,
-                    6 => 0x0000_0000_0000_0002u64,
-                    7 => 0,
-                    8 => 0x0000_0000_0000_0001u64,
-                    _ => (seed % 5) as u64,
+                } else {
+                    match ((seed as usize) + i as usize) % 10 {
+                        7 => 2u32,
+                        8 => 0,
+                        9 => 1,
+                        n if n % 2 == 0 => 3,
+                        _ => 4,
+                    }
                 };
-                c.bus.write64(
-                    C_SPECIAL,
-                    if seed % 3 == 0 {
-                        0x0000_0005_1234_5678u64
-                    } else {
-                        seed as u64 & 0xffff
-                    },
-                );
-                set_args64(c, &[GTN_MGR as u64, idx, GTN_OUT as u64]);
-            },
-        );
+                let data = GTN_DATA + i * 0x30;
+                c.bus.write32(GTN_TABLE + i * 8, typ);
+                c.bus.write32(GTN_TABLE + i * 8 + 4, data);
+                for w in 0..12u32 {
+                    c.bus.write32(data + 4 * w, r.next_u32() | 0x0101_0101);
+                }
+                // 31 characters fill the name; some are shorter.
+                let end = if seed % 4 == 0 { r.next_u32() % 31 } else { 31 };
+                c.bus.write8(data + 0x10 + end, 0);
+            }
+            let idx: u64 = match seed % 10 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => count as u64,
+                4 => 0xffff_ffff_ffff_ffffu64,
+                5 => 0x0000_0001_0000_0000u64,
+                6 => 0x0000_0000_0000_0002u64,
+                7 => 0,
+                8 => 0x0000_0000_0000_0001u64,
+                _ => (seed % 5) as u64,
+            };
+            c.bus.write64(
+                C_SPECIAL,
+                if seed % 3 == 0 {
+                    0x0000_0005_1234_5678u64
+                } else {
+                    seed as u64 & 0xffff
+                },
+            );
+            set_args64(c, &[GTN_MGR as u64, idx, GTN_OUT as u64]);
+        });
     }
 
     #[test]
@@ -1883,22 +1750,17 @@ mod tests {
 
     #[test]
     fn world_trigger_manager_reset_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002b68d0__generated,
-            a_world_trigger_manager_reset,
-            40,
-            &|c, seed| {
-                c.pc = 0x002b_68d0;
-                let mut r = mach(c, seed, 0x002b_68d0);
-                let this = match seed % 4 {
-                    0 => 0u32,
-                    1 => 0x1234,
-                    2 => RST_MGR,
-                    _ => r.next_u32(),
-                };
-                set_args(c, &[this]);
-            },
-        );
+        fakes::boundary(a_world_trigger_manager_reset, 40, &|c, seed| {
+            c.pc = 0x002b_68d0;
+            let mut r = mach(c, seed, 0x002b_68d0);
+            let this = match seed % 4 {
+                0 => 0u32,
+                1 => 0x1234,
+                2 => RST_MGR,
+                _ => r.next_u32(),
+            };
+            set_args(c, &[this]);
+        });
     }
 
     // --- cWorldSound_RelocateEmitters. --------------------------------------------------------
@@ -1906,83 +1768,73 @@ mod tests {
     // (CreateAudioGrid only); records with -1 sentinel, null bank slot, unresolved bank word,
     // resolved instance (link at +0x8c); full 64-bit CreateAudioGrid result. 120 seeds.
 
-    v0_pair!(
-        old_relocate_emitters,
-        new_relocate_emitters,
-        ssx3_ee::s08::f_002b6b50__generated,
-        a_c_world_sound_relocate_emitters
-    );
+    v0_pair!(new_relocate_emitters, a_c_world_sound_relocate_emitters);
 
     #[test]
     fn c_world_sound_relocate_emitters_boundary() {
-        fakes::boundary(
-            old_relocate_emitters,
-            new_relocate_emitters,
-            120,
-            &|c, seed| {
-                c.pc = 0x002b_6b50;
-                let mut r = mach(c, seed, 0x002b_6b50);
-                random_words(c, &mut r, REL_BLOB, 0x80);
-                let case = seed % 12;
-                let (this, blob) = match case {
-                    0 => (REL_THIS as u64, 0u64),
-                    1 => (REL_THIS as u64, REL_BLOB as u64),
-                    _ => (REL_THIS as u64, REL_BLOB as u64),
-                };
-                c.bus.write8(REL_BLOB, if case == 1 { 1 } else { 0 });
-                let count: i32 = match seed % 5 {
-                    0 => 0,
-                    1 => -1,
-                    _ => 1 + (seed % 4) as i32,
-                };
-                c.bus.write32(REL_BLOB + 0xc, count as u32);
-                c.bus.write32(GAME_GP.wrapping_add(GP_WORLD), REL_ROOT);
-                c.bus.write32(REL_ROOT, REL_OBJ);
-                hold_live::<World>(c, REL_ROOT);
-                c.bus.write32(REL_OBJ + 8, REL_TABLE);
-                zero_words(c, REL_TABLE, 0x100);
-                c.bus.write32(REL_ENTRY + 0x1c, REL_INNER);
-                zero_words(c, REL_INNER, 0x80);
-                let n = if count > 0 { count as u32 } else { 0 };
-                for i in 0..n {
-                    let rec = REL_BLOB + 0x10 + i * 0x18;
-                    for w in 0..6u32 {
-                        c.bus.write32(rec + 4 * w, r.next_u32());
-                    }
-                    let kind = (seed + i) % 5;
-                    let id: u32 = match kind {
-                        0 => 0xffff_ffff,
-                        1 => 0x0000_0105,
-                        2 => 0x0000_0207,
-                        3 => 0x0000_0309,
-                        _ => 0x0000_040b,
-                    };
-                    if kind == 2 {
-                        let low = id & 0xff;
-                        c.bus.write32(REL_TABLE + 4 * low, REL_ENTRY);
-                    } else if kind >= 3 {
-                        let low = id & 0xff;
-                        c.bus.write32(REL_TABLE + 4 * low, REL_ENTRY);
-                        let slot = id >> 8;
-                        let target = FIX + 0x28000 + 0x100 * slot;
-                        let resolved = target >> 2;
-                        let word = (resolved << 8) | (r.next_u32() & 0xff);
-                        c.bus.write32(REL_INNER + 4 * slot, word);
-                    }
-                    c.bus.write32(rec + 0xc, id);
-                    c.bus.write32(rec + 0x10, r.next_u32() & 0x3ff8);
+        fakes::boundary(new_relocate_emitters, 120, &|c, seed| {
+            c.pc = 0x002b_6b50;
+            let mut r = mach(c, seed, 0x002b_6b50);
+            random_words(c, &mut r, REL_BLOB, 0x80);
+            let case = seed % 12;
+            let (this, blob) = match case {
+                0 => (REL_THIS as u64, 0u64),
+                1 => (REL_THIS as u64, REL_BLOB as u64),
+                _ => (REL_THIS as u64, REL_BLOB as u64),
+            };
+            c.bus.write8(REL_BLOB, if case == 1 { 1 } else { 0 });
+            let count: i32 = match seed % 5 {
+                0 => 0,
+                1 => -1,
+                _ => 1 + (seed % 4) as i32,
+            };
+            c.bus.write32(REL_BLOB + 0xc, count as u32);
+            c.bus.write32(GAME_GP.wrapping_add(GP_WORLD), REL_ROOT);
+            c.bus.write32(REL_ROOT, REL_OBJ);
+            hold_live::<World>(c, REL_ROOT);
+            c.bus.write32(REL_OBJ + 8, REL_TABLE);
+            zero_words(c, REL_TABLE, 0x100);
+            c.bus.write32(REL_ENTRY + 0x1c, REL_INNER);
+            zero_words(c, REL_INNER, 0x80);
+            let n = if count > 0 { count as u32 } else { 0 };
+            for i in 0..n {
+                let rec = REL_BLOB + 0x10 + i * 0x18;
+                for w in 0..6u32 {
+                    c.bus.write32(rec + 4 * w, r.next_u32());
                 }
-                c.bus.write64(
-                    C_RELOC,
-                    if seed % 3 == 0 {
-                        0x0000_0007_0000_0000u64
-                    } else {
-                        1u64
-                    },
-                );
-                set_args64(c, &[this, blob]);
-            },
-        );
+                let kind = (seed + i) % 5;
+                let id: u32 = match kind {
+                    0 => 0xffff_ffff,
+                    1 => 0x0000_0105,
+                    2 => 0x0000_0207,
+                    3 => 0x0000_0309,
+                    _ => 0x0000_040b,
+                };
+                if kind == 2 {
+                    let low = id & 0xff;
+                    c.bus.write32(REL_TABLE + 4 * low, REL_ENTRY);
+                } else if kind >= 3 {
+                    let low = id & 0xff;
+                    c.bus.write32(REL_TABLE + 4 * low, REL_ENTRY);
+                    let slot = id >> 8;
+                    let target = FIX + 0x28000 + 0x100 * slot;
+                    let resolved = target >> 2;
+                    let word = (resolved << 8) | (r.next_u32() & 0xff);
+                    c.bus.write32(REL_INNER + 4 * slot, word);
+                }
+                c.bus.write32(rec + 0xc, id);
+                c.bus.write32(rec + 0x10, r.next_u32() & 0x3ff8);
+            }
+            c.bus.write64(
+                C_RELOC,
+                if seed % 3 == 0 {
+                    0x0000_0007_0000_0000u64
+                } else {
+                    1u64
+                },
+            );
+            set_args64(c, &[this, blob]);
+        });
     }
 
     // --- WorldTriggerManager_dtor. ------------------------------------------------------------
@@ -1991,32 +1843,27 @@ mod tests {
 
     #[test]
     fn world_trigger_manager_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002b5988__generated,
-            a_world_trigger_manager_dtor,
-            80,
-            &|c, seed| {
-                c.pc = 0x002b_5988;
-                let mut r = mach(c, seed, 0x002b_5988);
-                random_words(c, &mut r, DTOR_MGR, 0x10);
-                random_words(c, &mut r, DTOR_ARRAY.wrapping_sub(0x20), 0x100);
-                let flags = match seed % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    _ => 0x0000_0003_0000_0001u64,
-                };
-                let case = seed % 6;
-                let instances = if case == 0 { 0u32 } else { DTOR_ARRAY };
-                c.bus.write32(DTOR_MGR, instances);
-                let count = match case {
-                    0 | 1 => 0u32,
-                    _ => 1 + seed % 3,
-                };
-                c.bus.write32(DTOR_ARRAY - 0x10, count);
-                set_args64(c, &[DTOR_MGR as u64, flags]);
-            },
-        );
+        fakes::boundary(a_world_trigger_manager_dtor, 80, &|c, seed| {
+            c.pc = 0x002b_5988;
+            let mut r = mach(c, seed, 0x002b_5988);
+            random_words(c, &mut r, DTOR_MGR, 0x10);
+            random_words(c, &mut r, DTOR_ARRAY.wrapping_sub(0x20), 0x100);
+            let flags = match seed % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                _ => 0x0000_0003_0000_0001u64,
+            };
+            let case = seed % 6;
+            let instances = if case == 0 { 0u32 } else { DTOR_ARRAY };
+            c.bus.write32(DTOR_MGR, instances);
+            let count = match case {
+                0 | 1 => 0u32,
+                _ => 1 + seed % 3,
+            };
+            c.bus.write32(DTOR_ARRAY - 0x10, count);
+            set_args64(c, &[DTOR_MGR as u64, flags]);
+        });
     }
 
     // --- WorldTriggerManager_FreeTriggerInfo. -------------------------------------------------
@@ -2025,23 +1872,18 @@ mod tests {
 
     #[test]
     fn world_trigger_manager_free_trigger_info_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002b5b40__generated,
-            a_world_trigger_manager_free_trigger_info,
-            60,
-            &|c, seed| {
-                c.pc = 0x002b_5b40;
-                let mut r = mach(c, seed, 0x002b_5b40);
-                random_words(c, &mut r, FTI_MGR, 0xd1);
-                let case = seed % 3;
-                let file = if case == 0 { 0u32 } else { FIX + 0x2800 };
-                let table = if case == 2 { FIX + 0x2900 } else { 0u32 };
-                c.bus.write32(FTI_MGR + WTM_TRIGGER_INFO_FILE, file);
-                c.bus.write32(FTI_MGR + WTM_TRIGGER_TABLE, table);
-                c.bus.write32(FTI_MGR + WTM_NUM_TRIGGERS, r.next_u32());
-                set_args(c, &[FTI_MGR]);
-            },
-        );
+        fakes::boundary(a_world_trigger_manager_free_trigger_info, 60, &|c, seed| {
+            c.pc = 0x002b_5b40;
+            let mut r = mach(c, seed, 0x002b_5b40);
+            random_words(c, &mut r, FTI_MGR, 0xd1);
+            let case = seed % 3;
+            let file = if case == 0 { 0u32 } else { FIX + 0x2800 };
+            let table = if case == 2 { FIX + 0x2900 } else { 0u32 };
+            c.bus.write32(FTI_MGR + WTM_TRIGGER_INFO_FILE, file);
+            c.bus.write32(FTI_MGR + WTM_TRIGGER_TABLE, table);
+            c.bus.write32(FTI_MGR + WTM_NUM_TRIGGERS, r.next_u32());
+            set_args(c, &[FTI_MGR]);
+        });
     }
 
     // --- WorldTriggerManager_StopAllWithOwner. ------------------------------------------------
@@ -2050,14 +1892,7 @@ mod tests {
 
     #[test]
     fn world_trigger_manager_stop_all_with_owner_boundary() {
-        fn old_stop_all(c: &mut Cpu) {
-            for i in 0..40u32 {
-                c.release_object(STOP_ARRAY + i * WTI_SIZE);
-            }
-            ssx3_ee::s08::f_002b5ed8__generated(c);
-        }
         fakes::boundary(
-            old_stop_all,
             a_world_trigger_manager_stop_all_with_owner,
             80,
             &|c, seed| {
@@ -2104,16 +1939,13 @@ mod tests {
     // Leaf: returns 0; no calls.
 
     v0_pair!(
-        old_special_trigger_name,
         new_special_trigger_name,
-        ssx3_ee::s08::f_002b6628__generated,
         a_world_trigger_manager_get_special_trigger_name
     );
 
     #[test]
     fn world_trigger_manager_get_special_trigger_name_boundary() {
         fakes::boundary_mapped(
-            old_special_trigger_name,
             new_special_trigger_name,
             32,
             &|c, seed| {
@@ -2133,17 +1965,11 @@ mod tests {
     // stack, so false), indices past the count (bank 0) including a 64-bit index whose low word
     // is in range. Not reached: the random type (calls the audio system). 84 seeds.
 
-    v0_pair!(
-        old_is_type3,
-        new_is_type3,
-        ssx3_ee::s08::f_002b6918__generated,
-        a_world_trigger_manager_is_type3
-    );
+    v0_pair!(new_is_type3, a_world_trigger_manager_is_type3);
 
     #[test]
     fn world_trigger_manager_is_type3_boundary() {
         fakes::boundary_mapped(
-            old_is_type3,
             new_is_type3,
             84,
             &|c, seed| {

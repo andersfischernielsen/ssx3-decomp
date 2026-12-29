@@ -610,7 +610,7 @@ mod tests {
         Entry {
             address: 0x0012_0090,
             old: |c| {
-                ssx3_ee::s00::f_00120090__generated(c);
+                ssx3_game_base::difftest::fakes::deleted_body(c);
                 check_time_scale(c);
             },
             typed: |c| {
@@ -669,7 +669,7 @@ mod tests {
         Entry {
             address: 0x0013_60c8,
             old: |c| {
-                ssx3_ee::s01::f_001360c8__generated(c);
+                ssx3_game_base::difftest::fakes::deleted_body(c);
                 check_hud_angle(c);
             },
             typed: |c| {

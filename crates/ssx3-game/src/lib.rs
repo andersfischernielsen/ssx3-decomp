@@ -11,10 +11,6 @@
 //! ([`call`]), event checks in loops ([`events`]), and the same EE cycle cost, so that runs stay
 //! byte-identical. [`install`] puts them into the generated crates' slots.
 
-// The generated EE code.
-#[cfg(feature = "ee-threads")]
-extern crate ssx3_ee_threads as ssx3_ee;
-
 use ssx3_ee_rt::funcs::GuestFn;
 
 pub use ssx3_game_base::abi;
@@ -45,7 +41,6 @@ pub use ssx3_game_base::ps2f;
 #[cfg(feature = "render")]
 pub mod render;
 pub mod rider;
-pub mod shadow;
 #[cfg(feature = "streaming")]
 pub mod streaming;
 #[cfg(feature = "ui")]
@@ -66,8 +61,7 @@ pub mod tick;
 const CORE: &[(u32, GuestFn, &str)] = &[];
 
 /// Every installed replacement (core + enabled work packages). Each package
-/// module exports its own `OVERRIDES`; all of them must be listed in
-/// `overrides.txt`.
+/// module exports its own `OVERRIDES`.
 pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     let mut v: Vec<(u32, GuestFn, &'static str)> = CORE.to_vec();
     v.extend(game::overrides());
@@ -182,23 +176,14 @@ pub fn install() -> usize {
                 .collect()
         })
         .unwrap_or_default();
-    let shadow = shadow::wanted();
     let mut n = 0;
     for (addr, f, name) in overrides() {
         if only.as_ref().is_some_and(|o| !o.contains(&addr)) || skip.contains(&addr) {
             continue;
         }
-        // (`SSX3_SHADOW`: the replacement checked against the generated
-        // body at run time, `shadow.rs`.)
-        let f = match &shadow {
-            Some(list) if list.as_ref().is_none_or(|l| l.contains(&addr)) => {
-                shadow::wrap(addr, name, f).unwrap_or(f)
-            }
-            _ => f,
-        };
         assert!(
-            ssx3_ee::set_override(addr, f),
-            "{name} ({addr:#x}) has no override slot: list it in crates/ssx3-game/overrides.txt and rerun recomp-ee"
+            ssx3_game_base::ports::set(addr, f),
+            "{name} ({addr:#x}) is not the start of a function"
         );
         n += 1;
     }
@@ -238,24 +223,5 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "functions without a port: {missing:?}");
-    }
-
-    #[test]
-    /// Every enabled replacement is listed in overrides.txt (the file may list
-    /// more: packages not enabled in this build).
-    fn overrides_txt_matches_table() {
-        let txt: Vec<u32> = include_str!("../overrides.txt")
-            .lines()
-            .filter_map(|l| {
-                let w = l.split('#').next()?.split_whitespace().next()?;
-                u32::from_str_radix(w.trim_start_matches("0x"), 16).ok()
-            })
-            .collect();
-        for (a, _, name) in super::overrides() {
-            assert!(
-                txt.contains(&a),
-                "{name} ({a:#x}) is not listed in overrides.txt"
-            );
-        }
     }
 }

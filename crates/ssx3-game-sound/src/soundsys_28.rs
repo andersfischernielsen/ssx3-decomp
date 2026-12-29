@@ -607,7 +607,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::{Rider, with_rider};
@@ -676,7 +675,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -685,7 +684,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -887,12 +886,9 @@ mod tests {
     // size), noncanonical high word in the event comparison, and wrapped/random ring positions.
     #[test]
     fn ssx_audio_system_stop_tracked_sounds_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_00295cc8__generated,
-            a_ssx_audio_system_stop_tracked_sounds,
-            160,
-            &|c, seed| setup_f1(c, seed),
-        );
+        fakes::boundary(a_ssx_audio_system_stop_tracked_sounds, 160, &|c, seed| {
+            setup_f1(c, seed)
+        });
     }
 
     // --- SSXAudioSystem_OnBoostMeterMessage. ---------------------------------------------------
@@ -1011,12 +1007,9 @@ mod tests {
     // turbo-ref re-read after KillTimersByCallback (mutating fakes).
     #[test]
     fn ssx_audio_system_on_boost_meter_message_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_00299638__generated,
-            a_ssxaudio_on_boost_meter_message,
-            120,
-            &|c, seed| setup_f2(c, seed),
-        );
+        fakes::boundary(a_ssxaudio_on_boost_meter_message, 120, &|c, seed| {
+            setup_f2(c, seed)
+        });
     }
 
     // --- SSXAudioSystem_PlayMeterFullSound. ----------------------------------------------------
@@ -1220,11 +1213,8 @@ mod tests {
     // and Audio_PlayPushedSound.
     #[test]
     fn ssx_audio_system_play_meter_full_sound_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002997b8__generated,
-            a_ssx_audio_system_play_meter_full_sound,
-            180,
-            &|c, seed| setup_f3(c, seed),
-        );
+        fakes::boundary(a_ssx_audio_system_play_meter_full_sound, 180, &|c, seed| {
+            setup_f3(c, seed)
+        });
     }
 }

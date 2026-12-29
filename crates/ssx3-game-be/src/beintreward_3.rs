@@ -774,7 +774,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -836,12 +835,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -854,11 +848,7 @@ mod tests {
 
     fn fake_new_rewards_set_bit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_new_rewards_set_bit),
-                ssx3_ee::s01::f_0015a5b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_new_rewards_set_bit));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -870,11 +860,7 @@ mod tests {
 
     fn fake_rewards_file_unload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rewards_file_unload),
-                ssx3_ee::s01::f_0015ae00__generated,
-            );
+            return fall_back(c, prev_cell(fake_rewards_file_unload));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x1111_2222_3333_4444);
         c.pc = c.g[RA][0] as u32;
@@ -882,11 +868,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x5555_6666_7777_8888);
         c.pc = c.g[RA][0] as u32;
@@ -894,11 +876,7 @@ mod tests {
 
     fn fake_collectible_tier(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_collectible_tier),
-                ssx3_ee::s01::f_001589b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_collectible_tier));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -910,11 +888,7 @@ mod tests {
 
     fn fake_mission_tier(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mission_tier),
-                ssx3_ee::s01::f_00158a50__generated,
-            );
+            return fall_back(c, prev_cell(fake_mission_tier));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -926,11 +900,7 @@ mod tests {
 
     fn fake_is_better_place(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_better_place),
-                ssx3_ee::s01::f_00156a60__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_better_place));
         }
         let mask = c.bus.read32(CFG_MASK);
         let i = c.g[A2][0] as u32;
@@ -944,11 +914,7 @@ mod tests {
 
     fn fake_clear_new_rewards(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_clear_new_rewards),
-                ssx3_ee::s01::f_0015a510__generated,
-            );
+            return fall_back(c, prev_cell(fake_clear_new_rewards));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x0f0f_1e1e_2d2d_3c3c);
         c.pc = c.g[RA][0] as u32;
@@ -956,11 +922,7 @@ mod tests {
 
     fn fake_find_rider_by_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_rider_by_profile),
-                ssx3_ee::s01::f_0014a130__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_rider_by_profile));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x1020_3040_5060_7080);
         c.pc = c.g[RA][0] as u32;
@@ -968,11 +930,7 @@ mod tests {
 
     fn fake_get_rider_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_rider_character),
-                ssx3_ee::s01::f_0014a080__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_rider_character));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x90a0_b0c0_d0e0_f001);
         c.pc = c.g[RA][0] as u32;
@@ -980,11 +938,7 @@ mod tests {
 
     fn fake_next_points_threshold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_next_points_threshold),
-                ssx3_ee::s01::f_00158be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_next_points_threshold));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -995,11 +949,7 @@ mod tests {
 
     fn fake_next_collectible_threshold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_next_collectible_threshold),
-                ssx3_ee::s01::f_00158c80__generated,
-            );
+            return fall_back(c, prev_cell(fake_next_collectible_threshold));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1011,11 +961,7 @@ mod tests {
 
     fn fake_next_mission_threshold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_next_mission_threshold),
-                ssx3_ee::s01::f_00158d58__generated,
-            );
+            return fall_back(c, prev_cell(fake_next_mission_threshold));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1027,11 +973,7 @@ mod tests {
 
     fn fake_audio_system(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_audio_system),
-                ssx3_ee::s07::f_0028b180__generated,
-            );
+            return fall_back(c, prev_cell(fake_audio_system));
         }
         c.g[V0][0] = c.bus.read64(CFG_AUDIO_OBJ);
         c.pc = c.g[RA][0] as u32;
@@ -1039,11 +981,7 @@ mod tests {
 
     fn fake_belibrary_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_belibrary_get_instance),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_belibrary_get_instance));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ 0x0102_0304_0506_0708);
         c.pc = c.g[RA][0] as u32;
@@ -1051,11 +989,7 @@ mod tests {
 
     fn fake_belibrary_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_belibrary_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_belibrary_get_interface));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0].rotate_left(19) ^ c.g[A1][0] ^ 0x1112_1314_1516_1718);
         c.pc = c.g[RA][0] as u32;
@@ -1063,11 +997,7 @@ mod tests {
 
     fn fake_reward_set_bit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reward_set_bit),
-                ssx3_ee::s01::f_001573f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_reward_set_bit));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1079,11 +1009,7 @@ mod tests {
 
     fn fake_get_rewards_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_rewards_file),
-                ssx3_ee::s01::f_0015a478__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_rewards_file));
         }
         c.g[V0][0] = c.bus.read64(CFG_REWARDS);
         c.pc = c.g[RA][0] as u32;
@@ -1091,11 +1017,7 @@ mod tests {
 
     fn fake_spend_money(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spend_money),
-                ssx3_ee::s01::f_00150b48__generated,
-            );
+            return fall_back(c, prev_cell(fake_spend_money));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1107,11 +1029,7 @@ mod tests {
 
     fn fake_count_unlocked_posters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_count_unlocked_posters),
-                ssx3_ee::s01::f_001575c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_count_unlocked_posters));
         }
         c.g[V0][0] = c.bus.read64(CFG_COUNT1);
         c.pc = c.g[RA][0] as u32;
@@ -1119,11 +1037,7 @@ mod tests {
 
     fn fake_get_poster_count(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_poster_count),
-                ssx3_ee::s01::f_001572b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_poster_count));
         }
         c.g[V0][0] = c.bus.read64(CFG_COUNT2);
         c.pc = c.g[RA][0] as u32;
@@ -1131,11 +1045,7 @@ mod tests {
 
     fn fake_unlock_rider_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_unlock_rider_item),
-                ssx3_ee::s01::f_00158618__generated,
-            );
+            return fall_back(c, prev_cell(fake_unlock_rider_item));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1150,11 +1060,7 @@ mod tests {
 
     fn fake_get_money(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_money),
-                ssx3_ee::s01::f_00150928__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_money));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1167,128 +1073,106 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A5B0),
+                0x0015_a5b0,
                 fake_new_rewards_set_bit,
                 prev_cell(fake_new_rewards_set_bit),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015AE00),
+                0x0015_ae00,
                 fake_rewards_file_unload,
                 prev_cell(fake_rewards_file_unload),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001589B0),
+                0x0015_89b0,
                 fake_collectible_tier,
                 prev_cell(fake_collectible_tier),
             );
+            hook(0x0015_8a50, fake_mission_tier, prev_cell(fake_mission_tier));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158A50),
-                fake_mission_tier,
-                prev_cell(fake_mission_tier),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00156A60),
+                0x0015_6a60,
                 fake_is_better_place,
                 prev_cell(fake_is_better_place),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A510),
+                0x0015_a510,
                 fake_clear_new_rewards,
                 prev_cell(fake_clear_new_rewards),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A130),
+                0x0014_a130,
                 fake_find_rider_by_profile,
                 prev_cell(fake_find_rider_by_profile),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_rider_character,
                 prev_cell(fake_get_rider_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158BE0),
+                0x0015_8be0,
                 fake_next_points_threshold,
                 prev_cell(fake_next_points_threshold),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158C80),
+                0x0015_8c80,
                 fake_next_collectible_threshold,
                 prev_cell(fake_next_collectible_threshold),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158D58),
+                0x0015_8d58,
                 fake_next_mission_threshold,
                 prev_cell(fake_next_mission_threshold),
             );
+            hook(0x0028_b180, fake_audio_system, prev_cell(fake_audio_system));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
-                fake_audio_system,
-                prev_cell(fake_audio_system),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+                0x0014_dc80,
                 fake_belibrary_get_instance,
                 prev_cell(fake_belibrary_get_instance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_belibrary_get_interface,
                 prev_cell(fake_belibrary_get_interface),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001573F0),
+                0x0015_73f0,
                 fake_reward_set_bit,
                 prev_cell(fake_reward_set_bit),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A478),
+                0x0015_a478,
                 fake_get_rewards_file,
                 prev_cell(fake_get_rewards_file),
             );
+            hook(0x0015_0b48, fake_spend_money, prev_cell(fake_spend_money));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150B48),
-                fake_spend_money,
-                prev_cell(fake_spend_money),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001575C0),
+                0x0015_75c0,
                 fake_count_unlocked_posters,
                 prev_cell(fake_count_unlocked_posters),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001572B0),
+                0x0015_72b0,
                 fake_get_poster_count,
                 prev_cell(fake_get_poster_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158618),
+                0x0015_8618,
                 fake_unlock_rider_item,
                 prev_cell(fake_unlock_rider_item),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150928),
-                fake_get_money,
-                prev_cell(fake_get_money),
-            );
+            hook(0x0015_0928, fake_get_money, prev_cell(fake_get_money));
         });
         c.bus.write32(GATE, MAGIC);
     }
 
     // --- 1. BERewardInt_NewRewardsTestBit. ----------------------------------------------------
-    pair!(
-        old_new_rewards_test_bit,
-        new_new_rewards_test_bit,
-        ssx3_ee::s01::f_0015a5f0__generated,
-        a_reward_new_rewards_test_bit
-    );
+    pair!(new_new_rewards_test_bit, a_reward_new_rewards_test_bit);
 
     // Branches: the signed whole-64-bit index >= 0 path and the negative path (two's-complement
     // rounding), with low words 0, 1, 7, 8, 31, 63, 3 and the high bit set; high words 0,
@@ -1298,7 +1182,6 @@ mod tests {
     fn bereward_int_new_rewards_test_bit_boundary() {
         const ENTRY: u32 = 0x0015_a5f0;
         fakes::boundary_mapped(
-            old_new_rewards_test_bit,
             new_new_rewards_test_bit,
             28,
             &|c, seed| {
@@ -1333,12 +1216,7 @@ mod tests {
     }
 
     // --- 2. BERewardInt_AddNewReward. ---------------------------------------------------------
-    pair!(
-        old_add_new_reward,
-        new_add_new_reward,
-        ssx3_ee::s01::f_0015a628__generated,
-        a_be_reward_int_add_new_reward
-    );
+    pair!(new_add_new_reward, a_be_reward_int_add_new_reward);
 
     // Branches: index 8 (value store at +0xe), index 9 (flag byte +0xf and value halfword at
     // +4), indices 0..7 (NewRewardsSetBit call with whole self/value/bits/value lanes and the
@@ -1349,7 +1227,7 @@ mod tests {
     #[test]
     fn bereward_int_add_new_reward_boundary() {
         const ENTRY: u32 = 0x0015_a628;
-        fakes::boundary(old_add_new_reward, new_add_new_reward, 64, &|c, seed| {
+        fakes::boundary(new_add_new_reward, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, SELF, 0x400 / 4);
             let case = seed % 15;
@@ -1401,12 +1279,7 @@ mod tests {
     }
 
     // --- 3. BERewardInt_CountNewRewards. ------------------------------------------------------
-    pair!(
-        old_count_new_rewards,
-        new_count_new_rewards,
-        ssx3_ee::s01::f_0015a6f0__generated,
-        a_be_reward_int_count_new_rewards
-    );
+    pair!(new_count_new_rewards, a_be_reward_int_count_new_rewards);
 
     // Branches: the full 32 x 10 signed-byte sum with zero, positive and negative (>0x7f)
     // bytes; pointer high word ignored; result sign-extended from the wrapping low word.
@@ -1414,7 +1287,6 @@ mod tests {
     fn bereward_int_count_new_rewards_boundary() {
         const ENTRY: u32 = 0x0015_a6f0;
         fakes::boundary_mapped(
-            old_count_new_rewards,
             new_count_new_rewards,
             24,
             &|c, seed| {
@@ -1435,9 +1307,7 @@ mod tests {
 
     // --- 4. BERewardInt_GetNewRewardCount. ----------------------------------------------------
     pair!(
-        old_get_new_reward_count,
         new_get_new_reward_count,
-        ssx3_ee::s01::f_0015a750__generated,
         a_be_reward_int_get_new_reward_count
     );
 
@@ -1447,7 +1317,6 @@ mod tests {
     fn bereward_int_get_new_reward_count_boundary() {
         const ENTRY: u32 = 0x0015_a750;
         fakes::boundary_mapped(
-            old_get_new_reward_count,
             new_get_new_reward_count,
             20,
             &|c, seed| {
@@ -1466,12 +1335,7 @@ mod tests {
     }
 
     // --- 5. BERewardInt_GetNewRewardBits. -----------------------------------------------------
-    pair!(
-        old_get_new_reward_bits,
-        new_get_new_reward_bits,
-        ssx3_ee::s01::f_0015a768__generated,
-        a_be_reward_int_get_new_reward_bits
-    );
+    pair!(new_get_new_reward_bits, a_be_reward_int_get_new_reward_bits);
 
     // Branches: none (straight-line); reward 0..7, loaded word sign-extended; self/reward high
     // words ignored.
@@ -1479,7 +1343,6 @@ mod tests {
     fn bereward_int_get_new_reward_bits_boundary() {
         const ENTRY: u32 = 0x0015_a768;
         fakes::boundary_mapped(
-            old_get_new_reward_bits,
             new_get_new_reward_bits,
             16,
             &|c, seed| {
@@ -1496,12 +1359,7 @@ mod tests {
     }
 
     // --- 6. RewardsFile_ctor. -----------------------------------------------------------------
-    pair!(
-        old_rewards_file_ctor,
-        new_rewards_file_ctor,
-        ssx3_ee::s01::f_0015a778__generated,
-        a_rewards_file_ctor
-    );
+    pair!(new_rewards_file_ctor, a_rewards_file_ctor);
 
     // Branches: none (straight-line); all 17 zero stores plus the -1 and zero words, +0x28 and
     // bytes past +0x4c untouched, and the whole 64-bit self returned in v0 (high word 0,
@@ -1510,7 +1368,6 @@ mod tests {
     fn rewards_file_ctor_boundary() {
         const ENTRY: u32 = 0x0015_a778;
         fakes::boundary_mapped(
-            old_rewards_file_ctor,
             new_rewards_file_ctor,
             20,
             &|c, seed| {
@@ -1531,12 +1388,7 @@ mod tests {
     }
 
     // --- 7. RewardsFile_dtor. -----------------------------------------------------------------
-    pair!(
-        old_rewards_file_dtor,
-        new_rewards_file_dtor,
-        ssx3_ee::s01::f_0015a7d0__generated,
-        a_rewards_file_dtor
-    );
+    pair!(new_rewards_file_dtor, a_rewards_file_dtor);
 
     // Branches: flags low bit clear (no delete; v0 = unload's whole answer) and set (operator
     // delete with the whole self lane; v0 = delete's whole answer), with flags 0, 1, 2, 3,
@@ -1544,42 +1396,32 @@ mod tests {
     #[test]
     fn rewards_file_dtor_boundary() {
         const ENTRY: u32 = 0x0015_a7d0;
-        fakes::boundary(
-            old_rewards_file_dtor,
-            new_rewards_file_dtor,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = (if seed % 3 == 0 {
-                    0x0000_0001_0000_0000u64
-                } else {
-                    0
-                }) | SELF as u64;
-                let flags = match seed % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xdead_beef_0000_0000,
-                    5 => 0xdead_beef_0000_0001,
-                    6 => u64::MAX,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.g[A0][0] = this;
-                c.g[A1][0] = flags;
-                c.g[A2][0] = (r.next_u32() as u64) << 32;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(new_rewards_file_dtor, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = (if seed % 3 == 0 {
+                0x0000_0001_0000_0000u64
+            } else {
+                0
+            }) | SELF as u64;
+            let flags = match seed % 8 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xdead_beef_0000_0000,
+                5 => 0xdead_beef_0000_0001,
+                6 => u64::MAX,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.g[A0][0] = this;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = (r.next_u32() as u64) << 32;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
     // --- 8. RewardsFile_Parse. ----------------------------------------------------------------
-    pair!(
-        old_rewards_file_parse,
-        new_rewards_file_parse,
-        ssx3_ee::s01::f_0015a818__generated,
-        a_rewards_file_parse
-    );
+    pair!(new_rewards_file_parse, a_rewards_file_parse);
 
     fn build_rewards_data(c: &mut Cpu, seed: u32, data_base: u32) {
         let mut ptr = data_base;
@@ -1643,7 +1485,6 @@ mod tests {
     fn rewards_file_parse_boundary() {
         const ENTRY: u32 = 0x0015_a818;
         fakes::boundary_mapped(
-            old_rewards_file_parse,
             new_rewards_file_parse,
             40,
             &|c, seed| {
@@ -1690,15 +1531,11 @@ mod tests {
 
     // --- 9/10. BERewardInt_GetNext*Threshold. -------------------------------------------------
     pair!(
-        old_next_collectible_threshold,
         new_next_collectible_threshold,
-        ssx3_ee::s01::f_00158c80__generated,
         a_be_reward_int_get_next_collectible_threshold
     );
     pair!(
-        old_next_mission_threshold,
         new_next_mission_threshold,
-        ssx3_ee::s01::f_00158d58__generated,
         a_be_reward_int_get_next_mission_threshold
     );
 
@@ -1745,34 +1582,22 @@ mod tests {
     #[test]
     fn bereward_int_get_next_collectible_threshold_boundary() {
         const ENTRY: u32 = 0x0015_8c80;
-        fakes::boundary(
-            old_next_collectible_threshold,
-            new_next_collectible_threshold,
-            48,
-            &|c, seed| {
-                let _ = threshold_fixture(c, seed, ENTRY, COLLECTIBLE_TABLE_BASE);
-            },
-        );
+        fakes::boundary(new_next_collectible_threshold, 48, &|c, seed| {
+            let _ = threshold_fixture(c, seed, ENTRY, COLLECTIBLE_TABLE_BASE);
+        });
     }
 
     #[test]
     fn bereward_int_get_next_mission_threshold_boundary() {
         const ENTRY: u32 = 0x0015_8d58;
-        fakes::boundary(
-            old_next_mission_threshold,
-            new_next_mission_threshold,
-            48,
-            &|c, seed| {
-                let _ = threshold_fixture(c, seed, ENTRY, MISSION_TABLE_BASE);
-            },
-        );
+        fakes::boundary(new_next_mission_threshold, 48, &|c, seed| {
+            let _ = threshold_fixture(c, seed, ENTRY, MISSION_TABLE_BASE);
+        });
     }
 
     // --- 11. BERewardInt_BeginRewardTracking. -------------------------------------------------
     pair!(
-        old_begin_reward_tracking,
         new_begin_reward_tracking,
-        ssx3_ee::s01::f_00158e30__generated,
         a_be_reward_int_begin_reward_tracking
     );
 
@@ -1784,39 +1609,32 @@ mod tests {
     #[test]
     fn bereward_int_begin_reward_tracking_boundary() {
         const ENTRY: u32 = 0x0015_8e30;
-        fakes::boundary(
-            old_begin_reward_tracking,
-            new_begin_reward_tracking,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                for i in 0..7u32 {
-                    put32(c, 0x0044_0f48u32.wrapping_add(4 * i), r.next_u32());
-                }
-                fill(c, &mut r, SELF, 0x30 / 4);
-                put32(c, GAME_GP.wrapping_sub(EARNINGS_THRESHOLD_GP), r.next_u32());
-                put32(c, GAME_GP.wrapping_sub(INTERFACE_SINGLETON_GP), SELF);
-                if seed % 4 == 0 {
-                    c.g[GP][0] = 0x0000_0004_0000_0000u64 | GAME_GP as u64;
-                }
-                let this = if seed % 3 == 0 {
-                    0x0000_0001_0000_0000u64 | SELF as u64
-                } else {
-                    SELF as u64
-                };
-                c.g[A0][0] = this;
-                c.g[A1][0] = 0xdead_beef_0000_0000u64 | r.next_u32() as u64;
-                c.g[A2][0] = 0x0000_0002_0000_0000u64 | r.next_u32() as u64;
-                c.g[A3][0] = 0x0000_0003_0000_0000u64 | r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(new_begin_reward_tracking, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            for i in 0..7u32 {
+                put32(c, 0x0044_0f48u32.wrapping_add(4 * i), r.next_u32());
+            }
+            fill(c, &mut r, SELF, 0x30 / 4);
+            put32(c, GAME_GP.wrapping_sub(EARNINGS_THRESHOLD_GP), r.next_u32());
+            put32(c, GAME_GP.wrapping_sub(INTERFACE_SINGLETON_GP), SELF);
+            if seed % 4 == 0 {
+                c.g[GP][0] = 0x0000_0004_0000_0000u64 | GAME_GP as u64;
+            }
+            let this = if seed % 3 == 0 {
+                0x0000_0001_0000_0000u64 | SELF as u64
+            } else {
+                SELF as u64
+            };
+            c.g[A0][0] = this;
+            c.g[A1][0] = 0xdead_beef_0000_0000u64 | r.next_u32() as u64;
+            c.g[A2][0] = 0x0000_0002_0000_0000u64 | r.next_u32() as u64;
+            c.g[A3][0] = 0x0000_0003_0000_0000u64 | r.next_u32() as u64;
+        });
     }
 
     // --- 12. BERewardInt_GetAudioSystemField504. ----------------------------------------------
     pair!(
-        old_get_audio_system_field504,
         new_get_audio_system_field504,
-        ssx3_ee::s01::f_00157350__generated,
         a_be_reward_int_get_audio_system_field504
     );
 
@@ -1826,46 +1644,36 @@ mod tests {
     #[test]
     fn bereward_int_get_audio_system_field504_boundary() {
         const ENTRY: u32 = 0x0015_7350;
-        fakes::boundary(
-            old_get_audio_system_field504,
-            new_get_audio_system_field504,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, AUDIO_OBJ, 0x520 / 4);
-                put32(
-                    c,
-                    AUDIO_OBJ.wrapping_add(0x504),
-                    if seed % 2 == 0 {
-                        0x8000_0000 | (seed & 0xff)
-                    } else {
-                        r.next_u32()
-                    },
-                );
-                put64(
-                    c,
-                    CFG_AUDIO_OBJ,
-                    (if seed % 3 == 0 {
-                        0xdead_beef_0000_0000u64
-                    } else {
-                        0
-                    }) | AUDIO_OBJ as u64,
-                );
-                c.g[A0][0] = 0x0000_0001_0000_0000u64 | r.next_u32() as u64;
-                c.g[A1][0] = 0xdead_beef_0000_0000u64 | r.next_u32() as u64;
-                c.g[A2][0] = 0x0000_0002_0000_0000u64 | r.next_u32() as u64;
-                c.g[A3][0] = 0x0000_0003_0000_0000u64 | r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(new_get_audio_system_field504, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, AUDIO_OBJ, 0x520 / 4);
+            put32(
+                c,
+                AUDIO_OBJ.wrapping_add(0x504),
+                if seed % 2 == 0 {
+                    0x8000_0000 | (seed & 0xff)
+                } else {
+                    r.next_u32()
+                },
+            );
+            put64(
+                c,
+                CFG_AUDIO_OBJ,
+                (if seed % 3 == 0 {
+                    0xdead_beef_0000_0000u64
+                } else {
+                    0
+                }) | AUDIO_OBJ as u64,
+            );
+            c.g[A0][0] = 0x0000_0001_0000_0000u64 | r.next_u32() as u64;
+            c.g[A1][0] = 0xdead_beef_0000_0000u64 | r.next_u32() as u64;
+            c.g[A2][0] = 0x0000_0002_0000_0000u64 | r.next_u32() as u64;
+            c.g[A3][0] = 0x0000_0003_0000_0000u64 | r.next_u32() as u64;
+        });
     }
 
     // --- 13. BERewardInt_UnlockPoster. --------------------------------------------------------
-    pair!(
-        old_unlock_poster,
-        new_unlock_poster,
-        ssx3_ee::s01::f_00157fd0__generated,
-        a_reward_unlock_poster
-    );
+    pair!(new_unlock_poster, a_reward_unlock_poster);
 
     // Branches: award == 0 (skip price lookup and SpendMoney) and award != 0 (positive price
     // multiplied by 10, zero and negative halfword prices passed unchanged); counts equal
@@ -1876,7 +1684,7 @@ mod tests {
     #[test]
     fn bereward_int_unlock_poster_boundary() {
         const ENTRY: u32 = 0x0015_7fd0;
-        fakes::boundary(old_unlock_poster, new_unlock_poster, 64, &|c, seed| {
+        fakes::boundary(new_unlock_poster, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, REWARDS_FILE_OBJ, 0x20 / 4);
             fill(c, &mut r, REWARD_TABLE, 0x100 / 4);

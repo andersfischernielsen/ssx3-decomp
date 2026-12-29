@@ -672,7 +672,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -720,7 +719,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $ans:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = $ans(c);
                 c.g[V0][0] = sx(v);
@@ -744,52 +743,15 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F00D8),
-                fake_003f00d8,
-                prev_cell(fake_003f00d8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5738),
-                fake_003f5738,
-                prev_cell(fake_003f5738),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F0610),
-                fake_003f0610,
-                prev_cell(fake_003f0610),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F0BE0),
-                fake_003f0be0,
-                prev_cell(fake_003f0be0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE9A0),
-                fake_003ee9a0,
-                prev_cell(fake_003ee9a0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE480),
-                fake_003ee480,
-                prev_cell(fake_003ee480),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00259210),
-                fake_00259210,
-                prev_cell(fake_00259210),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE820),
-                fake_003ee820,
-                prev_cell(fake_003ee820),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE260),
-                fake_003ee260,
-                prev_cell(fake_003ee260),
-            );
+            hook(0x003f_00d8, fake_003f00d8, prev_cell(fake_003f00d8));
+            hook(0x003f_5738, fake_003f5738, prev_cell(fake_003f5738));
+            hook(0x003f_0610, fake_003f0610, prev_cell(fake_003f0610));
+            hook(0x003f_0be0, fake_003f0be0, prev_cell(fake_003f0be0));
+            hook(0x003e_e9a0, fake_003ee9a0, prev_cell(fake_003ee9a0));
+            hook(0x003e_e480, fake_003ee480, prev_cell(fake_003ee480));
+            hook(0x0025_9210, fake_00259210, prev_cell(fake_00259210));
+            hook(0x003e_e820, fake_003ee820, prev_cell(fake_003ee820));
+            hook(0x003e_e260, fake_003ee260, prev_cell(fake_003ee260));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -858,12 +820,7 @@ mod tests {
     // SendPacket, Unconnect, SetState and FlushRoster are gated fakes.
     #[test]
     fn buddy_api_disconnect_boundary() {
-        fakes::boundary(
-            ssx3_ee::s14::f_003f0b50__generated,
-            a_buddy_api_disconnect,
-            64,
-            &setup_disconnect,
-        );
+        fakes::boundary(a_buddy_api_disconnect, 64, &setup_disconnect);
     }
 
     // Branches: roster list 0 (early return, no writes), non-empty list with 0/1/2/3 pops
@@ -872,12 +829,7 @@ mod tests {
     // destroy callees are gated fakes (pop from a script); the callback is a miss fake.
     #[test]
     fn buddy_api_flush_roster_boundary() {
-        fakes::boundary(
-            ssx3_ee::s14::f_003f0be0__generated,
-            a_buddy_api_flush_roster,
-            200,
-            &setup_flush_roster,
-        );
+        fakes::boundary(a_buddy_api_flush_roster, 200, &setup_flush_roster);
     }
 }
 
@@ -887,7 +839,6 @@ mod record_tests {
     use super::*;
     use crate::buddy_fakes::*;
     use crate::difftest::Rng;
-    use crate::ssx3_ee::s14;
 
     const API: u32 = OBJECT;
     const NEW: u32 = OBJECT + 0x800;
@@ -895,10 +846,9 @@ mod record_tests {
     const ENTRY: u32 = OTHER;
     const SEND: u32 = 0x003f_00d8;
 
-    fn row(entry: u32, old: GuestFn, seeds: u32, fixture: Fixture, exits: Exits) -> Row {
+    fn row(entry: u32, seeds: u32, fixture: Fixture, exits: Exits) -> Row {
         Row {
             entry,
-            old,
             table: TYPED,
             seeds,
             fixture,
@@ -976,7 +926,6 @@ mod record_tests {
     fn buddy_api_connect_boundary() {
         check(row(
             0x003f_08e8,
-            s14::f_003f08e8__generated,
             (LOGINS.len() * RESOURCES.len()) as u32 + 9,
             connect,
             &[
@@ -1025,7 +974,6 @@ mod record_tests {
     fn buddy_api_get_roster_boundary() {
         check(row(
             0x003f_0c90,
-            s14::f_003f0c90__generated,
             16,
             get_roster,
             &[
@@ -1132,7 +1080,6 @@ mod record_tests {
         const HASH: u32 = LOBBY_HASH_ADD_STR;
         check(row(
             0x003f_0e38,
-            s14::f_003f0e38__generated,
             ROSTER_SEEDS,
             roster,
             &[
@@ -1152,7 +1099,6 @@ mod record_tests {
     fn buddy_api_del_boundary() {
         check(row(
             0x003f_11f8,
-            s14::f_003f11f8__generated,
             ROSTER_SEEDS,
             roster,
             &[

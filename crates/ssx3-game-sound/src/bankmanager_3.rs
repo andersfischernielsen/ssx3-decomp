@@ -683,7 +683,6 @@ mod tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use std::ptr::addr_of_mut;
 
     /// The gate word of the fakes (the real bodies run while it is off).
     const GATE: u32 = DATA + 0x2140;
@@ -788,7 +787,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        fall_back($c, prev_cell($name));
                         return;
                     }
                     $body
@@ -797,7 +796,7 @@ mod tests {
 
             fn arm(c: &mut Cpu) {
                 $(
-                    hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));
                 )*
                 c.bus.write32(GATE, MAGIC);
             }
@@ -923,11 +922,6 @@ mod tests {
 
     // --- SndBank_GetBuffer / wrappers that journal the return value. ------------------------
 
-    fn old_get_buffer_wrap(c: &mut Cpu) {
-        ssx3_ee::s07::f_0028b8d8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn typed_get_buffer_wrap(c: &mut Cpu) {
         a_snd_bank_get_buffer(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -937,37 +931,27 @@ mod tests {
     // (allocation through MEM_alloc(name, size, flags), stores buffer +0x10 and size +0x14).
     #[test]
     fn snd_bank_get_buffer_boundary() {
-        fakes::boundary(
-            old_get_buffer_wrap,
-            typed_get_buffer_wrap,
-            48,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28b8d8, 0);
-                arm(c);
-                c.pc = 0x0028_b8d8;
-                let bank = FIX + 0x1c000;
-                let has = seed % 2 == 1;
-                put32(c, bank + BANK_KIND, if has { r.next_u32() | 1 } else { 0 });
-                put32(c, bank + BANK_MEM, r.next_u32());
-                put32(c, bank + BANK_SIZE, r.next_u32());
-                let size = r.next_u32() | 1;
-                let flags = r.next_u32() | 1;
-                let alloc = FIX + 0x1d000;
-                script(c, ID_MEM_ALLOC, &[alloc]);
-                put64(c, RESULT, 0);
-                c.g[A0][0] = sx(bank);
-                c.g[A1][0] = sx(size);
-                c.g[A2][0] = sx(flags);
-            },
-        );
+        fakes::boundary(typed_get_buffer_wrap, 48, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28b8d8, 0);
+            arm(c);
+            c.pc = 0x0028_b8d8;
+            let bank = FIX + 0x1c000;
+            let has = seed % 2 == 1;
+            put32(c, bank + BANK_KIND, if has { r.next_u32() | 1 } else { 0 });
+            put32(c, bank + BANK_MEM, r.next_u32());
+            put32(c, bank + BANK_SIZE, r.next_u32());
+            let size = r.next_u32() | 1;
+            let flags = r.next_u32() | 1;
+            let alloc = FIX + 0x1d000;
+            script(c, ID_MEM_ALLOC, &[alloc]);
+            put64(c, RESULT, 0);
+            c.g[A0][0] = sx(bank);
+            c.g[A1][0] = sx(size);
+            c.g[A2][0] = sx(flags);
+        });
     }
 
     // --- SndBankMan_ctor / wrapper journaling the returned this pointer. --------------------
-
-    fn old_ctor_wrap(c: &mut Cpu) {
-        ssx3_ee::s07::f_0028b9b8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn typed_ctor_wrap(c: &mut Cpu) {
         a_snd_bank_man_ctor(c);
@@ -979,7 +963,7 @@ mod tests {
     // (empty loop and several bank ctors at +0x60 stride).
     #[test]
     fn snd_bank_man_ctor_boundary() {
-        fakes::boundary(old_ctor_wrap, typed_ctor_wrap, 64, &|c, seed| {
+        fakes::boundary(typed_ctor_wrap, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28b9b8, 0);
             arm(c);
             c.pc = 0x0028_b9b8;
@@ -1022,29 +1006,24 @@ mod tests {
     // 0x60 is exercised.
     #[test]
     fn snd_bank_man_load_bank_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_0028bc58__generated,
-            a_snd_bank_man_load_bank_2,
-            64,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28bc58, 0);
-                arm(c);
-                c.pc = 0x0028_bc58;
-                let self_ = FIX + 0x1a000;
-                put32(c, self_ + MAN_BANKS, FIX + 0x1b000);
-                let loaded = seed % 2 == 1;
-                script(c, ID_IS_LOADED, &[loaded as u32]);
-                script(c, ID_CANCEL_BANK, &[0]);
-                script(c, ID_BANK_LOAD, &[0]);
-                let index = (r.next_u32() % 8) as u32;
-                let id = FIX + 0x1c000;
-                let flag = r.next_u32() | 1;
-                c.g[A0][0] = sx(self_);
-                c.g[A1][0] = sx(index);
-                c.g[A2][0] = sx(id);
-                c.g[A3][0] = sx(flag);
-            },
-        );
+        fakes::boundary(a_snd_bank_man_load_bank_2, 64, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28bc58, 0);
+            arm(c);
+            c.pc = 0x0028_bc58;
+            let self_ = FIX + 0x1a000;
+            put32(c, self_ + MAN_BANKS, FIX + 0x1b000);
+            let loaded = seed % 2 == 1;
+            script(c, ID_IS_LOADED, &[loaded as u32]);
+            script(c, ID_CANCEL_BANK, &[0]);
+            script(c, ID_BANK_LOAD, &[0]);
+            let index = (r.next_u32() % 8) as u32;
+            let id = FIX + 0x1c000;
+            let flag = r.next_u32() | 1;
+            c.g[A0][0] = sx(self_);
+            c.g[A1][0] = sx(index);
+            c.g[A2][0] = sx(id);
+            c.g[A3][0] = sx(flag);
+        });
     }
 
     // --- SndBankMan_LoadBankFromMemory. ----------------------------------------------------
@@ -1052,26 +1031,21 @@ mod tests {
     // Branches: none (always one Attach call); random slot index, data pointer and size.
     #[test]
     fn snd_bank_man_load_bank_from_memory_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_0028be60__generated,
-            a_snd_bank_man_load_bank_from_memory,
-            64,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28be60, 0);
-                arm(c);
-                c.pc = 0x0028_be60;
-                let self_ = FIX + 0x1a000;
-                put32(c, self_ + MAN_BANKS, FIX + 0x1b000);
-                script(c, ID_BANK_LOAD_FROM_MEMORY, &[0]);
-                let index = (r.next_u32() % 8) as u32;
-                let data = FIX + 0x1d000;
-                let size = r.next_u32() | 1;
-                c.g[A0][0] = sx(self_);
-                c.g[A1][0] = sx(index);
-                c.g[A2][0] = sx(data);
-                c.g[A3][0] = sx(size);
-            },
-        );
+        fakes::boundary(a_snd_bank_man_load_bank_from_memory, 64, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28be60, 0);
+            arm(c);
+            c.pc = 0x0028_be60;
+            let self_ = FIX + 0x1a000;
+            put32(c, self_ + MAN_BANKS, FIX + 0x1b000);
+            script(c, ID_BANK_LOAD_FROM_MEMORY, &[0]);
+            let index = (r.next_u32() % 8) as u32;
+            let data = FIX + 0x1d000;
+            let size = r.next_u32() | 1;
+            c.g[A0][0] = sx(self_);
+            c.g[A1][0] = sx(index);
+            c.g[A2][0] = sx(data);
+            c.g[A3][0] = sx(size);
+        });
     }
 
     // --- SSXAudioSystem_SetRequestPlaylist. -----------------------------------------------
@@ -1084,68 +1058,63 @@ mod tests {
     // SetActiveSongs).
     #[test]
     fn ssx_audio_system_set_request_playlist_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_0028c2d0__generated,
-            a_ssx_audio_system_set_request_playlist,
-            240,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28c2d0, 0);
-                arm(c);
-                c.pc = 0x0028_c2d0;
-                let self_ = FIX + 0x9000;
-                let rep = seed / 24;
-                let case = seed % 24;
-                // (changed, mode, in_game, song_playing, tag, active)
-                let (changed, mode, in_game, flag, tag, active): (bool, u32, bool, u32, u32, u32) =
-                    match case {
-                        0 => (false, 0, true, 1, 0, 0),
-                        1 => (false, 2, true, 1, 0, 0),
-                        2 => (false, 4, true, 1, 0, 0),
-                        3 => (false, 1, false, 1, 0, 0),
-                        4 => (false, 3, true, 0, 0, 0),
-                        5 => (false, 1, true, 1, 1, 0),
-                        6 => (false, 3, true, 1, 2, 0),
-                        7 => (false, 1, true, 1, 3, 0),
-                        8 => (false, 3, true, 1, 0, 0),
-                        9 => (false, 1, true, 1, 0x200, 1),
-                        10 => (false, 3, true, 1, 0x12d, 1),
-                        11 => (false, 1, true, 1, 0x200, 1),
-                        12 => (true, 0, true, 1, 0, 0),
-                        13 => (true, 2, true, 1, 0, 0),
-                        14 => (true, 4, true, 1, 0, 0),
-                        15 => (true, 5, true, 1, 0, 0),
-                        16 => (true, 1, false, 1, 0, 0),
-                        17 => (true, 3, true, 0, 0, 0),
-                        18 => (true, 1, true, 1, 1, 0),
-                        19 => (true, 1, true, 1, 3, 0),
-                        20 => (true, 3, true, 1, 0, 0),
-                        21 => (true, 1, true, 1, 0x200, 1),
-                        22 => (true, 3, true, 1, 0x12d, 1),
-                        _ => (true, 1, true, 1, 0x200, 1),
-                    };
-                let key: u64 = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
-                let stored = if changed {
-                    if rep % 2 == 0 {
-                        key ^ 1
-                    } else {
-                        key ^ 0x1_0000_0000
-                    }
-                } else {
-                    key
+        fakes::boundary(a_ssx_audio_system_set_request_playlist, 240, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x28c2d0, 0);
+            arm(c);
+            c.pc = 0x0028_c2d0;
+            let self_ = FIX + 0x9000;
+            let rep = seed / 24;
+            let case = seed % 24;
+            // (changed, mode, in_game, song_playing, tag, active)
+            let (changed, mode, in_game, flag, tag, active): (bool, u32, bool, u32, u32, u32) =
+                match case {
+                    0 => (false, 0, true, 1, 0, 0),
+                    1 => (false, 2, true, 1, 0, 0),
+                    2 => (false, 4, true, 1, 0, 0),
+                    3 => (false, 1, false, 1, 0, 0),
+                    4 => (false, 3, true, 0, 0, 0),
+                    5 => (false, 1, true, 1, 1, 0),
+                    6 => (false, 3, true, 1, 2, 0),
+                    7 => (false, 1, true, 1, 3, 0),
+                    8 => (false, 3, true, 1, 0, 0),
+                    9 => (false, 1, true, 1, 0x200, 1),
+                    10 => (false, 3, true, 1, 0x12d, 1),
+                    11 => (false, 1, true, 1, 0x200, 1),
+                    12 => (true, 0, true, 1, 0, 0),
+                    13 => (true, 2, true, 1, 0, 0),
+                    14 => (true, 4, true, 1, 0, 0),
+                    15 => (true, 5, true, 1, 0, 0),
+                    16 => (true, 1, false, 1, 0, 0),
+                    17 => (true, 3, true, 0, 0, 0),
+                    18 => (true, 1, true, 1, 1, 0),
+                    19 => (true, 1, true, 1, 3, 0),
+                    20 => (true, 3, true, 1, 0, 0),
+                    21 => (true, 1, true, 1, 0x200, 1),
+                    22 => (true, 3, true, 1, 0x12d, 1),
+                    _ => (true, 1, true, 1, 0x200, 1),
                 };
-                put64(c, self_ + AUDIO_PLAYLIST_KEY, stored);
-                put32(c, self_ + AUDIO_MODE, mode);
-                put32(c, self_ + AUDIO_CUSTOM_MUSIC, flag);
-                script(c, ID_SET_ACTIVE_SONGS, &[0]);
-                script(c, ID_IS_IN_GAME, &[in_game as u32]);
-                script(c, ID_GET_SONG_TAG, &[tag]);
-                script(c, ID_IS_CURRENT_ACTIVE, &[active]);
-                script(c, ID_SELECT_RANDOM, &[0]);
-                script(c, ID_PLAY_MUSIC, &[0]);
-                c.g[A0][0] = sx(self_);
-                c.g[A1][0] = key;
-            },
-        );
+            let key: u64 = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+            let stored = if changed {
+                if rep % 2 == 0 {
+                    key ^ 1
+                } else {
+                    key ^ 0x1_0000_0000
+                }
+            } else {
+                key
+            };
+            put64(c, self_ + AUDIO_PLAYLIST_KEY, stored);
+            put32(c, self_ + AUDIO_MODE, mode);
+            put32(c, self_ + AUDIO_CUSTOM_MUSIC, flag);
+            script(c, ID_SET_ACTIVE_SONGS, &[0]);
+            script(c, ID_IS_IN_GAME, &[in_game as u32]);
+            script(c, ID_GET_SONG_TAG, &[tag]);
+            script(c, ID_IS_CURRENT_ACTIVE, &[active]);
+            script(c, ID_SELECT_RANDOM, &[0]);
+            script(c, ID_PLAY_MUSIC, &[0]);
+            c.g[A0][0] = sx(self_);
+            c.g[A1][0] = key;
+        });
     }
 
     // --- SSXAudioSystem_HandleMusicTrigger. -----------------------------------------------
@@ -1381,12 +1350,6 @@ mod tests {
     const GET_TYPE: u32 = 0x002c_1490;
     const GET_VALUE: u32 = 0x002c_1498;
 
-    /// The old body reads the trigger's block: the typed object is released first.
-    fn old_handle_music_trigger(c: &mut Cpu) {
-        c.release_object(HMT_TRIGGER);
-        ssx3_ee::s07::f_0028d988__generated(c)
-    }
-
     /// The calls of the trigger's two getters are not compared: the old body gets what the
     /// real getters answer, the address of the field.
     fn hmt_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
@@ -1411,7 +1374,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_handle_music_trigger_boundary() {
         fakes::boundary_mapped(
-            old_handle_music_trigger,
             a_ssx_audio_system_handle_music_trigger,
             320,
             &|c, seed| {

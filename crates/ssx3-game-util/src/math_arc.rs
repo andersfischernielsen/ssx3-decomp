@@ -96,10 +96,35 @@ mod tests {
     const RESULT: u32 = DATA + 0x1_1000;
     /// Coefficients unlike the game's, so that a hard-coded or swapped one shows.
     const OTHER_COEFFICIENTS: [u32; 4] = [0x3f40_0000, 0xbe99_999a, 0x3f8c_cccd, 0xbf19_999a];
+    /// In place of the game's coefficients (the synthetic image has hash words there): the
+    /// arcsine's Taylor terms `1/6, 3/40, 15/336, 105/3456`, so the angles are real ones.
+    const SERIES_COEFFICIENTS: [u32; 4] = [0x3e2a_aaab, 0x3d99_999a, 0x3d36_db6e, 0x3cf8_e38e];
 
-    /// Both functions against their originals over every exponent and both signs with edge
-    /// mantissas, every neighbour of a switch point, and random bits.
-    fn sweep(original: GuestFn, typed: GuestFn) {
+    /// The old bodies' `.lit4` constants (at `gp - 0x2e60`): the switch points and the
+    /// quarter turns the typed code hardcodes.
+    fn put_lit4(c: &mut Cpu) {
+        crate::difftest::put_words(
+            c,
+            0x004a_0290,
+            &[
+                (-SQRT_HALF).0,
+                (-HALF_PI).0,
+                SQRT_HALF.0,
+                HALF_PI.0,
+                (-HALF_PI).0,
+                HALF_PI.0,
+            ],
+        );
+    }
+
+    /// Inputs whose results one recorded outcome covers (the typed results, folded per this many
+    /// inputs, are checked against the recording).
+    const PER_OUTCOME: usize = 4096;
+
+    /// Both functions over every exponent and both signs with edge mantissas, every neighbour of
+    /// a switch point, and random bits: their results are the outcome.
+    fn sweep(typed: GuestFn) {
+        use crate::difftest::vectors::{Digest, check_outcome};
         const MANTISSAS: [u32; 7] = [0, 1, 2, 0x3f_ffff, 0x40_0000, 0x7f_fffe, 0x7f_ffff];
         const SWITCHES: [u32; 5] = [0, 0x3f35_04f3, 0x3f80_0000, 0x3fc9_0fdb, 0x7f80_0000];
         let mut inputs = vec![];
@@ -116,61 +141,53 @@ mod tests {
         for _ in 0..20_000 {
             inputs.extend([r.next_u32(), r.f32(1.0), r.f32(4.0)]);
         }
-        let mut machines = [fresh(), fresh()];
-        for c in &mut machines {
-            elf_image(c);
-            c.g[28][0] = crate::difftest::GAME_GP as u64;
-        }
+        let mut c = fresh();
+        elf_image(&mut c);
+        put_lit4(&mut c);
+        crate::difftest::put_words(&mut c, COEFFICIENTS.0, &SERIES_COEFFICIENTS);
+        c.g[28][0] = crate::difftest::GAME_GP as u64;
+        let run = |c: &mut Cpu, f: GuestFn, x: u32| {
+            c.f[0] = 0x1234_5678;
+            c.f[12] = x;
+            f(c);
+            c.f[0]
+        };
+        let mut outcome = 0;
         for replaced in [false, true] {
             if replaced {
-                for c in &mut machines {
-                    crate::difftest::put_words(c, COEFFICIENTS.0, &OTHER_COEFFICIENTS);
-                }
+                crate::difftest::put_words(&mut c, COEFFICIENTS.0, &OTHER_COEFFICIENTS);
             }
-            for &x in &inputs {
-                let [a, b] = [0, 1].map(|side| {
-                    let c = &mut machines[side];
-                    c.f[0] = 0x1234_5678;
-                    c.f[12] = x;
-                    [original, typed][side](c);
-                    c.f[0]
-                });
-                assert_eq!(a, b, "f({x:#010x}) with other coefficients: {replaced}");
+            for chunk in inputs.chunks(PER_OUTCOME) {
+                let mut d = Digest::default();
+                for &x in chunk {
+                    let b = run(&mut *c, typed, x);
+                    d.u64(b as u64);
+                }
+                check_outcome(outcome, &d);
+                outcome += 1;
             }
         }
     }
 
     #[test]
     fn asin_matches_the_original_on_every_exponent() {
-        sweep(ssx3_ee::s10::f_0031c128__generated, a_asin);
+        sweep(a_asin);
     }
 
     #[test]
     fn atan_matches_the_original_on_every_exponent() {
-        sweep(ssx3_ee::s10::f_0031c228__generated, a_atan);
+        sweep(a_atan);
     }
 
-    fn boundary(entry: u32, original: GuestFn, typed: GuestFn) {
+    fn boundary(entry: u32, typed: GuestFn) {
         fakes::boundary_mapped(
-            original,
             typed,
             SEEDS,
             &|c, seed| {
                 c.pc = entry;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 elf_image(c);
-                crate::difftest::put_words(
-                    c,
-                    0x004a_0290,
-                    &[
-                        (-SQRT_HALF).0,
-                        (-HALF_PI).0,
-                        SQRT_HALF.0,
-                        HALF_PI.0,
-                        (-HALF_PI).0,
-                        HALF_PI.0,
-                    ],
-                );
+                put_lit4(c);
                 crate::difftest::put_words(c, COEFFICIENTS.0, &OTHER_COEFFICIENTS);
                 c.f[12] = r.edge_f32();
             },
@@ -189,15 +206,7 @@ mod tests {
     /// No call, no store, and a return to the caller.
     #[test]
     fn both_are_leaves() {
-        boundary(
-            0x0031_c128,
-            |c| keep_result(c, ssx3_ee::s10::f_0031c128__generated),
-            |c| keep_result(c, a_asin),
-        );
-        boundary(
-            0x0031_c228,
-            |c| keep_result(c, ssx3_ee::s10::f_0031c228__generated),
-            |c| keep_result(c, a_atan),
-        );
+        boundary(0x0031_c128, |c| keep_result(c, a_asin));
+        boundary(0x0031_c228, |c| keep_result(c, a_atan));
     }
 }

@@ -986,7 +986,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1026,22 +1025,14 @@ mod tests {
 
     fn fake_tag_strnzcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_strnzcpy),
-                ssx3_ee::s14::f_003ebb60__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_strnzcpy));
         }
         answer(c, 0);
     }
 
     fn fake_debug_printf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_debug_printf),
-                ssx3_ee::s14::f_003efed0__generated,
-            );
+            return fall_back(c, prev_cell(fake_debug_printf));
         }
         if c.g[A1][0] as u32 == BUDDY_FMT_PACKET_HEADER {
             for i in 0..4usize {
@@ -1058,11 +1049,7 @@ mod tests {
 
     fn fake_debug_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_debug_packet),
-                ssx3_ee::s14::f_003eff40__generated,
-            );
+            return fall_back(c, prev_cell(fake_debug_packet));
         }
         let a1 = c.g[A1][0] as u32;
         if a1 == c.g[SP][0] as u32 {
@@ -1082,11 +1069,7 @@ mod tests {
 
     fn fake_proto_aries_send(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_proto_aries_send),
-                ssx3_ee::s14::f_003f5910__generated,
-            );
+            return fall_back(c, prev_cell(fake_proto_aries_send));
         }
         c.bus.write64(J_SEND_T0, c.g[T0][0]);
         answer(c, 0);
@@ -1094,11 +1077,7 @@ mod tests {
 
     fn fake_proto_aries_tick(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_proto_aries_tick),
-                ssx3_ee::s14::f_003f5d88__generated,
-            );
+            return fall_back(c, prev_cell(fake_proto_aries_tick));
         }
         let v = c.bus.read32(CFG + CFG_TICK);
         answer(c, v);
@@ -1106,11 +1085,7 @@ mod tests {
 
     fn fake_proto_aries_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_proto_aries_create),
-                ssx3_ee::s14::f_003f5478__generated,
-            );
+            return fall_back(c, prev_cell(fake_proto_aries_create));
         }
         let v = c.bus.read32(CFG + CFG_ARIES);
         answer(c, v);
@@ -1118,44 +1093,28 @@ mod tests {
 
     fn fake_proto_aries_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_proto_aries_destroy),
-                ssx3_ee::s14::f_003f55b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_proto_aries_destroy));
         }
         answer(c, 0);
     }
 
     fn fake_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_disconnect),
-                ssx3_ee::s14::f_003f0b50__generated,
-            );
+            return fall_back(c, prev_cell(fake_disconnect));
         }
         answer(c, 0);
     }
 
     fn fake_flush_roster(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flush_roster),
-                ssx3_ee::s14::f_003f0be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_flush_roster));
         }
         answer(c, 0);
     }
 
     fn fake_lobby_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_alloc),
-                ssx3_ee::s06::f_002591e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_lobby_alloc));
         }
         let v = c.bus.read32(CFG + CFG_ALLOC);
         answer(c, v);
@@ -1163,22 +1122,14 @@ mod tests {
 
     fn fake_lobby_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_free),
-                ssx3_ee::s06::f_00259210__generated,
-            );
+            return fall_back(c, prev_cell(fake_lobby_free));
         }
         answer(c, 0);
     }
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let dst = c.g[A0][0] as u32;
         let val = (c.g[A1][0] as u32) as u8;
@@ -1191,11 +1142,7 @@ mod tests {
 
     fn fake_strchr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strchr),
-                ssx3_ee::s15::f_00416404__generated,
-            );
+            return fall_back(c, prev_cell(fake_strchr));
         }
         let s = c.g[A0][0] as u32;
         let ch = c.g[A1][0] as u8;
@@ -1219,82 +1166,40 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x003e_bb60, fake_tag_strnzcpy, prev_cell(fake_tag_strnzcpy));
+        hook(0x003e_fed0, fake_debug_printf, prev_cell(fake_debug_printf));
+        hook(0x003e_ff40, fake_debug_packet, prev_cell(fake_debug_packet));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EBB60),
-            fake_tag_strnzcpy,
-            prev_cell(fake_tag_strnzcpy),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EFED0),
-            fake_debug_printf,
-            prev_cell(fake_debug_printf),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EFF40),
-            fake_debug_packet,
-            prev_cell(fake_debug_packet),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5910),
+            0x003f_5910,
             fake_proto_aries_send,
             prev_cell(fake_proto_aries_send),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5D88),
+            0x003f_5d88,
             fake_proto_aries_tick,
             prev_cell(fake_proto_aries_tick),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5478),
+            0x003f_5478,
             fake_proto_aries_create,
             prev_cell(fake_proto_aries_create),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F55B8),
+            0x003f_55b8,
             fake_proto_aries_destroy,
             prev_cell(fake_proto_aries_destroy),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F0B50),
-            fake_disconnect,
-            prev_cell(fake_disconnect),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F0BE0),
-            fake_flush_roster,
-            prev_cell(fake_flush_roster),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_002591E8),
-            fake_lobby_alloc,
-            prev_cell(fake_lobby_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00259210),
-            fake_lobby_free,
-            prev_cell(fake_lobby_free),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416404),
-            fake_strchr,
-            prev_cell(fake_strchr),
-        );
+        hook(0x003f_0b50, fake_disconnect, prev_cell(fake_disconnect));
+        hook(0x003f_0be0, fake_flush_roster, prev_cell(fake_flush_roster));
+        hook(0x0025_91e8, fake_lobby_alloc, prev_cell(fake_lobby_alloc));
+        hook(0x0025_9210, fake_lobby_free, prev_cell(fake_lobby_free));
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+        hook(0x0041_6404, fake_strchr, prev_cell(fake_strchr));
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1311,11 +1216,7 @@ mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1330,12 +1231,7 @@ mod tests {
     // advancing to the next entry; noncanonical high words in product/name/size. Event back
     // edges are not made due by the fixtures.
 
-    result_pair!(
-        old_lookup_product,
-        new_lookup_product,
-        ssx3_ee::s14::f_003efe20__generated,
-        a_buddy_api_lookup_product
-    );
+    result_pair!(new_lookup_product, a_buddy_api_lookup_product);
 
     #[test]
     fn buddy_api_lookup_product_boundary() {
@@ -1344,87 +1240,81 @@ mod tests {
         const CODES: [u16; 3] = [0x656e, 0x6672, 0xfffe];
         const NAME_BUF: u32 = DATA + 0x11000;
         const CODE_BUF: u32 = DATA + 0x11200;
-        run(
-            old_lookup_product,
-            new_lookup_product,
-            0x003e_fe20,
-            160,
-            &|c, r, seed| {
-                for i in 0..32u32 {
-                    put32(c, BUDDY_PRODUCT_TABLE + 4 * i, 0);
-                }
-                fill(c, r, NAME_BUF, 0x10);
-                let mut wanted = [CODES[0], CODES[1], CODES[2]];
-                let variant = seed % 16;
-                let product: u64 = if variant == 13 {
-                    0x0000_0001_0000_0000u64 | TEST_PRODUCT as u64
-                } else {
-                    TEST_PRODUCT as u64
-                };
-                let mut count: u64 = match variant {
-                    2 => 0,
-                    3 | 12 => u64::MAX,
-                    4 | 5 => 1,
-                    6 | 7 | 8 | 9 | 13 | 14 => 2,
-                    10 => 3,
-                    _ => 1,
-                };
-                if variant == 12 {
-                    count = 0xffff_ffff_0000_0001;
-                }
-                let size: u64 = if variant == 14 {
-                    0x0000_0001_0000_0014u64
-                } else {
-                    [0x14u64, 1, 8, 2][(seed / 9 % 4) as usize]
-                };
-                let name: u64 = if variant == 14 {
-                    0x0000_0002_0000_0000u64 | NAME_BUF as u64
-                } else {
-                    NAME_BUF as u64
-                };
-                // (entries: (is_ours, code)) pairs for this variant.
-                let rows: &[(bool, u16)] = match variant {
-                    0 | 11 | 15 => &[],
-                    1 => &[(false, CODES[0])],
-                    2 | 3 | 12 | 13 => &[(true, CODES[0])],
-                    4 | 14 => &[(true, CODES[0])],
-                    5 => &[(true, CODES[1])],
-                    6 => &[(true, CODES[0])],
-                    7 => &[(true, CODES[2])],
-                    8 => &[(false, CODES[0]), (true, CODES[0])],
-                    9 => &[(true, CODES[2]), (true, CODES[0])],
-                    10 => &[(true, CODES[2]), (true, CODES[2]), (true, CODES[0])],
-                    _ => &[],
-                };
-                for (i, &(ours, code)) in rows.iter().enumerate() {
-                    let e = BUDDY_PRODUCT_TABLE + PRODUCT_ENTRY_SIZE * i as u32;
-                    let id = if ours { TEST_PRODUCT } else { OTHER_PRODUCT };
-                    put32(c, e, id);
-                    c.bus.write16(e + PRODUCT_ENTRY_CODE, code);
-                    c.bus
-                        .write16(e + PRODUCT_ENTRY_CODE + 2, r.next_u32() as u16);
-                    let name_at = DATA + 0x11400 + 0x40 * i as u32;
-                    put_cstr(c, name_at, b"name");
-                    put32(c, e + PRODUCT_ENTRY_NAME, name_at);
-                }
-                if variant == 6 {
-                    wanted = [CODES[1], CODES[0], CODES[2]];
-                } else if variant == 9 {
-                    wanted = [CODES[1], CODES[0], CODES[0]];
-                } else if variant == 10 {
-                    wanted = [CODES[1], CODES[1], CODES[0]];
-                }
-                for j in 0..3u32 {
-                    c.bus.write16(CODE_BUF + 2 * j, wanted[j as usize]);
-                }
-                c.g[A0][0] = sx(DATA + 0x11800);
-                c.g[A1][0] = product;
-                c.g[A2][0] = sx(CODE_BUF);
-                c.g[A3][0] = count;
-                c.g[T0][0] = name;
-                c.g[T1][0] = size;
-            },
-        );
+        run(new_lookup_product, 0x003e_fe20, 160, &|c, r, seed| {
+            for i in 0..32u32 {
+                put32(c, BUDDY_PRODUCT_TABLE + 4 * i, 0);
+            }
+            fill(c, r, NAME_BUF, 0x10);
+            let mut wanted = [CODES[0], CODES[1], CODES[2]];
+            let variant = seed % 16;
+            let product: u64 = if variant == 13 {
+                0x0000_0001_0000_0000u64 | TEST_PRODUCT as u64
+            } else {
+                TEST_PRODUCT as u64
+            };
+            let mut count: u64 = match variant {
+                2 => 0,
+                3 | 12 => u64::MAX,
+                4 | 5 => 1,
+                6 | 7 | 8 | 9 | 13 | 14 => 2,
+                10 => 3,
+                _ => 1,
+            };
+            if variant == 12 {
+                count = 0xffff_ffff_0000_0001;
+            }
+            let size: u64 = if variant == 14 {
+                0x0000_0001_0000_0014u64
+            } else {
+                [0x14u64, 1, 8, 2][(seed / 9 % 4) as usize]
+            };
+            let name: u64 = if variant == 14 {
+                0x0000_0002_0000_0000u64 | NAME_BUF as u64
+            } else {
+                NAME_BUF as u64
+            };
+            // (entries: (is_ours, code)) pairs for this variant.
+            let rows: &[(bool, u16)] = match variant {
+                0 | 11 | 15 => &[],
+                1 => &[(false, CODES[0])],
+                2 | 3 | 12 | 13 => &[(true, CODES[0])],
+                4 | 14 => &[(true, CODES[0])],
+                5 => &[(true, CODES[1])],
+                6 => &[(true, CODES[0])],
+                7 => &[(true, CODES[2])],
+                8 => &[(false, CODES[0]), (true, CODES[0])],
+                9 => &[(true, CODES[2]), (true, CODES[0])],
+                10 => &[(true, CODES[2]), (true, CODES[2]), (true, CODES[0])],
+                _ => &[],
+            };
+            for (i, &(ours, code)) in rows.iter().enumerate() {
+                let e = BUDDY_PRODUCT_TABLE + PRODUCT_ENTRY_SIZE * i as u32;
+                let id = if ours { TEST_PRODUCT } else { OTHER_PRODUCT };
+                put32(c, e, id);
+                c.bus.write16(e + PRODUCT_ENTRY_CODE, code);
+                c.bus
+                    .write16(e + PRODUCT_ENTRY_CODE + 2, r.next_u32() as u16);
+                let name_at = DATA + 0x11400 + 0x40 * i as u32;
+                put_cstr(c, name_at, b"name");
+                put32(c, e + PRODUCT_ENTRY_NAME, name_at);
+            }
+            if variant == 6 {
+                wanted = [CODES[1], CODES[0], CODES[2]];
+            } else if variant == 9 {
+                wanted = [CODES[1], CODES[0], CODES[0]];
+            } else if variant == 10 {
+                wanted = [CODES[1], CODES[1], CODES[0]];
+            }
+            for j in 0..3u32 {
+                c.bus.write16(CODE_BUF + 2 * j, wanted[j as usize]);
+            }
+            c.g[A0][0] = sx(DATA + 0x11800);
+            c.g[A1][0] = product;
+            c.g[A2][0] = sx(CODE_BUF);
+            c.g[A3][0] = count;
+            c.g[T0][0] = name;
+            c.g[T1][0] = size;
+        });
     }
 
     // --- BuddyApi_DebugPacket. -----------------------------------------------------------------
@@ -1434,12 +1324,7 @@ mod tests {
     // high-bit mid-text (binary); 512/513-character text (line/long); DEL mid-text (stops scan);
     // vertical tab (binary). Event back edges are not made due.
 
-    result_pair!(
-        old_debug_packet,
-        new_debug_packet,
-        ssx3_ee::s14::f_003eff40__generated,
-        a_buddy_api_debug_packet
-    );
+    result_pair!(new_debug_packet, a_buddy_api_debug_packet);
 
     #[test]
     fn buddy_api_debug_packet_boundary() {
@@ -1447,46 +1332,40 @@ mod tests {
         const PACKET: u32 = DATA + 0x11100;
         const TEXT: u32 = DATA + 0x11200;
         const SELF: u32 = DATA + 0x11800;
-        run(
-            old_debug_packet,
-            new_debug_packet,
-            0x003e_ff40,
-            240,
-            &|c, r, seed| {
-                fill(c, r, TEXT, 0x120);
-                let variant = seed % 13;
-                let data: Vec<u8> = match variant {
-                    0 => b"".to_vec(),
-                    1 => b"\x7fabc".to_vec(),
-                    2 => b"hello world".to_vec(),
-                    3 => b"a\tb\nc".to_vec(),
-                    4 => b"a\rb".to_vec(),
-                    5 => b"ab\x01cd".to_vec(),
-                    6 => b"\x01ab".to_vec(),
-                    7 => b"\x80zz".to_vec(),
-                    8 => vec![b'x'; 512],
-                    9 => vec![b'y'; 513],
-                    10 => b"abc\x7fdef".to_vec(),
-                    11 => b"a\x0bb".to_vec(),
-                    _ => b"x\x80y".to_vec(),
-                };
-                for (i, b) in data.iter().enumerate() {
-                    c.bus.write8(TEXT + i as u32, *b);
-                }
-                c.bus.write8(TEXT + data.len() as u32, 0);
-                put_cstr(c, PREFIX, b"recv: ");
-                let kind = [u32::MAX, 0x5053_4554, 0x8a8b_8c8d][(seed / 13 % 3) as usize];
-                let code = [0u32, u32::MAX, BUDDY_CODE_DISCONNECTED, 0x6162_6364]
-                    [(seed / 39 % 4) as usize];
-                put32(c, PACKET + BUDDY_PACKET_TYPE, r.next_u32());
-                put32(c, PACKET + BUDDY_PACKET_KIND, kind);
-                put32(c, PACKET + BUDDY_PACKET_CODE, code);
-                put32(c, PACKET + BUDDY_PACKET_DATA, TEXT);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(PREFIX);
-                c.g[A2][0] = sx(PACKET);
-            },
-        );
+        run(new_debug_packet, 0x003e_ff40, 240, &|c, r, seed| {
+            fill(c, r, TEXT, 0x120);
+            let variant = seed % 13;
+            let data: Vec<u8> = match variant {
+                0 => b"".to_vec(),
+                1 => b"\x7fabc".to_vec(),
+                2 => b"hello world".to_vec(),
+                3 => b"a\tb\nc".to_vec(),
+                4 => b"a\rb".to_vec(),
+                5 => b"ab\x01cd".to_vec(),
+                6 => b"\x01ab".to_vec(),
+                7 => b"\x80zz".to_vec(),
+                8 => vec![b'x'; 512],
+                9 => vec![b'y'; 513],
+                10 => b"abc\x7fdef".to_vec(),
+                11 => b"a\x0bb".to_vec(),
+                _ => b"x\x80y".to_vec(),
+            };
+            for (i, b) in data.iter().enumerate() {
+                c.bus.write8(TEXT + i as u32, *b);
+            }
+            c.bus.write8(TEXT + data.len() as u32, 0);
+            put_cstr(c, PREFIX, b"recv: ");
+            let kind = [u32::MAX, 0x5053_4554, 0x8a8b_8c8d][(seed / 13 % 3) as usize];
+            let code =
+                [0u32, u32::MAX, BUDDY_CODE_DISCONNECTED, 0x6162_6364][(seed / 39 % 4) as usize];
+            put32(c, PACKET + BUDDY_PACKET_TYPE, r.next_u32());
+            put32(c, PACKET + BUDDY_PACKET_KIND, kind);
+            put32(c, PACKET + BUDDY_PACKET_CODE, code);
+            put32(c, PACKET + BUDDY_PACKET_DATA, TEXT);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(PREFIX);
+            c.g[A2][0] = sx(PACKET);
+        });
     }
 
     // --- BuddyApi_SendPacket. ------------------------------------------------------------------
@@ -1494,45 +1373,34 @@ mod tests {
     // data (the data pointer is forwarded); ProtoAriesSend's T0 = -1 lane and DebugPacket's
     // stack record are journaled.
 
-    result_pair!(
-        old_send_packet,
-        new_send_packet,
-        ssx3_ee::s14::f_003f00d8__generated,
-        a_buddy_api_send_packet
-    );
+    result_pair!(new_send_packet, a_buddy_api_send_packet);
 
     #[test]
     fn buddy_api_send_packet_boundary() {
         const SELF: u32 = DATA + 0x13000;
         const ARIES: u32 = DATA + 0x13600;
         const SEND_DATA: u32 = DATA + 0x13800;
-        run(
-            old_send_packet,
-            new_send_packet,
-            0x003f_00d8,
-            120,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x520 / 4);
-                put32(c, SELF + BUDDY_ARIES, ARIES);
-                let debug_fn = if seed % 2 == 0 {
-                    0
-                } else {
-                    BUDDY_API_DEBUG_PACKET
-                };
-                put32(c, SELF + BUDDY_DEBUG_FN, debug_fn);
-                fill(c, r, SEND_DATA, 0x180);
-                let text: Vec<u8> = match seed / 2 % 3 {
-                    0 => Vec::new(),
-                    1 => b"SHOW=CHAT\nSTAT=1\n".to_vec(),
-                    _ => vec![b'z'; 600],
-                };
-                put_cstr(c, SEND_DATA, &text);
-                let kind = [0x5053_4554u32, 0x4449_5343, u32::MAX][(seed / 6 % 3) as usize];
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(kind);
-                c.g[A2][0] = sx(SEND_DATA);
-            },
-        );
+        run(new_send_packet, 0x003f_00d8, 120, &|c, r, seed| {
+            fill(c, r, SELF, 0x520 / 4);
+            put32(c, SELF + BUDDY_ARIES, ARIES);
+            let debug_fn = if seed % 2 == 0 {
+                0
+            } else {
+                BUDDY_API_DEBUG_PACKET
+            };
+            put32(c, SELF + BUDDY_DEBUG_FN, debug_fn);
+            fill(c, r, SEND_DATA, 0x180);
+            let text: Vec<u8> = match seed / 2 % 3 {
+                0 => Vec::new(),
+                1 => b"SHOW=CHAT\nSTAT=1\n".to_vec(),
+                _ => vec![b'z'; 600],
+            };
+            put_cstr(c, SEND_DATA, &text);
+            let kind = [0x5053_4554u32, 0x4449_5343, u32::MAX][(seed / 6 % 3) as usize];
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(kind);
+            c.g[A2][0] = sx(SEND_DATA);
+        });
     }
 
     // --- BuddyApi_StripUserName. ---------------------------------------------------------------
@@ -1540,38 +1408,27 @@ mod tests {
     // only '@'; only '/'; both separators with nothing after. The second strchr result is
     // compared in RESULT.
 
-    result_pair!(
-        old_strip_user_name,
-        new_strip_user_name,
-        ssx3_ee::s14::f_003f0150__generated,
-        a_buddy_api_strip_user_name
-    );
+    result_pair!(new_strip_user_name, a_buddy_api_strip_user_name);
 
     #[test]
     fn buddy_api_strip_user_name_boundary() {
         const NAME: u32 = DATA + 0x14000;
-        run(
-            old_strip_user_name,
-            new_strip_user_name,
-            0x003f_0150,
-            72,
-            &|c, r, seed| {
-                fill(c, r, NAME, 0x40);
-                let text: &[u8] = match seed % 9 {
-                    0 => b"rider",
-                    1 => b"rider@ea.com",
-                    2 => b"rider/ps2",
-                    3 => b"rider@ea.com/ps2",
-                    4 => b"rider/ps2@ea",
-                    5 => b"",
-                    6 => b"@",
-                    7 => b"/",
-                    _ => b"@x/",
-                };
-                put_cstr(c, NAME, text);
-                c.g[A0][0] = sx(NAME);
-            },
-        );
+        run(new_strip_user_name, 0x003f_0150, 72, &|c, r, seed| {
+            fill(c, r, NAME, 0x40);
+            let text: &[u8] = match seed % 9 {
+                0 => b"rider",
+                1 => b"rider@ea.com",
+                2 => b"rider/ps2",
+                3 => b"rider@ea.com/ps2",
+                4 => b"rider/ps2@ea",
+                5 => b"",
+                6 => b"@",
+                7 => b"/",
+                _ => b"@x/",
+            };
+            put_cstr(c, NAME, text);
+            c.g[A0][0] = sx(NAME);
+        });
     }
 
     // --- BuddyApi_SetState. --------------------------------------------------------------------
@@ -1579,36 +1436,25 @@ mod tests {
     // {"conn", state, 0, 0} is journaled through the callback, state 0/1/5/6/-1, context 0 and
     // nonzero).
 
-    result_pair!(
-        old_set_state,
-        new_set_state,
-        ssx3_ee::s14::f_003f0610__generated,
-        a_buddy_api_set_state
-    );
+    result_pair!(new_set_state, a_buddy_api_set_state);
 
     #[test]
     fn buddy_api_set_state_boundary() {
         const SELF: u32 = DATA + 0x15000;
-        run(
-            old_set_state,
-            new_set_state,
-            0x003f_0610,
-            120,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x520 / 4);
-                let callback = if seed % 3 == 0 {
-                    0
-                } else {
-                    BUDDY_API_DEBUG_PACKET
-                };
-                let state_arg = [0u32, 1, 0xdead_beef, 0xffff_ffff][(seed / 7 % 4) as usize];
-                put32(c, SELF + BUDDY_STATE_FN, callback);
-                put32(c, SELF + BUDDY_STATE_ARG, state_arg);
-                let state = [0u32, 1, 5, 6, 0xffff_ffff][(seed / 3 % 5) as usize];
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(state);
-            },
-        );
+        run(new_set_state, 0x003f_0610, 120, &|c, r, seed| {
+            fill(c, r, SELF, 0x520 / 4);
+            let callback = if seed % 3 == 0 {
+                0
+            } else {
+                BUDDY_API_DEBUG_PACKET
+            };
+            let state_arg = [0u32, 1, 0xdead_beef, 0xffff_ffff][(seed / 7 % 4) as usize];
+            put32(c, SELF + BUDDY_STATE_FN, callback);
+            put32(c, SELF + BUDDY_STATE_ARG, state_arg);
+            let state = [0u32, 1, 5, 6, 0xffff_ffff][(seed / 3 % 5) as usize];
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(state);
+        });
     }
 
     // --- BuddyApi_SetPendingOp. ----------------------------------------------------------------
@@ -1616,55 +1462,44 @@ mod tests {
     // plus 1000 x timeout); positive high-word-only and negative high-word patterns of the full
     // 64-bit timeout; ops 0..2; counter wrap; tick addition wrap; all five store positions.
 
-    result_pair!(
-        old_set_pending_op,
-        new_set_pending_op,
-        ssx3_ee::s14::f_003f0658__generated,
-        a_buddy_api_set_pending_op
-    );
+    result_pair!(new_set_pending_op, a_buddy_api_set_pending_op);
 
     #[test]
     fn buddy_api_set_pending_op_boundary() {
         const SELF: u32 = DATA + 0x16000;
         const ARIES: u32 = DATA + 0x16800;
-        run(
-            old_set_pending_op,
-            new_set_pending_op,
-            0x003f_0658,
-            120,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x520 / 4);
-                put32(c, BUDDY_OP_CODES, 0x6164_6475);
-                put32(c, BUDDY_OP_CODES + 4, 0x6465_6c75);
-                put32(c, BUDDY_OP_CODES + 8, 0x7365_6e64);
-                put32(c, SELF + BUDDY_ARIES, ARIES);
-                let counter = if seed % 11 == 0 {
-                    0xffff_ffff
-                } else {
-                    r.next_u32()
-                };
-                put32(c, SELF + BUDDY_OP_COUNTER, counter);
-                let tick = if seed % 7 == 0 {
-                    0xffff_fff0
-                } else {
-                    r.next_u32()
-                };
-                put32(c, CFG + CFG_TICK, tick);
-                let timeout: u64 = match (seed / 3) % 6 {
-                    0 => 0,
-                    1 => u64::MAX,
-                    2 => 1,
-                    3 => 7,
-                    4 => 0x0000_0002_0000_0000,
-                    _ => 0xffff_ffff_0000_0001,
-                };
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(seed % 3);
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-                c.g[T0][0] = timeout;
-            },
-        );
+        run(new_set_pending_op, 0x003f_0658, 120, &|c, r, seed| {
+            fill(c, r, SELF, 0x520 / 4);
+            put32(c, BUDDY_OP_CODES, 0x6164_6475);
+            put32(c, BUDDY_OP_CODES + 4, 0x6465_6c75);
+            put32(c, BUDDY_OP_CODES + 8, 0x7365_6e64);
+            put32(c, SELF + BUDDY_ARIES, ARIES);
+            let counter = if seed % 11 == 0 {
+                0xffff_ffff
+            } else {
+                r.next_u32()
+            };
+            put32(c, SELF + BUDDY_OP_COUNTER, counter);
+            let tick = if seed % 7 == 0 {
+                0xffff_fff0
+            } else {
+                r.next_u32()
+            };
+            put32(c, CFG + CFG_TICK, tick);
+            let timeout: u64 = match (seed / 3) % 6 {
+                0 => 0,
+                1 => u64::MAX,
+                2 => 1,
+                3 => 7,
+                4 => 0x0000_0002_0000_0000,
+                _ => 0xffff_ffff_0000_0001,
+            };
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(seed % 3);
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+            c.g[T0][0] = timeout;
+        });
     }
 
     // --- BuddyApi_Create. ----------------------------------------------------------------------
@@ -1672,12 +1507,7 @@ mod tests {
     // ProtoAriesCreate answers 0; allocation succeeds and it answers a connection; object cleared
     // by memset and the two stores.
 
-    result_pair!(
-        old_create,
-        new_create,
-        ssx3_ee::s14::f_003f0710__generated,
-        a_buddy_api_create
-    );
+    result_pair!(new_create, a_buddy_api_create);
 
     #[test]
     fn buddy_api_create_boundary() {
@@ -1685,7 +1515,7 @@ mod tests {
         const ARIES: u32 = DATA + 0x17800;
         const PRODUCT: u32 = DATA + 0x17a00;
         const VERSION: u32 = DATA + 0x17b00;
-        run(old_create, new_create, 0x003f_0710, 60, &|c, r, seed| {
+        run(new_create, 0x003f_0710, 60, &|c, r, seed| {
             fill(c, r, OBJECT, 0x520 / 4);
             let outcome = seed % 3;
             put32(c, CFG + CFG_ALLOC, if outcome == 0 { 0 } else { OBJECT });
@@ -1704,19 +1534,14 @@ mod tests {
     // (field cleared) with both zero and nonzero Aries connection; all five/ four subsequent
     // calls.
 
-    result_pair!(
-        old_destroy,
-        new_destroy,
-        ssx3_ee::s14::f_003f07a0__generated,
-        a_buddy_api_destroy
-    );
+    result_pair!(new_destroy, a_buddy_api_destroy);
 
     #[test]
     fn buddy_api_destroy_boundary() {
         const SELF: u32 = DATA + 0x18000;
         const LOOKUP: u32 = DATA + 0x18800;
         const ARIES: u32 = DATA + 0x18900;
-        run(old_destroy, new_destroy, 0x003f_07a0, 60, &|c, r, seed| {
+        run(new_destroy, 0x003f_07a0, 60, &|c, r, seed| {
             fill(c, r, SELF, 0x520 / 4);
             fill(c, r, LOOKUP, 0x40 / 4);
             let has_lookup = seed % 2 == 1;
@@ -1736,19 +1561,14 @@ mod tests {
     // NUL); more than four codes (loop's own exit); one/two/three/four codes; bytes >= 0x80 as
     // first and second letter; empty and long presence strings.
 
-    result_pair!(
-        old_config,
-        new_config,
-        ssx3_ee::s14::f_003f0818__generated,
-        a_buddy_api_config
-    );
+    result_pair!(new_config, a_buddy_api_config);
 
     #[test]
     fn buddy_api_config_boundary() {
         const SELF: u32 = DATA + 0x19000;
         const PRES: u32 = DATA + 0x19800;
         const CODES: u32 = DATA + 0x19900;
-        run(old_config, new_config, 0x003f_0818, 120, &|c, r, seed| {
+        run(new_config, 0x003f_0818, 120, &|c, r, seed| {
             fill(c, r, SELF, 0x520 / 4);
             let pres: &[u8] = if seed / 9 % 2 == 0 {
                 b""
@@ -1785,16 +1605,14 @@ mod record_tests {
     use super::*;
     use crate::buddy_fakes::*;
     use crate::difftest::Rng;
-    use crate::ssx3_ee::s14;
 
     const API: u32 = OBJECT;
     const ENTRY: u32 = OTHER;
     const PACKET: u32 = OTHER + 0x100;
 
-    fn row(entry: u32, old: GuestFn, seeds: u32, fixture: Fixture, exits: Exits) -> Row {
+    fn row(entry: u32, seeds: u32, fixture: Fixture, exits: Exits) -> Row {
         Row {
             entry,
-            old,
             table: TYPED,
             seeds,
             fixture,
@@ -1834,7 +1652,6 @@ mod record_tests {
 
     const DEBUG_PRINTF: Row = Row {
         entry: 0x003e_fed0,
-        old: s14::f_003efed0__generated,
         table: TYPED,
         // Up to the last length that the original has room for.
         seeds: 16,
@@ -1908,7 +1725,6 @@ mod record_tests {
     fn buddy_api_dispatch_message_boundary() {
         check(row(
             0x003f_0198,
-            s14::f_003f0198__generated,
             CHATS.len() as u32 + 24 + 20,
             dispatch_message,
             &[(&[CALLBACK], None)],
@@ -1951,7 +1767,23 @@ mod record_tests {
         text.iter().flat_map(escape).collect()
     }
 
+    /// `BuddyApi_showNameTable` (0x4512c0): where the names of what a player shows are, from
+    /// `DISC` to `PASS` (`lobby_data` writes the names).
+    fn show_names(c: &mut Cpu) {
+        const NAMES: [u32; 6] = [
+            0x004a_4ac8,
+            0x004a_4ac0,
+            0x004a_4ab8,
+            0x004a_4ab0,
+            0x004a_4aa8,
+            0x004a_4aa0,
+        ];
+        crate::difftest::put_words(c, 0x0045_12c0, &NAMES);
+    }
+
     fn parse_presence(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        crate::tags::data::lobby_data(c);
+        show_names(c);
         let shape = seed as usize;
         let mut record = Vec::new();
         // Each name of the table, an unknown one, or none.
@@ -2007,7 +1839,6 @@ mod record_tests {
     fn buddy_api_parse_presence_boundary() {
         check(row(
             0x003f_02d0,
-            s14::f_003f02d0__generated,
             (CODES.len() * STATUSES.len() * 7) as u32,
             parse_presence,
             &[
@@ -2054,7 +1885,6 @@ mod record_tests {
     fn buddy_api_send_presence_boundary() {
         check(row(
             0x003f_0568,
-            s14::f_003f0568__generated,
             10 + 0x1c,
             send_presence,
             &[

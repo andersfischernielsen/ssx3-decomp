@@ -672,7 +672,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     const GAME_MODULE_UI: u32 = 0x48;
@@ -742,14 +741,14 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -873,13 +872,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = start(c, seed, entry);
             fix(c, &mut r, seed);
             arm(c);
@@ -927,7 +925,6 @@ mod tests {
     #[test]
     fn c_game_comm_on_race_start_boundary() {
         run_calls(
-            ssx3_ee::s06::f_00258988__generated,
             a_c_game_comm_on_race_start,
             0x0025_8988,
             256,
@@ -973,7 +970,6 @@ mod tests {
     #[test]
     fn c_game_comm_on_race_end_boundary() {
         run_calls(
-            ssx3_ee::s06::f_00258a48__generated,
             a_c_game_comm_on_race_end,
             0x0025_8a48,
             192,
@@ -1027,43 +1023,37 @@ mod tests {
 
     #[test]
     fn c_game_comm_quit_race_boundary() {
-        run_calls(
-            ssx3_ee::s06::f_00258ae0__generated,
-            a_c_game_comm_quit_race,
-            0x0025_8ae0,
-            256,
-            &|c, r, seed| {
-                let p = (seed / 8) % 32;
-                let initial = set_buddy_cfg(c, p);
-                fill(c, r, OBJ, 0x100 / 4);
-                fill(c, r, LOBBY, 0x100 / 4);
-                fill(c, r, APP, 0x100 / 4);
-                put32(c, GAME_GP + GP_BUDDY_MAN, initial);
-                put32(c, GAME_GP - GP_LOBBY_MAN, LOBBY);
-                put32(c, GAME_GP - GP_APP, APP);
-                put32(c, APP + APP_BE, BE_OBJ);
-                put32(c, POPUP_SHOWING, if seed % 3 == 0 { 1 } else { 0 });
-                put32(c, CFG + CFG_IFACE7, IFACE7);
-                put32(c, CFG + CFG_IFACE3, IFACE3);
-                put32(c, CFG + CFG_INSTANCE, INSTANCE);
-                fill(c, r, IFACE7, 0x40 / 4);
-                fill(c, r, IFACE3, 0x40 / 4);
-                fill(c, r, INSTANCE, 0x40 / 4);
-                fill(c, r, BE_OBJ, 0x20 / 4);
-                fill(c, r, VT, 0x20 / 4);
-                put32(c, IFACE3 + 0xc, VT);
-                let delta = match (seed / 32) % 5 {
-                    0 => 0u16,
-                    1 => 0x10,
-                    2 => 0x8000,
-                    3 => 0x7fff,
-                    _ => (-0x10i32) as u16,
-                };
-                c.bus.write16(VT + 0x10, delta);
-                put32(c, VT + 0x14, VTABLE_TARGET);
-                c.g[A0][0] = sx(OBJ);
-            },
-        );
+        run_calls(a_c_game_comm_quit_race, 0x0025_8ae0, 256, &|c, r, seed| {
+            let p = (seed / 8) % 32;
+            let initial = set_buddy_cfg(c, p);
+            fill(c, r, OBJ, 0x100 / 4);
+            fill(c, r, LOBBY, 0x100 / 4);
+            fill(c, r, APP, 0x100 / 4);
+            put32(c, GAME_GP + GP_BUDDY_MAN, initial);
+            put32(c, GAME_GP - GP_LOBBY_MAN, LOBBY);
+            put32(c, GAME_GP - GP_APP, APP);
+            put32(c, APP + APP_BE, BE_OBJ);
+            put32(c, POPUP_SHOWING, if seed % 3 == 0 { 1 } else { 0 });
+            put32(c, CFG + CFG_IFACE7, IFACE7);
+            put32(c, CFG + CFG_IFACE3, IFACE3);
+            put32(c, CFG + CFG_INSTANCE, INSTANCE);
+            fill(c, r, IFACE7, 0x40 / 4);
+            fill(c, r, IFACE3, 0x40 / 4);
+            fill(c, r, INSTANCE, 0x40 / 4);
+            fill(c, r, BE_OBJ, 0x20 / 4);
+            fill(c, r, VT, 0x20 / 4);
+            put32(c, IFACE3 + 0xc, VT);
+            let delta = match (seed / 32) % 5 {
+                0 => 0u16,
+                1 => 0x10,
+                2 => 0x8000,
+                3 => 0x7fff,
+                _ => (-0x10i32) as u16,
+            };
+            c.bus.write16(VT + 0x10, delta);
+            put32(c, VT + 0x14, VTABLE_TARGET);
+            c.g[A0][0] = sx(OBJ);
+        });
     }
 
     // --- cGameComm_SendQuit. -------------------------------------------------------------------
@@ -1072,18 +1062,12 @@ mod tests {
 
     #[test]
     fn c_game_comm_send_quit_boundary() {
-        run_calls(
-            ssx3_ee::s06::f_00258bc8__generated,
-            a_c_game_comm_send_quit,
-            0x0025_8bc8,
-            64,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x100 / 4);
-                let error = if seed % 4 == 0 { r.next_u32() | 1 } else { 0 };
-                put32(c, OBJ + C_ERROR, error);
-                c.g[A0][0] = sx(OBJ);
-            },
-        );
+        run_calls(a_c_game_comm_send_quit, 0x0025_8bc8, 64, &|c, r, seed| {
+            fill(c, r, OBJ, 0x100 / 4);
+            let error = if seed % 4 == 0 { r.next_u32() | 1 } else { 0 };
+            put32(c, OBJ + C_ERROR, error);
+            c.g[A0][0] = sx(OBJ);
+        });
     }
 
     // --- cGameComm_SendResync. -----------------------------------------------------------------
@@ -1092,27 +1076,21 @@ mod tests {
 
     #[test]
     fn c_game_comm_send_resync_boundary() {
-        run_calls(
-            ssx3_ee::s06::f_00258c00__generated,
-            a_c_game_comm_send_resync,
-            0x0025_8c00,
-            96,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x100 / 4);
-                let error = if seed % 4 == 0 { r.next_u32() | 1 } else { 0 };
-                let connected = if seed % 3 == 0 { 0 } else { r.next_u32() | 1 };
-                let sequence = match (seed / 4) % 4 {
-                    0 => 0xffff_ffff,
-                    1 => 0x7fff_ffff,
-                    2 => 0,
-                    _ => r.next_u32(),
-                };
-                put32(c, OBJ + C_ERROR, error);
-                put32(c, OBJ + C_CONNECTED, connected);
-                put32(c, OBJ + C_RESYNC_SEQUENCE, sequence);
-                c.g[A0][0] = sx(OBJ);
-            },
-        );
+        run_calls(a_c_game_comm_send_resync, 0x0025_8c00, 96, &|c, r, seed| {
+            fill(c, r, OBJ, 0x100 / 4);
+            let error = if seed % 4 == 0 { r.next_u32() | 1 } else { 0 };
+            let connected = if seed % 3 == 0 { 0 } else { r.next_u32() | 1 };
+            let sequence = match (seed / 4) % 4 {
+                0 => 0xffff_ffff,
+                1 => 0x7fff_ffff,
+                2 => 0,
+                _ => r.next_u32(),
+            };
+            put32(c, OBJ + C_ERROR, error);
+            put32(c, OBJ + C_CONNECTED, connected);
+            put32(c, OBJ + C_RESYNC_SEQUENCE, sequence);
+            c.g[A0][0] = sx(OBJ);
+        });
     }
 
     // --- cGameComm_SendString. -----------------------------------------------------------------
@@ -1121,30 +1099,24 @@ mod tests {
 
     #[test]
     fn c_game_comm_send_string_boundary() {
-        run_calls(
-            ssx3_ee::s06::f_00258c50__generated,
-            a_c_game_comm_send_string,
-            0x0025_8c50,
-            96,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x100 / 4);
-                let error = if seed % 4 == 0 { r.next_u32() | 1 } else { 0 };
-                let connected = if seed % 3 == 0 { 0 } else { r.next_u32() | 1 };
-                let len = match (seed / 4) % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff,
-                    3 => 0x7fff_ffff,
-                    _ => r.next_u32(),
-                };
-                put32(c, OBJ + C_ERROR, error);
-                put32(c, OBJ + C_CONNECTED, connected);
-                put32(c, CFG + CFG_STR_LEN, len);
-                fill(c, r, TEXT, 0x40 / 4);
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(TEXT);
-            },
-        );
+        run_calls(a_c_game_comm_send_string, 0x0025_8c50, 96, &|c, r, seed| {
+            fill(c, r, OBJ, 0x100 / 4);
+            let error = if seed % 4 == 0 { r.next_u32() | 1 } else { 0 };
+            let connected = if seed % 3 == 0 { 0 } else { r.next_u32() | 1 };
+            let len = match (seed / 4) % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff,
+                3 => 0x7fff_ffff,
+                _ => r.next_u32(),
+            };
+            put32(c, OBJ + C_ERROR, error);
+            put32(c, OBJ + C_CONNECTED, connected);
+            put32(c, CFG + CFG_STR_LEN, len);
+            fill(c, r, TEXT, 0x40 / 4);
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(TEXT);
+        });
     }
 
     // --- cGameComm_SendSyncCheck. --------------------------------------------------------------
@@ -1160,7 +1132,6 @@ mod tests {
     #[test]
     fn c_game_comm_send_sync_check_boundary() {
         run_calls(
-            ssx3_ee::s06::f_00258f20__generated,
             a_c_game_comm_send_sync_check,
             0x0025_8f20,
             320,
@@ -1407,13 +1378,6 @@ mod tests {
         );
     }
 
-    /// The generated body reads the blocks: they are written back first.
-    fn old_update_wait_popup_written_back(c: &mut Cpu) {
-        c.release_object(GAME_MODULE);
-        c.release_object(RACE_OBJ);
-        ssx3_ee::s06::f_00258cb0__generated(c)
-    }
-
     fn update_wait_popup_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         match r[0] as u32 {
             0x0031_7670 | 0x0031_7618 | 0x002c_2508 => fakes::Map::Drop(0),
@@ -1428,7 +1392,6 @@ mod tests {
             arm(c);
         };
         fakes::boundary_mapped(
-            old_update_wait_popup_written_back,
             a_c_game_comm_update_wait_popup,
             1500,
             &setup,
@@ -1437,7 +1400,6 @@ mod tests {
         );
         // And with each call in turn not coming back.
         fakes::boundary_mapped_unwinding(
-            old_update_wait_popup_written_back,
             a_c_game_comm_update_wait_popup,
             1500,
             24,
