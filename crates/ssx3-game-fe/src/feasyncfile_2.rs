@@ -4422,6 +4422,16 @@ pub mod harness {
             /// The targets of the fakes, by ordinal.
             const ORDINALS: &[u32] = &[$($target),*];
 
+            /// Run the callee's port at `target`: the slot content `arm` hooked its fake over,
+            /// never the generated body, so that a replay (no oracle) runs it too. For the
+            /// tests that let a callee run for real underneath the gated fakes.
+            pub fn run_port(c: &mut Cpu, target: u32) {
+                match target {
+                    $($target => fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated),)*
+                    _ => panic!("no gated fake at {target:#x}"),
+                }
+            }
+
             /// Hook every fake into its override slot and open the gate.
             fn arm(c: &mut Cpu) {
                 $(hook(
@@ -6763,19 +6773,20 @@ mod t2 {
     const REAL_GATE: u32 = BASE + 0xe010;
     const REAL_MAGIC: u32 = 0x4e31_3563;
 
-    // The old body's private text chain runs as the real generated bodies, on top of the unit's
-    // fakes: `sprintf` (0x417828), `UIText_SetString` (0x3a0c50) and, inside it, `strlen`
-    // (0x416810), the string copy (0x4166f4) and the wide-string length (0x3dbca0). Their calls take no call index, answer or
-    // unwind point and are not logged (the typed side formats the count and sets the text
-    // natively); the callbacks, the free, the allocation and the converted text stay compared.
+    // The old body's private text chain runs for real (the callees' ports, under the unit's
+    // gated fakes, so that a replay runs them too): `sprintf` (0x417828), `UIText_SetString`
+    // (0x3a0c50) and, inside it, `strlen` (0x416810), the string copy (0x4166f4) and the
+    // wide-string length (0x3dbca0). Their calls take no call index, answer or unwind point and
+    // are not logged (the typed side formats the count and sets the text natively); the
+    // callbacks, the free, the allocation and the converted text stay compared.
     macro_rules! real_slots {
-        ($(($name:ident, $module:ident, $slot:ident, $old:ident)),* $(,)?) => {
+        ($(($name:ident, $module:ident, $slot:ident, $old:ident, $target:literal)),* $(,)?) => {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(REAL_GATE) != REAL_MAGIC {
                         return fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::$module::$old);
                     }
-                    ssx3_ee::$module::$old(c);
+                    run_port(c, $target);
                 }
             )*
 
@@ -6803,7 +6814,7 @@ mod t2 {
                 ssx3_ee::s15::f_00417828__generated,
             );
         }
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
+        fakes::fold(c, |c| run_port(c, 0x0041_7828))
     }
 
     /// The setter's internal calls the native owner does in Rust (`UIText_SetString`, its
@@ -6822,15 +6833,29 @@ mod t2 {
             real_set_string,
             s13,
             OVERRIDE_003A0C50,
-            f_003a0c50__generated
+            f_003a0c50__generated,
+            0x003a_0c50
         ),
-        (real_strlen, s15, OVERRIDE_00416810, f_00416810__generated),
-        (real_copy, s15, OVERRIDE_004166F4, f_004166f4__generated),
+        (
+            real_strlen,
+            s15,
+            OVERRIDE_00416810,
+            f_00416810__generated,
+            0x0041_6810
+        ),
+        (
+            real_copy,
+            s15,
+            OVERRIDE_004166F4,
+            f_004166f4__generated,
+            0x0041_66f4
+        ),
         (
             real_wide_length,
             s14,
             OVERRIDE_003DBCA0,
-            f_003dbca0__generated
+            f_003dbca0__generated,
+            0x003d_bca0
         ),
     );
 
@@ -7159,14 +7184,15 @@ mod t3 {
     /// harness clears, in the fixture area).
     const REAL_GATE: u32 = FIXTURE + 0x2f00;
 
-    /// The string library and allocator entries the "down" code reaches, run for real while
-    /// [`REAL_GATE`] holds the magic (the gated fakes answer without touching the string).
+    /// The string library and allocator entries the "down" code reaches, run for real (their
+    /// ports, so that a replay runs them too) while [`REAL_GATE`] holds the magic (the gated
+    /// fakes answer without touching the string).
     macro_rules! real_strings {
-        ($($name:ident $shard:ident $slot:ident $generated:ident;)*) => {
+        ($($name:ident $shard:ident $slot:ident $generated:ident $target:literal;)*) => {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(REAL_GATE) == MAGIC {
-                        ssx3_ee::$shard::$generated(c)
+                        run_port(c, $target)
                     } else {
                         fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::$shard::$generated)
                     }
@@ -7183,12 +7209,12 @@ mod t3 {
     }
 
     real_strings! {
-        real_new s10 OVERRIDE_00317E30 f_00317e30__generated;
-        real_free s10 OVERRIDE_00317E98 f_00317e98__generated;
-        real_ctor_copy s10 OVERRIDE_00317FE8 f_00317fe8__generated;
-        real_dtor s10 OVERRIDE_00318260 f_00318260__generated;
-        real_find_char s10 OVERRIDE_00318C18 f_00318c18__generated;
-        real_set_at s10 OVERRIDE_00318E68 f_00318e68__generated;
+        real_new s10 OVERRIDE_00317E30 f_00317e30__generated 0x0031_7e30;
+        real_free s10 OVERRIDE_00317E98 f_00317e98__generated 0x0031_7e98;
+        real_ctor_copy s10 OVERRIDE_00317FE8 f_00317fe8__generated 0x0031_7fe8;
+        real_dtor s10 OVERRIDE_00318260 f_00318260__generated 0x0031_8260;
+        real_find_char s10 OVERRIDE_00318C18 f_00318c18__generated 0x0031_8c18;
+        real_set_at s10 OVERRIDE_00318E68 f_00318e68__generated 0x0031_8e68;
     }
 
     /// A `cBXString` buffer with its header (`rc` count, length, capacity) in front of `text`.

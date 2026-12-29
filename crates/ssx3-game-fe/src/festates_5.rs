@@ -5189,6 +5189,39 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
+    /// The ports the fakes chained onto (what [`fakes::hook`] found in each slot): the real
+    /// producers the fakes run, on the old side as on the typed one (a replay has no generated
+    /// code). They run with the gate as it is: under [`fold_real`] every callee is a port too.
+    macro_rules! ports {
+        ($(($port:ident, $fake:ident)),* $(,)?) => {
+            $(
+                fn $port(c: &mut Cpu) {
+                    fakes::fall_back(c, fakes::prev_cell($fake), unhooked);
+                }
+            )*
+        };
+    }
+
+    fn unhooked(_: &mut Cpu) {
+        panic!("a port asked of a fake that was never hooked");
+    }
+
+    ports!(
+        (port_00416ce0, fake_00416ce0),
+        (port_00417828, fake_00417828),
+        (port_002c2540, fake_002c2540),
+        (port_004166f4, fake_004166f4),
+        (port_002c2508, fake_002c2508),
+        (port_002c26d0, fake_002c26d0),
+        (port_002c2718, fake_002c2718),
+        (port_002c27c0, fake_002c27c0),
+        (port_001ff7b8, fake_001ff7b8),
+        (port_0014d7e8, fake_0014d7e8),
+        (port_003b3d00, fake_003b3d00),
+        (port_004165a8, fake_004165a8),
+        (port_003e6574, fake_003e6574),
+    );
+
     /// The map of the n47 text tests: as [`keep`], and the entries of the old body's real
     /// producers that run with their callees' calls recorded (`GetEntryText`,
     /// `GetCardErrorText`) and the zeroing of its private counters are not compared (the typed
@@ -6360,8 +6393,8 @@ mod tests {
             let private = on_stack(a0 as u32);
             let a1 = c.g[A1][0] as u32;
             match target {
-                0x0041_6ce0 if private => return fold_real(c, ee::s15::f_00416ce0__generated),
-                0x0041_7828 if private => return fold_real(c, ee::s15::f_00417828__generated),
+                0x0041_6ce0 if private => return fold_real(c, port_00416ce0),
+                0x0041_7828 if private => return fold_real(c, port_00417828),
                 0x0041_6210 if private => {
                     // A real `memset` of the private buffer (the old body's zeroed counters):
                     // later calls must not see the stale words of an earlier call's frame.
@@ -6376,10 +6409,10 @@ mod tests {
                 // The g2 text tests: the private `UStr_FromAscii_2` and `strcpy` buffers, and the
                 // digest of the ASCII text handed to `SetString`.
                 0x002c_2540 if private && c.bus.read32(TEXT2) != 0 => {
-                    return fold_real(c, ee::s08::f_002c2540__generated);
+                    return fold_real(c, port_002c2540);
                 }
                 0x0041_66f4 if private && c.bus.read32(TEXT2) != 0 => {
-                    return fold_real(c, ee::s15::f_004166f4__generated);
+                    return fold_real(c, port_004166f4);
                 }
                 0x003a_0c50 if c.bus.read32(TEXT2) != 0 => {
                     let mut digest = 0u32;
@@ -6394,11 +6427,11 @@ mod tests {
                     c.bus
                         .write32(SEEN_TEXT, seen.rotate_left(5) ^ digest ^ target ^ 0x5a5a);
                 }
-                0x002c_2508 => return fold_real(c, ee::s08::f_002c2508__generated),
-                0x002c_26d0 => return fold_real(c, ee::s08::f_002c26d0__generated),
-                0x002c_2718 => return fold_real(c, ee::s08::f_002c2718__generated),
-                0x002c_27c0 => return fold_real(c, ee::s08::f_002c27c0__generated),
-                0x001f_f7b8 => return ee::s05::f_001ff7b8__generated(c),
+                0x002c_2508 => return fold_real(c, port_002c2508),
+                0x002c_26d0 => return fold_real(c, port_002c26d0),
+                0x002c_2718 => return fold_real(c, port_002c2718),
+                0x002c_27c0 => return fold_real(c, port_002c27c0),
+                0x001f_f7b8 => return port_001ff7b8(c),
                 // `GetCardErrorText` asks the owned core the typed side asks (the same card
                 // calls, the first one with `a2 = 0`), and writes the text where the old body
                 // gave its buffer; the generated entry the trace recorded is dropped by the map.
@@ -6446,20 +6479,20 @@ mod tests {
             match target {
                 0x0014_d7e8 => {
                     if c.bus.read32(FOLD_IN) != 0 {
-                        return ee::s01::f_0014d7e8__generated(c);
+                        return port_0014d7e8(c);
                     }
                     c.bus.write32(FOLD_IN, 1);
-                    fakes::fold(c, ee::s01::f_0014d7e8__generated);
+                    fakes::fold(c, port_0014d7e8);
                     c.bus.write32(FOLD_IN, 0);
                     return;
                 }
-                0x003b_3d00 => return fakes::fold(c, ee::s13::f_003b3d00__generated),
+                0x003b_3d00 => return fakes::fold(c, port_003b3d00),
                 // The name compare on `GetEntryName`'s private stack buffer: the typed side
                 // compares natively, so the real `strcmp` runs uncounted and unrecorded.
                 0x0041_65a8 if on_stack(a0 as u32) || on_stack(c.g[A1][0] as u32) => {
-                    return fakes::fold(c, ee::s15::f_004165a8__generated);
+                    return fakes::fold(c, port_004165a8);
                 }
-                0x003e_6574 => return fakes::fold(c, ee::s14::f_003e6574__generated),
+                0x003e_6574 => return fakes::fold(c, port_003e6574),
                 _ => {}
             }
         }

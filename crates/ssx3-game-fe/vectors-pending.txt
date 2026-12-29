@@ -1,33 +1,4 @@
 # Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
 # need data of the real executable, or do not end on the synthetic image. Replay skips them.
 # Fix the fixture, record the test, then delete its line.
-feasyncfile_2::t2::net_fe_state_update_message_count_boundary
-feasyncfile_2::t3::net_fe_state_show_net_error_popup_download_boundary
-feasyncfile_2::t3::net_fe_state_show_net_error_popup_download_unwind_boundary
-festatebigradio::tests::init_boundary
-festatebigradio::tests::on_activate_boundary
-festatebigradio::tests::on_net_message_boundary
-festatebigradio::tests::on_widget_action_boundary
-festatebigradio::tests::render_boundary
-festatebigradio::tests::start_wait_anim_boundary
-festatebigradio::tests::update_boundary
-festateloadhint::tests::hint_transition_in_boundary
-festateloadhint::tests::load_transition_in_boundary
-festateloadhint::tests::lodge_transition_in_boundary
-festateloadhint::tests::setup_mp_widget_boundary
-festateloadhint::tests::setup_qp_widget_boundary
-festateloadhint::tests::setup_result_widget_boundary
 festateloadhint::tests::show_mp_player_stats_boundary
-festateloadhint::tests::update_player_ranking_boundary
-festates_5::tests::save_records_v26_boundary
-hud_render::tests::c_ov_state_hud1p_render_boundary
-hud_render_misc::tests::wobble_arm_boundary
-hud_render_sprites::tests::message_tail_a_boundary
-hud_render_sprites::tests::wrapped_boundary
-menu_ui_dispatch_support::tests::cut_scene_transition_man_find_tv_parameters_boundary
-messagecenter::tests::on_widget_action_boundary
-ovstateenterlodge::n37_top_times::top_times_init_boundary
-ui_abi_closure::tests::ui_text_set_wrapped_wide_string_boundary
-ui_boundaries::tests::ui_screen_start_thread_boundary
-ui_boundaries::tests::ui_state_dtor_boundary
-widget_support::tests::ui_object_set_color_virtual_boundary

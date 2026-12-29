@@ -1107,8 +1107,9 @@ mod tests {
         if entry == 0x0019_7500 && target == AUDIO_GET {
             let (_, index) = observe(c, target, 0);
             // The real producer, not a configurable fake clobber policy,
-            // determines which lanes reach the playlist/music continuation.
-            ee::s07::f_0028b180__generated(c);
+            // determines which lanes reach the playlist/music continuation:
+            // its port, on both sides (a replay has no generated code).
+            fakes::fall_back(c, &P_AUDIO, ee::s07::f_0028b180__generated);
             if index == c.bus.read32(UNWIND_AT) {
                 c.pc = 0xdead_0000 | index << 4;
             }

@@ -1691,23 +1691,25 @@ pub(crate) mod tests {
         ($(($fake:ident, $m:ident, $slot:ident, $old:ident, $address:expr $(,)?)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
+                    // The port this fake chained onto (what `fakes::hook` found in the slot):
+                    // the real producer, on the old side as on the typed one (a replay has no
+                    // generated code).
+                    let port: fn(&mut Cpu) = |c| {
+                        fakes::fall_back(c, fakes::prev_cell($fake), ssx3_ee::$m::$old)
+                    };
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(
-                            c,
-                            fakes::prev_cell($fake),
-                            ssx3_ee::$m::$old,
-                        );
+                        return port(c);
                     }
                     if DEPTH.with(|d| d.get()) > 0 {
-                        return ssx3_ee::$m::$old(c);
+                        return port(c);
                     }
                     match mode($address) {
                         Mode::Fold => {
                             DEPTH.with(|d| d.set(d.get() + 1));
-                            fakes::fold(c, ssx3_ee::$m::$old);
+                            fakes::fold(c, port);
                             DEPTH.with(|d| d.set(d.get() - 1));
                         }
-                        Mode::Real => ssx3_ee::$m::$old(c),
+                        Mode::Real => port(c),
                         Mode::Fake => fake(c, $address),
                     }
                 }

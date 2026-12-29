@@ -151,8 +151,8 @@ mod tests {
         // The concrete getter consumes only a0, no extended GPR or FPR lanes.
         c.bus.write64(JOURNAL, c.g[A0][0]);
         if c.bus.read32(REAL_GETTER) != 0 {
-            ee::s13::f_003953b0__generated(c);
-            return;
+            // The real getter: its port, on both sides (a replay has no generated code).
+            return fall_back(c, prev_cell(get_parameters), ee::s13::f_003953b0__generated);
         }
         if seed & 8 != 0 {
             c.bus

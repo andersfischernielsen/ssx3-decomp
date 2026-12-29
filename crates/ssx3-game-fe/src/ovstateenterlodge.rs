@@ -1935,12 +1935,19 @@ mod n37_top_times {
         value
     }
 
-    fn run_generated(c: &mut Cpu, target: u32) {
+    /// The port a gated fake chained onto (what `fakes::hook` found in its slot): the real
+    /// producer, on the old side as on the typed one (a replay has no generated code).
+    fn run_port(c: &mut Cpu, target: u32) {
         match target {
-            HIDE_OBJECT => ee::s13::f_0039e8b8__generated(c),
-            SHOW_OBJECT => ee::s13::f_0039e948__generated(c),
-            SET_STRING => ee::s13::f_003a0c50__generated(c),
-            SET_WIDE_FN => ee::s13::f_003a0e90__generated(c),
+            SPRINTF => fakes::fall_back(c, &P_FORMAT, ee::s15::f_00417828__generated),
+            FROM_ASCII => fakes::fall_back(c, &P_FROM, ee::s08::f_002c2540__generated),
+            USPRINTF => fakes::fall_back(c, &P_USPRINTF, ee::s08::f_002c26d0__generated),
+            UCOPY => fakes::fall_back(c, &P_UCOPY, ee::s08::f_002c2508__generated),
+            HASH => fakes::fall_back(c, &P_HASH, ee::s10::f_00317670__generated),
+            HIDE_OBJECT => fakes::fall_back(c, &P_HIDE, ee::s13::f_0039e8b8__generated),
+            SHOW_OBJECT => fakes::fall_back(c, &P_SHOW, ee::s13::f_0039e948__generated),
+            SET_STRING => fakes::fall_back(c, &P_SET_STRING, ee::s13::f_003a0c50__generated),
+            SET_WIDE_FN => fakes::fall_back(c, &P_SET_WIDE, ee::s13::f_003a0e90__generated),
             _ => unreachable!(),
         }
     }
@@ -1973,18 +1980,18 @@ mod n37_top_times {
     fn fake(c: &mut Cpu, target: u32) {
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         match target {
-            SPRINTF => return fakes::fold(c, ee::s15::f_00417828__generated),
-            FROM_ASCII => return fakes::fold(c, ee::s08::f_002c2540__generated),
-            USPRINTF => return fakes::fold(c, ee::s08::f_002c26d0__generated),
-            UCOPY => return fakes::fold(c, ee::s08::f_002c2508__generated),
+            SPRINTF => return fakes::fold(c, |c| run_port(c, SPRINTF)),
+            FROM_ASCII => return fakes::fold(c, |c| run_port(c, FROM_ASCII)),
+            USPRINTF => return fakes::fold(c, |c| run_port(c, USPRINTF)),
+            UCOPY => return fakes::fold(c, |c| run_port(c, UCOPY)),
             HASH => {
                 if in_stack(args[0]) {
-                    return fakes::fold(c, ee::s10::f_00317670__generated);
+                    return fakes::fold(c, |c| run_port(c, HASH));
                 }
-                return ee::s10::f_00317670__generated(c);
+                return run_port(c, HASH);
             }
             HIDE_OBJECT | SHOW_OBJECT | SET_STRING | SET_WIDE_FN => {
-                return run_generated(c, target);
+                return run_port(c, target);
             }
             _ => {}
         }

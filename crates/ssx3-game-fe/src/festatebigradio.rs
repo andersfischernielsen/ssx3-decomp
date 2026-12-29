@@ -1696,15 +1696,15 @@ mod tests {
         ),
     );
 
+    // The callees that run for real under the fakes: the port the slot held before (`hook`
+    // fills `$previous` after the ports are installed), never the generated body, so that a
+    // replay runs them too. Gate open or closed, they run the same.
     macro_rules! real_slots {
         ($(($real:ident, $previous:ident, $slot:path, $generated:path)),* $(,)?) => {
             $(
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $real(c: &mut Cpu) {
-                    if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, $generated);
-                    }
-                    $generated(c);
+                    fakes::fall_back(c, &$previous, $generated);
                 }
             )*
             fn install_real() {
