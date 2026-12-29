@@ -6,7 +6,8 @@
 //! guarded `DisableIntc` / `EnableIntc` / `DisableDmac` / `EnableDmac`, `IntcTable_AddHandler`,
 //! the SND driver bring-up and tear-down (`SND_IopInit`, `SND_IopShutdown`, `SND_MutexInit`,
 //! `SND_MutexDelete`), the SIF command layer (`sceSifInitCmd`, `sceSifExitCmd`, the RPC retry
-//! alarm), `ssx_InstallPowerOffHandler` and the online transport (`DirtyRpc_*`, which halts).
+//! alarm), `ssx_InstallPowerOffHandler` and the online transport's bring-up (`DirtyRpc_Startup`:
+//! the machine has no network adapter, the transport is never started).
 //!
 //! Kernel constructs become: handler registration `Hooks::add_handler`/`remove_handler`,
 //! interrupt masks `Hooks::irq_enable`, thread creation `Hooks::start_job`, the SND driver
@@ -55,6 +56,7 @@ const SCE_SIF_SET_CMD_BUFFER: u32 = 0x0042_5ff0;
 const SCE_SIF_ADD_CMD_HANDLER: u32 = 0x0042_6020;
 const MEMSET: u32 = 0x0041_6210;
 const DIRTY_RPC_WAIT_IOP: u32 = 0x003f_4f40;
+const SCE_CD_POFF_CALLBACK: u32 = 0x0040_0d58;
 const GET_VIDEO_MODE: u32 = 0x003f_daa0;
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
@@ -859,18 +861,26 @@ fn sce_sif_rpc_request_rdata_a(c: &mut Cpu) {
 // =============================================================================================
 // Power-off handler and the online transport.
 
-/// `ssx_InstallPowerOffHandler` (0x319930): when the `dev9` module is present, the old body
-/// created a semaphore and a thread waiting on it and registered the power-off callback. That
-/// is the online (PS2 network adaptor) path: no module in a normal run, so this halts if one
-/// is found.
+/// The module name `"dev9"` (`.rodata`).
+const DEV9_NAME: u32 = 0x004a_3eb0;
+/// `bxIop_onPowerOff(sema)` (0x319910): the power-off callback `sceCdPOffCallback` registers.
+const POWER_OFF_CALLBACK: u32 = 0x0031_9910;
+
+/// `ssx_InstallPowerOffHandler` (0x319930, `bxIop_installPowerOffHandler`): when the `dev9`
+/// module is present, register the power-off callback with libcdvd
+/// (`sceCdPOffCallback(bxIop_onPowerOff, 0)`).
+///
+/// The old body also created a semaphore (count 0, max 1) and a thread
+/// (`bxIop_powerOffThread`, priority 1) that waited on it, and passed the semaphore as the
+/// callback's argument: on a power-off the callback signalled it and the thread shut `dev9`
+/// down and powered the console off. Here no semaphore and no thread exist (their ids at
+/// `gp+0x2a64`/`gp+0x2a80` are not written: nothing else reads them), and the callback's
+/// argument is 0, the id of no semaphore. The machine never raises a power-off, so the
+/// callback is a record of the registration only.
 pub fn ssx_install_power_off_handler(c: &mut Cpu) -> R<()> {
-    let module = gcall(c, SCE_SIF_SEARCH_MODULE_BY_NAME, [0x004a_3eb0])? as i32;
+    let module = gcall(c, SCE_SIF_SEARCH_MODULE_BY_NAME, [DEV9_NAME])? as i32;
     if module >= 0 {
-        halt(
-            c,
-            0x0031_9930,
-            "ssx_InstallPowerOffHandler: the dev9 module is present (power-off thread is not native)",
-        );
+        gcall(c, SCE_CD_POFF_CALLBACK, [POWER_OFF_CALLBACK, 0])?;
     }
     Ok(())
 }
@@ -881,19 +891,22 @@ fn ssx_install_power_off_handler_a(c: &mut Cpu) {
     done(c, ra, r);
 }
 
-/// `DirtyRpc_Startup` (0x3f5000): the online transport's bring-up. Returns -1 when the IOP
-/// never answers the boot handshake (`DirtyRpc_WaitIop`, as before, the normal case offline);
-/// otherwise it would create the ring semaphore and the transport thread and hook INTC 2:
-/// halts.
+/// `DirtyRpc_Startup` (0x3f5000, `NetLib_startQueue`): the online transport's bring-up. It
+/// sends the IOP the boot handshake (`DirtyRpc_WaitIop`, which waits up to 50M Count ticks
+/// for the IOP to set the answer byte) and returns -1: the transport is never started.
+///
+/// The machine has no network adapter. Without one the IOP's network stack does not run: the
+/// adapter's modules (`DEV9`, `SMAP`, `SPDUART`) fail to load, `ssx_LoadNetModules` then loads
+/// neither `LIBNET` nor `DRTYSCKF`, nothing on the IOP answers the handshake, and the old body
+/// returned -1 here (its only exit before it zeroes the ring). That is the answer for both
+/// outcomes of the handshake: an answering IOP (no module of this machine's IOP can answer it)
+/// gets the same -1 instead of the old body's ring, semaphore, transport thread, alarms and
+/// INTC 2 Count handler. The game handles it as it does on a console without the adapter:
+/// `NetConnStartup` goes on, the ring stays zeroed, so every `DirtyRpc_Send` finds no room and
+/// answers -1 (`dirtyrpc::send`), service lookups find an empty directory, and the online
+/// screens report the failure.
 pub fn dirty_rpc_startup(c: &mut Cpu) -> R<u32> {
-    if gcall(c, DIRTY_RPC_WAIT_IOP, NO_ARGS)? == 0 {
-        return Ok(u32::MAX);
-    }
-    halt(
-        c,
-        0x003f_5000,
-        "DirtyRpc_Startup: the online transport (thread, alarms, SIF interrupt) is not native",
-    );
+    let _answered = gcall(c, DIRTY_RPC_WAIT_IOP, NO_ARGS)?;
     Ok(u32::MAX)
 }
 
@@ -904,12 +917,13 @@ fn dirty_rpc_startup_a(c: &mut Cpu) {
 }
 
 /// `DirtyRpc_ThreadMain` (0x3f44f8): the transport thread's body; the thread is never created
-/// (startup halts first).
+/// (`DirtyRpc_Startup` starts no transport; replies are taken by `DirtyRpc_ProcessReplies`
+/// from `NetConnIdle` and the senders).
 fn dirty_rpc_thread_main_a(c: &mut Cpu) {
     halt(
         c,
         0x003f_44f8,
-        "DirtyRpc_ThreadMain: the online transport thread is not native",
+        "DirtyRpc_ThreadMain: the online transport thread is never created",
     );
     abi::ret(c);
 }
@@ -919,7 +933,7 @@ fn dirty_rpc_alarm_handler_a(c: &mut Cpu) {
     halt(
         c,
         0x003f_4448,
-        "DirtyRpc_AlarmHandler: the online transport alarm is not native",
+        "DirtyRpc_AlarmHandler: the online transport sets no alarm",
     );
     abi::ret(c);
 }
@@ -3642,8 +3656,7 @@ mod tests {
         );
     }
 
-    /// `dev9` not found (forced): the typed side makes the search only. The found branch halts
-    /// (below); it is the old body's thread/semaphore path, which is not reproduced.
+    /// `dev9` not found (forced): both make the search only.
     #[test]
     fn ssx_install_power_off_handler_matches() {
         install_fakes();
@@ -3661,15 +3674,67 @@ mod tests {
         );
     }
 
+    /// libcdvd's power-off callback argument (`sceCdPOffCallback` stores its second argument
+    /// here, 0x5264d0).
+    const POFF_CALLBACK_ARG: u32 = 0x0052_64d0;
+
+    /// The gate of [`fake_start_thread`] (its own, so the other tests' `StartThread` calls are
+    /// unchanged) and its magic.
+    const START_THREAD_GATE: u32 = GATE + 0x20;
+    const START_THREAD_MAGIC: u32 = 0x706f_6666;
+
+    /// `StartThread(id, arg)` (0x423bc0) of the old `ssx_InstallPowerOffHandler`, gated: records
+    /// nothing (no job is started; the typed side no longer starts the power-off thread) and
+    /// answers 0, which the old body does not read. Gate off: the slot's port.
+    fn fake_start_thread(c: &mut Cpu) {
+        if c.bus.read32(START_THREAD_GATE) != START_THREAD_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_start_thread),
+                ssx3_ee::s15::f_00423bc0__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        abi::ret(c);
+    }
+
+    /// `dev9` found (module ids 0..3): both register `bxIop_onPowerOff` (the real
+    /// `sceCdPOffCallback` runs on both sides). The power-off thread is no longer created or
+    /// started: the old body's `CreateSema` and `CreateThread` drop (`kmap`) and its
+    /// `StartThread` is a gated fake that starts no job ([`fake_start_thread`]).
+    ///
+    /// Not compared (skip ranges), all kernel ids the typed side no longer has:
+    /// - `gp+0x2a64` and `gp+0x2a80`: the semaphore and thread ids the old body stored;
+    /// - [`POFF_CALLBACK_ARG`]: the callback argument `sceCdPOffCallback` stores. The old body
+    ///   passed its semaphore id (the kernel map answers `CreateSema` with 0x40), which
+    ///   `bxIop_onPowerOff` signalled (`iSignalSema`) to wake the power-off thread; with no
+    ///   semaphore and no thread the typed side passes 0.
     #[test]
-    fn ssx_install_power_off_handler_halts_when_found() {
+    fn ssx_install_power_off_handler_matches_when_found() {
         install_fakes();
-        let mut c = crate::difftest::fresh();
-        st(&mut c, 1, 0x319930);
-        gate(&mut c, &[(0x0042_b6d0, 3)]);
-        FATAL.with(|f| f.set(0));
-        ssx_install_power_off_handler_a(&mut c);
-        assert_eq!(FATAL.with(|f| f.get()), 1);
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00423BC0),
+            fake_start_thread,
+            prev_cell(fake_start_thread),
+        );
+        let g = crate::difftest::GAME_GP;
+        boundary_mapped(
+            ssx3_ee::s10::f_00319930__generated,
+            ssx_install_power_off_handler_a,
+            8,
+            &|c, seed| {
+                c.pc = 0x0031_9930;
+                st(c, seed, 0x319931);
+                gate(c, &[(0x0042_b6d0, seed % 4)]);
+                c.bus.write32(START_THREAD_GATE, START_THREAD_MAGIC);
+            },
+            kmap,
+            &[
+                g + 0x2a64..g + 0x2a68,
+                g + 0x2a80..g + 0x2a84,
+                POFF_CALLBACK_ARG..POFF_CALLBACK_ARG + 4,
+            ],
+        );
     }
 
     fn sif_init_setup(c: &mut Cpu, seed: u32) {
@@ -3802,19 +3867,34 @@ mod tests {
         );
     }
 
-    /// An answering IOP halts; the thread and alarm bodies halt.
+    /// An answering IOP (forced 1): the transport is still not started. Startup returns -1
+    /// after the handshake, makes no other call and writes nothing (no halt); the never-created
+    /// thread's body and the never-set alarm's callback halt.
     #[test]
-    fn dirty_rpc_halts() {
+    fn dirty_rpc_startup_answers_no_adapter_when_the_iop_answers() {
         install_fakes();
         let mut c = crate::difftest::fresh();
         st(&mut c, 1, 2);
         gate(&mut c, &[(0x003f_4f40, 1)]);
+        c.pc = 0x003f_5000;
+        c.g[RA][0] = 0x0012_3450;
+        let before: Vec<u8> = (0..0x4e10).map(|i| c.bus.read8(0x0051_f0c0 + i)).collect();
+        let started = c.bus.read32(crate::difftest::GAME_GP + 0x1ac0);
         FATAL.with(|f| f.set(0));
         dirty_rpc_startup_a(&mut c);
-        assert_eq!(FATAL.with(|f| f.get()), 1);
+        assert_eq!(FATAL.with(|f| f.get()), 0);
+        assert_eq!(c.g[V0][0], u64::MAX);
+        assert_eq!(c.pc, 0x0012_3450);
+        let after: Vec<u8> = (0..0x4e10).map(|i| c.bus.read8(0x0051_f0c0 + i)).collect();
+        assert!(before == after, "the transport state block changed");
+        assert_eq!(
+            c.bus.read32(crate::difftest::GAME_GP + 0x1ac0),
+            started,
+            "the started flag changed"
+        );
         dirty_rpc_thread_main_a(&mut c);
         dirty_rpc_alarm_handler_a(&mut c);
-        assert_eq!(FATAL.with(|f| f.get()), 3);
+        assert_eq!(FATAL.with(|f| f.get()), 2);
     }
 
     fn snd_init_setup(c: &mut Cpu, seed: u32) {
