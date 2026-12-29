@@ -1008,7 +1008,7 @@ pub fn call_ps2_graphics_man_update_view_matrices(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ps2_graphics_man_update_view_matrices)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1038,7 +1038,7 @@ pub fn call_line_strip_close(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_line_strip_close)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

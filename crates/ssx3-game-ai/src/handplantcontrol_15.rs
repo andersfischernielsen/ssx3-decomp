@@ -55,13 +55,7 @@ const AP_START_LAUNCH: u32 = 0x0011_35b8;
 const AP_UPDATE: u32 = 0x0011_3648;
 /// `Rider_UpdateOrientation(rider, &a, &b, x, y)` (`f12`, `f13`).
 const RIDER_UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
-/// `Avalanche_GetProximityInfo(&out, &position)`: the nearest distance at `out + 0x14`.
-const AVALANCHE_INFO: u32 = 0x002d_a1c0;
-/// `Player_dtor(this, 0)`, `Rider_dtor(rider, 0)`, `__builtin_delete(this)`.
-const PLAYER_DTOR: u32 = 0x0012_5eb8;
 const DELETE: u32 = 0x0031_7e50;
-/// `cGameComm_OnRaceStart(comm)`.
-const GAME_COMM_ON_RACE_START: u32 = 0x0025_8988;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -515,7 +509,11 @@ pub fn danger_man_get_rider_danger_level(c: &mut Cpu, man: u32, player: u32) -> 
             for (i, w) in p.into_iter().enumerate() {
                 wr32(c, buf + DANGER_POS + 4 * i as u32, w);
             }
-            gcall(c, AVALANCHE_INFO, [buf, buf + DANGER_POS])?;
+            ssx3_game_visualfx::avalanche_6::call_avalanche_get_proximity_info(
+                c,
+                buf,
+                buf + DANGER_POS,
+            )?;
             Ok(rdf(c, buf + AV_DISTANCE))
         })?;
         let near = lit(c, LIT_BAND_NEAR);
@@ -624,11 +622,11 @@ pub fn mission_rider_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
                 let d = c.lhu(rider_vt.wrapping_add(off)) as u32;
                 c.sh(copy.wrapping_add(off), d.wrapping_add(delta) as u64);
             }
-            gcall(c, PLAYER_DTOR, [this, 0])?;
+            crate::rider_27::call_player_dtor(c, this, 0)?;
             Ok(())
         });
     }
-    gcall(c, PLAYER_DTOR, [this, 0])?;
+    crate::rider_27::call_player_dtor(c, this, 0)?;
     if flags & 2 != 0 {
         crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
@@ -649,7 +647,7 @@ pub fn race_state_race_enter(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let comm = rd32(c, gp.wrapping_sub(GP_GAME_COMM));
     if comm != 0 {
-        gcall(c, GAME_COMM_ON_RACE_START, [comm])?;
+        ssx3_game_dirtysock::gamecomm_4::call_c_game_comm_on_race_start(c, comm)?;
     }
     Ok(())
 }
@@ -789,7 +787,7 @@ pub fn call_update_velocity(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base:
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_update_velocity)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -822,7 +820,7 @@ pub fn call_danger_level(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_danger_level)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

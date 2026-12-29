@@ -103,7 +103,6 @@ const SUN_GREEN: u32 = 0x002e_e148;
 const SUN_BLUE: u32 = 0x002e_e190;
 const SUN_INTENSITY: u32 = 0x002e_e1d8;
 const SUN_SIZE: u32 = 0x002e_e2b0;
-const SUN_TEXTURE: u32 = 0x002e_e220;
 const DRAW_FLARE_SET: u32 = 0x002f_4690;
 
 /// Renderer fields (`*(gp + 0x2a90)`).
@@ -157,7 +156,7 @@ pub fn lens_fx_draw_sun(c: &mut Cpu, fx: u32, vp: u32, second_view: u64) -> R<()
         let alpha = FpuF32::ONE * combined;
 
         let size_got = sun_getter(c, SUN_SIZE, view)?;
-        let tex = gcall(c, SUN_TEXTURE, [view])?;
+        let tex = ssx3_game_visualfx::view_colours::call_sun_texture(c, view)?;
         let size = if size_got.eq_s(FpuF32::ONE) {
             FpuF32(SIZE_320)
         } else {
@@ -345,12 +344,7 @@ const TRACK_STOP_AT: u32 = 0x4c;
 const TRACK_HANDLE: u32 = 0x54;
 
 const PATH_SERVICE_QUEUES: u32 = 0x003d_1e80;
-const PATH_VOLUME_FADE: u32 = 0x003d_5a98;
-const PATH_AUX_FADE: u32 = 0x003d_5cc0;
-const PATH_FADE3: u32 = 0x003d_5ee8;
 const PATH_QUEUED_COUNT: u32 = 0x003d_4950;
-const PATH_TRACK_ADVANCE: u32 = 0x003d_3d20;
-const PATH_RELEASE_HOLD: u32 = 0x002a_e9f8;
 const PATH_IS_BUSY: u32 = 0x002a_ebd0;
 const PATH_GET_VOLUME: u32 = 0x002a_f428;
 
@@ -367,13 +361,13 @@ fn path_update_track(c: &mut Cpu, t: u32, idx: u32, streamed: bool, tick: u64, h
     let active = node >= 0 && active;
     if active {
         if (read_track(c, t, |k| k.level[1]) as i8) >= 0 {
-            gcall(c, PATH_VOLUME_FADE, [t])?;
+            ssx3_game_sound::bankmonitor_18::call_path_track_update_volume_fade(c, t)?;
         }
         if (read_track(c, t, |k| k.dry[1]) as i8) >= 0 {
-            gcall(c, PATH_AUX_FADE, [t])?;
+            ssx3_game_sound::bankmonitor_19::call_path_track_update_aux_send_fade(c, t, 0)?;
         }
         if (read_track(c, t, |k| k.send[1]) as i8) >= 0 {
-            gcall(c, PATH_FADE3, [t])?;
+            ssx3_game_sound::bankmonitor_19::call_path_track_update_fade3(c, t, 0)?;
         }
     }
     let track_streamed = read_track(c, t, |k| k.streamed) != 0;
@@ -392,7 +386,7 @@ fn path_update_track(c: &mut Cpu, t: u32, idx: u32, streamed: bool, tick: u64, h
             return Ok(());
         }
         let handle = read_track(c, t, |k| k.handle);
-        gcall(c, PATH_RELEASE_HOLD, [handle, 0])?;
+        ssx3_game_sound::bankmonitor::call_path_plat_clear_prebuffer(c, handle, 0)?;
         with_track(c, t, |k| k.stop_at = 0);
         return Ok(());
     }
@@ -419,7 +413,7 @@ fn path_update_track(c: &mut Cpu, t: u32, idx: u32, streamed: bool, tick: u64, h
             with_track(c, t, |k| k.level[2] = 0xff);
         }
     }
-    gcall(c, PATH_TRACK_ADVANCE, [idx])?;
+    ssx3_game_sound::bankmonitor_6::call_path_track_advance(c, idx)?;
     Ok(())
 }
 
@@ -512,9 +506,6 @@ pub fn d_intr(c: &mut Cpu) -> u32 {
 
 // --- StreamFile_GetChunk (0x003e12e0). ---------------------------------------------------------
 
-/// `EAMutex_Lock` / `EAMutex_Unlock`.
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 /// Stream block: its mutex and the start of the chunk ring.
 const SF_MUTEX: u32 = 0x4;
 const SF_RING: u32 = 0x30;
@@ -552,10 +543,10 @@ pub fn stream_file_get_chunk(c: &mut Cpu, handle: u64) -> R<u32> {
     let chunk = rd32(c, channel.wrapping_add(CH_NEXT));
     let size = rd32(c, chunk.wrapping_add(CHUNK_TAG_SIZE)) & CHUNK_SIZE_MASK;
     wr32(c, chunk.wrapping_add(CHUNK_TAG_SIZE), size);
-    gcall(c, EA_MUTEX_LOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    ssx3_game_sys::ea_mutex::call_lock(c, stream.wrapping_add(SF_MUTEX))?;
     let left = rd32(c, channel.wrapping_add(CH_QUEUED)).wrapping_sub(size);
     wr32(c, channel.wrapping_add(CH_QUEUED), left);
-    gcall(c, EA_MUTEX_UNLOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, stream.wrapping_add(SF_MUTEX))?;
     let mut at = chunk.wrapping_add(size);
     if (left as i32) > 0 {
         let tag = rd32(c, channel.wrapping_add(CH_TAG)) << 24;

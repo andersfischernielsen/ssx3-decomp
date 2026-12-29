@@ -25,6 +25,10 @@
 //! unwinds beyond the old loop-head checks (native code charges no cycles). Kernel services:
 //! none.
 
+#[cfg(test)]
+const PATHI_FIND_VOICE: u32 = 0x003d_5290;
+#[cfg(test)]
+const PATHX_SND_MARK_DIRTY: u32 = 0x002a_ec28;
 use crate::abi::{arg, set_ret};
 use crate::bankmonitor_17::beat_pos;
 use crate::call::{Unwound, gcall};
@@ -40,27 +44,38 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const PATHI_FIND_VOICE: u32 = 0x003d_5290;
-const PATHX_SND_MARK_DIRTY: u32 = 0x002a_ec28;
 const PATHI_DEBUG_PRINTF: u32 = 0x003d_1658;
 const PATHI_COMPUTE_VOICE_STATE: u32 = 0x003d_0cc8;
+#[cfg(test)]
 const PATHX_SND_STOP: u32 = 0x002a_f838;
+#[cfg(test)]
 const PATHI_FOLLOW_PATH: u32 = 0x003d_3900;
+#[cfg(test)]
 const PATHI_TRACK_SUBMIT_QUEUE: u32 = 0x003d_41a8;
+#[cfg(test)]
 const PATHI_SKIP_TO_NEXT_BLOCK: u32 = 0x003d_0c20;
+#[cfg(test)]
 const PATHI_SKIP_TO_BLOCK_END: u32 = 0x003d_0b78;
+#[cfg(test)]
 const PATHX_SND_SET_PAUSED: u32 = 0x002a_f7a0;
+#[cfg(test)]
 const PATHI_START_VOLUME_RAMP: u32 = 0x003d_6378;
+#[cfg(test)]
 const PATHI_START_SEND_RAMP: u32 = 0x003d_63f8;
+#[cfg(test)]
 const PATHI_START_DRY_RAMP: u32 = 0x003d_6448;
+#[cfg(test)]
 const PATHX_SND_SET_FX_LEVEL: u32 = 0x002a_f4e0;
+#[cfg(test)]
 const PATHX_SND_SET_DRY_LEVEL: u32 = 0x002a_f580;
 const PATHX_SND_GET_FX_LEVEL: u32 = 0x002a_f4b0;
 const PATHX_SND_GET_DRY_LEVEL: u32 = 0x002a_f480;
 const PATHI_COPY_EVENT: u32 = 0x003d_2068;
 const PATHI_QUEUE_EVENT: u32 = 0x003d_1f80;
 const PATHI_SET_VOICE_LEVEL: u32 = 0x003d_62c8;
+#[cfg(test)]
 const PATHI_SET_EVENT_DISABLED: u32 = 0x003d_21c0;
+#[cfg(test)]
 const PATHI_ENABLE_ALL_EVENTS: u32 = 0x003d_2218;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
@@ -217,7 +232,7 @@ fn cond_tail(c: &mut Cpu, event: u32, item: u32) -> R<()> {
     if flags & FLAG_SKIP == 0 {
         let limit =
             event.wrapping_add((c.lhu(event.wrapping_add(EVENT_ITEM_COUNT)) as u32 & 0x3f) << 4);
-        gcall(c, PATHI_SKIP_TO_NEXT_BLOCK, [item, limit])?;
+        crate::bankmonitor_17::call_path_skip_remaining_actions(c, item, limit)?;
         flags = rd32(c, item.wrapping_add(ITEM_FLAGS));
     }
     let a0 = flags;
@@ -233,7 +248,7 @@ fn cond_tail(c: &mut Cpu, event: u32, item: u32) -> R<()> {
             let n = (a1 >> 26) & 1;
             let limit = event
                 .wrapping_add((c.lhu(event.wrapping_add(EVENT_ITEM_COUNT)) as u32 & 0x3f) << 4);
-            gcall(c, PATHI_SKIP_TO_BLOCK_END, [item, n, limit])?;
+            crate::bankmonitor_16::call_path_skip_cond_block(c, item, n, limit)?;
         }
         let v0 = rd32(c, item.wrapping_add(ITEM_FLAGS)) | FLAG_SKIP;
         wr32(c, item.wrapping_add(ITEM_FLAGS), v0);
@@ -585,7 +600,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
         }
         let state = rd32(c, PATH_SELECTED_PLAYER);
         let id = (item_mask & 0xff00_0000 & rd32(c, state.wrapping_add(PATH_ID_MASK))) | bit;
-        let track = gcall(c, PATHI_FIND_VOICE, [id])?;
+        let track = crate::bankmonitor_3::call_path_find_track(c, id)?;
         if track == 0 {
             idx += 1;
             if idx < 24 && event_due(c) {
@@ -615,7 +630,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
             }
             3 => {
                 let handle = read_track(c, track, |t| t.handle);
-                gcall(c, PATHX_SND_MARK_DIRTY, [handle])?;
+                crate::bankmonitor::call_path_plat_mark_track_dirty(c, handle)?;
                 let position = beat_pos(c, track)?;
                 if position.beat >= 0 {
                     let t0 = rd32(c, item.wrapping_add(ITEM_VALUE));
@@ -744,11 +759,11 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                 }
                 if item_value & 0x0100_0000 != 0 {
                     let handle = read_track(c, track, |t| t.handle);
-                    gcall(c, PATHX_SND_STOP, [handle])?;
+                    crate::bankmonitor_16::call_path_plat_stop_track_sound(c, handle)?;
                 } else if read_track(c, track, |t| t.stop_at) != 0
                     && read_track(c, track, |t| t.streamed) == 0
                 {
-                    gcall(c, PATHI_COMPUTE_VOICE_STATE, [track])?;
+                    crate::bankmonitor_16::call_path_track_get_status(c, track)?;
                     let st = read_track(c, track, |t| t.word100);
                     if st != 2 && st != 5 {
                         last_result = -9999;
@@ -756,9 +771,11 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                 }
                 if last_result != -9999 {
                     let a2 = read_track(c, track, |t| t.control as u32);
-                    let v0 = gcall(c, PATHI_FOLLOW_PATH, [s6 as u32, s0 as u32, a2])?;
+                    let v0 = crate::bankmonitor_6::call_path_track_queue_node(
+                        c, s6 as u32, s0 as u32, a2,
+                    )?;
                     with_track(c, track, |t| t.node = v0 as u16 as i16);
-                    let r = gcall(c, PATHI_TRACK_SUBMIT_QUEUE, [track])?;
+                    let r = crate::bankmonitor_7::call_path_track_submit_queue(c, track)?;
                     last_result = r as i32;
                     if last_result >= 0 {
                         mark_skip(c, item);
@@ -775,7 +792,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
             5 => {
                 let bit0 = item_value & 1;
                 let handle = read_track(c, track, |t| t.handle);
-                gcall(c, PATHX_SND_SET_PAUSED, [handle, bit0])?;
+                crate::bankmonitor_2::call_path_plat_set_paused(c, handle, bit0)?;
                 with_track(c, track, |t| t.paused = bit0 as u8);
                 mark_skip(c, item);
             }
@@ -786,20 +803,20 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                 let a1 = (item_value as u8 as i8) as i32 as u32;
                 wr32(c, state.wrapping_add(0x14), v0);
                 wr32(c, state.wrapping_add(0x18), v1 as u32);
-                gcall(c, PATHI_START_VOLUME_RAMP, [track, a1, v1 as u32])?;
+                crate::bankmonitor_17::call_path_track_start_volume_fade(c, track, a1, v1 as u32)?;
                 mark_skip(c, item);
             }
             7 => {
                 let handle = read_track(c, track, |t| t.handle);
                 let a1 = (item_value as u8 as i8) as i32 as u32;
                 let a2 = (item_value >> 8) as u8 as i8 as i32 as u32;
-                gcall(c, PATHX_SND_SET_FX_LEVEL, [handle, a1, a2])?;
+                crate::bankmonitor_14::call_path_plat_set_aux_send_2(c, handle, a1, a2)?;
                 mark_skip(c, item);
             }
             8 => {
                 let handle = read_track(c, track, |t| t.handle);
                 let a1 = (item_value as u8 as i8) as i32 as u32;
-                gcall(c, PATHX_SND_SET_DRY_LEVEL, [handle, a1])?;
+                crate::bankmonitor_2::call_path_plat_set_track_level(c, handle, a1)?;
                 mark_skip(c, item);
             }
             9 => {
@@ -837,7 +854,9 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                 let a1 = (item_value as u8 as i8) as i32 as u32;
                 wr32(c, state.wrapping_add(0x1c), v0);
                 wr32(c, state.wrapping_add(0x20), v1 as u32);
-                gcall(c, PATHI_START_SEND_RAMP, [track, a1, v1 as u32])?;
+                crate::bankmonitor_17::call_path_track_start_aux_send_fade(
+                    c, track, a1, v1 as u32,
+                )?;
                 mark_skip(c, item);
             }
             12 => {
@@ -863,9 +882,9 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                     let table_idx = c.lh(f40.wrapping_add(off)) as i32;
                     let defptr = hdr.wrapping_add(table_idx.wrapping_shl(2) as u32);
                     let a1 = (item_value.wrapping_shl(16) as i32 >> 24) as u32;
-                    gcall(c, PATHI_SET_EVENT_DISABLED, [defptr, a1])?;
+                    crate::bankmonitor_16::call_path_set_event_mark_bit(c, defptr, a1)?;
                 } else {
-                    gcall(c, PATHI_ENABLE_ALL_EVENTS, [state])?;
+                    crate::bankmonitor_16::call_path_clear_event_mark_bits(c, state)?;
                 }
                 mark_skip(c, item);
             }
@@ -876,7 +895,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                 let a1 = (item_value as u8 as i8) as i32 as u32;
                 wr32(c, state.wrapping_add(0x24), v0);
                 wr32(c, state.wrapping_add(0x28), v1 as u32);
-                gcall(c, PATHI_START_DRY_RAMP, [track, a1, v1 as u32])?;
+                crate::bankmonitor_17::call_path_track_start_fade3(c, track, a1, v1 as u32)?;
                 mark_skip(c, item);
             }
             _ => {}

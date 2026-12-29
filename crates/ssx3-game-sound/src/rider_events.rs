@@ -37,25 +37,17 @@ type R<T> = Result<T, Unwound>;
 // Callees that stay register-level (called by address).
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
 const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
 const IS_ANY_VIEW_IN_RANGE: u32 = 0x0028_8c08;
 const IS_SOUND_MODE_2: u32 = 0x0028_99e8;
-const APPLY_MUSIC_TRIGGER_PAINT: u32 = 0x0028_99f8;
-const APPLY_MIX_PAINT: u32 = 0x0028_9c98;
 const IS_GAME_MUSIC_ENABLED: u32 = 0x0028_d960;
-const HANDLE_MUSIC_TRIGGER: u32 = 0x0028_d988;
-const PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 const EVAL_CURVE5: u32 = 0x0029_0b58;
 const EVAL_CURVE_TABLE: u32 = 0x0029_0c10;
-const KILL_RIDER_TIMERS: u32 = 0x0029_2ae8;
 const IS_TRACKED_SOUND_PLAYING: u32 = 0x0029_5028;
 const TRACK_SOUND: u32 = 0x0029_5628;
 const SET_RADIUS_VANISH: u32 = 0x002a_9988;
 const AUDIO_RAND: u32 = 0x002a_df60;
-const MEMSET: u32 = 0x0041_6210;
 
 // Game globals.
 const GP_BASE: u32 = 0x004a_30f0;
@@ -253,7 +245,7 @@ fn dot4(a: Quad, b: Quad) -> VuF32 {
 /// `void SSXAudioSystem_RiderRelease(SSXAudioSystem*, Rider*)` (0x289af8): stops the sounds that
 /// belong to the rider.
 pub fn ssx_audio_system_rider_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    gcall(c, KILL_RIDER_TIMERS, [this, rider])?;
+    crate::soundsys::call_ssx_audio_system_kill_rider_timers(c, this, rider)?;
     Ok(())
 }
 
@@ -324,7 +316,7 @@ fn store_pos(c: &mut Cpu, this: u32, pos: u32) {
 /// the call, the viewer side after).
 fn view_of(c: &mut Cpu, this: u32, who: u32) -> R<()> {
     let holder = holder_of(c, this);
-    let view = gcall(c, GET_RIDER_LISTENER_INDEX, [this, who])?;
+    let view = crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, this, who)?;
     let vs = vbase(c, holder);
     put_cur(c, vs, Level::Viewport, view);
     Ok(())
@@ -357,7 +349,9 @@ fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
     put_cur(c, mgr, Level::VolControl, 0);
     // The callback record is cleared by the guest `memset`: lent to it.
     let record = callback_record(mgr, cur);
-    c.lend_at(&[record], |c| gcall(c, MEMSET, [record, 0, 8]))?;
+    c.lend_at(&[record], |c| {
+        ssx3_game_libc::mem::call_memset(c, record, 0, 8)
+    })?;
     for level in [Level::Ptr, Level::Viewport, Level::Vanish, Level::Radius] {
         put_cur(c, mgr, level, 0);
     }
@@ -408,7 +402,7 @@ fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
     );
 
     let holder = holder_of(c, this);
-    let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [this, 5, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, this, 5, 0)?;
     let vs = vbase(c, holder);
     put_cur(c, vs, Level::VolControl, gain);
     Ok(())
@@ -491,7 +485,7 @@ pub fn play_wipeout_impact(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
         let player = read_rider(c, rider, |r| r.view_index) as u32;
         put_viewer(c, this, Level::TwoPlayerSide, player);
     }
-    gcall(c, PLAY_PUSHED_SOUND, [this])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, this)?;
     Ok(())
 }
 
@@ -562,7 +556,7 @@ fn start_wipeout_loop_with(c: &mut Cpu, this: u32, wc: u32, l: &Loop) -> R<()> {
         let player = read_rider(c, rider, |r| r.view_index) as u32;
         put_viewer(c, this, Level::TwoPlayerSide, player);
     }
-    let handle = gcall(c, PLAY_PUSHED_SOUND, [this])?;
+    let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, this)?;
     let rider = vbase(c, wc.wrapping_add(WC_RIDER));
     with_rider(c, rider, |r| {
         if l.tumble {
@@ -626,7 +620,7 @@ pub fn play_rider_collision_sound(c: &mut Cpu, this: u32, a: u32, b: u32) -> R<(
     gcall(c, SET_RADIUS_VANISH, [vs.wrapping_add(M_PARAMS)])?;
     view_of(c, this, a)?;
     store_pos(c, this, a.wrapping_add(RIDER_POS));
-    let handle = gcall(c, PLAY_PUSHED_SOUND, [this])?;
+    let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, this)?;
     c.g[T0][0] = 0;
     c.g[T1][0] = 0;
     let vs = viewer_side(c, this);
@@ -664,16 +658,16 @@ pub fn update_rider_world_paint(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
         let scale = rd32(c, PAINT_SCALE_MUSIC);
         let layer = read_audio(c, sys, |a| a.music_trigger_query[player as usize]);
         let v = sample(c, layer, x, y, scale)?;
-        gcall(c, HANDLE_MUSIC_TRIGGER, [sys, rider, v])?;
+        crate::bankmanager_3::call_ssx_audio_system_handle_music_trigger(c, sys, rider, v)?;
         let layer = read_audio(c, sys, |a| a.mix_query[player as usize]);
         let v = sample(c, layer, x, y, scale)?;
-        gcall(c, APPLY_MIX_PAINT, [sys, rider, v])?;
+        crate::audio_update::call_apply_mix_paint(c, sys, rider, v)?;
     }
     if gcall64(c, IS_SOUND_MODE_2, [sys])? != 0 {
         let layer = read_audio(c, sys, |a| a.ambience_query[player as usize]);
         let scale = rd32(c, PAINT_SCALE_SOUND);
         let v = sample(c, layer, x, y, scale)?;
-        gcall(c, APPLY_MUSIC_TRIGGER_PAINT, [sys, rider, v])?;
+        crate::ssxaudio_7::call_ssx_audio_system_apply_music_trigger_paint(c, sys, rider, v)?;
     }
     Ok(())
 }
@@ -732,6 +726,42 @@ fn a_play_rider_collision_sound(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_StopTrickMeterSound called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stop_trick_meter_sound(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0029b3c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stop_trick_meter_sound)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stop_trick_meter_sound(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0028_98a8,

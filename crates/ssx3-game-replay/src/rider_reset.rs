@@ -16,8 +16,6 @@ type R<T> = Result<T, Unwound>;
 
 // Callees that stay register-level (called by address).
 const REPLAY_FIND_RIDER_INDEX: u32 = 0x0027_0730;
-const REPLAY_CANCEL_HIGHLIGHT: u32 = 0x0027_0de0;
-const REPLAY_CANCEL_INSTANT_REPLAY: u32 = 0x0027_0628;
 
 /// A replay's `AutoReplay` and `InstantReplay` words (the fixture writes them raw).
 #[cfg(test)]
@@ -43,8 +41,8 @@ pub fn replay_on_rider_reset(c: &mut Cpu, replay: u32, rider: u32) -> R<()> {
     if (index as i64) < 0 {
         return Ok(());
     }
-    gcall(c, REPLAY_CANCEL_HIGHLIGHT, [replay, index as u32])?;
-    gcall(c, REPLAY_CANCEL_INSTANT_REPLAY, [replay])?;
+    crate::replaycache::call_cancel_highlight(c, replay, index as u32)?;
+    crate::snapshot_control::call_cancel_instant_replay(c, replay)?;
     Ok(())
 }
 

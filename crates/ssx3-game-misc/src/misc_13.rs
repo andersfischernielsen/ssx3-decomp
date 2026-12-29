@@ -14,6 +14,12 @@
 //! of void-looking bodies (their final `v0` is preserved wherever the old body leaves one).
 //! Kernel services: none. No function is held out of `TYPED`.
 
+/// `NetConnQuery` (`0x003f_3bc8`).
+#[cfg(test)]
+const NET_CONN_QUERY: u32 = 0x003f_3bc8;
+/// `NetConnStatus` (`0x003f_3cc0`).
+#[cfg(test)]
+const NET_CONN_STATUS: u32 = 0x003f_3cc0;
 /// `EAMutex_Lock` / `EAMutex_Unlock` (`0x003e_5700` / `0x003e_5760`).
 #[cfg(test)]
 const EA_MUTEX_LOCK: u32 = 0x003e_5700;
@@ -29,10 +35,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `NetConnQuery` (`0x003f_3bc8`).
-const NET_CONN_QUERY: u32 = 0x003f_3bc8;
-/// `NetConnStatus` (`0x003f_3cc0`).
-const NET_CONN_STATUS: u32 = 0x003f_3cc0;
 /// `NetConnDisconnect` (`0x003f_40b8`).
 const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
 /// `cCommSystem_Disconnect` (`0x0025_5fa0`), called by address from `cCommSystem_Connect`.
@@ -216,7 +218,12 @@ fn a_c_comm_system_pool_free(c: &mut Cpu) {
 /// `NetConfig_QueryConnections` (0x255f20): query the network connections into the fixed list
 /// `0x0053_6790` (count 10), publish the answer at `gp - 0x234`, and return 1.
 pub fn net_config_query_connections(c: &mut Cpu, list_param: u32) -> R<u32> {
-    gcall(c, NET_CONN_QUERY, [list_param, NET_CONNS, NET_CONN_COUNT])?;
+    ssx3_game_dirtysock::lobbyutil_6::call_net_conn_query(
+        c,
+        list_param,
+        NET_CONNS,
+        NET_CONN_COUNT,
+    )?;
     let count = c.g[V0][0] as u32;
     let gp = c.g[GP][0] as u32;
     c.sw(gp.wrapping_sub(GP_NUM_NET_CONN), count as u64);
@@ -307,7 +314,7 @@ fn a_c_comm_system_set_error(c: &mut Cpu) {
 /// masked status word (whole 64-bit, as the old body leaves in `v0`).
 pub fn c_comm_system_get_local_addr(c: &mut Cpu, out: u32) -> R<u64> {
     c.sw(out, 0);
-    gcall(c, NET_CONN_STATUS, [NET_CONN_STATUS_ADDR])?;
+    ssx3_game_dirtysock::lobbyutil_6::call_net_conn_status(c, NET_CONN_STATUS_ADDR, 0, 0)?;
     let status = c.g[V0][0];
     let masked = status & NET_CONN_STATUS_MASK;
     if masked != 0 {
@@ -334,7 +341,7 @@ pub fn call_c_comm_system_disconnect(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_c_comm_system_disconnect)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

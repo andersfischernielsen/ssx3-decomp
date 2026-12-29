@@ -49,31 +49,13 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const PATH_SELECT_MAP: u32 = 0x003d_5450;
-const PATH_FIND_MAP: u32 = 0x003d_4bb0;
-const PATH_COUNT_TRACKS: u32 = 0x003d_5330;
-const PATH_SORT_MAPS: u32 = 0x003d_4c40;
-const MEMSET: u32 = 0x0041_6210;
-const STRCPY: u32 = 0x0041_66f4;
-const STRLEN: u32 = 0x0041_6810;
 const SPRINTF: u32 = 0x0041_7828;
 const PATH_PLAT_INIT: u32 = 0x002a_e048;
 const PATH_PLAT_ADD_TRACK: u32 = 0x002a_e4c0;
-const PATH_PLAT_STOP_TRACK: u32 = 0x002a_e690;
-const PATH_SND_SHUTDOWN: u32 = 0x002a_e100;
-const PATH_PLAT_REFRESH_STATUS: u32 = 0x002a_efa8;
-const BANK_MONITOR_INSTANCE_DTOR: u32 = 0x002a_ba18;
-const BANK_MONITOR_BASE_DTOR: u32 = 0x002a_dac8;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
-const SOUND_MANAGER_REF_DTOR: u32 = 0x002a_dee8;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const BANK_MONITOR_INSTANCE_POLL_FREE: u32 = 0x002a_bb80;
-const BANK_MONITOR_TIMER_DTOR: u32 = 0x002a_d860;
-const SND_PLAY_PARAMS_DTOR: u32 = 0x002a_97c0;
-const SNDSYS_REMOVE_100_HZ_CLIENT: u32 = 0x003b_5948;
-const BANK_MONITOR_FIND_INSTANCE: u32 = 0x002a_d550;
 const BANK_MONITOR_INSTANCE_FADE_VOLUME: u32 = 0x002a_cb80;
-const MEM_FREE: u32 = 0x0025_23a8;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -205,7 +187,7 @@ pub fn path_add_track(
     if c.lw(PATH_BUSY) != 0 {
         return Ok(-18);
     }
-    if gcall(c, PATH_SELECT_MAP, [0xffff_ffff])? == 0 {
+    if crate::path_events::call_select_map(c, 0xffff_ffff)? == 0 {
         return Ok(-18);
     }
 
@@ -221,7 +203,7 @@ pub fn path_add_track(
     }
 
     let s4 = id & 0xff00_0000;
-    gcall(c, PATH_FIND_MAP, [s4])?;
+    crate::bankmonitor_10::call_path_find_map(c, s4)?;
     let map = rd32(c, PATH_SELECTED);
     let slot_off = slot.wrapping_shl(2);
     if rd32(c, map.wrapping_add(slot_off).wrapping_add(MAP_TRACKS)) != 0 {
@@ -231,7 +213,9 @@ pub fn path_add_track(
     }
 
     let s1 = memory;
-    c.lend_span(s1, PathTrack::SIZE, |c| gcall(c, MEMSET, [s1, 0, REC_SIZE]))?;
+    c.lend_span(s1, PathTrack::SIZE, |c| {
+        ssx3_game_libc::mem::call_memset(c, s1, 0, REC_SIZE)
+    })?;
     // The track record: from here on its fields live in the typed object.
     c.object::<PathTrack>(s1);
     let req_table = s1.wrapping_add(REC_SIZE);
@@ -250,7 +234,7 @@ pub fn path_add_track(
     let s3_final = t0_ptr.wrapping_sub(a3_adj);
     let size_adj = size.wrapping_sub(s3_final.wrapping_sub(s1));
     let table_ptr = read_track(c, s1, |t| t.req_table);
-    gcall(c, MEMSET, [table_ptr, 0, req_bytes])?;
+    ssx3_game_libc::mem::call_memset(c, table_ptr, 0, req_bytes)?;
 
     let count_i = count as i32 as i64;
     if count_i > 0 {
@@ -303,9 +287,9 @@ pub fn path_add_track(
 
     // The name text is guest bytes; a long name runs on into the typed fields behind it.
     c.lend_span(s1.wrapping_add(REC_NAME), REC_SIZE - REC_NAME, |c| {
-        gcall(c, STRCPY, [s1.wrapping_add(REC_NAME), name])
+        ssx3_game_libc::mem::call_strcpy(c, s1.wrapping_add(REC_NAME), name)
     })?;
-    let len = gcall(c, STRLEN, [name])?;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, name)?;
     let s0 = name.wrapping_add(len);
     let mut cur = s0;
     if s0 >= name {
@@ -386,7 +370,7 @@ pub fn path_add_track(
             .wrapping_add(MAP_TRACKS),
         s1,
     );
-    let count_res = gcall(c, PATH_COUNT_TRACKS, [0x0f00_0000])?;
+    let count_res = crate::bankmonitor_10::call_path_count_tracks(c, 0x0f00_0000)?;
     if count_res == 1 {
         gcall(c, PATH_PLAT_INIT, [0x003d_54c8, 0x003d_54e8])?;
     }
@@ -437,7 +421,7 @@ pub fn path_stop_tracks(c: &mut Cpu, mask: u32) -> R<u32> {
     if c.lw(PATH_BUSY) != 0 {
         return Ok(0);
     }
-    if gcall(c, PATH_SELECT_MAP, [0xffff_ffff])? == 0 {
+    if crate::path_events::call_select_map(c, 0xffff_ffff)? == 0 {
         return Ok(0);
     }
 
@@ -451,7 +435,7 @@ pub fn path_stop_tracks(c: &mut Cpu, mask: u32) -> R<u32> {
             let class_hit = ((flags & 0xf000_0000) & mask) != 0;
             let group_hit = ((flags & 0x0f00_0000) & mask) != 0;
             if class_hit && group_hit {
-                let selected_ok = gcall(c, PATH_SELECT_MAP, [map_index & 0xff])? != 0;
+                let selected_ok = crate::path_events::call_select_map(c, map_index & 0xff)? != 0;
                 if selected_ok {
                     let selected = rd32(c, PATH_SELECTED);
                     let base = selected.wrapping_add(MAP_TRACKS);
@@ -468,7 +452,7 @@ pub fn path_stop_tracks(c: &mut Cpu, mask: u32) -> R<u32> {
                             if bit == 1 {
                                 let handle = read_track(c, track, |t| t.handle);
                                 wr32(c, slot_addr, 0);
-                                gcall(c, PATH_PLAT_STOP_TRACK, [handle])?;
+                                crate::bankmonitor_8::call_path_plat_stop_track(c, handle)?;
                                 break 'outer;
                             }
                         }
@@ -481,17 +465,17 @@ pub fn path_stop_tracks(c: &mut Cpu, mask: u32) -> R<u32> {
     }
 
     let mask_after = 0x0100_0000u32.wrapping_shl(map_index & 31);
-    let after = gcall(c, PATH_COUNT_TRACKS, [mask_after])?;
+    let after = crate::bankmonitor_10::call_path_count_tracks(c, mask_after)?;
     if after == 0 {
         let selected = rd32(c, PATH_SELECTED);
         wr32(c, selected.wrapping_add(MAP_FLUSH_WORD), 0);
         wr32(c, selected.wrapping_add(MAP_DATA), 0);
-        gcall(c, PATH_SORT_MAPS, [])?;
+        crate::bankmonitor_10::call_path_sort_maps(c)?;
     }
-    let st = gcall(c, PATH_COUNT_TRACKS, [0x0f00_0000])?;
+    let st = crate::bankmonitor_10::call_path_count_tracks(c, 0x0f00_0000)?;
     let ready = c.lbu(PATH_READY) as u32;
     if ready != 0 && st == 0 && voice != 0 {
-        gcall(c, PATH_SND_SHUTDOWN, [])?;
+        crate::bankmonitor::call_path_plat_shutdown(c)?;
         c.sb(PATH_READY, 0);
         wr32(c, PATH_SELECTED, 0);
     } else {
@@ -536,7 +520,7 @@ pub fn bank_monitor_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             if arr != end {
                 let mut slot = end.wrapping_sub(MONITOR_INSTANCE_SIZE);
                 loop {
-                    gcall(c, BANK_MONITOR_INSTANCE_DTOR, [slot, 0])?;
+                    crate::streamsys::call_bank_monitor_instance_dtor(c, slot, 0)?;
                     let ptr = monitor_instances(c, this);
                     if ptr == slot {
                         break;
@@ -547,10 +531,10 @@ pub fn bank_monitor_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             let base = monitor_instances(c, this);
             gcall(c, EA_MEM_FREE, [base.wrapping_sub(MONITOR_INSTANCE_HEADER)])?;
         }
-        gcall(c, BANK_MONITOR_BASE_DTOR, [this, 0])?;
+        call_bank_monitor_base_dtor(c, this, 0)?;
         if bit1 != 0 {
             let vb = rd32(c, this);
-            gcall(c, SOUND_MANAGER_REF_DTOR, [vb, 0])?;
+            crate::streamsys::call_sound_manager_ref_dtor(c, vb, 0)?;
         }
         if bit0 != 0 {
             gcall(c, BUILTIN_DELETE, [this])?;
@@ -578,23 +562,23 @@ pub fn bank_monitor_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         let bit1 = flags & 2;
         let start = this.wrapping_add(MONITOR_SLOTS_START);
         let end = this.wrapping_add(MONITOR_SLOTS_END);
-        gcall(c, SNDSYS_REMOVE_100_HZ_CLIENT, [TICK_CALLBACK])?;
+        ssx3_game_sys::snd::call_remove_tick_callback(c, TICK_CALLBACK)?;
         let gp = c.g[GP][0] as u32;
         wr32(c, gp.wrapping_add(MONITOR_G_MONITOR_GP), 0);
         if start != 0 && start != end {
             let mut slot = end.wrapping_sub(MONITOR_SLOT_SIZE);
             loop {
-                gcall(c, BANK_MONITOR_TIMER_DTOR, [slot, 0])?;
+                crate::bankmonitor::call_bank_monitor_timer_dtor(c, slot, 0)?;
                 if start == slot {
                     break;
                 }
                 slot = slot.wrapping_sub(MONITOR_SLOT_SIZE);
             }
         }
-        gcall(c, SND_PLAY_PARAMS_DTOR, [this, 0])?;
+        crate::ps2soundman::call_snd_play_params_dtor(c, this, 0)?;
         if bit1 != 0 {
             let vb = rd32(c, this);
-            gcall(c, SOUND_MANAGER_REF_DTOR, [vb, 0])?;
+            crate::streamsys::call_sound_manager_ref_dtor(c, vb, 0)?;
         }
         if bit0 != 0 {
             gcall(c, BUILTIN_DELETE, [this])?;
@@ -612,7 +596,7 @@ pub fn bank_monitor_fade_out_handle(
     kind: u32,
     secs: FpuF32,
 ) -> R<()> {
-    gcall(c, BANK_MONITOR_FIND_INSTANCE, [this, idx, kind])?;
+    crate::bank_lookup::call_bank_monitor_find_instance(c, this, idx, kind)?;
     let voice = c.g[V0][0];
     if voice != 0 {
         c.f[12] = secs.0;
@@ -699,7 +683,7 @@ pub fn path_plat_alloc(c: &mut Cpu, size: u32) -> R<u64> {
 
 /// `PATH_PlatFree` (0x002ae000): `MEM_Free(block)`, the block passed through in `a0`.
 pub fn path_plat_free(c: &mut Cpu, block: u32) -> R<()> {
-    gcall(c, MEM_FREE, [block])?;
+    ssx3_game_mem::block_alloc::call_free(c, block)?;
     Ok(())
 }
 
@@ -708,7 +692,7 @@ pub fn path_plat_free(c: &mut Cpu, block: u32) -> R<()> {
 pub fn path_plat_get_track_position(c: &mut Cpu, idx: u32) -> R<u32> {
     let slot = rd32(c, PATH_PLAT_TRACKS.wrapping_add(idx.wrapping_shl(2)));
     if slot != 0 && read_player(c, slot, |p| p.dirty) != 0 {
-        gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
+        crate::bankmonitor::call_path_plat_refresh_status(c, 0)?;
     }
     let slot2 = rd32(c, PATH_PLAT_TRACKS.wrapping_add(idx.wrapping_shl(2)));
     Ok(read_player(c, slot2, |p| p.buffered))
@@ -720,7 +704,7 @@ pub fn path_plat_get_track_position(c: &mut Cpu, idx: u32) -> R<u32> {
 pub fn path_plat_find_queued_by_id(c: &mut Cpu, idx: u32, key: u64) -> R<i32> {
     let player = rd32(c, PATH_PLAT_TRACKS.wrapping_add(idx.wrapping_shl(2)));
     if player != 0 && read_player(c, player, |p| p.dirty) != 0 {
-        gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
+        crate::bankmonitor::call_path_plat_refresh_status(c, 0)?;
     }
     let (count, requests) = read_player(c, player, |p| (p.request_count as i64, p.requests));
     if count <= 0 {
@@ -873,7 +857,7 @@ pub fn call_bank_monitor_dtor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_bank_monitor_dtor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -893,6 +877,71 @@ pub fn call_bank_monitor_dtor(
         let ra = c.g[RA][0];
         let r = bank_monitor_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BankMonitor_BaseDtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bank_monitor_base_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002adac8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bank_monitor_base_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = bank_monitor_base_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PATH_StopTracks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_stop_tracks(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d2a68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_stop_tracks)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_stop_tracks(c, x0);
+        done_u32(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

@@ -49,30 +49,17 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MUSIC_PLAYER_RESUME: u32 = 0x002b_3a98;
-const SSX_AUDIO_SYSTEM_RESET_MUSIC_STATE: u32 = 0x0028_df08;
 const SSX_AUDIO_SYSTEM_GET_GAME_MODULE: u32 = 0x0028_b1c8;
 const SSX_AUDIO_SYSTEM_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const SSX_AUDIO_SYSTEM_IS_TRACKED_SOUND_PLAYING: u32 = 0x0029_5028;
-const SSX_AUDIO_SYSTEM_PLAY_DJ_SONG_INTRO: u32 = 0x002a_3170;
 const SSX_AUDIO_SYSTEM_PA_SAY_20C3: u32 = 0x002a_3400;
 const SPEECH_SYSTEM_CANCEL_PENDING_INSTANCE: u32 = 0x002b_1758;
-const SSX_AUDIO_SYSTEM_IS_TRACK_GROUP_0_EVENT: u32 = 0x002a_4078;
-const SSX_AUDIO_SYSTEM_IS_TRACK_GROUP_1_EVENT: u32 = 0x002a_40e8;
 const MUSIC_PLAYER_GET_SELECTED_SONG_SED_VALUE: u32 = 0x002b_4908;
 const SSX_AUDIO_SYSTEM_SET_TRACKED_SOUND_EXPIRY: u32 = 0x0029_5950;
-const SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 const SSX_AUDIO_SYSTEM_ARCADE_SAY_2145: u32 = 0x002a_3eb8;
 const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-const MEMSET: u32 = 0x0041_6210;
-const SSX_AUDIO_SYSTEM_GET_LANGUAGE_MASK: u32 = 0x0029_f198;
-const SPEECH_SYSTEM_SHUTDOWN: u32 = 0x002b_0da0;
 const EA_FILE_UNMOUNT_BIG: u32 = 0x003d_edc0;
-const EA_FILE_PATH_EXISTS: u32 = 0x0031_7f38;
 const EA_FILE_MOUNT_BIG: u32 = 0x003d_ed50;
-const SPCH_INIT: u32 = 0x002b_0ce0;
 const SPCH_CREATE_INSTANCE: u32 = 0x002b_0e60;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
@@ -216,7 +203,9 @@ fn push_voice_sample(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
         .wrapping_add(slot.wrapping_shl(3))
         .wrapping_add(SUB_SLOTS);
     // The slot is a play-option callback (a named field): lent to the memset.
-    let _ = c.lend_at(&[slots], |c| gcall(c, MEMSET, [slots, 0, 8]))?;
+    let _ = c.lend_at(&[slots], |c| {
+        ssx3_game_libc::mem::call_memset(c, slots, 0, 8)
+    })?;
 
     for off in [SUB_60, SUB_64, SUB_68, SUB_6C] {
         let slot = mgr_word(c, mgr, MGR_CUR);
@@ -293,14 +282,14 @@ pub fn ssx_audio_get_language_mask(c: &mut Cpu, self_: u32) -> R<u32> {
 /// `GetChannelGainPtr(self, 4, 0)`, `SPCH_CreateInstance`). `initSpeech` is compared as a full
 /// 64-bit word.
 pub fn ssx_audio_system_set_language(c: &mut Cpu, self_: u32, init_speech: u64) -> R<()> {
-    let mask = gcall(c, SSX_AUDIO_SYSTEM_GET_LANGUAGE_MASK, [self_])?;
+    let mask = call_ssx_audio_get_language_mask(c, self_)?;
     if mask == read_audio(c, self_, |a| a.speech_language as u32) {
         return Ok(());
     }
     let stream = if init_speech == 0 {
         read_audio(c, self_, |a| a.language_big_file as u32)
     } else {
-        let _ = gcall(c, SPEECH_SYSTEM_SHUTDOWN, [self_.wrapping_add(S_SPEECH)])?;
+        let _ = crate::bankmonitor_2::call_speechsystem_shutdown(c, self_.wrapping_add(S_SPEECH))?;
         read_audio(c, self_, |a| a.language_big_file as u32)
     };
     if stream != 0 {
@@ -314,7 +303,7 @@ pub fn ssx_audio_system_set_language(c: &mut Cpu, self_: u32, init_speech: u64) 
         8 => PATH_MASK_8,
         _ => PATH_DEFAULT,
     };
-    let exists = gcall(c, EA_FILE_PATH_EXISTS, [path])?;
+    let exists = ssx3_game_sys::eafile::call_adapt_path_exists(c, path)?;
     if exists != 0 {
         // The mount stores the stream's handle through this pointer to `language_big_file`.
         let stream_field = self_.wrapping_add(S_SPEECH_STREAM);
@@ -325,8 +314,8 @@ pub fn ssx_audio_system_set_language(c: &mut Cpu, self_: u32, init_speech: u64) 
     with_audio(c, self_, |a| a.speech_language = mask as i32);
     if init_speech != 0 {
         let speech = self_.wrapping_add(S_SPEECH);
-        let _ = gcall(c, SPCH_INIT, [speech])?;
-        let gain = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [self_, 4, 0])?;
+        let _ = crate::bankmonitor_9::call_spch_init(c, speech)?;
+        let gain = crate::audio_update::call_get_channel_gain_ptr(c, self_, 4, 0)?;
         let _ = gcall(
             c,
             SPCH_CREATE_INSTANCE,
@@ -367,12 +356,12 @@ pub fn ssx_audio_system_play_multiplier_sfx(
     };
     push_voice_sample(c, self_, sample)?;
     let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [self_, 9, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, self_, 9, 0)?;
     let parent = vbase(c, holder);
     let slot = mgr_word(c, parent, MGR_CUR);
     let gain_table = mgr_word(c, parent, MGR_GAIN_TABLE);
     wr32(c, gain_table.wrapping_add(slot.wrapping_shl(2)), gain);
-    let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, self_)?;
     if kind != 2 {
         return Ok(());
     }
@@ -408,8 +397,11 @@ pub fn ssx_audio_system_play_multiplier_sfx(
 /// sending event 0x25), set the tracked-sound expiry from the manager's duration + 50, and save
 /// the game mode word at `self+0x5824`.
 pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
-    let _ = gcall(c, MUSIC_PLAYER_RESUME, [self_.wrapping_add(S_MUSIC_HOLDER)])?;
-    let _ = gcall(c, SSX_AUDIO_SYSTEM_RESET_MUSIC_STATE, [self_])?;
+    let _ = ssx3_game_fe::menu_audio_support::call_resume_music_adapter(
+        c,
+        self_.wrapping_add(S_MUSIC_HOLDER),
+    )?;
+    let _ = crate::bankmanager_5::call_ssx_audio_system_reset_music_state(c, self_)?;
     let game_module = gcall(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [self_])?;
     let module2 = c.read_object::<GameModule, _>(game_module as u32, |g| g.ai);
     let event_vtable = rd32(c, self_.wrapping_add(S_EVENT_VTABLE));
@@ -445,12 +437,12 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
         };
         c.sb(record, clamped as u64);
         let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-        let gain = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [self_, 9, 0])?;
+        let gain = crate::audio_update::call_get_channel_gain_ptr(c, self_, 9, 0)?;
         let parent = vbase(c, holder);
         let slot = mgr_word(c, parent, MGR_CUR);
         let gain_table = mgr_word(c, parent, MGR_GAIN_TABLE);
         wr32(c, gain_table.wrapping_add(slot.wrapping_shl(2)), gain);
-        let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
+        let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, self_)?;
         read_audio(c, self_, |a| a.race_music_on as u32)
     };
     if v0 != 0 {
@@ -460,16 +452,17 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
         let base = self_.wrapping_add(S_MUSIC_HOLDER);
         let _ = gcall(c, func, [base.wrapping_add(delta), 0, base])?;
     }
-    let be = gcall(c, BELIBRARY_GET_INSTANCE, [])?;
+    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let _ = gcall(c, BELIBRARY_GET_INTERFACE, [be, 0])?;
-    let tracked = gcall(c, SSX_AUDIO_SYSTEM_IS_TRACKED_SOUND_PLAYING, [self_, 0, 0])?;
+    let tracked =
+        crate::soundsys_9::call_ssx_audio_system_is_tracked_sound_playing(c, self_, 0, 0)?;
     let flag = 'bf4: {
         if tracked != 0 {
             break 'bf4 read_audio(c, self_, |a| a.race_music_on as u32);
         }
         let mode = c.lb(GAME_MODE_BYTE) as u32;
         if mode == 1 || mode == 2 {
-            let _ = gcall(c, SSX_AUDIO_SYSTEM_PLAY_DJ_SONG_INTRO, [self_])?;
+            let _ = crate::soundsys_4::call_ssx_audio_system_play_dj_song_intro(c, self_)?;
             break 'bf4 read_audio(c, self_, |a| a.race_music_on as u32);
         }
         let world = gp_word(c, GP_WORLD);
@@ -494,11 +487,12 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
             }
         };
         if run_groups {
-            let group0 = gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP_0_EVENT, [self_])?;
+            let group0 = crate::soundsys_4::call_ssx_audio_system_is_track_group0_event(c, self_)?;
             if group0 != 0 {
                 with_audio(c, self_, |a| a.song_announce_pending = 1);
             } else {
-                let group1 = gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP_1_EVENT, [self_])?;
+                let group1 =
+                    crate::soundsys_4::call_ssx_audio_system_is_track_group1_event(c, self_)?;
                 if group1 == 0 {
                     break 'bf4 read_audio(c, self_, |a| a.race_music_on as u32);
                 }
@@ -590,6 +584,38 @@ fn a_ssx_audio_get_language_mask(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_GetLanguageMask called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_get_language_mask(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0029f198;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_get_language_mask)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_get_language_mask(c, x0);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0029_c7b0,

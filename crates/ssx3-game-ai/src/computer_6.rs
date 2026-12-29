@@ -56,8 +56,6 @@ type V4 = [VuF32; 4];
 const PATH_QUERY: u32 = 0x0026_afb8;
 /// `float Path_GetClosestPoint(path, pos, out, float *t_out, hint)` (0x26a428): `f0` out.
 const PATH_GET_CLOSEST: u32 = 0x0026_a428;
-/// `float Path_GetLength(path)` (0x26ac48): `f0` out.
-const PATH_GET_LENGTH: u32 = 0x0026_ac48;
 /// `Path_GetPointAtDistance(out, path, clamped, distance in f12)` (0x26ab20).
 const PATH_GET_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
 /// `float Path_GetClosestPointFrom(path, pos, out, search, hint, flag)` (0x26a638): `f0` out.
@@ -66,16 +64,10 @@ const PATH_GET_CLOSEST_FROM: u32 = 0x0026_a638;
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 /// `BELibrary_GetInterface(instance, id)` (0x14dd58).
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `float Rider_GetTrickSkillFactor(rider)` (0x120038): `f0` out.
-const GET_TRICK_SKILL_FACTOR: u32 = 0x0012_0038;
 /// `BEBAGTInt_GetTrickField6(iface, kind, index)` (0x150138): the animation of a fitted trick.
 const BE_TRICK_FIELD6: u32 = 0x0015_0138;
-/// `BEBAGTInt_GetTrickAnim(iface, kind, index, uber)` (0x150198).
-const BE_TRICK_ANIM: u32 = 0x0015_0198;
 /// `BEBAGTInt_GetTrickField0(iface, kind, index)` (0x1500d8).
 const BE_TRICK_FIELD0: u32 = 0x0015_00d8;
-/// `float AnimController_GetCurrentAnimTriggerTime(ctl, anim, which)` (0x312820): `f0` out.
-const ANIM_TRIGGER_TIME: u32 = 0x0031_2820;
 /// `ComputerActorRider_RollUberTrick(self)` (0x10c258).
 const ROLL_UBER_TRICK: u32 = 0x0010_c258;
 /// `ComputerActorRider_RollFittedTrick(self)` (0x10c320).
@@ -88,8 +80,6 @@ const PICK_RANDOM_TRICK: u32 = 0x0010_cbe0;
 const PICK_FITTED_TRICK: u32 = 0x0010_cd20;
 /// `int ComputerActorRider_PickUberTrick(self, float height in f12)` (0x10cf68).
 const PICK_UBER_TRICK: u32 = 0x0010_cf68;
-/// `RiderBase_SaveState(rider, stream)` (0x111ac0).
-const RIDER_BASE_SAVE_STATE: u32 = 0x0011_1ac0;
 /// `cDynamicSprayFX_QueueBurst(fx, ...)` (0x2e23e0).
 const QUEUE_BURST: u32 = 0x002e_23e0;
 
@@ -311,7 +301,7 @@ fn select_ai_path(c: &mut Cpu, rider: u32, keep: bool, buf: u32) -> R<()> {
             )?;
             let along = FpuF32(c.f[0]);
             let path_again = rd32(c, slot);
-            gcall(c, PATH_GET_LENGTH, [path_again])?;
+            ssx3_game_path::path_data::call_path_get_length(c, path_again)?;
             let path_length = FpuF32(c.f[0]);
             if (path_length - fc(200.0)).lt(along) {
                 continue;
@@ -528,7 +518,7 @@ pub fn rider_base_trigger_dynamic_spray(
 /// rider base saves its state, then the AI state block (`self + 0xdf0`, 0x150 bytes) goes through
 /// the stream's write method (virtual slot 1).
 pub fn computer_actor_rider_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
-    gcall(c, RIDER_BASE_SAVE_STATE, [this, stream])?;
+    crate::computer_5::call_rider_base_save_state(c, this, stream)?;
     let state = this.wrapping_add(OWN_FIELDS);
     c.peek_span(state, AI_STATE_SIZE, |c| {
         gvcall(c, stream, 0, SLOT_STREAM_WRITE, &[state, AI_STATE_SIZE])
@@ -605,7 +595,7 @@ fn trick_tables(c: &mut Cpu, this: u32) -> R<(u32, FpuF32)> {
     let instance = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [instance, BE_TRICK_INTERFACE])?;
     let rider = vbase(c, this.wrapping_add(AI_RIDER));
-    gcall(c, GET_TRICK_SKILL_FACTOR, [rider])?;
+    crate::rider_16::call_rider_get_trick_skill_factor(c, rider)?;
     Ok((iface, FpuF32(c.f[0])))
 }
 
@@ -637,15 +627,21 @@ fn trick_times(
     let anim2 = gcall(c, BE_TRICK_FIELD0, [iface, kind, index])?;
     let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let ctl = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, ANIM_TRIGGER_TIME, [ctl, anim2, 1])?;
+    ssx3_game_animation::rideranimbase::call_anim_controller_get_current_anim_trigger_time(
+        c, ctl, anim2, 1,
+    )?;
     let a = FpuF32(c.f[0]).div(skill);
     let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let ctl = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, ANIM_TRIGGER_TIME, [ctl, anim, 1])?;
+    ssx3_game_animation::rideranimbase::call_anim_controller_get_current_anim_trigger_time(
+        c, ctl, anim, 1,
+    )?;
     let b = FpuF32(c.f[0]).div(skill);
     let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let ctl = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, ANIM_TRIGGER_TIME, [ctl, anim, 2])?;
+    ssx3_game_animation::rideranimbase::call_anim_controller_get_current_anim_trigger_time(
+        c, ctl, anim, 2,
+    )?;
     let end = FpuF32(c.f[0]).div(skill);
     Ok((a, b, end))
 }
@@ -728,7 +724,7 @@ pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: Fp
         let alt = if read_rider(c, rider, |r| r.uber_flags) & 1 != 0 {
             let kind = trick_kind(c, rider)?;
             let level = high_level(c, this);
-            gcall(c, BE_TRICK_ANIM, [iface, kind, index, level])?
+            ssx3_game_be::beintbagt::call_bebagt_int_get_trick_anim(c, iface, kind, index, level)?
         } else {
             NO_ANIM
         };
@@ -768,7 +764,8 @@ pub fn computer_actor_rider_pick_uber_trick(c: &mut Cpu, this: u32, height: FpuF
         let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let kind = trick_kind(c, rider)?;
         let level = high_level(c, this);
-        let anim = gcall(c, BE_TRICK_ANIM, [iface, kind, index, level])?;
+        let anim =
+            ssx3_game_be::beintbagt::call_bebagt_int_get_trick_anim(c, iface, kind, index, level)?;
         if anim == NO_ANIM {
             continue;
         }
@@ -877,7 +874,7 @@ pub fn call_computer_actor_rider_crouch_and_boost(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_computer_actor_rider_crouch_and_boost)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -909,7 +906,7 @@ pub fn call_rider_select_ai_path(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_select_ai_path)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -928,6 +925,76 @@ pub fn call_rider_select_ai_path(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = rider_select_ai_path(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBase_ExitSubState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_base_exit_sub_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00111578;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_base_exit_sub_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, 0, x3]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, x3 as u64, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_base_exit_sub_state(c, x0, x1, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBase_EnterSubState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_base_enter_sub_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00111630;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_base_enter_sub_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, 0, x3]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, x3 as u64, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_base_enter_sub_state(c, x0, x1, x3);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

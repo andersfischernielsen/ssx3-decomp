@@ -58,10 +58,12 @@ const CHANGE_HEADING_OFFSET: u32 = 0x0031_1b48;
 /// `void cRiderAnimBase_playFromAnimID(void* anim, int id, tAnimID animId, float t)`.
 const PLAY_FROM_ANIM_ID: u32 = 0x0031_29e0;
 /// `cAnimSequence* cRiderAnimBase_getCurrentAnimSequence(void* anim, int sequence)`.
+#[cfg(test)]
 const GET_CONTROLLER: u32 = 0x0031_1b20;
 /// `void cAnimSequence_setSubAnimTime(void* seq, int sub, float t)`.
 const SET_TRACK_TIME: u32 = 0x0031_3cf0;
 /// `void cRiderAnimBase_setupAnimation(void* anim, int a1)`.
+#[cfg(test)]
 const SETUP_ANIMATION: u32 = 0x0031_2598;
 /// `void cRiderAnimBase_play(void* anim, int id, int flags, float blend)`.
 const ANIM_PLAY: u32 = 0x0031_28e8;
@@ -454,11 +456,12 @@ fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()>
     let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, PLAY_FROM_ANIM_ID, [anim, ANIM_BANK, s4])?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    let sequence = gcall(c, GET_CONTROLLER, [anim, SEQUENCE])?;
+    let sequence =
+        ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, SEQUENCE)?;
     c.f[12] = start_time.0;
     gcall(c, SET_TRACK_TIME, [sequence, 0])?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, SETUP_ANIMATION, [anim, 0])?;
+    ssx3_game_animation::anim_pose::call_anim_controller_evaluate_pose(c, anim, 0)?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
     with_anim(c, anim, |a| a.frame_rate_factor = f32::from_bits(ONE_BITS));
     Ok(())
@@ -551,7 +554,8 @@ fn follow_track(c: &mut Cpu, rider: u32, frame: u32, dt: FpuF32) -> R<()> {
 
     // The controller's model events: 0 switches the part on, 1 off.
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    let sequence = gcall(c, GET_CONTROLLER, [anim, SEQUENCE])?;
+    let sequence =
+        ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, SEQUENCE)?;
     let events = sequence.wrapping_add(SEQ_EVENTS);
     if just_set(c, events, 0)? {
         let model = read_rider(c, rider, |r| r.anim_model);

@@ -475,7 +475,7 @@ pub fn default_2_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         let f21 = lit(c, 0x61b8);
         gcall(c, 0x0016_2a20, [this, info])?;
         crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
-        gcall(c, 0x0016_2c78, [this, info])?;
+        crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
 
         setf!(
             c,

@@ -39,23 +39,8 @@ const NO_ARGS: [u32; 0] = [];
 
 const LOCK: u32 = 0x003b_58a0;
 const UNLOCK: u32 = 0x003b_58d8;
-const FX_FLAGS_TO_MASK: u32 = 0x003b_8290;
-const GET_FX_PARAMS: u32 = 0x003b_8218;
-const APPLY_GROUP_EFFECT_WRAPPER: u32 = 0x003c_36a8;
-const APPLY_GROUP_EFFECT: u32 = 0x003c_35f8;
-const SET_FX_SEND: u32 = 0x003b_83a0;
-const SET_FX_VOLUME: u32 = 0x003b_84e0;
 const SET_SPU_FX_VOLUME: u32 = 0x003c_36c8;
-const SET_AUX_SEND: u32 = 0x003b_88c8;
-const HANDLE_TO_CHANNEL: u32 = 0x003b_a6e8;
-const NEXT_HANDLE_CHANNEL: u32 = 0x003b_aa00;
-const APPLY_FX_ENABLE: u32 = 0x003c_2ec8;
-const APPLY_LOWPASS: u32 = 0x003c_3178;
-const STOP: u32 = 0x003b_89e0;
 const IOP_CALL_RPC: u32 = 0x003c_0b10;
-const READ_BIG_ENDIAN: u32 = 0x003c_72f8;
-const SIF_SET_DMA: u32 = 0x003c_43c0;
-const SIF_DMA_KICK: u32 = 0x003c_45e8;
 const SIF_DMA_QUEUE: u32 = 0x003c_4668;
 const SIF_SEND_CMD: u32 = 0x0042_61b0;
 const ISIF_SEND_CMD: u32 = 0x0042_61f0;
@@ -286,16 +271,16 @@ pub fn set_fx(c: &mut Cpu, flags: u32, level: u32, rec_a: u32, rec_b: u32, rec_c
         flags | FX_KINDS
     };
     let bus = kinds & !FX_KINDS;
-    let mut mask = gcall(c, FX_FLAGS_TO_MASK, [kinds])?;
+    let mut mask = crate::snd_dsp::call_fx_flags_to_mask(c, kinds)?;
     let mut bit = 4u32;
     if mask != 0 {
         loop {
             if bit & mask != 0 {
-                let rec = gcall(c, GET_FX_PARAMS, [bus, bit])?;
+                let rec = crate::snd::call_get_fx_params(c, bus, bit)?;
                 wr32(c, rec.wrapping_add(8), rec_c);
                 wr16(c, rec, rec_a);
                 wr32(c, rec.wrapping_add(4), rec_b);
-                gcall(c, APPLY_GROUP_EFFECT_WRAPPER, [bus, bit])?;
+                call_apply_group_effect_wrapper(c, bus, bit)?;
                 mask &= !bit;
             }
             bit <<= 1;
@@ -305,7 +290,7 @@ pub fn set_fx(c: &mut Cpu, flags: u32, level: u32, rec_a: u32, rec_b: u32, rec_c
         }
     }
     let send = if rec_a != 0 { level } else { 0 };
-    gcall(c, SET_FX_SEND, [kinds, send])?;
+    call_set_fx_send(c, kinds, send)?;
     Ok(0)
 }
 
@@ -337,7 +322,7 @@ pub fn set_fx_send(c: &mut Cpu, flags: u32, level: u32) -> R<u32> {
         lend(c, 0x10, |c, pair| -> R<()> {
             wr32(c, pair, gain.0);
             wr32(c, pair.wrapping_add(4), gain.0);
-            gcall(c, SET_FX_VOLUME, [bus, 8, 0, pair])?;
+            call_set_fx_volume(c, bus, 8, 0, pair)?;
             Ok(())
         })?;
     }
@@ -348,7 +333,7 @@ pub fn set_fx_send(c: &mut Cpu, flags: u32, level: u32) -> R<u32> {
             n += 1;
             let handle = rd32(c, chan);
             let send = rds8(c, chan.wrapping_add(bus).wrapping_add(CH_SENDS)) as u32;
-            gcall(c, SET_AUX_SEND, [handle, bus, send])?;
+            crate::snd_util::call_set_aux_send(c, handle, bus, send)?;
             if n >= rds16(c, STATE + ST_CHANNEL_COUNT) {
                 break;
             }
@@ -374,12 +359,12 @@ pub fn set_fx_volume(c: &mut Cpu, bus: u32, flags: u32, a2: u32, pair: u32) -> R
 /// `SND_HandleToChannel(handle)` (walked with `SND_NextHandleChannel`) gets `enable` at its
 /// byte `+0x5f` and `SND_ChannelApplyFxEnable`. Returns the handle's channel (negative: none).
 pub fn set_fx_enable(c: &mut Cpu, handle: u32, enable: u32) -> R<u32> {
-    let ch = gcall(c, HANDLE_TO_CHANNEL, [handle])?;
+    let ch = crate::snd_handles::call_handle_to_channel(c, handle)?;
     if (ch as i32) >= 0 {
         lend(c, 0x10, |c, cursor| -> R<()> {
             wr32(c, cursor, u32::MAX);
             loop {
-                let more = gcall(c, NEXT_HANDLE_CHANNEL, [ch, cursor])?;
+                let more = crate::snd_handles::call_next_handle_channel(c, ch, cursor)?;
                 let cur = rd32(c, cursor);
                 if more == 0 {
                     break;
@@ -389,7 +374,7 @@ pub fn set_fx_enable(c: &mut Cpu, handle: u32, enable: u32) -> R<u32> {
                     .wrapping_add(cur.wrapping_mul(CH_SIZE))
                     .wrapping_add(CH_FX_ENABLE);
                 wr8(c, at, enable);
-                gcall(c, APPLY_FX_ENABLE, [cur])?;
+                crate::snd::call_channel_apply_fx_enable(c, cur)?;
             }
             Ok(())
         })?;
@@ -407,7 +392,7 @@ pub fn stop_all(c: &mut Cpu) -> R<()> {
             let chan = rd32(c, STATE + ST_CHANNELS).wrapping_add((n as u32).wrapping_mul(CH_SIZE));
             n += 1;
             let handle = rd32(c, chan);
-            gcall(c, STOP, [handle])?;
+            crate::snd_handles::call_stop(c, handle)?;
             if n >= rds16(c, STATE + ST_CHANNEL_COUNT) {
                 break;
             }
@@ -421,19 +406,19 @@ pub fn stop_all(c: &mut Cpu) -> R<()> {
 /// for every channel of a handle. Returns the handle's first channel (or the negative error of
 /// `SND_HandleToChannel`, which skips the loop).
 pub fn set_lowpass(c: &mut Cpu, handle: u32, cutoff: u32) -> R<u32> {
-    let ch = gcall(c, HANDLE_TO_CHANNEL, [handle])?;
+    let ch = crate::snd_handles::call_handle_to_channel(c, handle)?;
     if (ch as i32) < 0 {
         return Ok(ch);
     }
     lend(c, 0x10, |c, cursor| -> R<()> {
         wr32(c, cursor, u32::MAX);
         loop {
-            let more = gcall(c, NEXT_HANDLE_CHANNEL, [ch, cursor])?;
+            let more = crate::snd_handles::call_next_handle_channel(c, ch, cursor)?;
             let cur = rd32(c, cursor);
             if more == 0 {
                 break;
             }
-            gcall(c, APPLY_LOWPASS, [cur, cutoff])?;
+            crate::snd::call_channel_apply_lowpass(c, cur, cutoff)?;
         }
         Ok(())
     })?;
@@ -460,7 +445,7 @@ pub fn iop_set_effect(c: &mut Cpu, effect: u32) -> R<()> {
         if iop {
             wr8(c, MIXER + 0xf, 1);
         }
-        let v = gcall(c, READ_BIG_ENDIAN, [param.wrapping_add(4), 4])?;
+        let v = crate::snd::call_read_big_endian(c, param.wrapping_add(4), 4)?;
         gcall(c, IOP_CALL_RPC, [2, param, v])?;
     }
     Ok(())
@@ -469,7 +454,7 @@ pub fn iop_set_effect(c: &mut Cpu, effect: u32) -> R<()> {
 /// `int SND_ApplyGroupEffect_Wrapper(bus, kind)` (0x3c36a8): forwards `kind` to
 /// `SND_ApplyGroupEffect`. Returns 0.
 pub fn apply_group_effect_wrapper(c: &mut Cpu, _bus: u32, kind: u32) -> R<u32> {
-    gcall(c, APPLY_GROUP_EFFECT, [kind])?;
+    crate::snd::call_apply_group_effect(c, kind)?;
     Ok(0)
 }
 
@@ -582,7 +567,7 @@ pub fn sif_dma_start_next(c: &mut Cpu, nonblocking: u32) -> R<()> {
     wr32(c, SYNC + SY_STARTED, ticks);
     let src = rd32(c, rec.wrapping_add(4));
     let size = rd16(c, rec.wrapping_add(0xc));
-    gcall(c, SIF_SET_DMA, [src, dest, size, nonblocking])?;
+    crate::snd::call_sif_set_dma(c, src, dest, size, nonblocking)?;
     wr8(c, SYNC + SY_BUSY, 1);
     let dest = rd32(c, SYNC + SY_IOP_DEST);
     let priority = rd8(c, rec.wrapping_add(0xe));
@@ -639,7 +624,7 @@ pub fn sif_dma_queue(
         wr32(c, SYNC + SY_REQUEST, 1);
     }
     if key == 0x100 {
-        gcall(c, SIF_SET_DMA, [src, dst, size, 0])?;
+        crate::snd::call_sif_set_dma(c, src, dst, size, 0)?;
         c.ei();
         return Ok(rd32(c, SYNC + SY_REQUEST));
     }
@@ -658,7 +643,7 @@ pub fn sif_dma_queue(
             wr32(c, entry.wrapping_add(8), dst);
             wr16(c, entry.wrapping_add(0xc), size);
             c.ei();
-            gcall(c, SIF_DMA_KICK, [0])?;
+            crate::snd::call_sif_dma_kick(c, 0)?;
             return Ok(rd32(c, SYNC + SY_REQUEST));
         }
         entry = entry.wrapping_add(ENTRY_SIZE);
@@ -694,7 +679,7 @@ pub fn sif_dma_upload(
         if !queue_has_room(c) {
             let mut lines = 0;
             loop {
-                gcall(c, SIF_DMA_KICK, [0])?;
+                crate::snd::call_sif_dma_kick(c, 0)?;
                 if queue_has_room(c) {
                     break;
                 }
@@ -853,7 +838,7 @@ pub fn call_str_cat(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_str_cat)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -870,6 +855,205 @@ pub fn call_str_cat(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base
         let v = str_cat(c, x0, x1);
         set_ret(c, v);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_SetFxSend called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_fx_send(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003b83a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_fx_send)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = set_fx_send(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_SetFxVolume called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_fx_volume(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003b84e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_fx_volume)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = set_fx_volume(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_SetFxEnable called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_fx_enable(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003b8700;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_fx_enable)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = set_fx_enable(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_SetLowpass called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_lowpass(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003b8978;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_lowpass)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = set_lowpass(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_IopSetEffect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_iop_set_effect(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c3450;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_iop_set_effect)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = iop_set_effect(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_ApplyGroupEffect_Wrapper called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_apply_group_effect_wrapper(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c36a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_apply_group_effect_wrapper)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = apply_group_effect_wrapper(c, x0, x1);
+        done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

@@ -61,18 +61,10 @@ const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 const ANIM_TRANSFORM_ROOTS: u32 = 0x0031_1bf0;
 /// `AnimController_PlayAnim(anim, id, 0, f12 = -1.0)`.
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-/// `AnimController_GetLayerAnimId(anim, 2)`.
-const ANIM_GET_LAYER_ID: u32 = 0x0031_2aa0;
 /// `Rider_GetMainState(rider)`, `Rider_SetSubState(rider, state)`.
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `Rider_EmptyStanceHook(rider)`.
-const RIDER_EMPTY_STANCE_HOOK: u32 = 0x0011_6930;
 /// `Rider_AddBoost(rider, 1, f12)`.
 const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-/// `RiderMetrix_StartBoardPress(metrix, mode)`, `_SetPressSpin(metrix, mode)`,
-/// `_FinishBoardPress(metrix)`.
-const METRIX_START_BOARD_PRESS: u32 = 0x0011_99f8;
 const METRIX_SET_PRESS_SPIN: u32 = 0x0011_9ad8;
 const METRIX_FINISH_BOARD_PRESS: u32 = 0x0011_9a38;
 /// The rider checks of the input handling: `Rider_TryEnterFinishLine(rider)`,
@@ -82,15 +74,9 @@ const RIDER_TRY_ENTER_FINISH_LINE: u32 = 0x0011_6378;
 const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
 const RIDER_TRY_ENTER_PREWIND: u32 = 0x0011_62c8;
-/// `Rider_HandleBoostInput(rider, a, b)`, `Rider_SetSlew3And4Targets(rider, f12, f13)`,
-/// `Rider_SetSlew5Target(rider, f12)`, `Rider_SetSlew0Target(rider, f12)`.
-const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
 const RIDER_SET_SLEW34: u32 = 0x0011_3f88;
 const RIDER_SET_SLEW5: u32 = 0x0011_3f38;
 const RIDER_SET_SLEW0: u32 = 0x0011_3e80;
-/// `Rider_UpdateTimedEventAnim(rider)`, `Rider_UpdateIdleLookAnim(rider)`.
-const RIDER_UPDATE_TIMED_EVENT_ANIM: u32 = 0x0011_5b58;
-const RIDER_UPDATE_IDLE_LOOK_ANIM: u32 = 0x0011_5d48;
 /// The press sub-state's own functions, all `(self, input)`.
 const PRESS_HANDLE_AIRBORNE: u32 = 0x0012_fff8;
 const PRESS_UPDATE_START: u32 = 0x0013_0228;
@@ -401,7 +387,7 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     let a = ((buttons as i32) >> 14) as u32 & 1;
     let b = ((buttons as i32) >> 13) as u32 & 1;
-    gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, a, b])?;
+    crate::rider_13::call_rider_handle_boost_input(c, rider, a, b)?;
     c.f[12] = 0;
     c.f[13] = c.f[12];
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
@@ -438,9 +424,9 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
         gcall(c, RIDER_SET_SLEW0, [rider])?;
     }
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-    gcall(c, RIDER_UPDATE_TIMED_EVENT_ANIM, [rider])?;
+    crate::rider_4::call_rider_update_timed_event_anim(c, rider)?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-    gcall(c, RIDER_UPDATE_IDLE_LOOK_ANIM, [rider])?;
+    crate::rider_5::call_rider_update_idle_look_anim(c, rider)?;
     let state = press_state(c, this) as i32;
     match state {
         0 => {
@@ -480,11 +466,11 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
     if read_rider(c, rider, |x| x.railslide_mode as u32) != 0 {
         with_rider(c, rider, |x| x.railslide_mode = 0);
         let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-        gcall(c, RIDER_EMPTY_STANCE_HOOK, [rider])?;
+        crate::rider_5::call_rider_empty_stance_hook(c, rider)?;
     }
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    let id = gcall(c, ANIM_GET_LAYER_ID, [anim, 2])?;
+    let id = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim, 2)?;
     let state = press_state(c, this);
     if state != 2 {
         // Not in state 2: a spin or trick animation moves to state 2, any other lands.
@@ -499,7 +485,7 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
         let land = if mode != 1 { 0x23 } else { 0x1b };
         gcall(c, ANIM_PLAY_ANIM, [anim, land, 0])?;
         let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-        gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 5)?;
         return Ok(1);
     }
     // State 2: the spin animations set the slew targets; `spun` says slew 0 passed its limit.
@@ -558,7 +544,7 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
     c.f[12] = MINUS_ONE_BITS;
     gcall(c, ANIM_PLAY_ANIM, [anim, 0x11f, 0])?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
-    gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
+    crate::rider_main_state::call_rider_set_sub_state(c, rider, 5)?;
     Ok(1)
 }
 
@@ -620,7 +606,7 @@ pub fn rider_board_press_sub_update_start(c: &mut Cpu, this: u32, input: u32) ->
     let mode = read_rider(c, rider, |x| x.press_mode as u32);
     let metrix = read_rider(c, rider, |x| x.metrix);
     c.f[0] = value.0;
-    gcall(c, METRIX_START_BOARD_PRESS, [metrix, mode])?;
+    crate::ridermetrix_3::call_start_board_press(c, metrix, mode)?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;

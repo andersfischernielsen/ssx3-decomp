@@ -28,8 +28,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `__builtin_delete(ptr)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// The game's random generator (`AIrand`): no arguments, the number in `v0`.
@@ -89,7 +87,7 @@ pub fn ai_anim_event_map_ctor(c: &mut Cpu, this: u32) {
 /// `AIAnimEventMap *AIAnimEventMap_Create(void)` (0x311870): allocate the map, store it in the
 /// global (`gp + 0xd0c`) and construct it.
 pub fn ai_anim_event_map_create(c: &mut Cpu) -> R<()> {
-    let map = gcall(c, MEM_ALLOC_NAMED, [MAP_SIZE, MAP_TAG, 0, 0])?;
+    let map = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, MAP_SIZE, MAP_TAG, 0, 0)?;
     let gp = c.g[GP][0] as u32;
     c.sw(gp.wrapping_add(GP_MAP), map as u64);
     call_ai_anim_event_map_ctor(c, map)?;
@@ -203,7 +201,7 @@ pub fn call_ai_anim_event_map_ctor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ai_anim_event_map_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

@@ -37,14 +37,9 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const INI_SKIP_COMMENT: u32 = 0x002a_79c8;
 const INI_GET_CHAR: u32 = 0x002a_78e0;
 const INI_SKIP_WHITESPACE: u32 = 0x002a_78f8;
-const INI_EXPECT: u32 = 0x002a_7ef0;
 const SOUND_MANAGER_REF_CTOR: u32 = 0x002a_de88;
-const SND_BANK_MAN_CTOR: u32 = 0x0028_b9b8;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const IS_TRACKED_SOUND_PLAYING: u32 = 0x0029_5028;
 const MEMSET: u32 = 0x0041_6210;
 const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
 const GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
@@ -207,7 +202,7 @@ fn ini_next_section_scan(c: &mut Cpu, p: u32) -> R<u32> {
     if first != SECTION_CLOSE as u64 {
         let buf = p.wrapping_add(INI_TEMP);
         loop {
-            gcall(c, INI_GET_CHAR, [p])?;
+            crate::soundsys_7::call_ini_parser_get_char(c, p)?;
             let ch = c.g[V0][0];
             let at = buf.wrapping_add(s1);
             c.sb(at, ch);
@@ -223,7 +218,7 @@ fn ini_next_section_scan(c: &mut Cpu, p: u32) -> R<u32> {
             }
         }
     }
-    gcall(c, INI_EXPECT, [p, SECTION_TOKEN])?;
+    call_ini_parser_expect(c, p, SECTION_TOKEN)?;
     let expect_failed = c.g[V0][0] != 0;
     let s4 = p.wrapping_add(INI_TEMP);
     let end = s4.wrapping_add(s1);
@@ -244,8 +239,8 @@ pub fn ini_parser_next_section(c: &mut Cpu, p: u32) -> R<u32> {
         return Ok(0);
     }
     loop {
-        gcall(c, INI_SKIP_COMMENT, [p])?;
-        gcall(c, INI_GET_CHAR, [p])?;
+        crate::soundsys_7::call_ini_parser_skip_comment(c, p)?;
+        crate::soundsys_7::call_ini_parser_get_char(c, p)?;
         let ch = c.g[V0][0];
         if ch == SECTION_OPEN as u64 {
             return ini_next_section_scan(c, p);
@@ -305,7 +300,7 @@ pub fn midi_banks_base_ctor(
             set_vbase(c, this.wrapping_add(0x1f0), sound_ref);
             gcall(c, SOUND_MANAGER_REF_CTOR, [sound_ref, heap, banks, heap])?;
             let bank_mgr = vbase(c, this);
-            gcall(c, SND_BANK_MAN_CTOR, [bank_mgr, 0, banks, heap])?;
+            crate::bankmanager_3::call_snd_bank_man_ctor(c, bank_mgr, 0, banks, heap)?;
         }
 
         let vt_sound = VT_SOUND_MANAGER;
@@ -365,9 +360,11 @@ pub fn midi_banks_base_ctor(
         wr32(c, this.wrapping_add(0xc), vt_system);
         let gp = c.g[GP][0] as u32;
         wr32(c, gp.wrapping_add(GP_BANKS_SYSTEM), this);
-        let a = gcall(c, OPERATOR_NEW_NAMED, [0x10, ALLOC_BANKS_NAME, 0, 0])?;
+        let a =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, 0x10, ALLOC_BANKS_NAME, 0, 0)?;
         set_bank_table(c, this, in_charge, a);
-        let b = gcall(c, OPERATOR_NEW_NAMED, [0x10, ALLOC_PATCHES_NAME, 0, 0])?;
+        let b =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, 0x10, ALLOC_PATCHES_NAME, 0, 0)?;
         set_patch_table(c, this, in_charge, b);
         Ok(this)
     })
@@ -597,7 +594,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
         return Ok(());
     }
 
-    gcall(c, IS_TRACKED_SOUND_PLAYING, [snd, 5, 0])?;
+    crate::soundsys_9::call_ssx_audio_system_is_tracked_sound_playing(c, snd, 5, 0)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
@@ -805,6 +802,77 @@ fn a_ssx_audio_system_play_rider_bump_sound(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// IniParser_NextSection called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ini_parser_next_section(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a7b08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ini_parser_next_section)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(v) = ini_parser_next_section(c, x0) {
+            set_ret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// IniParser_Expect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ini_parser_expect(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a7ef0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ini_parser_expect)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(v) = ini_parser_expect_2(c, x0, x1) {
+            set_ret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_7ef0, a_ini_parser_expect, "IniParser_Expect"),
     (

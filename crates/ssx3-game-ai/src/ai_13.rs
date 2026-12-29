@@ -46,16 +46,10 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `AnimController_Reset(ctrl)`, `AnimController_PlayAnim(ctrl, anim, flags)` (blend in `f12`),
-/// `GetLayerAnimId(ctrl, layer)`, `GetLayerAnimEntry(ctrl, layer)` (a 64-bit answer),
-/// `GetLayerProgress` (answers `f0`), `IsLayerAnimFinished`, `GetLayerSequence` and
-/// `AnimSequence_SetTrackTime(seq, track)` (time in `f12`).
-const ANIM_RESET: u32 = 0x0031_1a50;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 const ANIM_LAYER_ID: u32 = 0x0031_2aa0;
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
 const ANIM_LAYER_FINISHED: u32 = 0x0031_2ae8;
-const ANIM_LAYER_SEQUENCE: u32 = 0x0031_1b20;
 const ANIM_SEQ_SET_TRACK_TIME: u32 = 0x0031_3cf0;
 /// `Math_SinCos(&sin, &cos, angle)` (angle in `f12`) and `Math_Atan(x)` (`f12`, answers `f0`).
 const MATH_SIN_COS: u32 = 0x0031_be50;
@@ -64,7 +58,6 @@ const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
 const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
 const RIDER_UPDATE_TWEAK_LAYER_ANIM: u32 = 0x0011_63b0;
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 const RIDER_ADD_WIPEOUT_RECOVERY_BOOST: u32 = 0x0010_f280;
 /// The gate sub-state's methods: `IsStartTimeReached(sub)`, `CanStart(sub)` and the four
 /// per-mode updates `UpdateCharge`, `UpdateLaunch`, `UpdateWaitPush`, `UpdatePush(sub, pad)`.
@@ -215,7 +208,7 @@ pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let twin = read_rider(c, rider, |r| r.is_goofy_stance);
     with_rider(c, rider, |r| r.is_riding_fakie = twin);
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, ANIM_RESET, [anim])?;
+    ssx3_game_animation::anim_layers::call_anim_reset(c, anim)?;
     let (anim, facing) = read_rider(c, rider, |r| (r.rider_anim, r.is_riding_fakie as u32));
     with_anim(c, anim, |a| a.is_flipped = facing as i32);
     let facing = read_rider(c, rider, |r| r.is_riding_fakie);
@@ -436,11 +429,15 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
                     let progress = FpuF32(c.f[0]);
                     lent_call(c, this, WIPEOUT_SWITCH_ANIM_SET_A, [this])?;
                     let anim = read_rider(c, rider, |r| r.rider_anim);
-                    let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
+                    let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(
+                        c, anim, LAYER,
+                    )?;
                     let speed =
                         FpuF32::from_f32(read_sequence(c, seq, |s| s.sub_anims[0].total_time));
                     let anim = read_rider(c, rider, |r| r.rider_anim);
-                    let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
+                    let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(
+                        c, anim, LAYER,
+                    )?;
                     c.f[12] = (speed * progress).0;
                     gcall(c, ANIM_SEQ_SET_TRACK_TIME, [seq, 0])?;
                     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
@@ -478,7 +475,7 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
     }
     if recovers {
         if read_rider(c, rider, |r| r.use_root_pose_override) == 1 {
-            gcall(c, RIDER_CHECK_RESET_PATH, [rider, 0, 3])?;
+            crate::race_state::call_rider_check_reset_path(c, rider, 0, 3)?;
             gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, 1])?;
         } else {
             gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, 1])?;
@@ -660,7 +657,7 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
                 gcall(c, ANIM_PLAY_ANIM, [anim, ID_AIR_IDLE as u32, 0])?;
             }
         }
-        gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 5)?;
         return Ok(());
     }
     let anim = read_rider(c, rider, |r| r.rider_anim);

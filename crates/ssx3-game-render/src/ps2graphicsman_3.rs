@@ -22,6 +22,9 @@
 //! callees that ignore them, and v0 leftovers of the empty purge functions beyond their
 //! deterministic `-2` (`0xffff_fffe` sign-extended). Kernel services: none.
 
+/// `memset(dst, value, size)` (0x0041_6210).
+#[cfg(test)]
+const MEMSET: u32 = 0x0041_6210;
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -35,8 +38,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `memset(dst, value, size)` (0x0041_6210).
-const MEMSET: u32 = 0x0041_6210;
 /// `EA_MemSet(dst, value, size)` (0x003e_6448; the dossier calls it `MEM_fill`).
 const EA_MEMSET: u32 = 0x003e_6448;
 /// `EA_MemCopy(dst, src, size)` (0x003e_6574).
@@ -176,14 +177,14 @@ pub fn graphics_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
             .wrapping_add(k.wrapping_mul(GM_STATE_STRIDE));
         c.sh(base.wrapping_add(STATE_TEX0), 0xffff);
         c.sh(base.wrapping_add(STATE_TEX1), 0xffff);
-        let _ = gcall(c, MEMSET, [base, 0, 0x10])?;
+        let _ = ssx3_game_libc::mem::call_memset(c, base, 0, 0x10)?;
     }
 
     // cGraphicsMan_noTexturePair and the extra -1 tables.
     for k in 0..2u32 {
         c.sh(this.wrapping_add(GM_EE8).wrapping_add(2 * k), 0xffff);
     }
-    let _ = gcall(c, MEMSET, [this.wrapping_add(GM_ED8), 0, 0x10])?;
+    let _ = ssx3_game_libc::mem::call_memset(c, this.wrapping_add(GM_ED8), 0, 0x10)?;
     for k in 0..8u32 {
         c.sh(this.wrapping_add(GM_EF0).wrapping_add(2 * k), 0xffff);
     }
@@ -199,7 +200,7 @@ pub fn graphics_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     }
 
     // Build the default draw state at 0x501420.
-    let _ = gcall(c, MEMSET, [DEFAULT_DRAW_STATE, 0, 0x10])?;
+    let _ = ssx3_game_libc::mem::call_memset(c, DEFAULT_DRAW_STATE, 0, 0x10)?;
 
     let mut w1 = c.lw(DEFAULT_DRAW_STATE.wrapping_add(4)) as u32;
     let mut w2 = c.lw(DEFAULT_DRAW_STATE.wrapping_add(8)) as u32;

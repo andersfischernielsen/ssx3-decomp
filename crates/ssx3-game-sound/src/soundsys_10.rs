@@ -36,9 +36,7 @@ type R<T> = Result<T, Unwound>;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 const BANK_MONITOR_KILL_TIMERS_BY_CALLBACK: u32 = 0x002a_dde0;
 const SSX_AUDIO_SYSTEM_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
 const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
-const MEMSET: u32 = 0x0041_6210;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -358,7 +356,9 @@ fn boost_push_and_play(c: &mut Cpu, sys: u32, sound: u32) -> R<u32> {
     let slots = queue
         .wrapping_add(QUEUE_SLOTS)
         .wrapping_add(count.wrapping_shl(3));
-    c.lend_at(&[slots], |c| gcall(c, MEMSET, [slots, 0, 8]))?;
+    c.lend_at(&[slots], |c| {
+        ssx3_game_libc::mem::call_memset(c, slots, 0, 8)
+    })?;
     boost_store(c, monitor, |a| a.opts_ptr, 2, 0, 0);
     boost_store(c, monitor, |a| a.opts_viewport, 2, 0, 0);
     boost_store(c, monitor, |a| a.opts_vanish, 2, 0, 0);
@@ -381,7 +381,7 @@ fn boost_push_and_play(c: &mut Cpu, sys: u32, sound: u32) -> R<u32> {
     let count = bm(c, mon, |a| a.opts_inst as u32);
     wr32(c, sample_table.wrapping_add(count.wrapping_shl(2)), sound);
     let root = vbase(c, sys.wrapping_add(AUDIO_SYS_SND_ROOT));
-    let gain = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 9, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, sys, 9, 0)?;
     let owner = vbase(c, root);
     let count = bm(c, owner, |a| a.opts_inst as u32);
     let gains = bm(c, owner, |a| a.opts_vol_control);

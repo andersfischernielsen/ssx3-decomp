@@ -97,9 +97,6 @@ const F_2_5: u32 = 0x4020_0000;
 const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
 /// `cHUDFX_ShowNumberDelayed(slot, type, value, extra)` with a delay in `f12`.
 const HUDFX_SHOW_NUMBER_DELAYED: u32 = 0x0011_71a8;
-/// `RiderMetrix_RemoveHUDMessage(m, id)`.
-const REMOVE_HUD_MESSAGE: u32 = 0x0011_79e0;
-const RESET_TRICK: u32 = 0x0011_7838;
 /// `RiderMetrix_UpdatePeakA4(m)` with the seconds in `f12`.
 const UPDATE_PEAK_A4: u32 = 0x0011_7708;
 const ADD_COMBO_POINTS: u32 = 0x0011_7638;
@@ -248,7 +245,7 @@ pub fn finish_trick(
     takeoff: u32,
 ) -> R<FpuF32> {
     for id in [1u32, 2, 4, 0x1c, 0x1d, 0x1e, 0x1f, 0x20] {
-        gcall(c, REMOVE_HUD_MESSAGE, [m, id])?;
+        crate::race_state::call_rider_metrix_remove_hud_message(c, m, id)?;
     }
     let block = rd32(c, GP_BASE.wrapping_sub(LIT_MANAGER_PTR));
     let managers = rd32(c, block.wrapping_add(0x84));
@@ -558,7 +555,7 @@ pub fn land_trick(c: &mut Cpu, m: u32, stance: u32, alt: u32, style: u32, flag: 
     c.g[T1][0] = 0;
     gcall(c, FINISH_TRICK, [m, stance, alt, style])?;
     let result = FpuF32(c.f[0]);
-    gcall(c, RESET_TRICK, [m])?;
+    crate::rider_motion::call_reset_trick(c, m)?;
     with_metrix(c, m, |x| {
         x.init_trick_is_fakie = stance as i32;
         x.init_trick_is_pipe = alt as i32;
@@ -613,7 +610,7 @@ pub fn interrupt_trick(c: &mut Cpu, m: u32, stance: u32, alt: u32) -> R<FpuF32> 
         c.g[T1][0] = 1;
         gcall(c, FINISH_TRICK, [m, 0, 0, 0])?;
         result = FpuF32(c.f[0]);
-        gcall(c, RESET_TRICK, [m])?;
+        crate::rider_motion::call_reset_trick(c, m)?;
     }
     with_metrix(c, m, |x| {
         x.init_trick_railslide_mode = rail_mode;
@@ -778,7 +775,7 @@ pub fn call_add_trick_history(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_add_trick_history)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -810,7 +807,7 @@ pub fn call_count_trick_repeats(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_count_trick_repeats)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

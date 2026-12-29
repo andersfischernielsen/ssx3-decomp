@@ -41,12 +41,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `cMenuItem::cMenuItem(this, id)`.
 const ITEM_CTOR: u32 = 0x002c_a258;
-/// `cMenuItem::input()`.
-const ITEM_HANDLE_INPUT: u32 = 0x002c_a2b0;
-/// `cMenuItem::isLocked()`.
-const ITEM_IS_DISABLED: u32 = 0x002c_a3b0;
-/// `cMenuItem::getKey()`.
-const ITEM_GET_INPUT_CODE: u32 = 0x002c_a3e8;
 /// `cMenuItem::getLeft()` (a float in `f0`).
 const ITEM_GET_LEFT_AXIS: u32 = 0x002c_a408;
 /// `cMenuItem::getRight()` (a float in `f0`).
@@ -57,22 +51,12 @@ const ITEM_IS_SLOW_MOD: u32 = 0x002c_a488;
 const ITEM_IS_FINE_MOD: u32 = 0x002c_a4a8;
 /// `MenuSysItem_MeasureRow(out, item, a2, a3, t0)`.
 const ITEM_MEASURE_ROW: u32 = 0x002c_a4c8;
-/// `cMenu::cMenu()`.
-const PAGE_CTOR: u32 = 0x002c_aa58;
-/// `cMenu::insertItem(item, index)`.
-const PAGE_INSERT_ITEM: u32 = 0x002c_bcc8;
-/// `cMenu::getFocusItem()`.
-const PAGE_GET_SELECTED_ITEM: u32 = 0x002c_bf30;
 /// `cMenuSys::getVKey()`.
 const SYS_GET_KEY_CODE: u32 = 0x002c_c250;
 /// `cMenuSys::getAsciiKey()`.
 const SYS_GET_KEY_CHAR: u32 = 0x002c_c258;
-/// `cExpandMenuItem::addItem(item, index)`.
-const GROUP_ADD_ITEM: u32 = 0x002c_f908;
 /// `strcat`, `strcpy`, `strlen`.
 const STRCAT: u32 = 0x0041_62d0;
-const STRCPY: u32 = 0x0041_66f4;
-const STRLEN: u32 = 0x0041_6810;
 /// `logf`.
 const LOGF: u32 = 0x0040_da10;
 /// `__extendsfdf2`: the float in `f12`, the double in `v0` (64 bits).
@@ -378,8 +362,8 @@ fn floor_i32(c: &mut Cpu, x: FpuF32) -> i32 {
 /// plus the fraction, clamped to the bytes `+0x1c` / `+0x1d`, the fraction keeps what the clamp and
 /// the floor left, and the owner is notified. Returns the base result.
 pub fn menu_sys_int8_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
-    let r = gcall(c, ITEM_HANDLE_INPUT, [item])?;
-    if gcall(c, ITEM_IS_DISABLED, [item])? != 0 || r != 0 {
+    let r = crate::menu::call_item_handle_input(c, item)?;
+    if crate::menu::call_item_is_disabled(c, item)? != 0 || r != 0 {
         return Ok(r);
     }
     let side = stick(c, item)?;
@@ -440,7 +424,7 @@ fn int_item_fields(c: &mut Cpu, this: u32) {
 /// `cIntMenuItem::cIntMenuItem()` (`MenuSysIntItem_ctor`, 0x2cd850): the base item with id -1, the
 /// integer vtable and zeroed fields. Returns `this`.
 pub fn menu_sys_int_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff])?;
+    crate::menu::call_item_ctor(c, this, 0xffff_ffff)?;
     int_item_fields(c, this);
     Ok(this)
 }
@@ -448,7 +432,7 @@ pub fn menu_sys_int_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `cIntMenuItem::cIntMenuItem(id)` (`MenuSysIntItem_ctor_2`, 0x2cd8a8): the base item with the
 /// given id (`a1`), the integer vtable and zeroed fields. Returns `this`.
 pub fn menu_sys_int_item_ctor_2(c: &mut Cpu, this: u32, a1: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1])?;
+    crate::menu::call_item_ctor(c, this, a1)?;
     int_item_fields(c, this);
     Ok(this)
 }
@@ -457,8 +441,8 @@ pub fn menu_sys_int_item_ctor_2(c: &mut Cpu, this: u32, a1: u32) -> R<u32> {
 /// 32-bit value (limits as words at `+0x1c` / `+0x20`, counter `+0x24`, direction `+0x28`,
 /// fraction `+0x2c`). Returns the base result.
 pub fn menu_sys_int_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
-    let r = gcall(c, ITEM_HANDLE_INPUT, [item])?;
-    if gcall(c, ITEM_IS_DISABLED, [item])? != 0 || r != 0 {
+    let r = crate::menu::call_item_handle_input(c, item)?;
+    if crate::menu::call_item_is_disabled(c, item)? != 0 || r != 0 {
         return Ok(r);
     }
     let side = stick(c, item)?;
@@ -509,7 +493,7 @@ pub fn menu_sys_int_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
 /// `cFloatMenuItem::cFloatMenuItem()` (`MenuSysFloatItem_ctor`, 0x2cdc88): the base item with id
 /// -1, the float vtable, scale 1.0 at `+0x24` and zeroed fields. Returns `this`.
 pub fn menu_sys_float_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff])?;
+    crate::menu::call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_VTABLE, FLOAT_VTABLE);
     wr32(c, this + IT_F24, F_ONE.0);
     wr32(c, this + IT_F14, 0);
@@ -528,8 +512,8 @@ pub fn menu_sys_float_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// displayed value (`scale(+0x24) * *(+0x18) + bias(+0x28)`), clamped to `[+0x1c, +0x20]` and
 /// stored back as `(value - bias) / scale`; the owner is notified. Returns the base result.
 pub fn menu_sys_float_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
-    let r = gcall(c, ITEM_HANDLE_INPUT, [item])?;
-    if gcall(c, ITEM_IS_DISABLED, [item])? != 0 || r != 0 {
+    let r = crate::menu::call_item_handle_input(c, item)?;
+    if crate::menu::call_item_is_disabled(c, item)? != 0 || r != 0 {
         return Ok(r);
     }
     let side = stick(c, item)?;
@@ -657,8 +641,8 @@ pub fn menu_sys_float_range_item_ctor(
 /// 288) * 5e-5 * (max - min)`, added to the value `*(+0x18)` which is then clamped to `[+0x1c,
 /// +0x20]` (no modifiers, no scale); the owner is notified. Returns the base result.
 pub fn menu_sys_float_range_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
-    let r = gcall(c, ITEM_HANDLE_INPUT, [item])?;
-    if gcall(c, ITEM_IS_DISABLED, [item])? != 0 || r != 0 {
+    let r = crate::menu::call_item_handle_input(c, item)?;
+    if crate::menu::call_item_is_disabled(c, item)? != 0 || r != 0 {
         return Ok(r);
     }
     let side = stick(c, item)?;
@@ -770,17 +754,17 @@ fn shift_left(c: &mut Cpu, text: u32, cursor: i32, last: i32) {
 /// character is inserted at the cursor and the cursor advances (while `len < 14`). Returns the base
 /// result, or 3 on key 6.
 pub fn menu_sys_text_edit_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
-    let r = gcall(c, ITEM_HANDLE_INPUT, [item])?;
+    let r = crate::menu::call_item_handle_input(c, item)?;
     if r != 0 {
         return Ok(r);
     }
     let text = item + TE_TEXT;
-    let len = gcall(c, STRLEN, [text])? as i32;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, text)? as i32;
     let mut modulus = len.wrapping_add(1);
     if modulus >= 16 {
         modulus = 15;
     }
-    let key = gcall(c, ITEM_GET_INPUT_CODE, [item])?;
+    let key = crate::menu::call_item_get_input_code(c, item)?;
     match key {
         2 | 3 => {
             let cursor = rd32(c, item + TE_CURSOR);
@@ -862,10 +846,10 @@ pub fn menu_sys_text_edit_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
 fn text_with_caret(c: &mut Cpu, item: u32, buf: u32) -> R<bool> {
     let text = item + TE_TEXT;
     let menu = rd32(c, item);
-    let focus = gcall(c, PAGE_GET_SELECTED_ITEM, [menu])?;
+    let focus = crate::menu::call_page_get_selected_item(c, menu)?;
     let focused = item == focus;
-    gcall(c, STRCPY, [buf, text])?;
-    let len = gcall(c, STRLEN, [text])? as i32;
+    ssx3_game_libc::mem::call_strcpy(c, buf, text)?;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, text)? as i32;
     if focused {
         let cursor = rd32(c, item + TE_CURSOR) as i32;
         if cursor == len && cursor < 15 {
@@ -945,7 +929,7 @@ pub fn menu_sys_text_edit_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<()> 
         let style = if focused { COLOR_ON } else { COLOR_OFF };
         gvcall(c, owner, PG_VTABLE, VT_DRAW_BOX, &[rect, style])?;
         let menu = rd32(c, item);
-        let focus = gcall(c, PAGE_GET_SELECTED_ITEM, [menu])?;
+        let focus = crate::menu::call_page_get_selected_item(c, menu)?;
         let rgb = if item == focus {
             ROW_COLOR_ON
         } else {
@@ -1019,8 +1003,8 @@ pub fn menu_sys_text_edit_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<()> 
 /// max(1, n * n / 0x120) as a float * 0.00039`, added to the float `arr[index]` (`+0x14` the array,
 /// `+0x18` the index) which is clamped to `[0, 1]`; the owner is notified. Returns the base result.
 pub fn menu_sys_color_channel_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
-    let r = gcall(c, ITEM_HANDLE_INPUT, [item])?;
-    if gcall(c, ITEM_IS_DISABLED, [item])? != 0 || r != 0 {
+    let r = crate::menu::call_item_handle_input(c, item)?;
+    if crate::menu::call_item_is_disabled(c, item)? != 0 || r != 0 {
         return Ok(r);
     }
     let side = stick(c, item)?;
@@ -1140,14 +1124,14 @@ pub fn menu_sys_color_channel_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<
         let vt = rd32(c, menu + PG_VTABLE);
         let delta = c.lh(vt + (VT_DRAW_BOX_FLAG * 8)) as u32;
         let this = menu.wrapping_add(delta);
-        let focus = gcall(c, PAGE_GET_SELECTED_ITEM, [menu])?;
+        let focus = crate::menu::call_page_get_selected_item(c, menu)?;
         let f = rd32(c, vt + (VT_DRAW_BOX_FLAG * 8) + 4);
         gcall(c, f, [this, rect, (item == focus) as u32])?;
         // The bar's x (80 wide, 16 from the right edge) and the text's right edge.
         let bar_x = ((rdf(c, rect) + rdf(c, rect + 8)) - F_SIXTEEN) - F_EIGHTY;
         let text_right = bar_x - F_SIXTEEN;
         let menu = rd32(c, item);
-        let focus = gcall(c, PAGE_GET_SELECTED_ITEM, [menu])?;
+        let focus = crate::menu::call_page_get_selected_item(c, menu)?;
         let rgb = if item != focus {
             ROW_COLOR_OFF
         } else {
@@ -1300,7 +1284,7 @@ pub fn menu_sys_group_item_page_forward_v04(
 fn group_item_fields(c: &mut Cpu, this: u32, header: u32) -> R<()> {
     wr32(c, this + GR_HEADER, header);
     wr32(c, this + IT_VTABLE, GROUP_VTABLE);
-    gcall(c, PAGE_CTOR, [this + GR_PAGE])?;
+    crate::menu::call_page_ctor(c, this + GR_PAGE)?;
     wr32(c, this + GR_PAGE_ID, GROUP_PAGE_VTABLE);
     Ok(())
 }
@@ -1310,7 +1294,7 @@ fn group_item_fields(c: &mut Cpu, this: u32, header: u32) -> R<()> {
 /// `+0x144` and the back pointer `+0x148`. (The old body's countdown loop only burns cycles.)
 /// Returns `this`.
 pub fn menu_sys_group_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff])?;
+    crate::menu::call_item_ctor(c, this, 0xffff_ffff)?;
     group_item_fields(c, this, 0)?;
     wr32(c, this + GR_SELF, this);
     Ok(this)
@@ -1325,7 +1309,7 @@ pub fn menu_sys_group_item_ctor_2(c: &mut Cpu, this: u32, a1: u32, a2: u32) -> R
     let header = rd32(c, this + GR_HEADER);
     wr32(c, this + GR_SELF, this);
     if header != 0 {
-        gcall(c, GROUP_ADD_ITEM, [this, header, 0xffff_ffff])?;
+        call_group_item_add_item(c, this, header, 0xffff_ffff)?;
     }
     Ok(this)
 }
@@ -1333,7 +1317,7 @@ pub fn menu_sys_group_item_ctor_2(c: &mut Cpu, this: u32, a1: u32, a2: u32) -> R
 /// `cExpandMenuItem::addItem(item, index)` (`MenuSysGroupItem_AddItem`, 0x2cf908): the item goes
 /// into the group's page (`insertItem`). Returns the callee's `v0`.
 pub fn menu_sys_group_item_add_item(c: &mut Cpu, this: u32, item: u32, index: u32) -> R<u32> {
-    gcall(c, PAGE_INSERT_ITEM, [this + GR_PAGE, item, index])
+    crate::menu::call_page_insert_item(c, this + GR_PAGE, item, index)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -1460,6 +1444,41 @@ fn a_group_item_add_item(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// MenuSysGroupItem_AddItem called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_group_item_add_item(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002cf908;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_group_item_add_item)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = menu_sys_group_item_add_item(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002c_d5a0,

@@ -29,6 +29,67 @@
 //! into the unused words of an entry (a trigger's third word, the second and third word of the
 //! jump, wipeout and reset events): they are written as zero.
 
+/// `World_GetSectionScriptFunc(cache)`.
+#[cfg(test)]
+const WORLD_GET_SECTION_SCRIPT_FUNC: u32 = 0x003a_6d18;
+#[cfg(test)]
+const RUN_OBJ_SCRIPT1: u32 = 0x0030_a298;
+#[cfg(test)]
+const PROCESS_SAVE_STATE: u32 = 0x0030_8038;
+#[cfg(test)]
+const PROCESS_LIST_COUNT: u32 = 0x0030_b228;
+/// `WScriptProcess_ctor(mem, man, section, data)`.
+#[cfg(test)]
+const PROCESS_CTOR: u32 = 0x0030_7598;
+/// `PlaybackMan_StopPlayback(playback)`.
+#[cfg(test)]
+const PLAYBACK_STOP_PLAYBACK: u32 = 0x0026_cd20;
+/// `PlaybackMan_StopRecording(playback)`.
+#[cfg(test)]
+const PLAYBACK_STOP_RECORDING: u32 = 0x0026_cdd0;
+/// `PlaybackMan_Stop(playback)` (typed above; called by address, as the old bodies do).
+#[cfg(test)]
+const PLAYBACK_MAN_STOP: u32 = 0x0026_cdf8;
+/// `PlaybackMan_LoadPlayback(playback, mission)` (set the preview of a mission up; non-zero
+/// when it is ready).
+#[cfg(test)]
+const PLAYBACK_LOAD_PLAYBACK: u32 = 0x0026_caf8;
+/// `PlaybackMan_ClearWorldStateSaved(playback)`.
+#[cfg(test)]
+const PLAYBACK_CLEAR_WORLD_STATE_SAVED: u32 = 0x0026_cbb0;
+/// `Replay_Reset(replay)`.
+#[cfg(test)]
+const REPLAY_RESET: u32 = 0x0026_f228;
+/// `Replay_AdvanceFromState10(replay)`.
+#[cfg(test)]
+const REPLAY_ADVANCE_FROM_STATE10: u32 = 0x0026_f7b8;
+/// `Rider_ForceReset(rider)`.
+#[cfg(test)]
+const RIDER_FORCE_RESET: u32 = 0x0012_35f8;
+#[cfg(test)]
+const LUNO_TABLE_CLEAR: u32 = 0x0022_4f68;
+#[cfg(test)]
+const LUNO_TABLE_READ: u32 = 0x0022_59a8;
+#[cfg(test)]
+const COLLECT_SET_SAVE: u32 = 0x0030_c6c8;
+#[cfg(test)]
+const COLLECT_SET_LOAD: u32 = 0x0030_c700;
+#[cfg(test)]
+const LOAD_PROCESS_LIST: u32 = 0x0030_bee8;
+#[cfg(test)]
+const PROCESS_DTOR: u32 = 0x0030_7738;
+#[cfg(test)]
+const PROCESS_START: u32 = 0x0030_7c40;
+#[cfg(test)]
+const MAN_LOOKUP_FUNC: u32 = 0x0030_9b70;
+#[cfg(test)]
+const MAN_IS_PROCESS_ACTIVE: u32 = 0x0030_b898;
+#[cfg(test)]
+const MAN_RUN_MISSION_SETUP: u32 = 0x0030_8db8;
+#[cfg(test)]
+const MAN_DEACTIVATE_MISSION: u32 = 0x0030_9b00;
+#[cfg(test)]
+const RIDER_RESET_MISSION_METRIX: u32 = 0x0010_f2b8;
 use crate::abi::{arg, ret, set_fcc, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -59,21 +120,22 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `PlaybackMan_StopPlayback(playback)`.
-const PLAYBACK_STOP_PLAYBACK: u32 = 0x0026_cd20;
-/// `PlaybackMan_StopRecording(playback)`.
-const PLAYBACK_STOP_RECORDING: u32 = 0x0026_cdd0;
 /// `cLunoTable_dtor(table, flags)`: destroys (and, with bit 0, frees) the owned object.
 const LUNO_TABLE_DTOR: u32 = 0x0022_4df0;
 /// `LunoVMRegister_AsId(reg)`: the cell the register's id is stored in.
+#[cfg(test)]
 const LUNO_AS_ID: u32 = 0x0022_6620;
 /// `cLunoTable_Find(table, reg)`: the table entry of the key.
+#[cfg(test)]
 const LUNO_TABLE_FIND: u32 = 0x0022_5248;
 /// `LunoVM_PassThrough(out)`.
+#[cfg(test)]
 const LUNO_VM_PASS_THROUGH: u32 = 0x0022_24a8;
 /// `LunoVM_Call(out, arg, function, result)`.
+#[cfg(test)]
 const LUNO_VM_CALL: u32 = 0x0022_24b8;
 /// `LunoVMRegister_dtor(reg, flags)`.
+#[cfg(test)]
 const LUNO_REGISTER_DTOR: u32 = 0x0022_5b90;
 /// `EA_MemAllocNamed(size, name, flags, align)`.
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
@@ -86,16 +148,21 @@ const PROCESS_LIST_PUSH_FRONT: u32 = 0x0030_b260;
 /// `WScriptProcessList_Remove(list, node)`.
 const PROCESS_LIST_REMOVE: u32 = 0x0030_b2d0;
 /// `WScriptProcessList_Contains(list, node)`.
+#[cfg(test)]
 const PROCESS_LIST_CONTAINS: u32 = 0x0030_b428;
 /// `WScriptMan_DeactivateProcess(man, node)`.
+#[cfg(test)]
 const MAN_DEACTIVATE_PROCESS: u32 = 0x0030_9aa0;
 /// `World_GetObjectScriptFunc(cache, key, class)`: -1 when there is none.
 const WORLD_GET_OBJECT_SCRIPT_FUNC: u32 = 0x003a_6b78;
 /// `WScriptMan_CallFunc(man, &func)`.
+#[cfg(test)]
 const MAN_CALL_FUNC: u32 = 0x0030_9c88;
 /// `WScriptMan_HasObjScript1(man, obj)`.
+#[cfg(test)]
 const MAN_HAS_OBJ_SCRIPT1: u32 = 0x0030_a270;
 /// `WScriptMan_HasObjScript3(man, obj)`.
+#[cfg(test)]
 const MAN_HAS_OBJ_SCRIPT3: u32 = 0x0030_a2e8;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -197,6 +264,8 @@ const RECORD_POINT: u32 = 0x40;
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
+#[cfg(test)]
+const DEAD_NODE_CTOR: u32 = 0x0035_06d8;
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
@@ -234,10 +303,10 @@ fn v0_64(c: &Cpu) -> u64 {
 pub fn playback_man_stop(c: &mut Cpu, this: u32) -> R<()> {
     match rd32(c, this + PM_STATE) as i32 {
         PM_PLAYING => {
-            gcall(c, PLAYBACK_STOP_PLAYBACK, [this])?;
+            ssx3_game_replay::playbackman::call_stop_playback(c, this)?;
         }
         PM_RECORDING => {
-            gcall(c, PLAYBACK_STOP_RECORDING, [this])?;
+            ssx3_game_replay::playbackman::call_stop_recording(c, this)?;
         }
         _ => {}
     }
@@ -251,7 +320,7 @@ pub fn wscript_process_terminate(c: &mut Cpu, this: u32) -> R<()> {
         p.state = WP_DEAD;
         p.manager
     });
-    gcall(c, MAN_DEACTIVATE_PROCESS, [man, this])?;
+    call_wscript_man_deactivate_process(c, man, this)?;
     let local = read_process(c, this, |p| p.local);
     if local != 0 {
         gcall(c, LUNO_TABLE_DTOR, [local, DELETE_FLAGS])?;
@@ -395,9 +464,9 @@ pub fn wscript_man_activate_process(c: &mut Cpu, man: u32, node: u32) -> R<()> {
 /// Move `node` from the active list to the front of the idle list, if it is active at all.
 fn deactivate(c: &mut Cpu, man: u32, node: u32) -> R<()> {
     let active = man.wrapping_add(WScriptMan::ACTIVE_LIST);
-    gcall(c, PROCESS_LIST_CONTAINS, [active, node])?;
+    call_wscript_process_list_contains(c, active, node)?;
     if v0_64(c) != 0 {
-        gcall(c, PROCESS_LIST_REMOVE, [active, node])?;
+        call_wscript_process_list_remove(c, active, node)?;
         gcall(
             c,
             PROCESS_LIST_PUSH_FRONT,
@@ -485,12 +554,12 @@ pub fn wscript_man_table_has_function(c: &mut Cpu, this: u32, table: u32, name: 
     }
     scratch::lend(c, 0x10, |c, reg| {
         wr32(c, reg + REG_TAG, REG_TAG_ID);
-        let key = gcall(c, LUNO_AS_ID, [reg])?;
+        let key = ssx3_game_luno::lunovm::call_pass_through_226620(c, reg)?;
         wr32(c, key, name);
         let func_table = global_table(c, this, table);
-        let entry = gcall(c, LUNO_TABLE_FIND, [func_table, reg])?;
+        let entry = ssx3_game_luno::lunovm::call_table_find(c, func_table, reg)?;
         let tag = rd32(c, entry + ENTRY_TAG);
-        gcall(c, LUNO_REGISTER_DTOR, [reg, REG_DTOR_FLAGS])?;
+        ssx3_game_luno::lunovm::call_register_dtor(c, reg, REG_DTOR_FLAGS)?;
         Ok(tag == ENTRY_TAG_FUNCTION)
     })
 }
@@ -504,21 +573,21 @@ pub fn wscript_man_call_table_function(c: &mut Cpu, this: u32, table: u32, value
         // output, 0x10 bytes each.
         let (key_reg, arg_reg, result_reg, out) = (buf, buf + 0x10, buf + 0x20, buf + 0x30);
         wr32(c, key_reg + REG_TAG, REG_TAG_ID);
-        let key = gcall(c, LUNO_AS_ID, [key_reg])?;
+        let key = ssx3_game_luno::lunovm::call_pass_through_226620(c, key_reg)?;
         wr32(c, key, value);
         let func_table = global_table(c, this, table);
-        let entry = gcall(c, LUNO_TABLE_FIND, [func_table, key_reg])?;
+        let entry = ssx3_game_luno::lunovm::call_table_find(c, func_table, key_reg)?;
         // The entry's first doubleword (any alignment) becomes the argument register's value.
         let lo = rd32_unaligned(c, entry);
         let hi = rd32_unaligned(c, entry.wrapping_add(4));
         c.sd(arg_reg, (lo as u64) | ((hi as u64) << 32));
         wr32(c, result_reg + 8, 0);
         wr32(c, result_reg, 0);
-        gcall(c, LUNO_VM_PASS_THROUGH, [out])?;
+        ssx3_game_luno::lunovm::call_pass_through_2224a8(c, out)?;
         let func_table = global_table(c, this, table);
-        gcall(c, LUNO_VM_CALL, [out, arg_reg, func_table, result_reg])?;
-        gcall(c, LUNO_REGISTER_DTOR, [result_reg, REG_DTOR_FLAGS])?;
-        gcall(c, LUNO_REGISTER_DTOR, [key_reg, REG_DTOR_FLAGS])?;
+        ssx3_game_luno::lunovm::call_vm_call(c, out, arg_reg, func_table, result_reg)?;
+        ssx3_game_luno::lunovm::call_register_dtor(c, result_reg, REG_DTOR_FLAGS)?;
+        ssx3_game_luno::lunovm::call_register_dtor(c, key_reg, REG_DTOR_FLAGS)?;
         Ok(())
     })
 }
@@ -528,7 +597,7 @@ pub fn wscript_man_call_table_function(c: &mut Cpu, this: u32, table: u32, value
 /// Whether the object-script cache has a script of `class` for `key`.
 fn script_exists(c: &mut Cpu, man: u32, key: u32, class: u32) -> R<bool> {
     let world = read_wscript_man(c, man, |m| m.world);
-    gcall(c, WORLD_GET_OBJECT_SCRIPT_FUNC, [world, key, class])?;
+    crate::object_script::call_world_get_object_script_func(c, world, key, class)?;
     Ok(v0_64(c) != NO_SCRIPT)
 }
 
@@ -552,11 +621,11 @@ pub fn wscript_man_is_scripted_instance(c: &mut Cpu, man: u32, obj: u32) -> R<bo
     if read_cache_entry(c, record, |e| e.state) as i32 as u32 != RECORD_TYPE_SCRIPTED {
         return Ok(false);
     }
-    gcall(c, MAN_HAS_OBJ_SCRIPT1, [man, obj])?;
+    call_wscript_man_has_obj_script1(c, man, obj)?;
     if v0_64(c) != 0 {
         return Ok(true);
     }
-    gcall(c, MAN_HAS_OBJ_SCRIPT3, [man, obj])?;
+    crate::object_script3::call_has_obj_script3(c, man, obj)?;
     Ok(v0_64(c) != 0)
 }
 
@@ -573,12 +642,12 @@ pub fn wscript_man_run_obj_script0(c: &mut Cpu, man: u32, id: u32) -> R<()> {
         m.inst = id;
         m.world
     });
-    gcall(c, WORLD_GET_OBJECT_SCRIPT_FUNC, [world, id, CLASS_SCRIPT0])?;
+    crate::object_script::call_world_get_object_script_func(c, world, id, CLASS_SCRIPT0)?;
     let func = v0_64(c);
     if func != NO_SCRIPT {
         scratch::lend(c, 0x10, |c, cell| {
             wr32(c, cell, func as u32);
-            gcall(c, MAN_CALL_FUNC, [man, cell])
+            call_wscript_man_call_func(c, man, cell)
         })?;
     }
     with_wscript_man(c, man, |m| m.inst = 0);
@@ -587,29 +656,23 @@ pub fn wscript_man_run_obj_script0(c: &mut Cpu, man: u32, id: u32) -> R<()> {
 
 // --- Process lists, task jumps and mission requests (list `n6-wscript-wscriptman-2`). ---------
 
-/// `PlaybackMan_Stop(playback)` (typed above; called by address, as the old bodies do).
-const PLAYBACK_MAN_STOP: u32 = 0x0026_cdf8;
-/// `PlaybackMan_ClearWorldStateSaved(playback)`.
-const PLAYBACK_CLEAR_WORLD_STATE_SAVED: u32 = 0x0026_cbb0;
-/// `Replay_Reset(replay)`.
-const REPLAY_RESET: u32 = 0x0026_f228;
-/// `Replay_AdvanceFromState10(replay)`.
-const REPLAY_ADVANCE_FROM_STATE10: u32 = 0x0026_f7b8;
-/// `Rider_ForceReset(rider)`.
-const RIDER_FORCE_RESET: u32 = 0x0012_35f8;
 /// `WScriptMan_EventQueueReset(queue)`.
 const EVENT_QUEUE_RESET: u32 = 0x0030_c790;
 /// `WScriptProcessList_PopFront(list)`.
+#[cfg(test)]
 const PROCESS_LIST_POP_FRONT: u32 = 0x0030_b208;
 /// `WScriptProcessList_FindById(list, id)`.
+#[cfg(test)]
 const PROCESS_LIST_FIND_BY_ID: u32 = 0x0030_b320;
 /// `WScriptProcessList_FindMissionById(list, id)`.
 const PROCESS_LIST_FIND_MISSION_BY_ID: u32 = 0x0030_b388;
 /// `WScriptProcess_Terminate(process)`.
 const PROCESS_TERMINATE: u32 = 0x0030_7d78;
 /// `WScriptProcess_JumpToTask(process, task)`.
+#[cfg(test)]
 const PROCESS_JUMP_TO_TASK: u32 = 0x0030_7ec0;
 /// `WScriptProcess_GotoTask(process, task)`.
+#[cfg(test)]
 const PROCESS_GOTO_TASK: u32 = 0x0030_7f58;
 /// `__builtin_delete(ptr)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
@@ -660,7 +723,7 @@ fn game_object(c: &mut Cpu) -> u32 {
 pub fn wscript_man_jump_to_task(c: &mut Cpu, this: u32, task: u32) -> R<()> {
     let process = read_wscript_man(c, this, |m| m.current_process);
     if process != 0 {
-        gcall(c, PROCESS_JUMP_TO_TASK, [process, task])?;
+        crate::wscriptprocess::call_jump_to_task(c, process, task)?;
     }
     Ok(())
 }
@@ -670,7 +733,7 @@ pub fn wscript_man_jump_to_task(c: &mut Cpu, this: u32, task: u32) -> R<()> {
 pub fn wscript_man_goto_task(c: &mut Cpu, this: u32, task: u32) -> R<()> {
     let process = read_wscript_man(c, this, |m| m.current_process);
     if process != 0 {
-        gcall(c, PROCESS_GOTO_TASK, [process, task])?;
+        crate::wscriptprocess::call_goto_task(c, process, task)?;
     }
     Ok(())
 }
@@ -772,7 +835,7 @@ fn section_and_next(c: &mut Cpu, p: u32) -> (u32, u32) {
 /// processes until the list is empty.
 pub fn wscript_process_list_delete_all(c: &mut Cpu, this: u32) -> R<()> {
     loop {
-        let popped = gcall(c, PROCESS_LIST_POP_FRONT, [this])?;
+        let popped = call_wscript_process_list_pop_front(c, this)?;
         if v0_64(c) == 0 {
             return Ok(());
         }
@@ -865,7 +928,7 @@ pub fn wscript_process_list_find_mission_by_id(c: &mut Cpu, this: u32, id: u32) 
     if id == NO_MISSION {
         return Ok(0);
     }
-    gcall(c, PROCESS_LIST_FIND_BY_ID, [this, id])?;
+    call_wscript_process_list_find_by_id(c, this, id)?;
     let node = v0_64(c) as u32;
     if v0_64(c) == 0 {
         return Ok(0);
@@ -926,7 +989,7 @@ fn ai_rider(c: &mut Cpu, ai: u32, index: u32) -> u32 {
 fn stop_playback(c: &mut Cpu) -> R<()> {
     let game = game_object(c);
     let playback = c.read_object::<GameModule, _>(game, |g| g.playback_man);
-    gcall(c, PLAYBACK_MAN_STOP, [playback])?;
+    call_playback_man_stop(c, playback)?;
     Ok(())
 }
 
@@ -936,7 +999,7 @@ pub fn wscript_man_request_mission_start(c: &mut Cpu, this: u32) -> R<()> {
     stop_playback(c)?;
     let game = game_object(c);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_RESET, [replay])?;
+    ssx3_game_replay::frameptr::call_reset(c, replay)?;
     arm_request(c, this, REQUEST_START);
     Ok(())
 }
@@ -947,10 +1010,10 @@ pub fn w_script_man_request_mission_restart(c: &mut Cpu, this: u32) -> R<()> {
     stop_playback(c)?;
     let game = game_object(c);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_RESET, [replay])?;
+    ssx3_game_replay::frameptr::call_reset(c, replay)?;
     let game = game_object(c);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_ADVANCE_FROM_STATE10, [replay])?;
+    ssx3_game_replay::frameptr::call_advance_from_state10(c, replay)?;
     arm_request(c, this, REQUEST_RESTART);
     Ok(())
 }
@@ -963,18 +1026,18 @@ pub fn wscript_man_request_mission_cancel(c: &mut Cpu, this: u32) -> R<()> {
     stop_playback(c)?;
     let game = game_object(c);
     let playback = c.read_object::<GameModule, _>(game, |g| g.playback_man);
-    gcall(c, PLAYBACK_CLEAR_WORLD_STATE_SAVED, [playback])?;
+    ssx3_game_replay::playbackman::call_clear_ws_saved(c, playback)?;
     let game = game_object(c);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_RESET, [replay])?;
+    ssx3_game_replay::frameptr::call_reset(c, replay)?;
     let game = game_object(c);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_ADVANCE_FROM_STATE10, [replay])?;
+    ssx3_game_replay::frameptr::call_advance_from_state10(c, replay)?;
     let rider = read_wscript_man(c, this, |m| m.being) as u32;
     let game = game_object(c);
     let players = c.read_object::<GameModule, _>(game, |g| g.ai);
     let object = ai_rider(c, players, rider);
-    gcall(c, RIDER_FORCE_RESET, [object])?;
+    ssx3_game_ai::rider_12::call_rider_force_reset(c, object)?;
     with_wscript_man(c, this, |m| {
         arm(m, REQUEST_CANCEL);
         m.local_mission_id = NO_MISSION;
@@ -989,10 +1052,10 @@ pub fn wscript_man_deactivate_all(c: &mut Cpu, this: u32) -> R<()> {
     let active = this.wrapping_add(WScriptMan::ACTIVE_LIST);
     let id = read_wscript_man(c, this, |m| m.local_mission_id);
     if id != NO_MISSION {
-        gcall(c, PROCESS_LIST_FIND_MISSION_BY_ID, [active, id])?;
+        call_wscript_process_list_find_mission_by_id(c, active, id)?;
         let mission = v0_64(c);
         if mission != 0 {
-            gcall(c, PROCESS_TERMINATE, [mission as u32])?;
+            call_wscript_process_terminate(c, mission as u32)?;
         }
         with_wscript_man(c, this, |m| {
             m.local_mission_id = NO_MISSION;
@@ -1001,7 +1064,7 @@ pub fn wscript_man_deactivate_all(c: &mut Cpu, this: u32) -> R<()> {
         });
     }
     loop {
-        let node = gcall(c, PROCESS_LIST_POP_FRONT, [active])?;
+        let node = call_wscript_process_list_pop_front(c, active)?;
         if v0_64(c) == 0 {
             break;
         }
@@ -1023,19 +1086,21 @@ pub fn wscript_man_deactivate_all(c: &mut Cpu, this: u32) -> R<()> {
 // --- List n6-wscript-wscriptman-3: the collect set, the queues, small constructors and the
 // object trigger / focus handlers. ---------------------------------------------------------------
 
-/// `World_GetSectionScriptFunc(cache)`.
-const WORLD_GET_SECTION_SCRIPT_FUNC: u32 = 0x003a_6d18;
 /// `LunoVMRegister_SetRaw(reg, value, tag)`.
 const LUNO_REGISTER_SET_RAW: u32 = 0x0022_6600;
 /// `cLunoTable_ctor(mem, size)`.
 const LUNO_TABLE_CTOR: u32 = 0x0022_4da0;
 /// `WScriptMan_PostTriggerEvent(man, id)`.
+#[cfg(test)]
 const POST_TRIGGER_EVENT: u32 = 0x0030_97e0;
 /// `WorldObj_ctor(this, a, b, c)`.
+#[cfg(test)]
 const WORLD_OBJ_CTOR: u32 = 0x0034_fb00;
 /// `operator_new_named(size, name, a, b)`.
+#[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `EA_MemSet(dst, value, size)`.
+#[cfg(test)]
 const EA_MEMSET: u32 = 0x003e_6448;
 /// `BELibrary_GetInstance()`.
 const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
@@ -1054,20 +1119,26 @@ const BE_TRACK_PEAK: u32 = 0x0014_4c98;
 /// `BERewardInt_GetCollectItemPoints(reward, peak)`.
 const BE_COLLECT_ITEM_POINTS: u32 = 0x0015_1178;
 /// `Rider_OnItemCollected(rider, peak, points)`.
+#[cfg(test)]
 const RIDER_ON_ITEM_COLLECTED: u32 = 0x0010_f338;
 /// `WScriptProcessList_PushBack(list, node)`.
+#[cfg(test)]
 const PROCESS_LIST_PUSH_BACK: u32 = 0x0030_b270;
 /// `WScriptProcess_LoadState(process, stream)`.
+#[cfg(test)]
 const PROCESS_LOAD_STATE: u32 = 0x0030_8118;
 /// `WScriptMan_CollectSetMarkItem(set, item)`.
+#[cfg(test)]
 const COLLECT_SET_MARK_ITEM: u32 = 0x0030_c3e0;
 /// `WScriptMan_CollectSetGetCount(set)`.
 const COLLECT_SET_GET_COUNT: u32 = 0x0030_c468;
 /// `WScriptMan_CollectSetAddItems(set, a, b)`.
 const COLLECT_SET_ADD_ITEMS: u32 = 0x0030_c4a8;
 /// `WScriptMan_ResetCollectSet(set)`.
+#[cfg(test)]
 const COLLECT_SET_RESET: u32 = 0x0030_c390;
 /// `WScriptMan_ResetCommandQueue(queue)`.
+#[cfg(test)]
 const COMMAND_QUEUE_RESET: u32 = 0x0030_c760;
 
 /// The manager's collect set (one slot, at `+0x2c0`): the id (`-1` while free), the target count,
@@ -1164,7 +1235,7 @@ pub fn wscript_man_define_collect_set(c: &mut Cpu, man: u32, id: u32, arg: u32) 
         return Ok(());
     }
     if slot == CS_FREE {
-        gcall(c, COLLECT_SET_RESET, [set])?;
+        call_wscript_man_reset_collect_set(c, set)?;
         with_collect_pool(c, set, |p| {
             p.size = arg as i32;
             p.pool_id = id;
@@ -1181,17 +1252,17 @@ pub fn w_script_man_collect_item(c: &mut Cpu, man: u32, player: u32, id: u32, it
     if pool_id(c, set) != id {
         return Ok(());
     }
-    gcall(c, COLLECT_SET_MARK_ITEM, [set, item])?;
-    let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
+    call_wscript_man_collect_set_mark_item(c, set, item)?;
+    let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
     c.f[12] = UNIT_F32;
     gcall(c, AUDIO_PLAY_MULTIPLIER_SFX, [audio, SFX_COLLECT, 0])?;
-    let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [])?;
+    let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let race = gcall(
         c,
         BE_LIBRARY_GET_INTERFACE,
         [library, BE_INTERFACE_NEW_RACE],
     )?;
-    let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [])?;
+    let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let reward = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_REWARD])?;
     let peak = gcall(c, BE_TRACK_PEAK, [race])?;
     let points = gcall(c, BE_COLLECT_ITEM_POINTS, [reward, peak])?;
@@ -1199,7 +1270,7 @@ pub fn w_script_man_collect_item(c: &mut Cpu, man: u32, player: u32, id: u32, it
     let game = rd32(c, app + APP_GAME);
     let players = c.read_object::<GameModule, _>(game, |g| g.ai);
     let rider = ai_rider(c, players, player);
-    gcall(c, RIDER_ON_ITEM_COLLECTED, [rider, peak, points])?;
+    ssx3_game_ai::computer_3::call_rider_on_item_collected(c, rider, peak, points)?;
     Ok(())
 }
 
@@ -1240,10 +1311,10 @@ pub fn wscriptman_load_process_list(c: &mut Cpu, man: u32, list: u32, stream: u3
                 gvcall(c, stream, 0, STREAM_SLOT_READ, &[buf + 4, 4])?;
                 i = i.wrapping_add(1);
                 let id = rd32(c, buf + 4);
-                let node = gcall(c, PROCESS_LIST_FIND_BY_ID, [inactive, id])?;
-                gcall(c, PROCESS_LIST_REMOVE, [inactive, node])?;
-                gcall(c, PROCESS_LOAD_STATE, [node, stream])?;
-                gcall(c, PROCESS_LIST_PUSH_BACK, [list, node])?;
+                let node = call_wscript_process_list_find_by_id(c, inactive, id)?;
+                call_wscript_process_list_remove(c, inactive, node)?;
+                crate::wscriptprocess::call_process_load_state(c, node, stream, 0)?;
+                call_wscript_process_list_push_back(c, list, node)?;
                 if i >= count {
                     break;
                 }
@@ -1280,7 +1351,7 @@ pub fn wscript_man_collect_set_mark_item(c: &mut Cpu, set: u32, item: u32) -> R<
             ),
         };
         if word == item {
-            let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [])?;
+            let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
             let mission = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
             let id = pool_id(c, set);
             gcall(c, BE_MISSION_SET_COLLECTED, [mission, 0, index as u32, id])?;
@@ -1293,7 +1364,7 @@ pub fn wscript_man_collect_set_mark_item(c: &mut Cpu, set: u32, item: u32) -> R<
 /// `int WScriptMan_CollectSetGetCount(CollectSet* set)` (0x30c468): the collected count of the
 /// set's id in the BE mission interface.
 pub fn wscript_man_collect_set_get_count(c: &mut Cpu, set: u32) -> R<u32> {
-    let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [])?;
+    let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let mission = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
     let id = pool_id(c, set);
     gcall(c, BE_MISSION_GET_COLLECTED_COUNT, [mission, 0, id])
@@ -1312,7 +1383,7 @@ pub fn wscript_man_collect_set_load(c: &mut Cpu, set: u32, stream: u32) -> R<()>
 /// `WScriptMan* WScriptMan_CmdQueueCtor(WScriptMan* this)` (0x30c738): reset the command queue;
 /// returns `this`.
 pub fn wscript_man_cmd_queue_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, COMMAND_QUEUE_RESET, [this])?;
+    call_wscript_man_reset_command_queue(c, this)?;
     Ok(this)
 }
 
@@ -1325,7 +1396,7 @@ fn clear_queue(c: &mut Cpu, this: u32) -> R<()> {
     });
     let records = this.wrapping_add(MissionMenuQueue::QUEUE);
     c.lend_span(records, EQ_CLEAR_SIZE, |c| {
-        gcall(c, EA_MEMSET, [records, 0, EQ_CLEAR_SIZE])
+        ssx3_game_libc::mem::call_ea_mem_set(c, records, 0, EQ_CLEAR_SIZE)
     })?;
     Ok(())
 }
@@ -1422,12 +1493,12 @@ pub fn rider_model_alloc_model_refs(c: &mut Cpu, this: u32, count: u32, a: u32) 
         m.max_parts = count as i32;
     });
     let size = count.wrapping_mul(MODEL_REF_SIZE);
-    let block = gcall(c, OPERATOR_NEW_NAMED, [size, MODEL_REFS_NAME, 0, 0])?;
+    let block = ssx3_game_mem::allocate::call_operator_new_named_a(c, size, MODEL_REFS_NAME, 0, 0)?;
     let size = with_model(c, this, |m| {
         m.parts = block;
         (m.max_parts as u32).wrapping_mul(MODEL_REF_SIZE)
     });
-    gcall(c, EA_MEMSET, [block, 0, size])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, block, 0, size)?;
     with_model(c, this, |m| {
         m.num_texture_files = 0;
         m.num_parts = 0;
@@ -1439,7 +1510,7 @@ pub fn rider_model_alloc_model_refs(c: &mut Cpu, this: u32, count: u32, a: u32) 
 /// 8, size 6), set the vtable, clear bits 5 and 6 of the node's first flag word and set bit 2 /
 /// clear bit 1 of the second (both are the object at `+0x18`).
 pub fn dead_node_ctor(c: &mut Cpu, this: u32, a: u32) -> R<u32> {
-    gcall(c, WORLD_OBJ_CTOR, [this, 8, 6, a])?;
+    ssx3_game_intersect::object_process::call_world_obj_ctor(c, this, 8, 6, a)?;
     wr32(c, this + 0xc, DEAD_NODE_VTABLE);
     let node = rd32(c, this + 0x18);
     let flags = rd32(c, node + 8) & 0xffff_ff9f;
@@ -1456,7 +1527,7 @@ pub fn dead_node_ctor(c: &mut Cpu, this: u32, a: u32) -> R<u32> {
 /// `gcall` cannot pass).
 fn set_section_function(c: &mut Cpu, man: u32, handle: u32, reg: u32) -> R<()> {
     let world = read_wscript_man(c, man, |m| m.world);
-    gcall(c, WORLD_GET_SECTION_SCRIPT_FUNC, [world, handle])?;
+    crate::object_slots::call_world_get_section_script_func(c, world, handle)?;
     let value = v0_64(c);
     c.g[A0][0] = sx(reg);
     c.g[A1][0] = value;
@@ -1478,9 +1549,9 @@ pub fn wscript_man_call_func(c: &mut Cpu, man: u32, handle: u32) -> R<()> {
         wr32(c, buf + 0x18, 0);
         wr32(c, buf + 0x10, 0);
         let table = global_table(c, man, section);
-        gcall(c, LUNO_VM_PASS_THROUGH, [out])?;
-        gcall(c, LUNO_VM_CALL, [out, arg_reg, table, result_reg])?;
-        gcall(c, LUNO_REGISTER_DTOR, [result_reg, REG_DTOR_FLAGS])?;
+        ssx3_game_luno::lunovm::call_pass_through_2224a8(c, out)?;
+        ssx3_game_luno::lunovm::call_vm_call(c, out, arg_reg, table, result_reg)?;
+        ssx3_game_luno::lunovm::call_register_dtor(c, result_reg, REG_DTOR_FLAGS)?;
         Ok(())
     })
 }
@@ -1504,14 +1575,14 @@ fn run_trigger_func(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, buf + TRIGGER_CELL, func as u32);
         let (current, task) = read_wscript_man(c, this, |m| (m.current_process, m.current_task));
         if current == 0 && task == 0 {
-            gcall(c, MAN_CALL_FUNC, [this, buf + TRIGGER_CELL])?;
+            call_wscript_man_call_func(c, this, buf + TRIGGER_CELL)?;
             return Ok(());
         }
         let (arg_reg, result_reg, out) = (buf, buf + 0x10, buf + 0x20);
         set_section_function(c, this, buf + TRIGGER_CELL, arg_reg)?;
         wr32(c, buf + 0x18, 0);
         wr32(c, buf + 0x10, 0);
-        gcall(c, LUNO_VM_PASS_THROUGH, [out])?;
+        ssx3_game_luno::lunovm::call_pass_through_2224a8(c, out)?;
         let (current, task) = read_wscript_man(c, this, |m| (m.current_process, m.current_task));
         let owner = if task == 0 {
             current
@@ -1520,16 +1591,22 @@ fn run_trigger_func(c: &mut Cpu, this: u32) -> R<()> {
         };
         let table = read_process(c, owner, |p| p.local);
         if table != 0 {
-            gcall(c, LUNO_VM_CALL, [out, arg_reg, table, result_reg])?;
+            ssx3_game_luno::lunovm::call_vm_call(c, out, arg_reg, table, result_reg)?;
         } else {
-            let mem = gcall(c, EA_MEM_ALLOC_NAMED, [4, LUNO_TABLE_NAME, ALLOC_FLAGS, 0])?;
+            let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+                c,
+                4,
+                LUNO_TABLE_NAME,
+                ALLOC_FLAGS,
+                0,
+            )?;
             let made = gcall(c, LUNO_TABLE_CTOR, [mem, 8])?;
-            gcall(c, LUNO_VM_CALL, [out, arg_reg, made, result_reg])?;
+            ssx3_game_luno::lunovm::call_vm_call(c, out, arg_reg, made, result_reg)?;
             if made != 0 {
                 gcall(c, LUNO_TABLE_DTOR, [made, DELETE_FLAGS])?;
             }
         }
-        gcall(c, LUNO_REGISTER_DTOR, [result_reg, REG_DTOR_FLAGS])?;
+        ssx3_game_luno::lunovm::call_register_dtor(c, result_reg, REG_DTOR_FLAGS)?;
         Ok(())
     })
 }
@@ -1582,7 +1659,7 @@ pub fn wscript_man_on_object_trigger(
         if run {
             let trigger = read_wscript_man(c, this, |m| m.inst);
             let trigger_id = rd32(c, trigger + TRIGGER_ID);
-            gcall(c, POST_TRIGGER_EVENT, [this, trigger_id])?;
+            call_post_trigger_event(c, this, trigger_id)?;
         }
     }
     if run {
@@ -1612,21 +1689,22 @@ const CTL_SLOT_HANDLES_FOCUS: u32 = 20;
 
 // --- List n6-wscript-wscriptman-4: saving, shutdown, commands, mission commands. ---------------
 
-const RUN_OBJ_SCRIPT1: u32 = 0x0030_a298;
-const PROCESS_SAVE_STATE: u32 = 0x0030_8038;
-const PROCESS_LIST_COUNT: u32 = 0x0030_b228;
-const COLLECT_SET_SAVE: u32 = 0x0030_c6c8;
 const SAVE_PROCESS_LIST: u32 = 0x0030_bc80;
 /// `cWScriptCache_GetData(cache, index)`.
+#[cfg(test)]
 const CACHE_GET_DATA: u32 = 0x003a_ca38;
 /// `cLunoTable_Write(table, stream, data)`.
+#[cfg(test)]
 const LUNO_TABLE_WRITE: u32 = 0x0022_57e0;
 /// `Avalanche_DestroyAll(man)`.
 const AVALANCHE_DESTROY_ALL: u32 = 0x002d_9b40;
 /// `cWorldCache_StreamerGetSectionCount(info)`.
+#[cfg(test)]
 const STREAMER_SECTION_COUNT: u32 = 0x003a_9800;
 /// `World_GetSectionShutdownFuncs(world, section)` and its count.
+#[cfg(test)]
 const SECTION_SHUTDOWN_FUNCS: u32 = 0x003a_6bd8;
+#[cfg(test)]
 const SECTION_SHUTDOWN_COUNT: u32 = 0x003a_6ba8;
 /// `EA_MemFree(p)`.
 const MEM_FREE: u32 = 0x0031_7e98;
@@ -1634,11 +1712,17 @@ const MEM_FREE: u32 = 0x0031_7e98;
 const STR_HASH: u32 = 0x0031_7670;
 /// `WScriptProcess_NextTask(process)`.
 const PROCESS_NEXT_TASK: u32 = 0x0030_7e10;
+#[cfg(test)]
 const MAN_START_PROCESS: u32 = 0x0030_9750;
+#[cfg(test)]
 const MAN_STOP_PROCESS: u32 = 0x0030_9798;
+#[cfg(test)]
 const MAN_PROCESS_COMMAND: u32 = 0x0030_a728;
+#[cfg(test)]
 const MAN_GET_CURRENT_MISSION: u32 = 0x0030_aeb8;
+#[cfg(test)]
 const EVENT_QUEUE_PUSH: u32 = 0x0030_c7c0;
+#[cfg(test)]
 const MAN_MISSION_TYPE2_ACTIVE: u32 = 0x0030_b8c0;
 /// The BE mission interface queries (`iface, id`).
 const MC_QUERY_FLAG1: u32 = 0x0015_3dd0;
@@ -1646,11 +1730,14 @@ const MC_QUERY_FLAG0: u32 = 0x0015_3e28;
 const MC_QUERY_FLAG2: u32 = 0x0015_3e80;
 const MC_QUERY_COMPLETE: u32 = 0x0015_3d78;
 const MC_QUERY_PREREQ: u32 = 0x0015_3fd8;
+#[cfg(test)]
 const MC_QUERY_FLAG4: u32 = 0x0015_3ed8;
 /// `BEMissionInt_IsCollected(iface, 0, index, pool id)`.
 const MISSION_IS_COLLECTED: u32 = 0x0015_38e8;
 /// The sound system's mission calls (`audio, id`).
+#[cfg(test)]
 const AUDIO_ON_MISSION_START: u32 = 0x0029_d6e0;
+#[cfg(test)]
 const AUDIO_ON_MISSION_ABORT: u32 = 0x0029_dbb0;
 
 const CLASS_SCRIPT5: u32 = 5;
@@ -1696,9 +1783,9 @@ pub fn wscript_man_focus_enter(c: &mut Cpu, man: u32, obj: u32) -> R<()> {
     if read_cache_entry(c, record, |e| e.state) as i32 as u32 != RECORD_TYPE_SCRIPTED {
         return Ok(());
     }
-    gcall(c, MAN_HAS_OBJ_SCRIPT1, [man, obj])?;
+    call_wscript_man_has_obj_script1(c, man, obj)?;
     if v0_64(c) != 0 {
-        gcall(c, RUN_OBJ_SCRIPT1, [man, obj])?;
+        call_wscript_man_run_obj_script1(c, man, obj)?;
     }
     Ok(())
 }
@@ -1726,7 +1813,7 @@ pub fn wscript_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         stream_write(c, stream, &[this, STATE_SIZE])
     })?;
     let set = this.wrapping_add(WScriptMan::COLLECT_POOL);
-    gcall(c, COLLECT_SET_SAVE, [set, stream])?;
+    call_wscript_man_collect_set_save(c, set, stream)?;
     let active = this.wrapping_add(WScriptMan::ACTIVE_LIST);
     gcall(c, SAVE_PROCESS_LIST, [this, active, stream])?;
     let front = this.wrapping_add(WScriptMan::ADD_LIST);
@@ -1744,9 +1831,10 @@ pub fn wscript_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
                 stream_write(c, stream, &[buf + 4, 4])?;
                 let world = read_wscript_man(c, this, |m| m.world);
                 let cache = world_script_cache(c, world);
-                let data = gcall(c, CACHE_GET_DATA, [cache, j])?;
+                let data =
+                    ssx3_game_world::wscriptcache::call_c_wscript_cache_get_data(c, cache, j)?;
                 let table = global_table(c, this, j);
-                gcall(c, LUNO_TABLE_WRITE, [table, stream, data])?;
+                ssx3_game_luno::lunovm::call_table_write(c, table, stream, data)?;
             }
             wr32(c, buf + 4, j + 1);
         }
@@ -1757,7 +1845,7 @@ pub fn wscript_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 /// `void WScriptMan_SaveProcessList(WScriptMan*, WScriptProcessList* list, Stream* stream)`
 /// (0x30bc80): the number of processes, then for each its script id and its state.
 pub fn wscript_man_save_process_list(c: &mut Cpu, list: u32, stream: u32) -> R<()> {
-    let count = gcall(c, PROCESS_LIST_COUNT, [list])?;
+    let count = call_wscript_process_list_count(c, list)?;
     scratch::lend(c, 0x10, |c, buf| {
         wr32(c, buf, count);
         stream_write(c, stream, &[buf, 4])?;
@@ -1766,7 +1854,7 @@ pub fn wscript_man_save_process_list(c: &mut Cpu, list: u32, stream: u32) -> R<(
             let id = read_process(c, node, |p| p.process_id);
             wr32(c, buf + 4, id);
             stream_write(c, stream, &[buf + 4, 4, id])?;
-            gcall(c, PROCESS_SAVE_STATE, [node, stream])?;
+            crate::wscriptprocess::call_process_save_state(c, node, stream)?;
             node = process_next(c, node);
         }
         Ok(())
@@ -1781,12 +1869,12 @@ fn run_class_script(c: &mut Cpu, man: u32, key: u32, class: u32) -> R<()> {
         m.inst = key;
         m.world
     });
-    gcall(c, WORLD_GET_OBJECT_SCRIPT_FUNC, [cache, key, class])?;
+    crate::object_script::call_world_get_object_script_func(c, cache, key, class)?;
     let func = v0_64(c);
     if func != NO_SCRIPT {
         scratch::lend(c, 0x10, |c, cell| {
             wr32(c, cell, func as u32);
-            gcall(c, MAN_CALL_FUNC, [man, cell])
+            call_wscript_man_call_func(c, man, cell)
         })?;
     }
     with_wscript_man(c, man, |m| m.inst = 0);
@@ -1837,14 +1925,14 @@ pub fn wscript_man_collect_set_save(c: &mut Cpu, set: u32, stream: u32) -> R<u32
 /// is the name's hash (the hash function is handed the name in `a1` too).
 pub fn wscript_process_list_find_by_name(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
     let hash = gcall(c, STR_HASH, [name, name])?;
-    gcall(c, PROCESS_LIST_FIND_BY_ID, [this, hash])
+    call_wscript_process_list_find_by_id(c, this, hash)
 }
 
 /// `void WScriptMan_UnlinkProcess(WScriptMan* this, WScriptProcess* node)` (0x3096f0): take
 /// `node` out of the first of the active, inactive and front lists that holds it.
 pub fn wscript_man_unlink_process(c: &mut Cpu, this: u32, node: u32) -> R<()> {
     for list in LISTS_ACTIVE_IDLE_ADD {
-        gcall(c, PROCESS_LIST_REMOVE, [this.wrapping_add(list), node])?;
+        call_wscript_process_list_remove(c, this.wrapping_add(list), node)?;
         if v0_64(c) != 0 {
             break;
         }
@@ -1868,10 +1956,10 @@ pub fn wscript_man_call_func_on_instance_2(
         wr32(c, buf + 0x18, 0);
         wr32(c, buf + 0x10, 0);
         let table = global_table(c, this, section);
-        gcall(c, LUNO_VM_PASS_THROUGH, [out])?;
-        gcall(c, LUNO_VM_CALL, [out, arg_reg, table, result_reg])?;
+        ssx3_game_luno::lunovm::call_pass_through_2224a8(c, out)?;
+        ssx3_game_luno::lunovm::call_vm_call(c, out, arg_reg, table, result_reg)?;
         with_wscript_man(c, this, |m| m.inst = saved);
-        gcall(c, LUNO_REGISTER_DTOR, [result_reg, REG_DTOR_FLAGS])?;
+        ssx3_game_luno::lunovm::call_register_dtor(c, result_reg, REG_DTOR_FLAGS)?;
         Ok(())
     })
 }
@@ -1882,14 +1970,14 @@ pub fn wscript_man_call_func_on_instance_2(
 pub fn wscript_man_shutdown(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, AVALANCHE_DESTROY_ALL, [this])?;
     let set = this.wrapping_add(WScriptMan::COLLECT_POOL);
-    gcall(c, COLLECT_SET_RESET, [set])?;
+    call_wscript_man_reset_collect_set(c, set)?;
     let (saved_id, world) = with_wscript_man(c, this, |m| {
         let saved = std::mem::replace(&mut m.being, -1);
         clear_call_state(m);
         (saved, m.world)
     });
     let cache = world_cache(c, world);
-    gcall(c, STREAMER_SECTION_COUNT, [streamer(cache)])?;
+    ssx3_game_world::view_streaming::call_section_count(c, streamer(cache))?;
     let sections = v0_64(c) as i64;
     let mut i: i32 = 0;
     if sections > 0 {
@@ -1899,16 +1987,20 @@ pub fn wscript_man_shutdown(c: &mut Cpu, this: u32) -> R<()> {
             let record = cache_entry_at(read_cache(c, scripts).entries, i as u32);
             let kind = read_cache_entry(c, record, |e| e.state) as i32 as u32;
             if kind == SECTION_TYPE_SHUTDOWN {
-                let funcs = gcall(c, SECTION_SHUTDOWN_FUNCS, [world, i as u32])?;
+                let funcs = ssx3_game_world::world::call_world_get_section_shutdown_funcs(
+                    c, world, i as u32,
+                )?;
                 if funcs != 0 {
                     let world = read_wscript_man(c, this, |m| m.world);
-                    gcall(c, SECTION_SHUTDOWN_COUNT, [world, i as u32])?;
+                    ssx3_game_world::world::call_world_get_section_shutdown_func_count(
+                        c, world, i as u32,
+                    )?;
                     let n = v0_64(c);
                     if (n as i64) > 0 {
                         let mut left = n as u32;
                         let mut func = funcs;
                         loop {
-                            gcall(c, MAN_CALL_FUNC, [this, func])?;
+                            call_wscript_man_call_func(c, this, func)?;
                             left = left.wrapping_sub(1);
                             func = func.wrapping_add(4);
                             if left == 0 {
@@ -1944,7 +2036,7 @@ fn clear_call_state(m: &mut WScriptMan) {
 /// The process of `id` (`-1`: the current process) found in the list at `list`.
 fn command_target(c: &mut Cpu, this: u32, id: u32, list: u32) -> R<u32> {
     if id != u32::MAX {
-        return gcall(c, PROCESS_LIST_FIND_BY_ID, [this.wrapping_add(list), id]);
+        return call_wscript_process_list_find_by_id(c, this.wrapping_add(list), id);
     }
     Ok(read_wscript_man(c, this, |m| m.current_process))
 }
@@ -1957,13 +2049,13 @@ pub fn wscript_man_process_command(c: &mut Cpu, this: u32, id: u32, kind: u32) -
         1 => {
             let node = command_target(c, this, id, WScriptMan::IDLE_LIST)?;
             if node != 0 {
-                gcall(c, MAN_START_PROCESS, [this, node])?;
+                call_wscript_man_start_process(c, this, node)?;
             }
         }
         0 => {
             let node = command_target(c, this, id, WScriptMan::ACTIVE_LIST)?;
             if node != 0 {
-                gcall(c, MAN_STOP_PROCESS, [this, node])?;
+                call_wscript_man_stop_process(c, this, node)?;
             }
         }
         2 => {
@@ -2001,10 +2093,10 @@ fn run_script(c: &mut Cpu, man: u32, task: bool, obj: u32, data: u32) -> R<()> {
         let (saved_current, saved_id) = with_wscript_man(c, man, |m| {
             (std::mem::replace(current_slot(m, task), obj), m.inst)
         });
-        gcall(c, LUNO_REGISTER_SET_RAW, [arg_reg, data, 0])?;
+        ssx3_game_luno::lunovm::call_register_set_raw(c, arg_reg, data, 0)?;
         wr32(c, buf + 0x18, 0);
         wr32(c, buf + 0x10, 0);
-        gcall(c, LUNO_VM_PASS_THROUGH, [out])?;
+        ssx3_game_luno::lunovm::call_pass_through_2224a8(c, out)?;
         let cur = read_wscript_man(c, man, |m| {
             if task {
                 m.current_task
@@ -2019,12 +2111,18 @@ fn run_script(c: &mut Cpu, man: u32, task: bool, obj: u32, data: u32) -> R<()> {
         };
         let owner = read_process(c, process, |p| p.local);
         if owner != 0 {
-            gcall(c, LUNO_VM_CALL, [out, arg_reg, owner, result_reg])?;
+            ssx3_game_luno::lunovm::call_vm_call(c, out, arg_reg, owner, result_reg)?;
         } else {
-            let mem = gcall(c, EA_MEM_ALLOC_NAMED, [4, LUNO_TABLE_NAME, ALLOC_FLAGS, 0])?;
+            let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+                c,
+                4,
+                LUNO_TABLE_NAME,
+                ALLOC_FLAGS,
+                0,
+            )?;
             let table = gcall(c, LUNO_TABLE_CTOR, [mem, 8])?;
             let made = v0_64(c) != 0;
-            gcall(c, LUNO_VM_CALL, [out, arg_reg, table, result_reg])?;
+            ssx3_game_luno::lunovm::call_vm_call(c, out, arg_reg, table, result_reg)?;
             if made {
                 gcall(c, LUNO_TABLE_DTOR, [table, DELETE_FLAGS])?;
             }
@@ -2033,7 +2131,7 @@ fn run_script(c: &mut Cpu, man: u32, task: bool, obj: u32, data: u32) -> R<()> {
             m.inst = saved_id;
             *current_slot(m, task) = saved_current;
         });
-        gcall(c, LUNO_REGISTER_DTOR, [result_reg, REG_DTOR_FLAGS])?;
+        ssx3_game_luno::lunovm::call_register_dtor(c, result_reg, REG_DTOR_FLAGS)?;
         Ok(())
     })
 }
@@ -2092,7 +2190,7 @@ const WM_TRICK: u32 = 0x29c;
 /// (not -1) instance id to the pool and, on a game path or when the mission interface says the
 /// entry is collected, respawn the instance: its active node is deleted and a dead node made.
 pub fn wscript_man_collect_set_add_items(c: &mut Cpu, pool: u32, ids: u32, n: u32) -> R<()> {
-    let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [])?;
+    let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
     let mut left = n as i32;
     if left <= 0 {
@@ -2109,7 +2207,7 @@ pub fn wscript_man_collect_set_add_items(c: &mut Cpu, pool: u32, ids: u32, n: u3
                 // A full pool (never in the game): the old store past the array.
                 spill32(c, pool.wrapping_add(count << 2).wrapping_add(CS_ITEMS), id);
             }
-            let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [])?;
+            let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
             gcall(
                 c,
                 BE_LIBRARY_GET_INTERFACE,
@@ -2149,10 +2247,9 @@ fn respawn_instance(c: &mut Cpu, id: u32) -> R<()> {
         EA_MEM_ALLOC_NAMED,
         [DEAD_NODE_SIZE, DEAD_NODE_NAME, ALLOC_FLAGS, 0],
     )?;
-    gcall(c, DEAD_NODE_CTOR, [mem, obj])?;
+    call_dead_node_ctor(c, mem, obj)?;
     Ok(())
 }
-const DEAD_NODE_CTOR: u32 = 0x0035_06d8;
 
 /// `void RiderModel_dtor(RiderModel* this, int flags)` (0x30d540, `cAnimModel::~cAnimModel`):
 /// free the inverse matrices (`+0x38`); when there are parts (`+0xc`), for each of the four LOD
@@ -2307,10 +2404,10 @@ fn mission_method(
     let mut mission = current;
     if id != u32::MAX {
         let active = man.wrapping_add(WScriptMan::ACTIVE_LIST);
-        mission = gcall(c, PROCESS_LIST_FIND_MISSION_BY_ID, [active, id])?;
+        mission = call_wscript_process_list_find_mission_by_id(c, active, id)?;
         if mission == 0 && also_inactive {
             let idle = man.wrapping_add(WScriptMan::IDLE_LIST);
-            mission = gcall(c, PROCESS_LIST_FIND_MISSION_BY_ID, [idle, id])?;
+            mission = call_wscript_process_list_find_mission_by_id(c, idle, id)?;
         }
     }
     if mission == 0 {
@@ -2319,12 +2416,12 @@ fn mission_method(
     gvcall(c, mission, MC_MISSION_VTABLE, slot, &[])?;
     match slot {
         MC_SLOT_START => {
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-            gcall(c, AUDIO_ON_MISSION_START, [audio, id])?;
+            let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
+            ssx3_game_sound::soundsys_30::call_ssx_audio_system_on_mission_end(c, audio, id)?;
         }
         MC_SLOT_ABORT => {
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-            gcall(c, AUDIO_ON_MISSION_ABORT, [audio, 0])?;
+            let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
+            ssx3_game_sound::soundsys_2::call_on_mission_abort(c, audio, 0)?;
         }
         _ => {}
     }
@@ -2347,7 +2444,7 @@ fn mission_id(c: &mut Cpu, id: u32, current: u32) -> u32 {
 /// back; the answer is 0 or 1.
 pub fn wscript_man_mission_command(c: &mut Cpu, man: u32, id: u32, cmd: u32, ctx: u32) -> R<u32> {
     let forced = cmd == 15 || cmd == 19;
-    let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [])?;
+    let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     gcall(
         c,
         BE_LIBRARY_GET_INTERFACE,
@@ -2373,7 +2470,7 @@ pub fn wscript_man_mission_command(c: &mut Cpu, man: u32, id: u32, cmd: u32, ctx
     });
     match cmd {
         0 | 1 | 2 | 18 => {
-            gcall(c, MAN_PROCESS_COMMAND, [man, id, cmd])?;
+            call_wscript_man_process_command(c, man, id, cmd)?;
         }
         8 | 9 | 11 => {
             let app = rd32(c, SSX_APP);
@@ -2383,14 +2480,14 @@ pub fn wscript_man_mission_command(c: &mut Cpu, man: u32, id: u32, cmd: u32, ctx
             if !busy {
                 let current = read_wscript_man(c, man, |m| m.being) as u32;
                 let queue = man.wrapping_add(WScriptMan::MENU_QUEUE);
-                gcall(c, EVENT_QUEUE_PUSH, [queue, id, cmd, current])?;
+                call_wscript_man_event_queue_push(c, queue, id, cmd, current)?;
             }
         }
         _ => {}
     }
-    gcall(c, MAN_GET_CURRENT_MISSION, [man])?;
+    call_wscript_man_get_current_mission(c, man)?;
     let current = c.g[V0][0] as u32;
-    let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [])?;
+    let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
     let mut answer = 0u32;
     match cmd {
@@ -2422,9 +2519,11 @@ pub fn wscript_man_mission_command(c: &mut Cpu, man: u32, id: u32, cmd: u32, ctx
             if id != u32::MAX {
                 let mode = read_wscript_man(c, man, |m| m.local_mission_cmd);
                 if mode != 1 {
-                    gcall(c, MAN_MISSION_TYPE2_ACTIVE, [man])?;
+                    ssx3_game_fe::festatesmisc::call_wscript_is_mission_type2_active_a(c, man)?;
                     if v0_64(c) == 0 {
-                        gcall(c, MC_QUERY_FLAG4, [iface, id])?;
+                        ssx3_game_be::beintmission::call_be_mission_int_get_mission_flag4(
+                            c, iface, id,
+                        )?;
                         answer = (v0_64(c) != 0) as u32;
                     }
                 }
@@ -2438,18 +2537,16 @@ pub fn wscript_man_mission_command(c: &mut Cpu, man: u32, id: u32, cmd: u32, ctx
 
 // --- List n6-wscript-wscriptman-5: mission lookups and requests, process lifetime, the gate. --
 
-/// `WScriptProcess_ctor(mem, man, section, data)`.
-const PROCESS_CTOR: u32 = 0x0030_7598;
-/// `PlaybackMan_LoadPlayback(playback, mission)` (set the preview of a mission up; non-zero
-/// when it is ready).
-const PLAYBACK_LOAD_PLAYBACK: u32 = 0x0026_caf8;
 /// `WScriptMan_EventQueuePop(queue)` / `WScriptMan_EventQueuePeek(queue)`.
 const EVENT_QUEUE_POP: u32 = 0x0030_c820;
 const EVENT_QUEUE_PEEK: u32 = 0x0030_c870;
 /// `WScriptMan_CallProcessFunc(man, obj, data)` / `WScriptMan_CallTaskFunc(man, obj, data)`.
+#[cfg(test)]
 const MAN_CALL_PROCESS_FUNC: u32 = 0x0030_ac98;
+#[cfg(test)]
 const MAN_CALL_TASK_FUNC: u32 = 0x0030_ada8;
 /// `WScriptMan_StaticInit(init, prio)`.
+#[cfg(test)]
 const STATIC_INIT: u32 = 0x0030_c8d8;
 
 /// `gp` of the game (the globals the old bodies reach as `gp + offset`).
@@ -2479,7 +2576,7 @@ const ONE_AND_A_HALF: u32 = 0x3fc0_0000;
 /// of the name's hash (the hash function is handed the name in `a1` too).
 pub fn wscript_process_list_find_mission_by_name(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
     let hash = gcall(c, STR_HASH, [name, name])?;
-    gcall(c, PROCESS_LIST_FIND_MISSION_BY_ID, [this, hash])
+    call_wscript_process_list_find_mission_by_id(c, this, hash)
 }
 
 /// `WScriptProcess* WScriptMan_FindMissionById(WScriptMan* man, int id)` (0x30b458): the mission
@@ -2567,7 +2664,7 @@ pub fn wscript_man_request_mission_abort(c: &mut Cpu, this: u32) -> R<()> {
     stop_playback(c)?;
     let game = game_object(c);
     let playback = c.read_object::<GameModule, _>(game, |g| g.playback_man);
-    gcall(c, PLAYBACK_CLEAR_WORLD_STATE_SAVED, [playback])?;
+    ssx3_game_replay::playbackman::call_clear_ws_saved(c, playback)?;
     arm_request(c, this, REQUEST_ABORT);
     Ok(())
 }
@@ -2579,18 +2676,18 @@ pub fn wscript_man_request_mission_end_2(c: &mut Cpu, this: u32) -> R<()> {
     stop_playback(c)?;
     let game = game_object(c);
     let playback = c.read_object::<GameModule, _>(game, |g| g.playback_man);
-    gcall(c, PLAYBACK_CLEAR_WORLD_STATE_SAVED, [playback])?;
+    ssx3_game_replay::playbackman::call_clear_ws_saved(c, playback)?;
     let game = game_object(c);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_RESET, [replay])?;
+    ssx3_game_replay::frameptr::call_reset(c, replay)?;
     let game = game_object(c);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_ADVANCE_FROM_STATE10, [replay])?;
+    ssx3_game_replay::frameptr::call_advance_from_state10(c, replay)?;
     let rider = read_wscript_man(c, this, |m| m.being) as u32;
     let game = game_object(c);
     let players = c.read_object::<GameModule, _>(game, |g| g.ai);
     let object = ai_rider(c, players, rider);
-    gcall(c, RIDER_FORCE_RESET, [object])?;
+    ssx3_game_ai::rider_12::call_rider_force_reset(c, object)?;
     with_wscript_man(c, this, |m| {
         let mission = std::mem::replace(&mut m.local_mission_id, NO_MISSION);
         m.local_mission_cmd = REQUEST_END as i32;
@@ -2604,7 +2701,7 @@ pub fn wscript_man_request_mission_end_2(c: &mut Cpu, this: u32) -> R<()> {
 pub fn wscript_man_is_process_active(c: &mut Cpu, this: u32, process: u32) -> R<bool> {
     let id = read_process(c, process, |p| p.process_id);
     let active = this.wrapping_add(WScriptMan::ACTIVE_LIST);
-    gcall(c, PROCESS_LIST_FIND_BY_ID, [active, id])?;
+    call_wscript_process_list_find_by_id(c, active, id)?;
     Ok(v0_64(c) != 0)
 }
 
@@ -2936,20 +3033,20 @@ pub fn wscriptman_peek_event(c: &mut Cpu, this: u32) -> R<u32> {
 /// the process function of the process's manager (`+0x10`) for the object and data it was given.
 pub fn wscriptprocess_run_callback(c: &mut Cpu, this: u32, obj: u32, data: u32) -> R<u32> {
     let man = read_process(c, this, |p| p.manager);
-    gcall(c, MAN_CALL_PROCESS_FUNC, [man, obj, data])
+    call_wscript_man_call_process_func(c, man, obj, data)
 }
 
 /// `void WScriptTask_RunCallback(WScriptProcess* this, void* obj, int data)` (0x30d400): as
 /// [`wscriptprocess_run_callback`] with the task function.
 pub fn wscripttask_run_callback(c: &mut Cpu, this: u32, obj: u32, data: u32) -> R<u32> {
     let man = read_process(c, this, |p| p.manager);
-    gcall(c, MAN_CALL_TASK_FUNC, [man, obj, data])
+    call_wscript_man_call_task_func(c, man, obj, data)
 }
 
 /// `void WScriptMan_GlobalCtors(void)` (0x30d498): `StaticInit(1, 0xffff)`; what it returns
 /// stays in `v0`.
 pub fn wscriptman_global_ctors(c: &mut Cpu) -> R<u32> {
-    gcall(c, STATIC_INIT, [1, 0xffff])
+    call_wscript_man_static_init(c, 1, 0xffff)
 }
 
 /// `WScriptProcess* WScriptMan_CreateProcess(man, section, data, front)` (0x3094c8): allocate
@@ -2966,7 +3063,7 @@ pub fn wscript_man_create_process_2(
         EA_MEM_ALLOC_NAMED,
         [PROCESS_SIZE, PROCESS_ALLOC_NAME, ALLOC_FLAGS, 0],
     )?;
-    let process = gcall(c, PROCESS_CTOR, [mem, man, section, data])?;
+    let process = crate::wscriptprocess::call_process_ctor(c, mem, man, section, data)?;
     let list = if front != 0 {
         WScriptMan::ADD_LIST
     } else {
@@ -2990,9 +3087,9 @@ pub fn wscript_man_delete_process_by_id(c: &mut Cpu, man: u32, id: u32) -> R<u32
         WScriptMan::IDLE_LIST,
     ] {
         let list = man.wrapping_add(list);
-        let node = gcall(c, PROCESS_LIST_FIND_BY_ID, [list, id])?;
+        let node = call_wscript_process_list_find_by_id(c, list, id)?;
         if v0_64(c) != 0 {
-            gcall(c, PROCESS_LIST_REMOVE, [list, node])?;
+            call_wscript_process_list_remove(c, list, node)?;
             delete_process(c, node)?;
             break;
         }
@@ -3007,11 +3104,11 @@ pub fn wscript_man_request_mission_playback_2(c: &mut Cpu, this: u32) -> R<u32> 
     stop_playback(c)?;
     let game = game_object(c);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_RESET, [replay])?;
+    ssx3_game_replay::frameptr::call_reset(c, replay)?;
     let mission = read_wscript_man(c, this, |m| m.local_mission_id);
     let game = game_object(c);
     let playback = c.read_object::<GameModule, _>(game, |g| g.playback_man);
-    gcall(c, PLAYBACK_LOAD_PLAYBACK, [playback, mission])?;
+    ssx3_game_replay::playbackman::call_load_playback(c, playback, mission)?;
     if v0_64(c) == 0 {
         return Ok(0);
     }
@@ -3108,24 +3205,20 @@ pub fn wscript_man_check_rider_gate(c: &mut Cpu, who: u32, id0: u64, id1: u64, i
 
 // --- List n6-wscript-wscriptman-6: load state, the mission script's methods, leaves. -----------
 
-const LUNO_TABLE_CLEAR: u32 = 0x0022_4f68;
-const LUNO_TABLE_READ: u32 = 0x0022_59a8;
-const COLLECT_SET_LOAD: u32 = 0x0030_c700;
-const LOAD_PROCESS_LIST: u32 = 0x0030_bee8;
-const PROCESS_DTOR: u32 = 0x0030_7738;
-const PROCESS_START: u32 = 0x0030_7c40;
-const MAN_LOOKUP_FUNC: u32 = 0x0030_9b70;
-const MAN_IS_PROCESS_ACTIVE: u32 = 0x0030_b898;
-const MAN_RUN_MISSION_SETUP: u32 = 0x0030_8db8;
-const MAN_DEACTIVATE_MISSION: u32 = 0x0030_9b00;
-const RIDER_RESET_MISSION_METRIX: u32 = 0x0010_f2b8;
 const RIDER_ON_MISSION_COMPLETED: u32 = 0x0010_f2d8;
+#[cfg(test)]
 const AUDIO_ON_MISSION_COMPLETE: u32 = 0x0029_d8e0;
+#[cfg(test)]
 const MC_SET_FLAG0: u32 = 0x0015_4010;
+#[cfg(test)]
 const MC_SET_FLAG1: u32 = 0x0015_4080;
+#[cfg(test)]
 const MC_SET_FLAG2: u32 = 0x0015_40f0;
+#[cfg(test)]
 const MC_SET_COMPLETE: u32 = 0x0015_4160;
+#[cfg(test)]
 const MC_SET_FLAG4: u32 = 0x0015_41d0;
+#[cfg(test)]
 const MC_GET_FIELD18: u32 = 0x0015_3fa0;
 const REWARD_GET_POINTS: u32 = 0x0015_11b0;
 
@@ -3156,26 +3249,26 @@ pub fn wscript_man_load_state(c: &mut Cpu, man: u32, stream: u32) -> R<()> {
         gvcall(c, stream, 0, STREAM_SLOT_READ, &[man, STATE_SIZE])
     })?;
     let set = man.wrapping_add(WScriptMan::COLLECT_POOL);
-    gcall(c, COLLECT_SET_LOAD, [set, stream])?;
+    call_wscript_man_collect_set_load(c, set, stream)?;
     let active = man.wrapping_add(WScriptMan::ACTIVE_LIST);
     let front = man.wrapping_add(WScriptMan::ADD_LIST);
     let idle = man.wrapping_add(WScriptMan::IDLE_LIST);
     for list in [active, front] {
         loop {
-            let node = gcall(c, PROCESS_LIST_POP_FRONT, [list])?;
+            let node = call_wscript_process_list_pop_front(c, list)?;
             if node == 0 {
                 break;
             }
             with_process(c, node, |p| p.state = 0);
-            gcall(c, PROCESS_LIST_PUSH_FRONT, [idle, node])?;
+            call_wscript_process_list_push_front(c, idle, node)?;
         }
     }
-    gcall(c, LOAD_PROCESS_LIST, [man, active, stream])?;
-    gcall(c, LOAD_PROCESS_LIST, [man, front, stream])?;
+    call_wscriptman_load_process_list(c, man, active, stream)?;
+    call_wscriptman_load_process_list(c, man, front, stream)?;
     for i in 0..TABLE_COUNT {
         let table = global_table(c, man, i);
         if table != 0 {
-            gcall(c, LUNO_TABLE_CLEAR, [table])?;
+            ssx3_game_luno::lunovm::call_table_clear(c, table)?;
         }
     }
     scratch::lend(c, 0x10, |c, buf| -> R<()> {
@@ -3189,9 +3282,10 @@ pub fn wscript_man_load_state(c: &mut Cpu, man: u32, stream: u32) -> R<()> {
                 let world = read_wscript_man(c, man, |m| m.world);
                 let cache = world_script_cache(c, world);
                 let index = rd32(c, buf + 4);
-                let data = gcall(c, CACHE_GET_DATA, [cache, index])?;
+                let data =
+                    ssx3_game_world::wscriptcache::call_c_wscript_cache_get_data(c, cache, index)?;
                 let table = global_table(c, man, index);
-                gcall(c, LUNO_TABLE_READ, [table, stream, data])?;
+                ssx3_game_luno::lunovm::call_table_read(c, table, stream, data)?;
                 if i >= count {
                     break;
                 }
@@ -3220,7 +3314,7 @@ pub fn wscript_mission_ctor(
     def: u32,
     flag: u32,
 ) -> R<u32> {
-    gcall(c, PROCESS_CTOR, [this, man, section, def])?;
+    crate::wscriptprocess::call_process_ctor(c, this, man, section, def)?;
     // The vptr stays a guest word (the virtual calls read it).
     wr32(c, this + WP_VTABLE, MISSION_VTABLE);
     let scope = rd32(c, def + DEF_WORD);
@@ -3230,7 +3324,7 @@ pub fn wscript_mission_ctor(
     for i in 0..MS_FUNC_COUNT {
         let name = rd32(c, def + DEF_NAMES + 4 * i);
         let man = read_process(c, this, |p| p.manager);
-        let func = gcall(c, MAN_LOOKUP_FUNC, [man, name])?;
+        let func = crate::wscriptprocess::call_man_lookup_func(c, man, name)?;
         with_mission_part(c, this, |m| m.mission_script_code[i as usize] = func);
     }
     Ok(this)
@@ -3240,7 +3334,7 @@ pub fn wscript_mission_ctor(
 /// destructor (with the caller's flags).
 pub fn wscript_mission_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + WP_VTABLE, MISSION_VTABLE);
-    gcall(c, PROCESS_DTOR, [this, flags])?;
+    crate::wscriptprocess::call_process_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -3258,8 +3352,8 @@ fn mission_rider(c: &mut Cpu, man: u32) -> u32 {
 pub fn wscript_mission_v04(c: &mut Cpu, this: u32) -> R<()> {
     let man = read_process(c, this, |p| p.manager);
     let rider = mission_rider(c, man);
-    gcall(c, RIDER_RESET_MISSION_METRIX, [rider])?;
-    gcall(c, PROCESS_START, [this])?;
+    ssx3_game_ai::computer_13::call_rider_reset_mission_metrix(c, rider)?;
+    crate::wscriptprocess::call_process_v04(c, this)?;
     Ok(())
 }
 
@@ -3267,12 +3361,12 @@ pub fn wscript_mission_v04(c: &mut Cpu, this: u32) -> R<()> {
 /// has the process, its stop and complete methods run, then the audio system is told.
 pub fn wscript_mission_v02(c: &mut Cpu, this: u32) -> R<()> {
     let man = read_process(c, this, |p| p.manager);
-    gcall(c, MAN_IS_PROCESS_ACTIVE, [man, this])?;
+    call_wscript_man_is_process_active(c, man, this)?;
     if v0_64(c) != 0 {
         gvcall(c, this, WP_VTABLE, WP_SLOT_STOP, &[])?;
         gvcall(c, this, WP_VTABLE, MS_SLOT_COMPLETE, &[])?;
         let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
-        gcall(c, AUDIO_ON_MISSION_COMPLETE, [audio])?;
+        ssx3_game_sound::soundsys_31::call_ssx_audio_system_on_mission_start(c, audio)?;
     }
     Ok(())
 }
@@ -3295,13 +3389,14 @@ pub fn wscript_mission_v18(c: &mut Cpu, this: u32) -> R<()> {
     let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
     let missions = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
     let id = read_process(c, this, |p| p.process_id);
-    gcall(c, MC_QUERY_COMPLETE, [missions, id])?;
+    ssx3_game_be::beintmission::call_be_mission_int_is_mission_complete(c, missions, id)?;
     let mut points = 0u32;
     if v0_64(c) == 0 {
         let id = read_process(c, this, |p| p.process_id);
-        gcall(c, MC_SET_COMPLETE, [missions, id, 1])?;
+        ssx3_game_be::beintmission::call_be_mission_int_set_mission_complete(c, missions, id, 1)?;
         let id = read_process(c, this, |p| p.process_id);
-        let field = gcall(c, MC_GET_FIELD18, [missions, id])?;
+        let field =
+            ssx3_game_be::beintmission::call_be_mission_int_get_mission_field18(c, missions, id)?;
         let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
         let reward = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_REWARD])?;
         points = gcall(c, REWARD_GET_POINTS, [reward, field])?;
@@ -3317,40 +3412,46 @@ pub fn wscript_mission_v18(c: &mut Cpu, this: u32) -> R<()> {
     let rider = mission_rider(c, man);
     gcall(c, RIDER_ON_MISSION_COMPLETED, [rider, peak, points, man])?;
     let id = read_process(c, this, |p| p.process_id);
-    gcall(c, MC_QUERY_PREREQ, [missions, id])?;
+    ssx3_game_be::beintmission::call_be_mission_int_get_mission_prereq(c, missions, id)?;
     let prereq = v0_64(c);
     if prereq == NO_SCRIPT {
         let func = read_mission_part(c, this, |m| m.mission_script_code[MS_FUNC_PASS]);
         if func != 0 {
             let man = read_process(c, this, |p| p.manager);
-            gcall(c, MAN_CALL_PROCESS_FUNC, [man, this, func])?;
+            call_wscript_man_call_process_func(c, man, this, func)?;
         }
     } else {
         let prereq = prereq as u32;
         let id = read_process(c, this, |p| p.process_id);
-        gcall(c, MC_SET_FLAG4, [missions, id, 0])?;
+        ssx3_game_be::beintmission::call_be_mission_int_set_mission_flag4(c, missions, id, 0)?;
         let func = read_mission_part(c, this, |m| m.mission_script_code[MS_FUNC_PASS]);
         if func != 0 {
             let man = read_process(c, this, |p| p.manager);
-            gcall(c, MAN_CALL_PROCESS_FUNC, [man, this, func])?;
+            call_wscript_man_call_process_func(c, man, this, func)?;
         }
-        gcall(c, MC_QUERY_FLAG0, [missions, prereq])?;
+        ssx3_game_be::beintmission::call_be_mission_int_get_mission_flag0(c, missions, prereq)?;
         if v0_64(c) != 0 {
-            gcall(c, MC_SET_FLAG0, [missions, prereq, 0])?;
-            gcall(c, MC_SET_FLAG1, [missions, prereq, 1])?;
-            gcall(c, MC_SET_FLAG4, [missions, prereq, 1])?;
+            ssx3_game_be::beintmission::call_be_mission_int_set_mission_flag0(
+                c, missions, prereq, 0,
+            )?;
+            ssx3_game_be::beintmission::call_be_mission_int_set_mission_flag1(
+                c, missions, prereq, 1,
+            )?;
+            ssx3_game_be::beintmission::call_be_mission_int_set_mission_flag4(
+                c, missions, prereq, 1,
+            )?;
         }
     }
     let man = read_process(c, this, |p| p.manager);
-    gcall(c, MAN_RUN_MISSION_SETUP, [man])?;
+    crate::wscriptprocess::call_man_run_mission_setup_scripts(c, man)?;
     let man = read_process(c, this, |p| p.manager);
-    gcall(c, MAN_DEACTIVATE_MISSION, [man, this])?;
+    call_wscript_man_deactivate_mission(c, man, this)?;
     let game = game_object(c);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_RESET, [replay])?;
+    ssx3_game_replay::frameptr::call_reset(c, replay)?;
     let game = game_object(c);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_ADVANCE_FROM_STATE10, [replay])?;
+    ssx3_game_replay::frameptr::call_advance_from_state10(c, replay)?;
     Ok(())
 }
 
@@ -3361,20 +3462,20 @@ pub fn wscript_mission_v19(c: &mut Cpu, this: u32) -> R<()> {
     let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
     let missions = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
     let id = read_process(c, this, |p| p.process_id);
-    gcall(c, MC_QUERY_FLAG2, [missions, id])?;
+    ssx3_game_be::beintmission::call_be_mission_int_get_mission_flag2(c, missions, id)?;
     if v0_64(c) == 0 {
         let id = read_process(c, this, |p| p.process_id);
-        gcall(c, MC_SET_FLAG2, [missions, id, 1])?;
+        ssx3_game_be::beintmission::call_be_mission_int_set_mission_flag2(c, missions, id, 1)?;
     }
     let func = read_mission_part(c, this, |m| m.mission_script_code[MS_FUNC_COMPLETE]);
     if func != 0 {
         let man = read_process(c, this, |p| p.manager);
-        gcall(c, MAN_CALL_PROCESS_FUNC, [man, this, func])?;
+        call_wscript_man_call_process_func(c, man, this, func)?;
     } else {
         gvcall(c, this, WP_VTABLE, MS_SLOT_STEP, &[])?;
     }
     if read_process(c, this, |p| p.state) as u32 == STATE_UPDATE {
-        gcall(c, PROCESS_TERMINATE, [this])?;
+        call_wscript_process_terminate(c, this)?;
     }
     Ok(())
 }
@@ -3385,7 +3486,7 @@ pub fn wscript_mission_v20(c: &mut Cpu, this: u32) -> R<()> {
     let func = read_mission_part(c, this, |m| m.mission_script_code[MS_FUNC_RESTART]);
     if func != 0 {
         let man = read_process(c, this, |p| p.manager);
-        gcall(c, MAN_CALL_PROCESS_FUNC, [man, this, func])?;
+        call_wscript_man_call_process_func(c, man, this, func)?;
     }
     Ok(())
 }
@@ -4088,7 +4189,7 @@ pub fn call_wscript_process_terminate(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_process_terminate)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -4123,7 +4224,7 @@ pub fn call_wscript_man_create_process_2(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_create_process_2)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -4159,7 +4260,7 @@ pub fn call_wscript_man_start_process(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_start_process)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -4192,7 +4293,7 @@ pub fn call_wscript_man_activate_process(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_activate_process)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -4225,7 +4326,7 @@ pub fn call_wscript_man_call_func(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_call_func)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -4260,7 +4361,7 @@ pub fn call_wscript_man_mission_command(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_mission_command)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -4297,7 +4398,7 @@ pub fn call_wscript_man_call_process_func(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_call_process_func)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -4332,7 +4433,7 @@ pub fn call_wscript_man_call_task_func(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_call_task_func)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -4365,7 +4466,7 @@ pub fn call_wscript_process_list_ctor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_process_list_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -4398,7 +4499,7 @@ pub fn call_w_script_process_list_dtor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_w_script_process_list_dtor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -4431,7 +4532,7 @@ pub fn call_wscript_process_list_delete_by_section(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_process_list_delete_by_section)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -4463,7 +4564,7 @@ pub fn call_wscript_process_list_delete_all(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_process_list_delete_all)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -4495,7 +4596,7 @@ pub fn call_wscript_process_list_pop_front(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_process_list_pop_front)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -4528,7 +4629,7 @@ pub fn call_wscript_process_list_push_front(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_process_list_push_front)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -4561,7 +4662,7 @@ pub fn call_wscript_man_is_process_active(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_is_process_active)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -4593,7 +4694,7 @@ pub fn call_wscript_man_reset_collect_set(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_reset_collect_set)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -4624,7 +4725,7 @@ pub fn call_wscript_man_cmd_queue_ctor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_cmd_queue_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -4656,7 +4757,7 @@ pub fn call_wscript_man_reset_command_queue(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_wscript_man_reset_command_queue)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -4673,6 +4774,810 @@ pub fn call_wscript_man_reset_command_queue(
         let ra = c.g[RA][0];
         let r = wscript_man_reset_command_queue(c, x0);
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PlaybackMan_Stop called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_playback_man_stop(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0026cdf8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_playback_man_stop)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = playback_man_stop(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_StopProcess called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_stop_process(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00309798;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_stop_process)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_stop_process(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_PostTriggerEvent called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_post_trigger_event(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003097e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_post_trigger_event)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        wscript_man_post_trigger_event(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_DeactivateProcess called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_deactivate_process(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00309aa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_deactivate_process)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_deactivate_process(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_DeactivateMission called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_deactivate_mission(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00309b00;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_deactivate_mission)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_deactivate_mission(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_CallTableFunction called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_call_table_function(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00309e50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_call_table_function)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_call_table_function(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_Shutdown called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_shutdown(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00309f18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_shutdown)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_shutdown(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_HasObjScript1 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_has_obj_script1(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030a270;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_has_obj_script1)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_has_obj_script1(c, x0, x1);
+        done(c, ra, r.map(u32::from));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_RunObjScript1 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_run_obj_script1(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030a298;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_run_obj_script1)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_run_obj_script1(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_ProcessCommand called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_process_command(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030a728;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_process_command)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_process_command(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_GetCurrentMission called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_get_current_mission(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030aeb8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_get_current_mission)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_get_current_mission(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptProcessList_Count called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_process_list_count(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030b228;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_process_list_count)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = wscript_process_list_count(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptProcessList_PushBack called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_process_list_push_back(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030b270;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_process_list_push_back)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        wscript_process_list_push_back(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptProcessList_Remove called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_process_list_remove(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030b2d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_process_list_remove)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = wscript_process_list_remove(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptProcessList_FindById called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_process_list_find_by_id(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030b320;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_process_list_find_by_id)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = wscript_process_list_find_by_id(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptProcessList_FindMissionById called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_process_list_find_mission_by_id(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030b388;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_process_list_find_mission_by_id)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_process_list_find_mission_by_id(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptProcessList_Contains called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_process_list_contains(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030b428;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_process_list_contains)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = wscript_process_list_contains(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_LoadProcessList called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscriptman_load_process_list(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030bee8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscriptman_load_process_list)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscriptman_load_process_list(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_CollectSetMarkItem called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_collect_set_mark_item(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030c3e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_collect_set_mark_item)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_collect_set_mark_item(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_CollectSetSave called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_collect_set_save(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030c6c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_collect_set_save)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_collect_set_save(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_CollectSetLoad called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_collect_set_load(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030c700;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_collect_set_load)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_collect_set_load(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_EventQueuePush called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_event_queue_push(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030c7c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_event_queue_push)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        wscript_man_event_queue_push(c, x0, x1, x2, x3);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_StaticInit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_static_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0030c8d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_static_init)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        wscript_man_static_init(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// DeadNode_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_dead_node_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003506d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_dead_node_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = dead_node_ctor(c, x0, x1);
+        done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

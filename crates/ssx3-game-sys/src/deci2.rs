@@ -154,7 +154,7 @@ pub fn call_sce_deci2_open_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(sce_deci2_open_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -186,7 +186,7 @@ pub fn call_sce_deci2_req_send_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(sce_deci2_req_send_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -213,7 +213,7 @@ pub fn call_sce_deci2_poll_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(sce_deci2_poll_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -245,7 +245,7 @@ pub fn call_sce_deci2_ex_recv_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(sce_deci2_ex_recv_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -278,7 +278,7 @@ pub fn call_sce_deci2_ex_send_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(sce_deci2_ex_send_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -306,7 +306,7 @@ pub fn call_deci2_kputs_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::c
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(deci2_kputs_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

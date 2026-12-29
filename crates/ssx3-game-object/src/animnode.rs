@@ -60,8 +60,6 @@ const MOD_OBJ_CTOR: u32 = 0x0035_5280;
 const FLOATING_ALLOC_BOUND_BOX: u32 = 0x0034_eeb8;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const MOD_OBJ_CTOR_2: u32 = 0x0035_52d8;
-const MOD_OBJ_V42: u32 = 0x0035_6ae0;
-const ANIM_COMPUTE_NODE_VELOCITIES: u32 = 0x0034_e798;
 const INTERSECT_INFO_EVAL_DERIVATIVE: u32 = 0x0035_1660;
 const MATH_SIN_COS: u32 = 0x0031_be50;
 
@@ -435,13 +433,13 @@ pub fn anim_object_get_node_position(
 /// for a body bound to a bone, add the bone's velocity (position delta plus angular x lever arm)
 /// and angular velocity to the body.
 pub fn anim_object_v42(c: &mut Cpu, this: u32, body: u32) -> R<()> {
-    gcall(c, MOD_OBJ_V42, [this.wrapping_add(AO_BASE), body])?;
+    crate::movenode::call_mod_obj_v42(c, this.wrapping_add(AO_BASE), body)?;
     let bone = c.lw(body.wrapping_add(BODY_BONE));
     if (bone as i64) < 0 {
         return Ok(());
     }
     if read_anim_node(c, this, |a| a.mesh_velocity_dirty) != 0 {
-        gcall(c, ANIM_COMPUTE_NODE_VELOCITIES, [this])?;
+        call_anim_object_compute_node_velocities(c, this)?;
     }
     let anim = c.lw(body.wrapping_add(BODY_ANIM));
     let p = q_to_v4(anim_object_node_position_value(c, this, anim, bone)?);
@@ -726,6 +724,39 @@ fn a_floating_ctor_2(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AnimObject_ComputeNodeVelocities called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_anim_object_compute_node_velocities(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0034e798;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_anim_object_compute_node_velocities)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = x0;
+        let r = anim_object_compute_node_velocities(c, this);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0034_ebe0,

@@ -38,6 +38,7 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const MEMSET: u32 = 0x0041_6210;
+#[cfg(test)]
 const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
@@ -245,7 +246,7 @@ pub fn audio_play_sound(c: &mut Cpu, handle: u32, bank: u32, sound: u32) -> R<()
     push_play_record(c, monitor)?;
     store_id_array(c, handle, |a| a.bank_sys_bank, bank);
     store_id_array(c, handle, |a| a.bank_sys_patch, sound);
-    let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [handle])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, handle)?;
     Ok(())
 }
 
@@ -269,7 +270,7 @@ pub fn audio_play_sound_volume(
     let monitor = audio_vbase(c, handle, SsxAudio::BANK_SYS_VBASE);
     set_volume(c, monitor, volume);
 
-    let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [handle])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, handle)?;
     Ok(())
 }
 

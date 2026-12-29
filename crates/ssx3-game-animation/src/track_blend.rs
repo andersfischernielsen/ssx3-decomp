@@ -22,7 +22,7 @@ pub fn call_get_layer_anim_id(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(get_layer_anim_id)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -56,7 +56,7 @@ pub fn call_set_track_anim(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(set_track_anim)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -91,7 +91,7 @@ pub fn call_get_track_blend_weight(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(get_track_blend_weight)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

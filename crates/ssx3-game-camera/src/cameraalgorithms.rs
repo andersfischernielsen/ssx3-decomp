@@ -48,18 +48,8 @@ type R<T> = Result<T, Unwound>;
 
 /// `EA_MemAllocNamed(size, name, flags, 0)`.
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `CameraTriggerMan_ResetActive(man)`, `CameraTriggerMan_UpdateTriggersMask2(man)`.
-const TRIGGER_RESET_ACTIVE: u32 = 0x0016_c968;
-const TRIGGER_UPDATE_MASK2: u32 = 0x0016_d1b8;
-/// `ChaseCamController_ResetToDefault(chase)`.
-const CHASE_RESET_TO_DEFAULT: u32 = 0x0016_2170;
 /// `ChaseCamController_PushAlgorithm(ctrl, algo, float blend)`.
 const CHASE_PUSH_ALGORITHM: u32 = 0x0016_1e58;
-/// `CameraLineBoundObj_GetWorldStart(Vec3* out, bound)`, `..._GetWorldEnd(out, bound)`.
-const LINE_BOUND_START: u32 = 0x0017_0240;
-const LINE_BOUND_END: u32 = 0x0017_07b0;
-/// `CameraBoundObj_GetWorldPoint(Vec3* out, bound, int index)`.
-const BOUND_WORLD_POINT: u32 = 0x0017_0d20;
 
 // The algorithm constructors: `ctor(mem, ...)` returns the object.
 const CTOR_DEFAULT_3: u32 = 0x0017_6d68;
@@ -70,8 +60,6 @@ const CTOR_MID_RIGHT: u32 = 0x0016_89c8;
 const CTOR_MID_LEFT: u32 = 0x0016_8cd8;
 const CTOR_MANUAL: u32 = 0x0016_0438;
 const CTOR_LAZY: u32 = 0x0016_82b8;
-/// `DirectionChaseAlgorithm(mem, direction)`.
-const CTOR_DIRECTION: u32 = 0x0017_74c0;
 const CTOR_LOOK_BACK: u32 = 0x0016_8650;
 const CTOR_MATRIX: u32 = 0x0016_0760;
 /// `RelativeChaseAlgorithm(mem)`, the angle in `f12`.
@@ -79,9 +67,6 @@ const CTOR_RELATIVE: u32 = 0x0016_0b70;
 const CTOR_SPOKE: u32 = 0x0017_7e50;
 /// `PostRaceChaseAlgorithm(mem, target)`.
 const CTOR_POST_RACE: u32 = 0x0017_89e8;
-const CTOR_BOUNDED: u32 = 0x0017_4190;
-/// `SuperpipeChaseAlgorithm(mem, line_start*, line_end*)`.
-const CTOR_SUPERPIPE: u32 = 0x0017_8520;
 /// `SplineCameraAlgorithm(mem, p0*, p1*, p2*, p3*, float, float, float, float)`: the four
 /// floats in `f12`..`f15`, the fourth point in `t0`.
 const CTOR_SPLINE: u32 = 0x0016_1060;
@@ -200,14 +185,14 @@ pub fn game_camera_set_collision_flag4a4(c: &mut Cpu) {
 /// slot's chase controller goes to its defaults and is snapped, its follow state is cleared
 /// and (first slot only) its collision flag is set.
 pub fn game_camera_reset_all(c: &mut Cpu) -> R<()> {
-    gcall(c, TRIGGER_RESET_ACTIVE, [TRIGGER_MAN])?;
-    gcall(c, TRIGGER_UPDATE_MASK2, [TRIGGER_MAN])?;
+    crate::triggeralgorithms::call_camera_trigger_man_reset_active(c, TRIGGER_MAN)?;
+    crate::cameratriggerman_4::call_camera_trigger_man_update_triggers_mask2(c, TRIGGER_MAN)?;
     let man = camera_manager(c);
     // The resets and snaps never touch the view manager: each slot is read once.
     let (count, cameras) = read_view_man(c, man, |v| (v.num_players as i32, v.cameras));
     let cam = cameras[0];
     let chase = camera_chase(c, cam);
-    gcall(c, CHASE_RESET_TO_DEFAULT, [chase])?;
+    crate::camera::call_chase_cam_reset_to_default(c, chase)?;
     let chase = camera_chase(c, cam);
     snap_chase(c, chase)?;
     c.object::<GameCamera>(cam).last_ground_move = 0;
@@ -217,7 +202,7 @@ pub fn game_camera_reset_all(c: &mut Cpu) -> R<()> {
     }
     let cam = cameras[1];
     let chase = camera_chase(c, cam);
-    gcall(c, CHASE_RESET_TO_DEFAULT, [chase])?;
+    crate::camera::call_chase_cam_reset_to_default(c, chase)?;
     let chase = camera_chase(c, cam);
     snap_chase(c, chase)?;
     c.object::<GameCamera>(cam).last_ground_move = 0;
@@ -262,7 +247,7 @@ fn build_direction(c: &mut Cpu, dir: u32) -> R<u32> {
         0x4c30, 0x4c08, 0x4be0, 0x4bb8, 0x4b90, 0x4b68, 0x4b40, 0x4b18,
     ];
     let mem = alloc_block(c, 0x3a0, BACK[dir as usize])?;
-    gcall(c, CTOR_DIRECTION, [mem, dir])
+    crate::cameratriggerfactory_4::call_direction_ne_chase_camera_algorithm_ctor(c, mem, dir)
 }
 
 /// `RelativeChaseAlgorithm(mem)` with the angle already in `f12`, then the kind is stored in
@@ -303,14 +288,19 @@ fn build_superpipe_or_bounded(c: &mut Cpu, ctx: u32) -> R<u32> {
             let mem = alloc_block(c, 0x3b0, 0x4db0)?;
             // The line's start and end points, filled and read through pointers: lent memory.
             return lend(c, 0x20, |c, buf| -> R<u32> {
-                gcall(c, LINE_BOUND_START, [buf, bound])?;
-                gcall(c, LINE_BOUND_END, [buf + 0x10, bound])?;
-                gcall(c, CTOR_SUPERPIPE, [mem, buf, buf + 0x10])
+                crate::cameratriggerman_3::call_camera_line_bound_world_start(c, buf, bound)?;
+                crate::cameratriggerman_3::call_camera_line_bound_world_end(c, buf + 0x10, bound)?;
+                crate::cameratriggerfactory_5::call_superpipe_chase_camera_algorithm_ctor(
+                    c,
+                    mem,
+                    buf,
+                    buf + 0x10,
+                )
             });
         }
     }
     let mem = alloc_block(c, 0x90, 0x4d88)?;
-    let algo = gcall(c, CTOR_BOUNDED, [mem])?;
+    let algo = crate::cameratriggerfactory::call_bounded_camera_algorithm_ctor(c, mem)?;
     wr32(c, algo + BOUNDED_CTX, ctx);
     Ok(algo)
 }
@@ -323,7 +313,12 @@ fn build_spline(c: &mut Cpu, ctx: u32) -> R<u32> {
     // The four points, filled and read through pointers: lent guest memory.
     lend(c, 0x40, |c, buf| -> R<u32> {
         for i in 0..4 {
-            gcall(c, BOUND_WORLD_POINT, [buf + 0x10 * i, bound, i])?;
+            crate::cameratriggerman_4::call_camera_bound_obj_get_world_point(
+                c,
+                buf + 0x10 * i,
+                bound,
+                i,
+            )?;
         }
         c.f[15] = rd32(c, ctx + CTX_SPLINE_F15);
         c.f[12] = rd32(c, ctx + CTX_SPLINE_F12);
@@ -439,6 +434,35 @@ fn a_chase_cam_controller_set_algorithm(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// GameCamera_ResetAll called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_game_camera_reset_all(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015db58;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_game_camera_reset_all)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = game_camera_reset_all(c);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0015_dac0,

@@ -34,8 +34,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `operator delete(this, flags)`.
 const DELETE: u32 = 0x0031_7e50;
 /// `UStr_SprintfAsciiFmt_2(buf, fmt, a2, a3, t0)`.
@@ -328,7 +326,7 @@ pub fn date_add_days(
 /// `cPS2ConsoleConfig* cPS2ConsoleConfig_Create()` (0x2c7440): allocate the configuration and
 /// construct it; the constructor's answer.
 pub fn config_create(c: &mut Cpu) -> R<u32> {
-    let mem = gcall(c, ALLOC_NAMED, [CONFIG_SIZE, CONFIG_TAG])?;
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, CONFIG_SIZE, CONFIG_TAG, 0, 0)?;
     call_config_ctor(c, mem)
 }
 
@@ -511,7 +509,7 @@ pub fn call_days_in_month(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_days_in_month)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -541,7 +539,7 @@ pub fn call_config_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::cal
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_config_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

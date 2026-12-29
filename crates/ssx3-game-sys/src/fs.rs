@@ -84,7 +84,6 @@ const SIF_ADD_CMD_HANDLER: u32 = 0x0042_6020;
 const SIF_INIT_RPC: u32 = 0x0042_6408;
 const SIF_BIND_RPC: u32 = 0x0042_6b48;
 const SIF_CALL_RPC: u32 = 0x0042_6d18;
-const MEMCPY: u32 = 0x0041_605c;
 const DINTR: u32 = 0x0042_c078;
 const EINTR: u32 = 0x0042_c0c0;
 const FS_INIT: u32 = 0x0042_7a90;
@@ -633,7 +632,7 @@ pub fn sce_ioctl2(
     if data == 0 {
         sw(c, CMD + 0x41c, 0);
     } else {
-        gcall(c, MEMCPY, [CMD + 0x14, data, len])?;
+        ssx3_game_lib::memory::call_memcpy_a(c, CMD + 0x14, data, len)?;
     }
     let iop_fd = lw(c, slot);
     sw(c, CMD + 0xc, iop_fd);
@@ -906,7 +905,7 @@ pub fn sce_fs_rcv_intr_handler(c: &mut Cpu, packet: u32) -> R<()> {
     let dst = lw(c, rb + 8);
     let size = lw(c, rb + 0xc);
     if sema >= 0 {
-        gcall(c, MEMCPY, [dst, rb + 0x10, size])?;
+        ssx3_game_lib::memory::call_memcpy_a(c, dst, rb + 0x10, size)?;
     }
     match request {
         // A read's unaligned head and tail: {headLen, tailLen, headDst, tailDst, head[64],
@@ -942,7 +941,7 @@ pub fn sce_fs_rcv_intr_handler(c: &mut Cpu, packet: u32) -> R<()> {
         23 | 25 | 26 => {
             let to = lw(c, rb + 0x14);
             let len = lw(c, rb + 0x18).min(BUF);
-            gcall(c, MEMCPY, [to, rb + 0x1c, len])?;
+            ssx3_game_lib::memory::call_memcpy_a(c, to, rb + 0x1c, len)?;
         }
         _ => {}
     }
@@ -1169,7 +1168,7 @@ pub fn call_sce_open(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sce_open)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -1200,7 +1199,7 @@ pub fn call_sce_close(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call:
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sce_close)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1235,7 +1234,7 @@ pub fn call_sce_lseek(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sce_lseek)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -1271,7 +1270,7 @@ pub fn call_sce_read(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sce_read)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -1307,7 +1306,7 @@ pub fn call_sce_write(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sce_write)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -1342,7 +1341,7 @@ pub fn call_sce_fs_path_cmd(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sce_fs_path_cmd)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

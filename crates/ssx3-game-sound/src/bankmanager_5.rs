@@ -46,11 +46,8 @@ type R<T> = Result<T, Unwound>;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
-const MEMSET: u32 = 0x0041_6210;
-
 const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const SSX_AUDIO_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const SSX_AUDIO_SELECT_RANDOM_SONG: u32 = 0x0028_d488;
 const SSX_AUDIO_START_NEXT_SONG: u32 = 0x0028_df18;
 const SSX_AUDIO_FIND_RIDER: u32 = 0x0028_5d98;
 
@@ -420,7 +417,7 @@ pub fn ssx_audio_system_play_song_segment_callback(c: &mut Cpu, this: u32, cue: 
     let zero = mon
         .wrapping_add(MON_CALLBACK)
         .wrapping_add(i.wrapping_shl(3));
-    c.lend_at(&[zero], |c| gcall(c, MEMSET, [zero, 0, 8]))?;
+    c.lend_at(&[zero], |c| ssx3_game_libc::mem::call_memset(c, zero, 0, 8))?;
     let i = opts_inst(c, man);
     let p = bm(c, man, |a| a.opts_ptr);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0);
@@ -761,7 +758,7 @@ pub fn ssxaudio_start_next_song(c: &mut Cpu, this: u32, quiet: u64) -> R<u32> {
     let target = rd(c, vt.wrapping_add(CTRL_MUSIC_SLOT4_FUNC));
     let adj = music.wrapping_add(delta);
     gcall(c, target, [adj, MUSIC_EVENT_NEXT_SONG])?;
-    gcall(c, SSX_AUDIO_SELECT_RANDOM_SONG, [this])?;
+    crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, this)?;
     let stream = rd(c, this.wrapping_add(AUDIO_MUSIC_PART));
     let banker = rd(c, stream);
     let mon = banker.wrapping_add(BM_MON);
@@ -928,7 +925,7 @@ pub fn call_ssxaudio_clear_music_trigger(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ssxaudio_clear_music_trigger)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -963,7 +960,7 @@ pub fn call_ssxaudio_get_music_trigger(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ssxaudio_get_music_trigger)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -995,7 +992,7 @@ pub fn call_ssx_audio_system_reset_music_state(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ssx_audio_system_reset_music_state)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1011,6 +1008,89 @@ pub fn call_ssx_audio_system_reset_music_state(
     (|c: &mut Cpu| {
         ssx_audio_system_reset_music_state(c, x0);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SndBankMan_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snd_bank_man_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028bb10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snd_bank_man_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = snd_bank_man_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_StartMusicTrigger called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssxaudio_start_music_trigger(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028d630;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssxaudio_start_music_trigger)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64,
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r =
+            ssxaudio_start_music_trigger(c, x0, ssx3_ee_rt::cpu::sx(x1), ssx3_ee_rt::cpu::sx(x2));
+        done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

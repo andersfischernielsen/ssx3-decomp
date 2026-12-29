@@ -18,7 +18,7 @@
 //! services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -29,15 +29,6 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `void* EA_MemSet(void* dst, int value, unsigned size)`.
-const MEMSET: u32 = 0x003e_6448;
-/// `int InputBinding_EvalBool(InputBinding*, int id)`.
-const EVAL_BOOL: u32 = 0x0032_0c48;
-/// `float InputBinding_EvalFloat(InputBinding*, int id)` (the result in `f0`).
-const EVAL_FLOAT: u32 = 0x0032_0bf0;
-/// `int ReplayCache_Update(ReplayCache*, Input*)`: records or plays back the input.
-const REPLAY_CACHE_UPDATE: u32 = 0x0026_d178;
 
 // --- Guest struct offsets. ----------------------------------------------------------------------
 
@@ -71,13 +62,13 @@ fn put_field(c: &mut Cpu, at: u32, bits: u32, shift: u32, v: u32) {
 /// `InputBinding_EvalBool(player->binding, id)`.
 fn eval_bool(c: &mut Cpu, player: u32, id: u32) -> R<u32> {
     let binding = read_player_fields(c, player.wrapping_add(OWN_FIELDS), |p| p.input);
-    gcall(c, EVAL_BOOL, [binding, id])
+    ssx3_game_fe::menu_input_async_support::call_binding_bool_adapter(c, binding, id)
 }
 
 /// `InputBinding_EvalFloat(player->binding, id)`: the stick value (the callee's `f0`).
 fn eval_float(c: &mut Cpu, player: u32, id: u32) -> R<FpuF32> {
     let binding = read_player_fields(c, player.wrapping_add(OWN_FIELDS), |p| p.input);
-    gcall(c, EVAL_FLOAT, [binding, id])?;
+    ssx3_game_camera::camera::call_input_binding_eval_float(c, binding, id)?;
     Ok(FpuF32(c.f[0]))
 }
 
@@ -126,7 +117,7 @@ fn dead_zone(v: FpuF32) -> u32 {
 /// `(int)(value * 31)`) that the rider's current substate uses into it; the replay cache
 /// (`player+0xdf8`), if any, then records or plays back the record.
 pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
-    gcall(c, MEMSET, [input, 0, 8])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, input, 0, 8)?;
     let rider = vbase(c, player.wrapping_add(P_RIDER));
     let substate = crate::rider_accessors::call_get_sub_state(c, rider)?;
     let second = input.wrapping_add(4);
@@ -240,7 +231,7 @@ pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
     // Let the replay cache record or play back the input.
     let replay = read_player_fields(c, player.wrapping_add(OWN_FIELDS), |p| p.replay_cache);
     if replay != 0 {
-        gcall(c, REPLAY_CACHE_UPDATE, [replay, input])?;
+        ssx3_game_replay::playbackman::call_cache_update(c, replay, input)?;
     }
     Ok(())
 }

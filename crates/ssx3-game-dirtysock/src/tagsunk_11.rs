@@ -412,7 +412,7 @@ pub fn call_c_usb_keyboard_dtor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_c_usb_keyboard_dtor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

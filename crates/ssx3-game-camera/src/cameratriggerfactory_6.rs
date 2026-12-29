@@ -41,11 +41,7 @@ type V4 = [VuF32; 4];
 
 /// `Rider_getMotionState(rider)`: the rider's motion state.
 const RIDER_GET_MOTION_STATE: u32 = 0x0011_fe98;
-/// The chase-camera update passes.
-const UPDATE_HANDPLANT_FADE: u32 = 0x0016_2998;
 const UPDATE_AIR_TRANSITIONS: u32 = 0x0016_2a20;
-const SET_LOOK_AT_FROM_RIDER: u32 = 0x0016_2b80;
-const UPDATE_CHASE_HEADING: u32 = 0x0016_2c78;
 const APPLY_3_3010: u32 = 0x0016_3010;
 const APPLY_3_3270: u32 = 0x0016_3270;
 const APPLY_3_33B0: u32 = 0x0016_33b0;
@@ -59,7 +55,6 @@ const APPLY_3_43A8: u32 = 0x0016_43a8;
 /// `Serialize_ReadU32_2(reader, dst)`, `EA_MemAllocNamed(size, name, flags, 0)` and the four
 /// action readers.
 const READ_U32_2: u32 = 0x002d_2558;
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const READ_ACTION_TYPE0: u32 = 0x0017_15a0;
 const READ_ACTION_TYPE1: u32 = 0x0017_14e8;
 const READ_ACTION_TYPE2: u32 = 0x0017_15f8;
@@ -402,11 +397,11 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         );
         gcall(c, 0x0016_2568, [this, info])?;
 
-        gcall(c, UPDATE_HANDPLANT_FADE, [this, info])?;
+        crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
         let f21 = lit(c, 0x6100);
         gcall(c, UPDATE_AIR_TRANSITIONS, [this, info])?;
-        gcall(c, SET_LOOK_AT_FROM_RIDER, [this, info])?;
-        gcall(c, UPDATE_CHASE_HEADING, [this, info])?;
+        crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
+        crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
 
         setf!(
             c,
@@ -535,7 +530,7 @@ fn copy_bytes(c: &mut Cpu, dst: u32, src: u32, len: u32) {
 
 /// Allocate an action object of `size` bytes with `name`, returning the whole 64-bit pointer.
 fn alloc_action(c: &mut Cpu, size: u32, name: u32) -> R<u64> {
-    gcall(c, MEM_ALLOC_NAMED, [size, name, 0, 0])?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, size, name, 0, 0)?;
     Ok(c.g[V0][0])
 }
 

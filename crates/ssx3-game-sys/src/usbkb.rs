@@ -1099,7 +1099,7 @@ pub fn call_get_info(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_get_info)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1128,7 +1128,7 @@ pub fn call_sync(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::c
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sync)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1157,7 +1157,7 @@ pub fn call_reset_key_buf(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::c
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_reset_key_buf)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1189,7 +1189,7 @@ pub fn call_key_buf_push(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_key_buf_push)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1221,7 +1221,7 @@ pub fn call_key_buf_pop(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_key_buf_pop)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1255,7 +1255,7 @@ pub fn call_cnv_raw_code(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cnv_raw_code)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -1291,7 +1291,7 @@ pub fn call_cnv_keypad_code(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cnv_keypad_code)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

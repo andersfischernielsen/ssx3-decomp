@@ -30,8 +30,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `EA_MemAllocNamed(size, name, flags, alignment)` (0x0031_7d70).
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `memset(dst, value, len)` (0x0041_6210).
-const MEMSET: u32 = 0x0041_6210;
 
 // --- HUFF_about globals and record fields. -----------------------------------------------------
 
@@ -379,7 +377,7 @@ pub fn huff_about(c: &mut Cpu) -> R<u32> {
     if ptr == 0 {
         return Ok(0);
     }
-    gcall(c, MEMSET, [ptr, 0, HUFF_ABOUT_RECORD])?;
+    ssx3_game_libc::mem::call_memset(c, ptr, 0, HUFF_ABOUT_RECORD)?;
 
     let flags = (c.lw(ptr.wrapping_add(ABOUT_FLAGS)) as u32 | HUFF_ABOUT_FLAG_BITS) & 0xffff_ffef;
     c.sw(ptr.wrapping_add(ABOUT_SIZE), HUFF_ABOUT_SIZE as u64);
@@ -490,7 +488,7 @@ pub fn call_huff_get_big_endian(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_huff_get_big_endian)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -527,7 +525,7 @@ pub fn call_libc_qsort(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_libc_qsort)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }

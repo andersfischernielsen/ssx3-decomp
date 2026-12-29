@@ -51,9 +51,6 @@ type V4 = [VuF32; 4];
 
 /// `void RiderBase_RecordCheatCodeInput(RiderBase*, int code)`.
 const RECORD_CHEAT_CODE_INPUT: u32 = 0x002f_6ac8;
-/// `void Rider_SetMainState(Rider*, int)`, `void Rider_SetSubState(Rider*, int)`.
-const SET_MAIN_STATE: u32 = 0x0011_fe78;
-const SET_SUB_STATE: u32 = 0x0011_fec8;
 /// `bool OverlapList_FindNearestRail(OverlapList*, vec4* probe, RailHit* out, int mask)`, the
 /// search radius in `f12`.
 const FIND_NEAREST_RAIL: u32 = 0x0033_4680;
@@ -368,7 +365,7 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
         }
 
         // Start the handplant.
-        gcall(c, SET_SUB_STATE, [r, SUB_STATE_HANDPLANT_START])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, r, SUB_STATE_HANDPLANT_START)?;
         c.f[12] = factor.0;
         let ai = read_rider(c, r, |x| x.rider_handler);
         let state = ai.wrapping_add(HANDPLANT_MOTION);
@@ -379,8 +376,8 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
         let sub = ai.wrapping_add(HANDPLANT_CONTROL);
         c.f[12] = factor.0;
         c.lend_at(&[sub], |c| gcall(c, HANDPLANT_SUB_INIT, [sub, out, flag]))?;
-        gcall(c, SET_SUB_STATE, [r, SUB_STATE_HANDPLANT])?;
-        gcall(c, SET_MAIN_STATE, [r, MAIN_STATE_HANDPLANT])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, r, SUB_STATE_HANDPLANT)?;
+        crate::rider_main_state::call_rider_set_main_state(c, r, MAIN_STATE_HANDPLANT)?;
         Ok(1)
     })
 }
@@ -684,7 +681,7 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
         let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
         gcall(c, SPEECH_RIDER_BUMP, [audio, me, played])?;
     }
-    gcall(c, SET_SUB_STATE, [me, SUB_STATE_BUMP_AFTER])?;
+    crate::rider_main_state::call_rider_set_sub_state(c, me, SUB_STATE_BUMP_AFTER)?;
     Ok(())
 }
 
@@ -710,7 +707,7 @@ pub fn call_rider_play_bump_anim(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_play_bump_anim)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }

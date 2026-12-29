@@ -46,14 +46,11 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SND_SPU_MEM_SET_BASE: u32 = 0x003b_5b20;
 const SND_SHUTDOWN: u32 = 0x003b_5320;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const PS2_SOUND_MANAGER_CTOR: u32 = 0x002a_8c20;
 const MEMSET: u32 = 0x0041_6210;
-const BANK_MONITOR_FIND_INSTANCE: u32 = 0x002a_d550;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 const BANK_MONITOR_STOP_BY_BANK: u32 = 0x002a_d650;
 const SSX_AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
@@ -405,7 +402,7 @@ pub fn ps2_sound_manager_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 /// `void PS2SoundManager_Shutdown(PS2SoundManager* self)` (0x2a8f50): reset the SPU base with
 /// `-1`, shut the driver down and free the owned buffer.
 pub fn ps2_sound_manager_shutdown(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, SND_SPU_MEM_SET_BASE, [0xffff_ffff, 0xffff_ffff])?;
+    ssx3_game_sys::snd_dsp::call_spu_mem_set_base(c, 0xffff_ffff, 0xffff_ffff)?;
     gcall(c, SND_SHUTDOWN, [0xffff_ffff, 0xffff_ffff])?;
     let buf = read_ps2_sound_manager(c, this, |m| m.sound_heap);
     if buf != 0 {
@@ -418,7 +415,7 @@ pub fn ps2_sound_manager_shutdown(c: &mut Cpu, this: u32) -> R<()> {
 /// `void* PS2SoundManager_Create()` (0x2a8fa0): allocate the 0x320-byte manager named `0x483168`
 /// and construct it.
 pub fn ps2_sound_manager_create(c: &mut Cpu) -> R<u64> {
-    let ptr = gcall(c, EA_MEM_ALLOC_NAMED, [0x320, 0x0048_3168, 0, 0])?;
+    let ptr = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x320, 0x0048_3168, 0, 0)?;
     // Typed from its allocation on: the constructor writes the typed fields.
     if ptr as u32 != 0 {
         c.object::<Ps2SoundManager>(ptr as u32);
@@ -457,7 +454,7 @@ pub fn ps2_sound_manager_set_spu_mem_base(c: &mut Cpu, this: u32, index: u32) ->
             )
         }),
     };
-    gcall(c, SND_SPU_MEM_SET_BASE, [base, flag])?;
+    ssx3_game_sys::snd_dsp::call_spu_mem_set_base(c, base, flag)?;
     Ok(())
 }
 
@@ -465,7 +462,7 @@ pub fn ps2_sound_manager_set_spu_mem_base(c: &mut Cpu, this: u32, index: u32) ->
 /// value at `+0x30c` with `-1`, then clear the pending flag at `+0x31c`.
 pub fn ps2_sound_manager_v07(c: &mut Cpu, this: u32) -> R<()> {
     let base = read_ps2_sound_manager(c, this, |m| m.main_mem_high_addr as u32);
-    gcall(c, SND_SPU_MEM_SET_BASE, [0xffff_ffff, base])?;
+    ssx3_game_sys::snd_dsp::call_spu_mem_set_base(c, 0xffff_ffff, base)?;
     with_ps2_sound_manager(c, this, |m| m.mem_load_limited = 0);
     Ok(())
 }
@@ -529,7 +526,7 @@ pub fn ps2_sound_manager_free_spu_block(c: &mut Cpu, this: u32, e: u32) -> R<()>
     }
     if read_ps2_sound_manager(c, this, |m| m.mem_load_limited) == 0 {
         let base = read_ps2_sound_manager(c, this, |m| m.main_mem_high_addr as u32);
-        gcall(c, SND_SPU_MEM_SET_BASE, [0xffff_ffff, base])?;
+        ssx3_game_sys::snd_dsp::call_spu_mem_set_base(c, 0xffff_ffff, base)?;
     }
     Ok(())
 }
@@ -645,7 +642,8 @@ pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
                 let audio = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
                 let sys = vbase(c, audio);
                 let bm = sys.wrapping_add(AUDIO_BANK_MONITOR);
-                let _ = gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 1])?;
+                let _ =
+                    crate::bank_lookup::call_bank_monitor_find_instance(c, bm, handle as u32, 1)?;
                 if c.g[V0][0] == 0 {
                     alive = false;
                 }
@@ -883,6 +881,70 @@ void_adapter!(
 );
 
 /// The replacements of this unit: (address, adapter, name).
+/// MIDIBanks_PushPlayParams called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_midi_banks_push_play_params(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a8450;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_midi_banks_push_play_params)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = midi_banks_push_play_params(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PS2SoundManager_Create called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ps2_sound_manager_create(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a8fa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ps2_sound_manager_create)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ps2_sound_manager_create(c);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002a_8450,

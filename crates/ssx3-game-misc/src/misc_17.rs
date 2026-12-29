@@ -44,8 +44,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `MEM_copy` / `EA_MemCopy` (`0x003e6574`).
-const MEM_COPY: u32 = 0x003e_6574;
 /// `sceSifBindRpc` (`0x00426b48`).
 const BIND_RPC: u32 = 0x0042_6b48;
 /// `scePadGetModVersion` (`0x00400740`).
@@ -67,11 +65,6 @@ const TRUNCDFSF2: u32 = 0x0041_27a8;
 const COPYSIGNF: u32 = 0x0040_fb58;
 /// `__cmpdf2` (`0x00412500`).
 const CMPDF2: u32 = 0x0041_2500;
-/// `strcmp` (`0x004165a8`), `strlen` (`0x00416810`), `decode_sleb128` (`0x00413b80`) and
-/// `decode_uleb128` (`0x00413b38`, folded below).
-const STRCMP: u32 = 0x0041_65a8;
-const STRLEN: u32 = 0x0041_6810;
-const DECODE_SLEB128: u32 = 0x0041_3b80;
 #[cfg(test)]
 const DECODE_ULEB128: u32 = 0x0041_3b38;
 
@@ -232,7 +225,7 @@ pub fn dma_chain_split_at_ref_tags(
             1 => {
                 let size = qwc.wrapping_shl(4);
                 src = src.wrapping_add(0x10);
-                gcall(c, MEM_COPY, [dst, src, size])?;
+                ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, size)?;
                 count = sx((count as u32).wrapping_add(qwc));
                 dst = dst.wrapping_add(size);
                 src = src.wrapping_add(size);
@@ -277,7 +270,7 @@ pub fn dma_chain_split_at_ref_tags(
                     c.sd(hdr, v0);
                 }
                 let size = qwc.wrapping_add(1).wrapping_shl(4);
-                gcall(c, MEM_COPY, [dst, src, size])?;
+                ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, size)?;
                 return Ok(sx(qwc.wrapping_shl(4)));
             }
             _ => {
@@ -871,10 +864,10 @@ pub fn extract_cie_info(c: &mut Cpu, cie: u32, info: u32) -> R<u64> {
     let aug = cie.wrapping_sub(offset).wrapping_add(0xd);
     c.sw(info, aug as u64);
 
-    let r1 = gcall(c, STRCMP, [aug, CIE_AUG_EMPTY])?;
+    let r1 = ssx3_game_libc::mem::call_strcmp(c, aug, CIE_AUG_EMPTY)?;
     if r1 != 0 {
         let aug_now = c.lw(info) as u32;
-        let r2 = gcall(c, STRCMP, [aug_now, CIE_AUG_EH])?;
+        let r2 = ssx3_game_libc::mem::call_strcmp(c, aug_now, CIE_AUG_EH)?;
         if r2 != 0 {
             let aug_now = c.lw(info) as u32;
             if (c.lb(aug_now) as i32) != 0x7a {
@@ -884,10 +877,10 @@ pub fn extract_cie_info(c: &mut Cpu, cie: u32, info: u32) -> R<u64> {
     }
 
     let aug_ptr = c.lw(info) as u32;
-    let len = gcall(c, STRLEN, [aug_ptr])?;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, aug_ptr)?;
     let s2 = aug_ptr.wrapping_add(len);
     let mut p = s2.wrapping_add(1);
-    let r3 = gcall(c, STRCMP, [aug_ptr, CIE_AUG_EH])?;
+    let r3 = ssx3_game_libc::mem::call_strcmp(c, aug_ptr, CIE_AUG_EH)?;
     if r3 != 0 {
         c.sw(info.wrapping_add(4), 0);
     } else {
@@ -897,7 +890,7 @@ pub fn extract_cie_info(c: &mut Cpu, cie: u32, info: u32) -> R<u64> {
     }
     let (f8, next) = decode_uleb128_value(c, p);
     c.sw(info.wrapping_add(8), f8 as u64);
-    let next2 = gcall(c, DECODE_SLEB128, [next, info.wrapping_add(0xc)])?;
+    let next2 = ssx3_game_sys::eh::call_decode_sleb128_a(c, next, info.wrapping_add(0xc))?;
     let mut p = next2;
     let aug_now = c.lw(info) as u32;
     let f10 = c.lbu(p) as u32;

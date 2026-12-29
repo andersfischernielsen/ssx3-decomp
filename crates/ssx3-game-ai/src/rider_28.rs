@@ -60,10 +60,13 @@ const RIDER_BASE_LOAD_STATE: u32 = 0x0011_1d98;
 /// `void cReplay_eventReset(void* replay, int key)` (`Replay_OnRiderReset`).
 const REPLAY_ON_RIDER_RESET: u32 = 0x0027_0970;
 /// `void cRiderMetrix_evReset(void* metrix, int mode)`.
+#[cfg(test)]
 const METRIX_ON_RIDER_RESET: u32 = 0x0011_9368;
 /// `void cRider_setMotionState(cRider*, int)` (`Rider_SetMainState`).
+#[cfg(test)]
 const RIDER_SET_MAIN_STATE: u32 = 0x0011_fe78;
 /// `void cRider_setControlState(cRider*, int)` (`Rider_SetSubState`).
+#[cfg(test)]
 const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 /// `int cRider_getMotionState(cRider*)` (`Rider_GetMainState`).
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
@@ -73,13 +76,17 @@ const RIDER_GET_SUB_STATE: u32 = 0x0011_fee8;
 /// (`Rider_Place`).
 const RIDER_PLACE: u32 = 0x0011_d660;
 /// `void cRider_cancelRiderTransitions(cRider*)` (`Rider_StopTransition`).
+#[cfg(test)]
 const RIDER_STOP_TRANSITION: u32 = 0x0012_5038;
 /// `void cRiderHandler_resetRiderFX(void*)` (`RiderBase_ResetFX`).
+#[cfg(test)]
 const RIDER_BASE_RESET_FX: u32 = 0x0011_1890;
 /// `void cAttachedEmitterFX_clearDisableSnowTrailSpray(void*)` (`AttachedEmitterFX_Reset`).
+#[cfg(test)]
 const EMITTER_FX_RESET: u32 = 0x002f_1a00;
 /// `float cRiderMetrix_evFinishRace(void* metrix)` (`RiderMetrix_OnRaceFinished`; the result
 /// is not used).
+#[cfg(test)]
 const METRIX_FINISH_RACE: u32 = 0x0011_93e0;
 /// `void cGameModeMan_raceFinish(void* self, int riderIndex, tRiderStats* stats)`
 /// (`GameModeMan_OnRiderFinished`).
@@ -98,12 +105,14 @@ const SPIN_IS_UBER_HELD: u32 = 0x0013_5f30;
 /// `int cRiderAnimBase_getCurrentAnimCategory(void* anim, int layer)`.
 const ANIM_CURRENT_CATEGORY: u32 = 0x0031_1ae8;
 /// `cAnimSequence* cRiderAnimBase_getCurrentAnimSequence(void* anim, int layer)`.
+#[cfg(test)]
 const ANIM_CURRENT_SEQUENCE: u32 = 0x0031_1b20;
 /// `int tEventFlags_isSet1(void* flags, int event)`.
 const EVENT_FLAGS_IS_SET: u32 = 0x0014_46a0;
 /// `void* GetSSXActorHeader(void* entity)` (`ScriptRider_GetParams`).
 const GET_SCRIPT_PARAMS: u32 = 0x0027_c958;
 /// `float* cPathSys_getStartpoint(void* paths, int type, int id)` (`PathData_FindMarker`).
+#[cfg(test)]
 const PATH_GET_START_POINT: u32 = 0x0026_b5e0;
 /// `cWorldLine::cWorldLine(this, lo, hi, float /*f12*/, int precision)` (`CollSegment_ctor`).
 const WORLD_LINE_CTOR: u32 = 0x0032_e100;
@@ -317,7 +326,7 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
     }
 
     let metrix = read_rider(c, r, |x| x.metrix);
-    gcall(c, METRIX_FINISH_RACE, [metrix])?;
+    crate::ridermetrix_3::call_on_race_finished(c, metrix)?;
 
     let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
     let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
@@ -435,13 +444,13 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
                 return Ok(0);
             }
             let anim = read_rider(c, r, |x| x.rider_anim);
-            let seq = gcall(c, ANIM_CURRENT_SEQUENCE, [anim, 1])?;
+            let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, 1)?;
             let flags = seq.wrapping_add(SEQ_EVENT_FLAGS);
             if gcall64(c, EVENT_FLAGS_IS_SET, [flags, 0])? == 0 {
                 return Ok(0);
             }
             let anim = read_rider(c, r, |x| x.rider_anim);
-            let seq = gcall(c, ANIM_CURRENT_SEQUENCE, [anim, 1])?;
+            let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, 1)?;
             let flags = seq.wrapping_add(SEQ_EVENT_FLAGS);
             Ok((gcall64(c, EVENT_FLAGS_IS_SET, [flags, 1])? == 0) as u32)
         }
@@ -500,10 +509,10 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
     let dir = mat_mul(rows, k);
 
     let metrix = read_rider(c, r, |x| x.metrix);
-    gcall(c, METRIX_ON_RIDER_RESET, [metrix, 1])?;
-    gcall(c, RIDER_SET_MAIN_STATE, [r, 0])?;
-    gcall(c, RIDER_SET_SUB_STATE, [r, 0])?;
-    gcall(c, RIDER_STOP_TRANSITION, [r])?;
+    crate::ridermetrix_3::call_on_rider_reset(c, metrix, 1)?;
+    crate::rider_main_state::call_rider_set_main_state(c, r, 0)?;
+    crate::rider_main_state::call_rider_set_sub_state(c, r, 0)?;
+    crate::rider_12::call_rider_stop_transition(c, r)?;
 
     // The camera controller of the first entry hears the AI index. The old body read the
     // vtables and the controller before the first call and the second slot's function
@@ -544,9 +553,9 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
     let velocity = floats(vscale(front, speed));
     with_rider(c, r, |x| x.velocity = velocity);
     let fx = read_rider(c, r, |x| x.rider_handler);
-    gcall(c, RIDER_BASE_RESET_FX, [fx])?;
+    crate::computer_3::call_rider_base_reset_fx(c, fx)?;
     let emitter = read_rider(c, r, |x| x.attached_emitter_fx);
-    gcall(c, EMITTER_FX_RESET, [emitter])?;
+    ssx3_game_visualfx::attachedemitterfx::call_attached_emitter_fx_reset(c, emitter)?;
     Ok(())
 }
 
@@ -569,7 +578,7 @@ const RB_RAY: u32 = 0xa0;
 
 /// The path system's start point `(type, id)` as the position quadword `(x, y, z, 1.0)`.
 fn start_point(c: &mut Cpu, kind: u32, id: u32) -> R<V4> {
-    let p = gcall(c, PATH_GET_START_POINT, [PATHS, kind, id])?;
+    let p = ssx3_game_path::pathsys::call_find_marker(c, PATHS, kind, id)?;
     let x = rd32(c, p.wrapping_add(SP_X));
     let y = rd32(c, p.wrapping_add(SP_Y));
     let z = rd32(c, p.wrapping_add(SP_Z));
@@ -676,7 +685,7 @@ pub fn call_rider_on_finish_race(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_on_finish_race)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

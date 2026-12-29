@@ -24,7 +24,7 @@
 //! is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -49,7 +49,6 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 const EAC_GET_UNPACKED_SIZE: u32 = 0x003b_4818;
-const MEM_COPY: u32 = 0x003e_6574;
 
 // --- Guest data and named offsets. -------------------------------------------------------------
 
@@ -807,7 +806,7 @@ pub fn dma_chain_patch_ref_tags(
                 let size = qwc.wrapping_shl(4);
                 src = src.wrapping_add(0x10);
                 let old_dst = dst;
-                gcall(c, MEM_COPY, [old_dst, src, size])?;
+                ssx3_game_libc::mem::call_ea_mem_copy(c, old_dst, src, size)?;
                 count = count.wrapping_add(qwc);
                 dst = dst.wrapping_add(size);
                 src = src.wrapping_add(size);
@@ -847,7 +846,7 @@ pub fn dma_chain_patch_ref_tags(
             6 => {
                 // RET: copy (qwc + 1) qwords and finish.
                 let size = qwc.wrapping_add(1).wrapping_shl(4);
-                gcall(c, MEM_COPY, [dst, src, size])?;
+                ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, size)?;
                 src = src.wrapping_add(0x10);
                 let rest = qwc.wrapping_shl(4);
                 dst = dst.wrapping_add(0x10).wrapping_add(rest);

@@ -67,10 +67,6 @@ type V4 = [VuF32; 4];
 
 /// `CamController_SetAlgorithm(controller, algorithm, 0)`.
 const SET_ALGORITHM: u32 = 0x0015_cf28;
-/// `ChaseCamController_ResetState(controller)`.
-const RESET_STATE: u32 = 0x0016_2138;
-/// `CamController_ClearAlgorithms(controller)`.
-const CLEAR_ALGORITHMS: u32 = 0x0015_cd60;
 /// `Default_3ChaseCameraAlgorithm_dtor(algorithm, 2)`.
 const DEFAULT3_DTOR: u32 = 0x0017_6da8;
 /// `operator delete(p)`.
@@ -89,11 +85,6 @@ const MATH_SIN: u32 = 0x0031_bf60;
 /// `Nash_FindClosestContact(world, seg, hit, ignore)` (the contact's fraction in `f0`).
 const SEGMENT_CTOR: u32 = 0x0032_e100;
 const FIND_CLOSEST_CONTACT: u32 = 0x0033_6850;
-/// `ChaseCamController_IsScriptCameraActive(controller)`.
-const IS_SCRIPT_ACTIVE: u32 = 0x0015_d020;
-/// `cCSICubicSpline_Init(spline, 0xd)`, `_AddPoint(spline)` (`f12`, `f13`), `_Evaluate(spline)`
-/// (`f12` in, `f0` out).
-const SPLINE_INIT: u32 = 0x0031_d700;
 const SPLINE_ADD_POINT: u32 = 0x0031_d7e0;
 const SPLINE_EVALUATE: u32 = 0x0031_dee0;
 /// `ChaseCameraAlgorithm_CheckDistanceReset(algorithm)`.
@@ -391,11 +382,11 @@ pub fn game_camera_reset_all_chase_controllers(c: &mut Cpu) -> R<()> {
     }
     let first = view_camera(c, cameras, 0);
     let controller = cam_word(c, first, |g| g.chase_controller);
-    gcall(c, RESET_STATE, [controller])?;
+    crate::camera_fields::call_reset_state(c, controller)?;
     if (read_view_man(c, cameras, |v| v.num_players) as i32) >= 2 {
         let second = view_camera(c, cameras, 1);
         let controller = cam_word(c, second, |g| g.chase_controller);
-        gcall(c, RESET_STATE, [controller])?;
+        crate::camera_fields::call_reset_state(c, controller)?;
     }
     Ok(())
 }
@@ -408,7 +399,7 @@ pub fn game_camera_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + CAM_VTABLE, CAM_VTABLE_DESTROYING);
     for i in 0..3 {
         let controller = cam_controllers(c, this)[i];
-        gcall(c, CLEAR_ALGORITHMS, [controller])?;
+        crate::cameracontroller::call_cam_controller_clear_algorithms(c, controller)?;
     }
     for i in 0..3 {
         let controller = cam_controllers(c, this)[i];
@@ -416,7 +407,11 @@ pub fn game_camera_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             gvcall(c, controller, 0x14, 1, &[3])?;
         }
     }
-    gcall(c, DEFAULT3_DTOR, [this + CAM_DEFAULT3, 2])?;
+    crate::cameratriggerfactory_7::call_default_3_chase_camera_algorithm_dtor(
+        c,
+        this + CAM_DEFAULT3,
+        2,
+    )?;
     wr32(c, this + CAM_VTABLE, CAM_VTABLE_BASE);
     if flags & 1 != 0 {
         gcall(c, BUILTIN_DELETE, [this])?;
@@ -566,7 +561,7 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     let controller = cam_word(c, cam, |g| g.chase_controller);
     set_cam_eye(c, cam, eye);
     c.object::<GameCamera>(cam).last_ground_move = (lift * keep).0;
-    let active = gcall(c, IS_SCRIPT_ACTIVE, [controller])?;
+    let active = crate::chase_controller::call_is_script_camera_active(c, controller)?;
     if active == 0 {
         let g = c.object::<GameCamera>(cam);
         g.using_safe_position = 0;
@@ -859,7 +854,7 @@ pub fn camera_wobble_get_offset(c: &mut Cpu, out: u32, this: u32, a: FpuF32, b: 
 
 /// `cCSICubicSpline_Init(spline, 0xd)`.
 fn spline_init(c: &mut Cpu, spline: u32) -> R<()> {
-    gcall(c, SPLINE_INIT, [spline, 0xd])?;
+    ssx3_game_bx::cubicspline_3::call_c_csi_cubic_spline_init(c, spline, 0xd)?;
     Ok(())
 }
 
@@ -1443,21 +1438,10 @@ fn a_camera_wobble_get_offset(c: &mut Cpu) {
 // --- List n6-camera-camera-2: the chase algorithms' constructors and rider resets, the relative
 // chase update, and the chase controller. ---------------------------------------------------------
 
-/// The chase controller's base constructor `CamController_ctor(this, a1)` and destructor
-/// `CamController_dtor(this, flags)`.
-const CAM_CONTROLLER_CTOR: u32 = 0x0015_cba0;
-const CAM_CONTROLLER_DTOR: u32 = 0x0015_cc10;
-/// `ChaseCamController_InitState(this, index)`.
-const CHASE_INIT_STATE: u32 = 0x0016_1950;
-/// `ChaseCameraAlgorithm_ResetForRider(this, id)` / `_InitFromRider(this, f12, f13)`.
-const ALGORITHM_RESET_FOR_RIDER: u32 = 0x0016_6c60;
 const ALGORITHM_INIT_FROM_RIDER: u32 = 0x0016_6550;
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info)` (f12..f19 tuning) and the base destructor
 /// `ChaseCameraAlgorithm_dtor(this, flags)`.
 const GATHER_RIDER_STATE: u32 = 0x0016_2568;
-const CHASE_ALGORITHM_DTOR: u32 = 0x0016_2458;
-/// The spline segment destructor `(p, 2)` of `SplineCameraAlgorithm_dtor`.
-const SPLINE_SEGMENT_DTOR: u32 = 0x0031_d618;
 /// `ChaseCamController_SetAlgorithmImmediate(this, algorithm, a2)` and
 /// `ChaseCamController_SetAlgorithm(this, algorithm, a2)` (blend step in `f12`).
 const SET_ALGORITHM_IMMEDIATE: u32 = 0x0015_d050;
@@ -1466,7 +1450,6 @@ const CHASE_SET_ALGORITHM: u32 = 0x0015_d078;
 const SET_COLLISION_FLAG: u32 = 0x0015_dac0;
 /// `AlgorithmList_Push(list, algorithm, 1)` (weight in `f12`) and `AlgorithmList_Clear(list)`.
 const LIST_PUSH: u32 = 0x0015_c988;
-const LIST_CLEAR: u32 = 0x0015_cb08;
 /// `Rider_GetMainState(rider)`.
 const RIDER_MAIN_STATE: u32 = 0x0011_fe98;
 
@@ -1549,7 +1532,7 @@ fn chase_reset_for_rider(c: &mut Cpu, this: u32, id: u32, relative: bool) -> R<(
     if !rider_matches(c, this, id)? {
         return Ok(());
     }
-    gcall(c, ALGORITHM_RESET_FOR_RIDER, [this, id])?;
+    call_chase_camera_algorithm_reset_for_rider(c, this, id)?;
     c.f[12] = 0x42c8_0000;
     c.f[13] = 0x42c8_0000;
     gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
@@ -1574,7 +1557,7 @@ pub fn spline_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u32) 
     if !rider_matches(c, this, id)? {
         return Ok(());
     }
-    gcall(c, ALGORITHM_RESET_FOR_RIDER, [this, id])?;
+    call_chase_camera_algorithm_reset_for_rider(c, this, id)?;
     gvcall(c, this, 0x10, 5, &NO_ARGS)?;
     Ok(())
 }
@@ -1584,9 +1567,9 @@ pub fn spline_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u32) 
 pub fn spline_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + 0x10, 0x0045_b968);
     for off in [0x3a8, 0x39c, 0x390] {
-        gcall(c, SPLINE_SEGMENT_DTOR, [this + off, 2])?;
+        ssx3_game_bx::cubicspline_7::call_ccsi_cubic_spline_dtor(c, this + off, 2)?;
     }
-    gcall(c, CHASE_ALGORITHM_DTOR, [this, flags])?;
+    call_chase_camera_algorithm_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -1727,12 +1710,12 @@ pub fn chase_cam_controller_init_state(c: &mut Cpu, this: u32, index: u32) {
 /// constructor with `a2`, no object, count 2, enable 1, the vtable `D_0045B908` and
 /// `InitState(this, a1)`. Returns `this`.
 pub fn chase_cam_controller_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32) -> R<u32> {
-    gcall(c, CAM_CONTROLLER_CTOR, [this, a2])?;
+    crate::cameracontroller::call_cam_controller_ctor(c, this, a2)?;
     wr32(c, this + CC_TARGET, 0);
     wr32(c, this + CC_VTABLE, CC_VTABLE_CHASE);
     wr32(c, this, 2);
     wr32(c, this + 4, 1);
-    gcall(c, CHASE_INIT_STATE, [this, a1])?;
+    call_chase_cam_controller_init_state(c, this, a1)?;
     Ok(this)
 }
 
@@ -1742,7 +1725,7 @@ pub fn chase_cam_controller_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + CC_VTABLE, CC_VTABLE_CHASE);
     let object = rd32(c, this + CC_TARGET);
     gcall(c, BUILTIN_DELETE, [object])?;
-    gcall(c, CAM_CONTROLLER_DTOR, [this, flags])?;
+    crate::cameracontroller::call_cam_controller_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -1772,7 +1755,7 @@ pub fn chase_cam_controller_push_algorithm(
     wr32(c, this + CC_BLEND_WEIGHT, blend);
     if rd32(c, list + 4) != 0 {
         if weight.eq_s(FpuF32::ONE) {
-            gcall(c, LIST_CLEAR, [list])?;
+            crate::cameraalgolist::call_algorithm_list_clear(c, list)?;
         }
         let list = rd32(c, this + CC_LIST);
         c.f[12] = weight.0;
@@ -1852,7 +1835,7 @@ pub fn chase_cam_controller_clear_override(c: &mut Cpu, this: u32) -> R<()> {
 /// `void ChaseCamController_ResetToDefault(this)` (0x162170): reset the state and select the
 /// default algorithm (`+0x24`) at once.
 pub fn chase_cam_reset_to_default(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, RESET_STATE, [this])?;
+    crate::camera_fields::call_reset_state(c, this)?;
     let default = rd32(c, this + CC_DEFAULT);
     gcall(c, SET_ALGORITHM_IMMEDIATE, [this, default, 0])?;
     Ok(())
@@ -2299,7 +2282,7 @@ fn chase_reset_for_rider_300(c: &mut Cpu, this: u32, id: u32, f12_off: u32) -> R
     if !rider_matches(c, this, id)? {
         return Ok(());
     }
-    gcall(c, ALGORITHM_RESET_FOR_RIDER, [this, id])?;
+    call_chase_camera_algorithm_reset_for_rider(c, this, id)?;
     c.f[12] = lit(c, f12_off).0;
     c.f[13] = 0x4396_0000;
     gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
@@ -2455,17 +2438,7 @@ fn a_mid_right_chase_camera_algorithm_get_tuning(c: &mut Cpu) {
 /// `EA_MemAllocNamed(size, name, 0, 0)`, the controllers' constructors.
 const CAMERA_BASE_CTOR: u32 = 0x0015_d698;
 const DEFAULT3_CTOR: u32 = 0x0017_6d68;
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const MANUAL_CONTROLLER_CTOR: u32 = 0x0015_cd80;
-const CHASE_CONTROLLER_CTOR: u32 = 0x0016_19a8;
-const SCRIPT_CONTROLLER_CTOR: u32 = 0x0016_8fe8;
-/// `ManualCamController_SelectAlgorithm`, `ChaseCamController_SetTarget`,
-/// `ChaseCamController_SetOverrideAlgorithm(controller, id, 0)` (weight in `f12`),
-/// `RiderCameraAlgorithm_SetTarget(algorithm, target)`, `GameCamera_ResetDefaultChase(camera)`.
-const MANUAL_SELECT_ALGORITHM: u32 = 0x0015_cf80;
-const CHASE_SET_TARGET_AT: u32 = 0x0016_1a60;
 const CHASE_SET_OVERRIDE: u32 = 0x0016_2060;
-const RIDER_ALGORITHM_SET_TARGET: u32 = 0x0016_2310;
 const CAMERA_RESET_DEFAULT_CHASE: u32 = 0x0015_e030;
 /// `cWorldCache_StreamerGetViewClearance(cache, view, out, out_clearance)`.
 const STREAMER_VIEW_CLEARANCE: u32 = 0x003a_96e0;
@@ -2474,18 +2447,11 @@ const STREAMER_VIEW_CLEARANCE: u32 = 0x003a_96e0;
 const COMPUTE_ANGLES: u32 = 0x0016_6640;
 const BUILD_OUTPUT_VIEW: u32 = 0x0016_6f90;
 const GET_VIEW: u32 = 0x0016_73a0;
-/// `InputMap_EvalFloat(map, code, a1)`.
-const INPUT_MAP_EVAL_FLOAT: u32 = 0x0032_0fa8;
-/// `GameCamera_AvoidCollision(camera)`, `GameCamera_UpdateShake(camera)`,
-/// `WorldPainter_UpdateView(view, x, y, z)` (floats in `f12..f14`) and
-/// `WorldPainter_GetCamera08(view)` (the float result in `f0`).
-const AVOID_COLLISION: u32 = 0x0015_ee00;
 const UPDATE_SHAKE: u32 = 0x0015_e460;
 const WORLD_PAINTER_UPDATE_VIEW: u32 = 0x002e_d490;
 const WORLD_PAINTER_GET_CAMERA: u32 = 0x002e_e3b8;
 /// `Math_SinCos(angle, &sin, &cos)` (angle in `f12`) and `Mat4_ToPosQuat(out, matrix)`.
 const SINCOS: u32 = 0x0031_be50;
-const MAT4_TO_POS_QUAT: u32 = 0x0031_b748;
 /// The identity-like base matrix (`0x4ff1a0`), the pitch axis (`0x4ff150`) and the view matrix
 /// the camera's orientation is multiplied into (`0x4c53a0`).
 const ROT_BASE: u32 = 0x004f_f1a0;
@@ -2499,7 +2465,7 @@ const CA_SPLINE_C: u32 = 0x334;
 /// value in `f12` goes on to the callee). Returns the callee's `f0`.
 pub fn input_binding_eval_float(c: &mut Cpu, this: u32, a1: u32) -> R<FpuF32> {
     let (code, map) = read_input(c, this, |i| (i.pad, i.map));
-    gcall(c, INPUT_MAP_EVAL_FLOAT, [map, code, a1])?;
+    ssx3_game_input::inputmap::call_eval_float(c, map, code, a1)?;
     Ok(FpuF32(c.f[0]))
 }
 
@@ -2548,7 +2514,7 @@ pub fn chase_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> 
         CA_LAND_SPLINE_B,
         CA_LAND_SPLINE_A,
     ] {
-        gcall(c, SPLINE_SEGMENT_DTOR, [this + off, 2])?;
+        ssx3_game_bx::cubicspline_7::call_ccsi_cubic_spline_dtor(c, this + off, 2)?;
     }
     wr32(c, this + 0x10, 0x0045_bde0);
     if flags & 1 != 0 {
@@ -2561,7 +2527,7 @@ pub fn chase_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> 
 /// vtable `D_0045BAD0`, then the base destructor with the same flags.
 pub fn manual_chase_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + 0x10, 0x0045_bad0);
-    gcall(c, CHASE_ALGORITHM_DTOR, [this, flags])?;
+    call_chase_camera_algorithm_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -2717,17 +2683,20 @@ pub fn game_camera_ctor(c: &mut Cpu, this: u32, a1: u32) -> R<u32> {
     wr32(c, this + CAM_VTABLE, CAM_VTABLE_DESTROYING);
     // The register-level constructors below get the camera's address.
     c.release_object(this);
-    gcall(c, DEFAULT3_CTOR, [this + CAM_DEFAULT3])?;
-    let object = gcall(c, MEM_ALLOC_NAMED, [0x20, 0x0045_b748, 0, 0])?;
-    let manual = gcall(c, MANUAL_CONTROLLER_CTOR, [object, this])?;
+    crate::cameratriggerfactory_4::call_default_3_chase_camera_algorithm_ctor(
+        c,
+        this + CAM_DEFAULT3,
+    )?;
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x20, 0x0045_b748, 0, 0)?;
+    let manual = crate::cameracontroller::call_manual_cam_controller_ctor(c, object, this)?;
     c.object::<GameCamera>(this).manual_controller = manual;
     c.release_object(this);
-    let object = gcall(c, MEM_ALLOC_NAMED, [0x44, 0x0045_b760, 0, 0])?;
-    let chase = gcall(c, CHASE_CONTROLLER_CTOR, [object, a1, this])?;
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x44, 0x0045_b760, 0, 0)?;
+    let chase = call_chase_cam_controller_ctor(c, object, a1, this)?;
     c.object::<GameCamera>(this).chase_controller = chase;
     c.release_object(this);
-    let object = gcall(c, MEM_ALLOC_NAMED, [0x20, 0x0045_b778, 0, 0])?;
-    let script = gcall(c, SCRIPT_CONTROLLER_CTOR, [object, a1, this])?;
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x20, 0x0045_b778, 0, 0)?;
+    let script = crate::scriptcontroller::call_script_cam_controller_ctor(c, object, a1, this)?;
     let up = lanes(c.bus.read128(WORLD_UP));
     let axis = lanes(c.bus.read128(MANUAL_AXIS));
     let g = c.object::<GameCamera>(this);
@@ -2778,12 +2747,12 @@ pub fn game_camera_init(
     let viewport = rd32(c, app + 0xb0);
     wr32(c, manual + 0xc, viewport);
     let [manual, _, _] = cam_controllers(c, this);
-    gcall(c, MANUAL_SELECT_ALGORITHM, [manual, 0x51])?;
+    call_manual_cam_controller_select_algorithm(c, manual, 0x51)?;
     let app = rd32(c, SSX_APP);
     let [_, chase, _] = cam_controllers(c, this);
     let viewport = rd32(c, app.wrapping_add(slot) + 0xb0);
     wr32(c, chase + 0xc, viewport);
-    let target = gcall(c, MEM_ALLOC_NAMED, [8, 0x0045_b790, 0, 0])?;
+    let target = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 8, 0x0045_b790, 0, 0)?;
     wr32(c, target, 0x0045_b7a8);
     // The target is typed from here on (its rider; the vptr stays raw for the virtual calls).
     adopt_rider_camera_target(c, target);
@@ -2812,11 +2781,11 @@ pub fn game_camera_init(
         }
     };
     with_rider_camera_target(c, target, |t| t.rider = rider);
-    gcall(c, CHASE_SET_TARGET_AT, [chase, target])?;
+    call_chase_cam_controller_set_target(c, chase, target)?;
     c.f[12] = FpuF32::ONE.0;
     let [_, chase, _] = cam_controllers(c, this);
     gcall(c, CHASE_SET_OVERRIDE, [chase, 0x4c, 0])?;
-    gcall(c, RIDER_ALGORITHM_SET_TARGET, [this + CAM_DEFAULT3, target])?;
+    crate::camera_fields::call_set_target(c, this + CAM_DEFAULT3, target)?;
     // The default-chase reset reads and writes the camera in guest RAM.
     c.release_object(this);
     gcall(c, CAMERA_RESET_DEFAULT_CHASE, [this])?;
@@ -2935,7 +2904,7 @@ fn alg_out<const N: usize>(c: &mut Cpu, alg: u32, slot_off: u32) -> R<[V4; N]> {
 /// (lent guest memory).
 fn get_view_call(c: &mut Cpu, algorithm: u32) -> R<[V4; 2]> {
     lend(c, 0x20, |c, out| -> R<[V4; 2]> {
-        gcall(c, GET_VIEW, [out, algorithm])?;
+        crate::camera_fields::call_get_view(c, out, algorithm)?;
         Ok([rdq(c, out), rdq(c, out + 0x10)])
     })
 }
@@ -3023,7 +2992,7 @@ pub fn chase_camera_build_output_view(c: &mut Cpu, this: u32) -> R<()> {
         for (i, row) in m.iter().enumerate() {
             wrq(c, buf + 0x10 * i as u32, *row);
         }
-        gcall(c, MAT4_TO_POS_QUAT, [buf + 0x40, buf])?;
+        ssx3_game_bx::matrix_math::call_to_pos_quat(c, buf + 0x40, buf)?;
         Ok((rdq(c, buf + 0x40), rdq(c, buf + 0x50)))
     })?;
     // The quaternion goes out with its x, y and z negated.
@@ -3677,7 +3646,7 @@ pub fn game_camera_compute_view(c: &mut Cpu, this: u32) -> R<()> {
         if current == chase {
             let default = this + 0xc0;
             // The collision avoidance and the shake update read the typed camera.
-            gcall(c, AVOID_COLLISION, [this])?;
+            call_game_camera_avoid_collision(c, this)?;
             gcall(c, UPDATE_SHAKE, [this])?;
             gcall(c, COMPUTE_ANGLES, [default, 0])?;
             gcall(c, BUILD_OUTPUT_VIEW, [default])?;
@@ -3902,7 +3871,7 @@ pub fn call_manual_cam_controller_select_algorithm(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_manual_cam_controller_select_algorithm)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -3934,7 +3903,7 @@ pub fn call_manual_cam_algo_ctor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_manual_cam_algo_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -3966,7 +3935,7 @@ pub fn call_editor_cam_algo_ctor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_editor_cam_algo_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -3995,7 +3964,7 @@ pub fn call_camera_wobble_init(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_ba
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_camera_wobble_init)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -4016,6 +3985,366 @@ pub fn call_camera_wobble_init(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_ba
         let r = camera_wobble_init(c, x0);
         set_ret(c, r);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// GameCamera_AvoidCollision called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_game_camera_avoid_collision(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015ee00;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_game_camera_avoid_collision)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = game_camera_avoid_collision(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCamController_InitState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_cam_controller_init_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00161950;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_cam_controller_init_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        chase_cam_controller_init_state(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCamController_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_cam_controller_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001619a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_cam_controller_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = chase_cam_controller_ctor(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCamController_SetTarget called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_cam_controller_set_target(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00161a60;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_cam_controller_set_target)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = chase_cam_controller_set_target(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCamController_ResetToDefault called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_cam_reset_to_default(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00162170;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_cam_reset_to_default)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = chase_cam_reset_to_default(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderCameraAlgorithm_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_camera_algorithm_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001622b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_camera_algorithm_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_camera_algorithm_ctor(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCameraAlgorithm_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_camera_algorithm_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00162458;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_camera_algorithm_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = chase_camera_algorithm_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCameraAlgorithm_UpdateChaseHeading called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_camera_update_chase_heading(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00162c78;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_camera_update_chase_heading)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = chase_camera_update_chase_heading(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCameraAlgorithm_CheckDistanceReset_Wrapper called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_camera_check_distance_reset_wrapper(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00166530;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_camera_check_distance_reset_wrapper)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = chase_camera_check_distance_reset_wrapper(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ChaseCameraAlgorithm_ResetForRider called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_camera_algorithm_reset_for_rider(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00166c60;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_camera_algorithm_reset_for_rider)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = chase_camera_algorithm_reset_for_rider(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputBinding_EvalFloat called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_input_binding_eval_float(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00320bf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_input_binding_eval_float)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = input_binding_eval_float(c, x0, x1);
+        done_f(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

@@ -31,12 +31,8 @@ const PAGE_CTOR: u32 = 0x002c_aa58;
 const TITLE_ITEM_CTOR: u32 = 0x002c_d2a0;
 /// `cSpaceMenuItem_ctor(item, height)` (0x2cd350).
 const SPACER_ITEM_CTOR: u32 = 0x002c_d350;
-/// `cIntMenuItem_ctor(item, index, &gp[var], min, max, name)` (0x2cd8f8).
-const INT_ITEM_CTOR: u32 = 0x002c_d8f8;
 /// `cFloatMenuItem_ctor(item, index, &gp[var], name)` with bounds in `f12`/`f13` (0x2cdce8).
 const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
-/// `cSubMenuItem_ctor(item, name, extra)` (0x2cccc8).
-const SUBMENU_ITEM_CTOR: u32 = 0x002c_ccc8;
 /// `MenuSysPage_InsertItem(this, item, -1)` (0x2cbcc8).
 const PAGE_ADD_ITEM: u32 = 0x002c_bcc8;
 /// `MenuSysItem_dtor(item, flags)` (0x2ca280).
@@ -234,7 +230,7 @@ fn item_at(me: u32, off: u32) -> u32 {
 /// `cIntMenuItem(item, index, &gp[var], min, max, name)`.
 fn int_item(c: &mut Cpu, item: u32, index: u32, var: u32, min: u32, max: u32, name: u32) -> R<()> {
     let var = (c.g[GP][0] as u32).wrapping_add(var);
-    gcall(c, INT_ITEM_CTOR, [item, index, var, min, max, name])?;
+    ssx3_game_util::menu::call_int_item_ctor_3(c, item, index, var, min, max, name)?;
     Ok(())
 }
 
@@ -257,7 +253,7 @@ fn float_item(
 
 /// `cSubMenuItem_ctor(item, name, extra)`.
 fn submenu_item(c: &mut Cpu, item: u32, name: u32, extra: u32) -> R<()> {
-    gcall(c, SUBMENU_ITEM_CTOR, [item, name, extra])?;
+    ssx3_game_util::menu::call_submenu_item_ctor(c, item, name, extra)?;
     Ok(())
 }
 
@@ -468,8 +464,8 @@ pub fn visual_effects_main_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(VFX_VTBL), VFX_VTABLE_VALUE as u64);
-    gcall(c, TITLE_ITEM_CTOR, [item_at(me, VFX_TITLE), VFX_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [item_at(me, VFX_SPACE), SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, item_at(me, VFX_TITLE), VFX_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, item_at(me, VFX_SPACE), SPACER_HEIGHT)?;
 
     for &(off, name, extra) in &VFX_SUBMENUS {
         submenu_item(c, item_at(me, off), name, extra)?;

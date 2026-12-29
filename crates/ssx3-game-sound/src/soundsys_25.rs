@@ -44,20 +44,13 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const SSX_IS_PA_SPEECH_ON: u32 = 0x0029_f128;
-const SSX_IS_ARCADE_SPEECH_ON: u32 = 0x0029_f160;
-const SSX_GET_LANGUAGE_MASK: u32 = 0x0029_f198;
 const SSX_GET_BE_LIBRARY: u32 = 0x0028_b1e8;
 const SSX_IS_EVENT_MODE4: u32 = 0x002a_4040;
-const SSX_IS_TRACK_GROUP5: u32 = 0x002a_3f90;
-const SSX_IS_TRACKED_SOUND_PLAYING: u32 = 0x0029_5028;
-const SSX_SET_MUSIC_STATE: u32 = 0x0028_def0;
 const SSX_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const BE_GET_BE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const GET_TRACK_INFO: u32 = 0x0014_4bc0;
 const SPEECH_SET_EVENT_CONTEXT: u32 = 0x002b_1458;
-const SPCH_MAKE_ID: u32 = 0x003d_8008;
 const GET_SPEECH_CONTEXT_MASK: u32 = 0x002a_1bd8;
 const GET_SELECTED_SONG_SED_VALUE: u32 = 0x002b_4908;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
@@ -65,7 +58,6 @@ const EA_FILE_LOAD_FILE: u32 = 0x003e_1908;
 const SOUND_MANAGER_REF_CTOR: u32 = 0x002a_de88;
 const SND_BANK_MAN_CTOR: u32 = 0x0028_b9b8;
 const MIDI_BANKS_CTOR: u32 = 0x002a_8140;
-const CROWD_INIT_SAMPLE_LIST: u32 = 0x002a_4ba8;
 
 // --- Guest state and offsets. ----------------------------------------------------------------
 
@@ -134,7 +126,6 @@ fn call_full8(c: &mut Cpu, f: u32, args: [u64; 8]) -> R<u64> {
 
 const GET_RACE_MAN: u32 = 0x0028_b1d8;
 const GET_GRUNT_VOICE: u32 = 0x0029_f378;
-const SND_BANK_LOAD_BANK: u32 = 0x0028_bc58;
 
 /// The common path prefix (`.rodata` 0x482e88) of every grunt bank.
 const GRUNT_DIR: &[u8] = b"data/audio/";
@@ -176,7 +167,7 @@ fn load_grunt_slot(c: &mut Cpu, sys: u32, slot: u32, file: &[u8]) -> R<()> {
         c.sb(buf.wrapping_add(path.len() as u32), 0);
         let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
         let bank_man = vbase(c, holder);
-        let _ = gcall(c, SND_BANK_LOAD_BANK, [bank_man, slot, buf, 0])?;
+        let _ = crate::bankmanager_3::call_snd_bank_man_load_bank_2(c, bank_man, slot, buf, 0)?;
         Ok(())
     })
 }
@@ -280,7 +271,7 @@ pub fn ssx_audio_system_track_to_category(track: u64) -> u32 {
 /// sound is playing, set speech event context 0x20c0 on `this + 0x5560` and post
 /// `(SPCH_MakeId(1, 0, 0x20c0), 2, languageMask, 1)` through the gp hook.
 pub fn ssx_audio_system_pa_say_race_intro(c: &mut Cpu, this: u32) -> R<()> {
-    if gcall(c, SSX_IS_PA_SPEECH_ON, [this])? == 0 {
+    if crate::soundsys_2::call_audio_is_pa_speech_on(c, this)? == 0 {
         return Ok(());
     }
     if gcall(c, SSX_IS_EVENT_MODE4, [this])? != 0 {
@@ -302,7 +293,7 @@ pub fn ssx_audio_system_pa_say_race_intro(c: &mut Cpu, this: u32) -> R<()> {
     if mode >= 2 {
         return Ok(());
     }
-    if gcall(c, SSX_IS_TRACKED_SOUND_PLAYING, [this, 0, 0])? != 0 {
+    if crate::soundsys_9::call_ssx_audio_system_is_tracked_sound_playing(c, this, 0, 0)? != 0 {
         return Ok(());
     }
     c.f[12] = 0;
@@ -315,8 +306,8 @@ pub fn ssx_audio_system_pa_say_race_intro(c: &mut Cpu, this: u32) -> R<()> {
     {
         return Ok(());
     }
-    let language = gcall(c, SSX_GET_LANGUAGE_MASK, [this])?;
-    let id = gcall(c, SPCH_MAKE_ID, [1, 0, 0x20c0])?;
+    let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
+    let id = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, 0x20c0)?;
     let hook = rd32(c, gpv.wrapping_add(GP_SPEECH_POST));
     gcall(c, hook, [id, 2, language, 1])?;
     Ok(())
@@ -327,7 +318,7 @@ pub fn ssx_audio_system_pa_say_race_intro(c: &mut Cpu, this: u32) -> R<()> {
 /// to `GetSpeechContextMask(this, track, -1)` and post the line with the language and context
 /// masks (`argc = 2`).
 pub fn ssx_audio_system_pa_say_20bb(c: &mut Cpu, this: u32) -> R<()> {
-    if gcall(c, SSX_IS_PA_SPEECH_ON, [this])? == 0 {
+    if crate::soundsys_2::call_audio_is_pa_speech_on(c, this)? == 0 {
         return Ok(());
     }
     c.f[12] = 0;
@@ -340,13 +331,13 @@ pub fn ssx_audio_system_pa_say_20bb(c: &mut Cpu, this: u32) -> R<()> {
     {
         return Ok(());
     }
-    let language = gcall(c, SSX_GET_LANGUAGE_MASK, [this])?;
+    let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
     let be = gcall(c, SSX_GET_BE_LIBRARY, [this])?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
     let info = gcall(c, GET_TRACK_INFO, [iface])?;
     let track = rd32(c, info);
     let mask = gcall(c, GET_SPEECH_CONTEXT_MASK, [this, track, 0xffff_ffff])?;
-    let id = gcall(c, SPCH_MAKE_ID, [1, 0, 0x20bb])?;
+    let id = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, 0x20bb)?;
     let g = gp(c);
     let hook = rd32(c, g.wrapping_add(GP_SPEECH_POST));
     gcall(c, hook, [id, 2, language, mask])?;
@@ -358,7 +349,7 @@ pub fn ssx_audio_system_pa_say_20bb(c: &mut Cpu, this: u32) -> R<()> {
 /// and no replay is playing, set speech event context 0x2145 and post the line through the hook
 /// with the caller's `arg`.
 pub fn ssx_audio_system_arcade_say_2145(c: &mut Cpu, this: u32, who: u64, arg: u32) -> R<()> {
-    if gcall(c, SSX_IS_ARCADE_SPEECH_ON, [this])? == 0 {
+    if crate::soundsys_2::call_audio_is_arcade_speech_on(c, this)? == 0 {
         return Ok(());
     }
     if who == 0 {
@@ -379,7 +370,7 @@ pub fn ssx_audio_system_arcade_say_2145(c: &mut Cpu, this: u32, who: u64, arg: u
         [speech, 0, 0x2145, 0, 0xc, 0, 0],
     )? != 0
     {
-        let id = gcall(c, SPCH_MAKE_ID, [1, 0, 0x2145])?;
+        let id = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, 0x2145)?;
         let g = gp(c);
         let hook = rd32(c, g.wrapping_add(GP_SPEECH_POST));
         gcall(c, hook, [id, 1, arg])?;
@@ -400,8 +391,8 @@ pub fn ssx_audio_system_schedule_intro_music(c: &mut Cpu, this: u32) -> R<()> {
     if c.lb(GAME_MODE_BYTE) != 0 {
         return Ok(());
     }
-    if gcall(c, SSX_IS_TRACK_GROUP5, [this])? != 0 {
-        let _ = gcall(c, SSX_SET_MUSIC_STATE, [this, 0xd])?;
+    if crate::bankmanager_2::call_ssx_audio_system_is_track_group5(c, this)? != 0 {
+        let _ = crate::bankmanager::call_ssx_audio_system_set_music_state(c, this, 0xd)?;
         let timer = c.bus.read64(TIMER_KEY_ADDR);
         let holder = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
         let monitor = vbase(c, holder).wrapping_add(0x1d8);
@@ -620,9 +611,9 @@ pub fn crowd_audio_ctor(
         let list = this
             .wrapping_add(CROWD_ENTRY_BASE)
             .wrapping_add(entry.wrapping_mul(CROWD_ENTRY_STRIDE));
-        let _ = gcall(c, CROWD_INIT_SAMPLE_LIST, [list])?;
-        let _ = gcall(c, CROWD_INIT_SAMPLE_LIST, [list.wrapping_add(0x18)])?;
-        let _ = gcall(c, CROWD_INIT_SAMPLE_LIST, [list.wrapping_add(0x30)])?;
+        let _ = crate::soundsys_4::call_crowd_audio_init_sample_list(c, list)?;
+        let _ = crate::soundsys_4::call_crowd_audio_init_sample_list(c, list.wrapping_add(0x18))?;
+        let _ = crate::soundsys_4::call_crowd_audio_init_sample_list(c, list.wrapping_add(0x30))?;
     }
     wr32(c, gp(c).wrapping_add(GP_CROWD_AUDIO), this);
     Ok(this)
@@ -723,7 +714,7 @@ pub fn call_ssx_audio_system_schedule_intro_music(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ssx_audio_system_schedule_intro_music)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

@@ -36,11 +36,8 @@ type R<T> = Result<T, Unwound>;
 
 const PAGE_CTOR: u32 = 0x002c_aa58;
 const PAGE_ADD_ITEM: u32 = 0x002c_bcc8;
-const LABEL_ITEM_CTOR: u32 = 0x002c_d2a0;
-const SPACER_ITEM_CTOR: u32 = 0x002c_d350;
 const INT_ITEM_CTOR: u32 = 0x002c_d8f8;
 const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
-const ARGB_ITEM_CTOR: u32 = 0x002d_02b0;
 
 // --- Guest data and constants. -----------------------------------------------------------------
 
@@ -276,7 +273,7 @@ fn float_item(
 
 /// `cARGBMenuItem(item, index, name, colour)`.
 fn argb_item(c: &mut Cpu, item: u32, index: u32, name: u32, colour: u32) -> R<()> {
-    gcall(c, ARGB_ITEM_CTOR, [item, index, name, colour])?;
+    ssx3_game_util::menu_9::call_color_item_ctor(c, item, index, name, colour)?;
     Ok(())
 }
 
@@ -294,8 +291,8 @@ pub fn flags_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(FLAGS_VTBL), FLAGS_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, FLAGS_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, FLAGS_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(
         c,
@@ -349,8 +346,8 @@ pub fn power_up_fx_toggles_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(PU_VTBL), PU_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, PU_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, PU_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(
         c,
@@ -536,8 +533,8 @@ pub fn snowfall_toggles_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(SNOWFALL_VTBL), SNOWFALL_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, SNOWFALL_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, SNOWFALL_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(
         c,
@@ -684,8 +681,8 @@ pub fn tube_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(TUBE_VTBL), TUBE_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, TUBE_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, TUBE_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(c, enable, 0, TUBE_VAR_ENABLE, 0, 1, TUBE_NAME_ENABLE)?;
     float_item(

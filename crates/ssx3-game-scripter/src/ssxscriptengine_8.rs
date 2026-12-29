@@ -73,12 +73,14 @@ const UNLOAD_BANK: u32 = 0x0027_b410;
 /// `ScriptEngine_ListAddChoice(engine, index, category, bits, now, main, support0, support1)`.
 const ENGINE_LIST_ADD_CHOICE: u32 = 0x0027_8e50;
 /// `ScriptEngine_StopAll(engine)`.
+#[cfg(test)]
 const STOP_ALL: u32 = 0x0027_8a98;
 /// `ScriptEngine_KillAllProcesses(engine)`.
 const KILL_ALL_PROCESSES: u32 = 0x0028_23f0;
 /// `ScriptObj_Unregister(obj)`: the view objects and the two objects at `+0x91c`, `+0x938`.
 const OBJ_UNREGISTER: u32 = 0x0028_32d8;
 /// `ScriptEngine_UnloadWorldScripts(engine)`.
+#[cfg(test)]
 const UNLOAD_WORLD_SCRIPTS: u32 = 0x0027_8cd8;
 /// `DataInstanceMan_RemoveAll(manager)`.
 const DATA_INSTANCES_REMOVE_ALL: u32 = 0x0027_5b08;
@@ -89,10 +91,13 @@ const LIST_DTOR: u32 = 0x0027_5d90;
 /// `EA_MemFree(ptr)`.
 const MEM_FREE: u32 = 0x0031_7e98;
 /// `WorldPainter_SetScriptSurfaceMode(mode)`.
+#[cfg(test)]
 const SET_SCRIPT_SURFACE_MODE: u32 = 0x002e_f368;
 /// `ScriptEngine_ExitScriptMode(engine)`.
+#[cfg(test)]
 const EXIT_SCRIPT_MODE: u32 = 0x0027_bf90;
 /// `ScriptList_TakeFrom(dst, src)`.
+#[cfg(test)]
 const LIST_TAKE_FROM: u32 = 0x0027_6198;
 /// `ScriptList_GetEntryExtType(list, entry)` / `ScriptList_GetEntryScriptIndex(list, entry)`.
 const LIST_GET_ENTRY_EXT_TYPE: u32 = 0x0027_6a08;
@@ -102,10 +107,12 @@ const LIST_IS_NEXT_READY: u32 = 0x0027_7100;
 /// `ScriptList_AddChoice(list, category, bits, now, main, support0, support1)`.
 const LIST_ADD_CHOICE: u32 = 0x0027_5ed0;
 /// `ScriptList_Prepare(list, mode)`.
+#[cfg(test)]
 const LIST_PREPARE: u32 = 0x0027_6270;
 /// `ScriptList_Start(list, a, b)`.
 const LIST_START: u32 = 0x0027_6388;
 /// `ScriptList_Stop(list, 1)`.
+#[cfg(test)]
 const LIST_STOP: u32 = 0x0027_6868;
 /// `ScriptEngine_PollAsyncLoads(engine)`.
 const POLL_ASYNC_LOADS: u32 = 0x0027_8918;
@@ -125,6 +132,7 @@ const REMOVE_SCRIPT_OBJ: u32 = 0x0027_cf88;
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 /// `BE_GetRiderAltCharacter(index)` (`cBELibrary::getCheatCharacterID`).
+#[cfg(test)]
 const BE_GET_CHEAT_CHARACTER: u32 = 0x0014_a0b0;
 /// `BENewRaceInt_GetTrackInfo(race)` (`cBENewRaceInterface::getLocation`): the location record.
 const BE_GET_LOCATION: u32 = 0x0014_4bc0;
@@ -358,7 +366,7 @@ pub fn script_engine_list_transfer(c: &mut Cpu, this: u32, from: u32, to: u32) -
     let base = read_script_engine(c, this, nis_lists);
     let dst = to.wrapping_mul(LIST_SIZE).wrapping_add(base);
     let src = from.wrapping_mul(LIST_SIZE).wrapping_add(base);
-    gcall(c, LIST_TAKE_FROM, [src, dst, to, base])
+    crate::datamanager::call_script_list_take_from(c, src, dst, to, base)
 }
 
 /// The entry of list array A at `index` handed to `f` with `a1 = a2` (`a2`, `a3` stay).
@@ -443,7 +451,7 @@ pub fn script_engine_aux_list_prepare(
 ) -> R<u32> {
     let entry = list_entry(c, this, idle_lists, index);
     let mode = if flag == 0 { 0 } else { 2 };
-    gcall(c, LIST_PREPARE, [entry, mode, flag, a3])
+    crate::datamanager::call_script_list_prepare(c, entry, mode, flag, a3)
 }
 
 /// `void ScriptEngine_AuxListStart(engine, index)` (0x279428): `ScriptList_Start(entry, 0, 0)`.
@@ -455,7 +463,7 @@ pub fn script_engine_aux_list_start(c: &mut Cpu, this: u32, index: u32, a3: u32)
 /// `void ScriptEngine_AuxListStop(engine, index)` (0x279458): `ScriptList_Stop(entry, 1)`.
 pub fn script_engine_aux_list_stop(c: &mut Cpu, this: u32, index: u32, a2: u32, a3: u32) -> R<u32> {
     let entry = list_entry(c, this, idle_lists, index);
-    gcall(c, LIST_STOP, [entry, 1, a2, a3])
+    crate::datamanager::call_script_list_stop(c, entry, 1, a2, a3)
 }
 
 /// `int ScriptEngine_AuxListGetState(engine, index)` (0x2794e0): pump the async loaders, then
@@ -615,7 +623,7 @@ fn purge_table(
 /// as they were; the bank unloads take the bank index in `a1`, the two calls after them its end
 /// (10).
 pub fn script_engine_shutdown(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
-    gcall(c, STOP_ALL, [this, a1, a2, a3])?;
+    crate::ssxscriptengine::call_stop_all(c, this, a1, a2, a3)?;
     gcall(c, KILL_ALL_PROCESSES, [this, a1, a2, a3])?;
     for view in ScriptEngine::CAM_MGR {
         gcall(c, OBJ_UNREGISTER, [this.wrapping_add(view), a1, a2, a3])?;
@@ -635,7 +643,7 @@ pub fn script_engine_shutdown(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32)
             a3,
         ],
     )?;
-    gcall(c, UNLOAD_WORLD_SCRIPTS, [this, a1, a2, a3])?;
+    crate::ssxscriptengine::call_unload_world_scripts(c, this, a1, a2, a3)?;
     for slot in 0..BANK_SLOTS {
         gcall(c, UNLOAD_BANK, [this, slot, a2, a3])?;
     }
@@ -665,8 +673,8 @@ pub fn script_engine_shutdown(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32)
         gcall(c, MEM_FREE, [free])?;
     }
     purge_table(c, this, idle_lists, a2, a3)?;
-    gcall(c, SET_SCRIPT_SURFACE_MODE, [0])?;
-    gcall(c, EXIT_SCRIPT_MODE, [this])?;
+    ssx3_game_visualfx::renderstateman::call_world_painter_set_script_surface_mode(c, 0)?;
+    crate::ssxscriptengine_3::call_exit_script_mode(c, this)?;
     with_script_engine(c, this, |e| {
         e.idle_lists = 0;
         e.nis_lists = 0;
@@ -757,7 +765,7 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
         } else {
             let champion = ai_run_word(c, ai, ids[0])?;
             let index = rider_call(c, champion, SUB_SLOT_AI_INDEX)?;
-            let cheat = gcall(c, BE_GET_CHEAT_CHARACTER, [index])?;
+            let cheat = ssx3_game_be::belibrary_2::call_be_get_rider_alt_character(c, index)?;
             if is_cheat_range(cheat) || cheat == 0x1c {
                 CATEGORY_PODIUM_CHAMPION_CHEAT
             } else {
@@ -784,7 +792,7 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
     let first = (mode == 0) as u32;
     let human = gcall(c, BE_GET_HUMAN_RIDER, [players, 0])?;
     let played = gcall(c, BE_IS_RIVAL_PLAYED, [players, human, segment, first])?;
-    let cheat = gcall(c, BE_GET_CHEAT_CHARACTER, [human])?;
+    let cheat = ssx3_game_be::belibrary_2::call_be_get_rider_alt_character(c, human)?;
     if is_cheat_range(cheat) {
         return Ok(());
     }
@@ -980,7 +988,7 @@ pub fn call_cam_set_owner(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cam_set_owner)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

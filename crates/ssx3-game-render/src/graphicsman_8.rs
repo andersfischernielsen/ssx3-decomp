@@ -57,8 +57,6 @@ const VRAM_HEAP_ALLOC: u32 = 0x0036_6ce0;
 const VRAM_HEAP_FREE_BLOCK: u32 = 0x0036_63d8;
 /// `TexMan_EmitPath3Window(texMan, flag)` (0x0036_8138).
 const TEX_MAN_EMIT_PATH3_WINDOW: u32 = 0x0036_8138;
-/// `Morton_Spread8(uint x)` (0x0036_a3b0).
-const MORTON_SPREAD8: u32 = 0x0036_a3b0;
 
 // --- Guest data, constants and field offsets. --------------------------------------------------
 
@@ -530,8 +528,8 @@ pub fn graphics_man_acquire_texture_ref(c: &mut Cpu, out: u32) -> u64 {
 pub fn morton_encode_8x8(c: &mut Cpu, even: u64, odd: u64) -> R<u32> {
     let even = (even & 0xffff) as u32;
     let odd = (odd & 0xffff) as u32;
-    let lo = gcall(c, MORTON_SPREAD8, [even])?;
-    let hi = gcall(c, MORTON_SPREAD8, [odd])?;
+    let lo = crate::graphicsman_4::call_morton_spread8(c, even)?;
+    let hi = crate::graphicsman_4::call_morton_spread8(c, odd)?;
     Ok(lo | hi.wrapping_shl(1))
 }
 

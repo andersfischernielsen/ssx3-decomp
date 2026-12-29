@@ -71,8 +71,6 @@ const BONUS_SIZE: u32 = 0x10;
 
 // --- Guest functions called by address. ---------------------------------------------------------
 
-/// `RiderMetrix_RemoveHUDMessage(m, id)`.
-const REMOVE_HUD_MESSAGE: u32 = 0x0011_79e0;
 /// `RiderMetrix_ShowHUDNumber(m, id, int a2, int a3)` with the scale in `f12`.
 const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
 /// `cHUDFX_Show(slot, id, a2, a3)` with the value in `f12`.
@@ -84,7 +82,6 @@ const SHOW_HUD_TEXT: u32 = 0x0011_7ae8;
 /// `WScriptMan_PostTrickEvent(scriptman, sTrickId *id)`.
 const POST_TRICK_EVENT: u32 = 0x0030_9918;
 const BANK_PENDING_SCORE: u32 = 0x0011_a7a8;
-const RESET_TRICK: u32 = 0x0011_7838;
 /// `int RiderMetrix_BuildTrickDesc(m, sTrickId *out, a2, a3, t0, t1)`.
 const BUILD_TRICK_DESC: u32 = 0x0011_a8c8;
 const LOOKUP_BONUS_TRICK: u32 = 0x0011_b1a8;
@@ -92,7 +89,6 @@ const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SSXAudioSystem_...(audio, rider)`.
 const AUDIO_TRICK_BONUS: u32 = 0x0029_b7e0;
 const SHOW_TRICK_NAME: u32 = 0x0011_8ff8;
-const EA_MEMSET: u32 = 0x003e_6448;
 
 // --- Memory and float helpers. ------------------------------------------------------------------
 
@@ -222,7 +218,7 @@ pub fn lookup_bonus_trick(c: &mut Cpu, id: u32) -> R<i32> {
         if (w1 >> 11) & 0x7f != c.lbu(e + 14) as u32 {
             continue;
         }
-        gcall(c, EA_MEMSET, [id, 0, 8])?;
+        ssx3_game_libc::mem::call_ea_mem_set(c, id, 0, 8)?;
         let grade = rd32(c, e);
         let w1 = rd32(c, id.wrapping_add(4));
         wr32(c, id.wrapping_add(4), (w1 & 0x07ff_ffff) | (grade << 27));
@@ -240,7 +236,7 @@ fn a_lookup_bonus_trick(c: &mut Cpu) {
 /// `void RiderMetrix_ResetCombo(m)` (0x1175f8): the combo's HUD message 3 removed, the count
 /// (+0x9c) and points (+0xa0) cleared, the clock (+0xa4) set to -1.0.
 pub fn reset_combo(c: &mut Cpu, m: u32) -> R<()> {
-    gcall(c, REMOVE_HUD_MESSAGE, [m, 3])?;
+    crate::race_state::call_rider_metrix_remove_hud_message(c, m, 3)?;
     with_metrix(c, m, |x| {
         x.num_combos = 0;
         x.combo_reset_delay = f32::from_bits(F_NEG_1);
@@ -327,12 +323,12 @@ fn a_show_trick_name(c: &mut Cpu) {
 pub fn bank_pending_score(c: &mut Cpu, m: u32) -> R<i32> {
     let points = crate::ridermetrix::call_get_rounded_trick_points(c, m)? as i32;
     if points > 0 {
-        gcall(c, REMOVE_HUD_MESSAGE, [m, 1])?;
+        crate::race_state::call_rider_metrix_remove_hud_message(c, m, 1)?;
         c.f[12] = F_1_5;
         gcall(c, SHOW_HUD_NUMBER, [m, 0x25, points as u32, 0])?;
     }
     if read_metrix(c, m, |x| x.combo_points) > 0 {
-        gcall(c, REMOVE_HUD_MESSAGE, [m, 3])?;
+        crate::race_state::call_rider_metrix_remove_hud_message(c, m, 3)?;
         let combo = read_metrix(c, m, |x| x.combo_points) as u32;
         c.f[12] = F_1_5;
         gcall(c, SHOW_HUD_NUMBER, [m, 0x27, combo, 0])?;
@@ -341,12 +337,12 @@ pub fn bank_pending_score(c: &mut Cpu, m: u32) -> R<i32> {
     let total = read_metrix(c, m, |x| x.cur_trick_bonus_points).wrapping_add(bonus);
     if total > 0 {
         for id in [2u32, 0x1d, 0x1c, 0x1e, 0x1f, 0x20] {
-            gcall(c, REMOVE_HUD_MESSAGE, [m, id])?;
+            crate::race_state::call_rider_metrix_remove_hud_message(c, m, id)?;
         }
         c.f[12] = F_1_5;
         gcall(c, SHOW_HUD_NUMBER, [m, 0x28, total as u32, 0])?;
     }
-    gcall(c, REMOVE_HUD_MESSAGE, [m, 4])?;
+    crate::race_state::call_rider_metrix_remove_hud_message(c, m, 4)?;
     Ok(points)
 }
 
@@ -385,7 +381,7 @@ pub fn on_wipeout(c: &mut Cpu, m: u32, flag: bool) -> R<FpuF32> {
     } else {
         FpuF32::ZERO
     };
-    gcall(c, RESET_TRICK, [m])?;
+    crate::rider_motion::call_reset_trick(c, m)?;
     call_reset_combo(c, m)?;
     Ok(result)
 }
@@ -471,7 +467,7 @@ pub fn call_reset_combo(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::cal
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_reset_combo)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -500,7 +496,7 @@ pub fn call_get_trick_score(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base:
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_get_trick_score)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

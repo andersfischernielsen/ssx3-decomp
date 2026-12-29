@@ -46,9 +46,11 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const EA_MEM_FREE: u32 = 0x0031_7e98;
+#[cfg(test)]
 const AVALANCHE_RELEASE_INSTANCE: u32 = 0x002d_7dd8;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_AVALANCHE: u32 = 0x0029_def0;
+#[cfg(test)]
 const AVALANCHE_WRITE_HISTORY_FILE: u32 = 0x002d_83b8;
 const CBE_GET_BE: u32 = 0x0014_dc80;
 const CBE_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -277,7 +279,7 @@ pub fn avalanche_stop(c: &mut Cpu, this: u32) -> R<u64> {
     }
     let mut inst = rd32(c, this.wrapping_add(STOP_INSTANCES));
     while inst != 0 {
-        let _ = gcall(c, AVALANCHE_RELEASE_INSTANCE, [inst, 1])?;
+        let _ = crate::avalanche::call_avalanche_release_instance(c, inst, 1)?;
         inst = rd32(c, inst.wrapping_add(INSTANCE_NEXT));
     }
     c.sw(this.wrapping_add(STOP_LIVE), 0);
@@ -301,9 +303,9 @@ pub fn avalanche_stop(c: &mut Cpu, this: u32) -> R<u64> {
 /// `void Avalanche_ExportHistoryFiles(void)` (0x2d8258): write the three history files (`xav`,
 /// `sav`, `gav`), the first two little-endian and the third big-endian.
 pub fn avalanche_export_history_files(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, AVALANCHE_WRITE_HISTORY_FILE, [1, HISTORY_SUFFIX_XAV])?;
-    let _ = gcall(c, AVALANCHE_WRITE_HISTORY_FILE, [1, HISTORY_SUFFIX_SAV])?;
-    let _ = gcall(c, AVALANCHE_WRITE_HISTORY_FILE, [0, HISTORY_SUFFIX_GAV])?;
+    let _ = call_avalanche_write_history_file(c, 1, HISTORY_SUFFIX_XAV)?;
+    let _ = call_avalanche_write_history_file(c, 1, HISTORY_SUFFIX_SAV)?;
+    let _ = call_avalanche_write_history_file(c, 0, HISTORY_SUFFIX_GAV)?;
     Ok(())
 }
 
@@ -692,7 +694,7 @@ pub fn call_avalanche_stop(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_avalanche_stop)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -709,6 +711,42 @@ pub fn call_avalanche_stop(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::
         let ra = c.g[RA][0];
         let r = avalanche_stop(c, x0);
         done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Avalanche_WriteHistoryFile called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_avalanche_write_history_file(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002d83b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_avalanche_write_history_file)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = avalanche_write_history_file(c, ssx3_ee_rt::cpu::sx(x0), x1);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

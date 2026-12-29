@@ -64,14 +64,11 @@ type V4 = [VuF32; 4];
 /// (answers `f0`), `IsLayerAnimFinished(ctrl, layer)`, `GetLayerSequence(ctrl, layer)` and
 /// `GetLayerAnimEntry(ctrl, layer)` (a 64-bit answer).
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-const ANIM_LAYER_PROGRESS: u32 = 0x0031_2ab0;
 const ANIM_LAYER_FINISHED: u32 = 0x0031_2ae8;
-const ANIM_LAYER_SEQUENCE: u32 = 0x0031_1b20;
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
 /// `Rider_SetSubState(rider, state)`, `Rider_SetMainState(rider, state)`,
 /// `Rider_GetMainState(rider)`.
 const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
-const RIDER_SET_MAIN_STATE: u32 = 0x0011_fe78;
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 /// `RiderMetrix_InterruptTrick(metrix, flag, 0)`.
 const METRIX_INTERRUPT_TRICK: u32 = 0x0011_9e38;
@@ -81,9 +78,6 @@ const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_PLAY_LANDING_SOUND: u32 = 0x0029_48d0;
 const AUDIO_START_WIPEOUT_LOOP: u32 = 0x0029_6868;
 const AUDIO_START_WIPEOUT_LOOP2: u32 = 0x0029_6e80;
-/// `RiderWipeoutSub_SelectTumbleAnim(sub)`, `RiderWipeoutState_SetVelocity(state, vel, angvel)`
-/// and `_EnableRootPoseOverride(state, vel, angvel, pose)`.
-const WIPEOUT_SELECT_TUMBLE_ANIM: u32 = 0x0012_da88;
 const WIPEOUT_STATE_SET_VELOCITY: u32 = 0x0013_6de0;
 #[cfg(test)]
 const WIPEOUT_STATE_ROOT_OVERRIDE: u32 = 0x0013_6d40;
@@ -94,7 +88,6 @@ const WIPEOUT_STATE_ROOT_OVERRIDE: u32 = 0x0013_6d40;
 const RIDER_TRY_ENTER_FINISH_LINE: u32 = 0x0011_6378;
 const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
-const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
 const RIDER_SET_SLEW0_TARGET: u32 = 0x0011_3e80;
 const RIDER_SET_SLEW5_TARGET: u32 = 0x0011_3f38;
 const RIDER_SET_SLEW3_AND4_TARGETS: u32 = 0x0011_3f88;
@@ -103,8 +96,6 @@ const RIDER_RESET_GRIND_ORIENTATION: u32 = 0x0011_5640;
 const PLAY_LAND_ANIM: u32 = 0x0013_26c8;
 /// `Rider_TryAirReverse(rider)`.
 const RIDER_CAN_REVERSE_SPIN: u32 = 0x0011_4db8;
-/// `WorldPainter_SaveViewState(frame)`.
-const WORLD_PAINTER_SAVE_VIEW_STATE: u32 = 0x002e_f248;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -331,7 +322,7 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
             x.rider_anim,
         )
     });
-    gcall(c, ANIM_LAYER_PROGRESS, [anim, LAYER])?;
+    ssx3_game_animation::rideranimbase::call_anim_controller_get_layer_progress(c, anim, LAYER)?;
     let phase = FpuF32(c.f[0]);
     let anim = read_rider(c, rider, |x| x.rider_anim);
     if gcall64(c, ANIM_LAYER_FINISHED, &[anim, LAYER])? == 0 {
@@ -351,7 +342,7 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
     }
     // Done: the velocities since the record.
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
+    let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER)?;
     let (seq_speed, seq_scale) = read_sequence(c, seq, |s| {
         (
             FpuF32::from_f32(s.sub_anims[0].total_time),
@@ -399,11 +390,15 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
     let owner = read_rider(c, rider, |x| x.rider_handler);
     if wipeout_motion_state(c, owner) == 1 {
         with_wipeout_control(c, this, |w| w.rider_state = 1);
-        c.lend_whole(&[this], |c| gcall(c, WIPEOUT_SELECT_TUMBLE_ANIM, [this]))?;
+        c.lend_whole(&[this], |c| {
+            crate::ai_3::call_rider_wipeout_sub_select_tumble_anim(c, this)
+        })?;
         return Ok(());
     }
     with_wipeout_control(c, this, |w| w.rider_state = 2);
-    c.lend_whole(&[this], |c| gcall(c, WIPEOUT_SELECT_TUMBLE_ANIM, [this]))?;
+    c.lend_whole(&[this], |c| {
+        crate::ai_3::call_rider_wipeout_sub_select_tumble_anim(c, this)
+    })?;
     let anim = read_rider(c, rider, |x| x.rider_anim);
     let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])?;
     if entry != ENTRY_LOOP_A {
@@ -448,7 +443,9 @@ pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
     let owner = read_rider(c, rider, |x| x.rider_handler);
     if wipeout_motion_state(c, owner) == 0 {
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        gcall(c, ANIM_LAYER_PROGRESS, [anim, LAYER])?;
+        ssx3_game_animation::rideranimbase::call_anim_controller_get_layer_progress(
+            c, anim, LAYER,
+        )?;
         let left = FpuF32::ONE - FpuF32(c.f[0]);
         c.f[12] = (left + left).0;
         gvcall(c, rider, RIDER_VTABLE, RIDER_SLOT_PROGRESS, &[])?;
@@ -463,8 +460,8 @@ pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
         let anim = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [anim, 5, 0])?;
-        gcall(c, RIDER_SET_SUB_STATE, [rider, 0])?;
-        gcall(c, RIDER_SET_MAIN_STATE, [rider, 0])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 0)?;
+        crate::rider_main_state::call_rider_set_main_state(c, rider, 0)?;
     } else {
         let (trick_b, trick_a, metrix) = read_rider(c, rider, |x| {
             (x.is_goofy_stance as u32, x.is_riding_fakie as u32, x.metrix)
@@ -474,8 +471,8 @@ pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
         let anim = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [anim, 0x11f, 0])?;
-        gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
-        gcall(c, RIDER_SET_MAIN_STATE, [rider, 1])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 5)?;
+        crate::rider_main_state::call_rider_set_main_state(c, rider, 1)?;
     }
     Ok(())
 }
@@ -491,7 +488,7 @@ pub fn rider_wipeout_sub_update_anim_speed(c: &mut Cpu, this: u32) -> R<FpuF32> 
     let rider = vbase(c, this + WIPEOUT_RIDER);
     let anim = read_rider(c, rider, |x| x.rider_anim);
     let owner = read_rider(c, rider, |x| x.rider_handler);
-    let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
+    let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER)?;
     let seq_speed = FpuF32::from_f32(read_sequence(c, seq, |s| s.sub_anims[0].total_time));
     let velocity = lanes(read_wipeout_motion(c, owner + WIPEOUT_MOTION, |m| {
         m.rider_ang_velocity
@@ -512,7 +509,7 @@ pub fn rider_wipeout_sub_update_anim_speed(c: &mut Cpu, this: u32) -> R<FpuF32> 
     }
     if fixed {
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
+        let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER)?;
         with_sequence(c, seq, |s| s.time_scale = 1.0);
     } else {
         let timer = FpuF32::from_f32(read_wipeout_control(c, this, |w| w.recover_percent));
@@ -522,7 +519,7 @@ pub fn rider_wipeout_sub_update_anim_speed(c: &mut Cpu, this: u32) -> R<FpuF32> 
             at_least_two = FpuF32::ZERO.le(progress);
         }
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
+        let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER)?;
         let scale = if at_least_two {
             clamped.max(two)
         } else {
@@ -559,14 +556,14 @@ pub fn rider_bump_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     let state = gcall64(c, RIDER_GET_MAIN_STATE, &[rider])?;
     if state == 1 {
         // Airborne: no boost, no lean.
-        gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, 0, 0])?;
+        crate::rider_13::call_rider_handle_boost_input(c, rider, 0, 0)?;
         c.f[12] = 0;
         gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
     } else {
         let buttons = rd32(c, pad + PAD_BUTTONS);
         let boost_b = (buttons as i32 >> 14) as u32 & 1;
         let boost_a = (buttons as i32 >> 13) as u32 & 1;
-        gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, boost_b, boost_a])?;
+        crate::rider_13::call_rider_handle_boost_input(c, rider, boost_b, boost_a)?;
         let state = gcall64(c, RIDER_GET_MAIN_STATE, &[rider])?;
         let buttons = rd32(c, pad + PAD_BUTTONS);
         if state == 4 {
@@ -608,7 +605,7 @@ pub fn rider_bump_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         let owner = read_rider(c, rider, |x| x.rider_handler);
         let ctrl = owner.wrapping_add(RAILSLIDE_CONTROL);
         c.lend_whole(&[ctrl], |c| gcall(c, PLAY_LAND_ANIM, [ctrl]))?;
-        gcall(c, RIDER_SET_SUB_STATE, [rider, 7])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 7)?;
         return Ok(());
     }
     gcall(c, RIDER_RESET_GRIND_ORIENTATION, [rider])?;
@@ -704,7 +701,7 @@ pub fn ai_save_state(c: &mut Cpu, this: u32, frame: u32) -> R<()> {
             save_list(c, this, frame, list)?;
         }
     }
-    gcall(c, WORLD_PAINTER_SAVE_VIEW_STATE, [frame])?;
+    ssx3_game_visualfx::angerfx_2::call_save_view_state(c, frame)?;
     Ok(())
 }
 
@@ -800,7 +797,7 @@ pub fn call_rider_wipeout_sub_update_anim_speed(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_wipeout_sub_update_anim_speed)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

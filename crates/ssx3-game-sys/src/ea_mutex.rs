@@ -77,7 +77,7 @@ pub fn call_lock(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwo
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_lock)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -106,7 +106,7 @@ pub fn call_unlock(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Un
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_unlock)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

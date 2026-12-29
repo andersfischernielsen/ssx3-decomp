@@ -44,14 +44,7 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const BANK_MONITOR_FIND_INSTANCE: u32 = 0x002a_d550;
-const MEMSET: u32 = 0x0041_6210;
-const BANK_SYS_SFX_END: u32 = 0x0029_06b8;
 const CROWD_AUDIO_INSTANCE_STOP_SOUND: u32 = 0x002a_6848;
-const CROWD_AUDIO_PICK_RANDOM_SAMPLE: u32 = 0x002a_4ca0;
-const MIDIBANKS_PUSH_PLAY_PARAMS: u32 = 0x002a_8450;
-const MIDIBANKS_PLAY: u32 = 0x002a_86b8;
-const BANK_MONITOR_INSTANCE_SET_PITCH: u32 = 0x002a_be78;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -340,7 +333,9 @@ fn begin_crowd_voice(
         .wrapping_add(BM_CALLBACK)
         .wrapping_add(inst.wrapping_mul(8));
     // `mCallback[inst]` is a member pointer of the audio system: the callee clears it there.
-    c.lend_at(&[callback], |c| gcall(c, MEMSET, [callback, 0, 8]))?;
+    c.lend_at(&[callback], |c| {
+        ssx3_game_libc::mem::call_memset(c, callback, 0, 8)
+    })?;
 
     let sys = sys_ptr(c);
     let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
@@ -415,7 +410,7 @@ fn begin_crowd_voice(
         wr32(c, viewport_arr.wrapping_add(inst.wrapping_mul(4)), viewport);
     }
     let sys_end = sys_ptr(c);
-    let handle = gcall(c, BANK_SYS_SFX_END, [sys_end])?;
+    let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, sys_end)?;
     grp_set(c, voice, grp, 1, handle);
     Ok(())
 }
@@ -543,7 +538,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             grp_set_pos(c, grp, mean);
             let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
             let bm = mgr.wrapping_add(BM_OFFSET);
-            gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 1])?;
+            crate::bank_lookup::call_bank_monitor_find_instance(c, bm, handle as u32, 1)?;
             let inst_full = c.g[V0][0];
             if inst_full != 0 {
                 let inst_ptr = inst_full as u32;
@@ -570,7 +565,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                     grp_set_pos(c, group, chan_pos[idx]);
                     let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
                     let bm = mgr.wrapping_add(BM_OFFSET);
-                    gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 1])?;
+                    crate::bank_lookup::call_bank_monitor_find_instance(c, bm, handle as u32, 1)?;
                     let res_full = c.g[V0][0];
                     if res_full != 0 {
                         let inst_ptr = res_full as u32;
@@ -623,14 +618,14 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                 .wrapping_add(0x4c);
             // The list is the `anticipate` `tCrowdEventData` of the audio system.
             c.peek_at(&[list], |c| {
-                gcall(c, CROWD_AUDIO_PICK_RANDOM_SAMPLE, [list])
+                crate::soundsys_4::call_crowd_audio_pick_random_sample(c, list)
             })?;
             let sample_full = c.g[V0][0];
             if sample_full != 0 {
                 let sys = sys_ptr(c);
                 let bank = crowd_read(c, voice, |i| i.handle);
                 let sample_arg = sample_full as u32;
-                gcall(c, MIDIBANKS_PUSH_PLAY_PARAMS, [sys, bank, sample_arg])?;
+                crate::soundsys_8::call_midi_banks_push_play_params(c, sys, bank, sample_arg)?;
                 let sys = sys_ptr(c);
                 let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
                 let bm = mgr.wrapping_add(BM_OFFSET);
@@ -657,7 +652,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                 let viewport = crowd_read(c, voice, |i| i.id_word);
                 wr32(c, viewport_arr.wrapping_add(inst.wrapping_mul(4)), viewport);
                 let sys = sys_ptr(c);
-                gcall(c, MIDIBANKS_PLAY, [sys])?;
+                crate::soundsys_35::call_midi_banks_play(c, sys)?;
                 let play_full = c.g[V0][0];
                 crowd(c, voice).cheer_handle = play_full as u32;
                 if (play_full as i64) < 0 {
@@ -675,7 +670,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
     let sys = sys_ptr(c);
     let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let bm = mgr.wrapping_add(BM_OFFSET);
-    gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 2])?;
+    crate::bank_lookup::call_bank_monitor_find_instance(c, bm, handle as u32, 2)?;
     let inst_full = c.g[V0][0];
     if inst_full != 0 {
         let inst_ptr = inst_full as u32;
@@ -683,7 +678,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
         let vol = if state_now != 2 {
             best as u32
         } else {
-            gcall(c, BANK_MONITOR_INSTANCE_SET_PITCH, [inst_ptr, out_a])?;
+            crate::bank_instance::call_set_pitch(c, inst_ptr, out_a)?;
             let prod = best.wrapping_mul(out_b as i32);
             ((prod as u32 as i32) >> 12) as u32
         };

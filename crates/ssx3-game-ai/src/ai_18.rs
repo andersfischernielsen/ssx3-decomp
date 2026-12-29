@@ -53,10 +53,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `RiderBoardPressSub_SettleSlew(self)`, `RiderBoardPressSub_FinishPress(self)`,
-/// `RiderBoardPressSub_FlipStance(self)`.
-const BOARD_PRESS_SETTLE_SLEW: u32 = 0x0013_13a8;
-const BOARD_PRESS_FINISH_PRESS: u32 = 0x0013_1428;
 const BOARD_PRESS_FLIP_STANCE: u32 = 0x0012_fec8;
 /// `Math_Atan(x in f12)` (answers in `f0`), `Math_SinCos(&sin, &cos, angle in f12)`.
 const MATH_ATAN: u32 = 0x0031_c228;
@@ -294,7 +290,9 @@ fn atan2(c: &mut Cpu, y: FpuF32, x: FpuF32) -> R<FpuF32> {
 /// strictly between the settle limits, or end it (answer 0; with the settle flag raised when
 /// the stick is also under the minimum).
 fn settle_press(c: &mut Cpu, this: u32, stick: FpuF32) -> R<u32> {
-    c.lend_whole(&[this], |c| gcall(c, BOARD_PRESS_SETTLE_SLEW, [this]))?;
+    c.lend_whole(&[this], |c| {
+        crate::ai_3::call_rider_board_press_sub_settle_slew(c, this)
+    })?;
     let rider = vbase(c, this + BP_RIDER);
     let lean = ff(read_rider(c, rider, |x| x.slewed[12].cur)).abs();
     let low = lit(c, LIT_SETTLE_LOW);
@@ -308,7 +306,9 @@ fn settle_press(c: &mut Cpu, this: u32, stick: FpuF32) -> R<u32> {
     if stick.lt(min) {
         with_board_press_control(c, this, |p| p.press_timer = ONE.to_f32());
     }
-    c.lend_whole(&[this], |c| gcall(c, BOARD_PRESS_FINISH_PRESS, [this]))?;
+    c.lend_whole(&[this], |c| {
+        call_rider_board_press_sub_finish_press(c, this)
+    })?;
     Ok(0)
 }
 
@@ -418,12 +418,16 @@ pub fn rider_board_press_sub_check_spin(c: &mut Cpu, this: u32, input: u32) -> R
     let lean = ff(read_rider(c, rider, |x| x.slewed[12].cur)).abs();
     let low = lit(c, LIT_PRESS_LOW);
     if !low.le(lean) {
-        c.lend_whole(&[this], |c| gcall(c, BOARD_PRESS_FINISH_PRESS, [this]))?;
+        c.lend_whole(&[this], |c| {
+            call_rider_board_press_sub_finish_press(c, this)
+        })?;
         return Ok(0);
     }
     let high = lit(c, LIT_PRESS_HIGH);
     if !lean.le(high) {
-        c.lend_whole(&[this], |c| gcall(c, BOARD_PRESS_FINISH_PRESS, [this]))?;
+        c.lend_whole(&[this], |c| {
+            call_rider_board_press_sub_finish_press(c, this)
+        })?;
         return Ok(0);
     }
     let press_speed = lit(c, LIT_PRESS_SPEED);
@@ -818,6 +822,38 @@ fn a_rider_handplant_control_init(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderBoardPressSub_FinishPress called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_board_press_sub_finish_press(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00131428;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_board_press_sub_finish_press)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_board_press_sub_finish_press(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0013_08d8,

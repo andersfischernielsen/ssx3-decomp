@@ -522,7 +522,7 @@ pub fn call_voip_rpc_get_shared_status(c: &mut Cpu) -> Result<u32, ssx3_game_bas
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_voip_rpc_get_shared_status)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }

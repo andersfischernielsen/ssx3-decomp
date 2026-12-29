@@ -62,12 +62,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `operator_new_named(size, tag, 0, 0)`.
-const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
 /// `Rand_NextMain()`.
 const RAND_NEXT: u32 = 0x0031_77f0;
-/// `memset(dst, value, size)`.
-const MEMSET: u32 = 0x0041_6210;
 /// `qsort(base, count, size, compare)`.
 const QSORT: u32 = 0x0041_8ef8;
 /// `CollSphere_ctor(this, centre*, flag, radius /*f12*/)`.
@@ -358,10 +354,10 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
     wrq(c, node.wrapping_add(NODE_POS), start);
     c.bus.write32(node.wrapping_add(NODE_POS_W), FpuF32::ONE.0);
     let size = length.to_i32().wrapping_mul(FRAME_SIZE) as u32;
-    let frames = gcall(c, OPERATOR_NEW_TAG, [size, ALLOC_TAG, 0, 0])?;
+    let frames = ssx3_game_mem::allocate::call_operator_new_named_a(c, size, ALLOC_TAG, 0, 0)?;
     c.bus.write8(node.wrapping_add(NODE_BAKED), 1);
     c.bus.write32(node.wrapping_add(NODE_FRAMES), frames);
-    gcall(c, MEMSET, [frames, 0, 4])?;
+    ssx3_game_libc::mem::call_memset(c, frames, 0, 4)?;
 
     let mut out: V4 = [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE];
     let mut side = rdq(c, SIDE_INIT);

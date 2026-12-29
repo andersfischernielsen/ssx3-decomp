@@ -34,17 +34,9 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `cSoundSys` constructor (`SoundManagerRef_ctor`, 0x2ade88) and destructor (`_dtor`, 0x2adee8).
-const SOUND_MANAGER_REF_CTOR: u32 = 0x002a_de88;
-const SOUND_MANAGER_REF_DTOR: u32 = 0x002a_dee8;
-/// `operator new[](size, name, tag, flags)` (0x317e30, the `EA_MemAllocNamed` wrapper).
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `EA_MemFree` (cMemMan_free, 0x317e98) and `operator delete` (`__builtin_delete`, 0x317e50).
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `memset` (0x416210) and `SNDplaysetdef(SNDPLAYOPTS*)` (0x3ba020).
-const MEMSET: u32 = 0x0041_6210;
-const SND_PLAY_SET_DEF: u32 = 0x003b_a020;
 
 // --- cSndPlayOpts / SNDPLAYOPTS offsets (sound/bankmonitor.h, ealib/snd.h). --------------------
 
@@ -304,7 +296,7 @@ pub fn snd_play_params_ctor(c: &mut Cpu, this: u32, in_charge: u32, audio_mode: 
             set_vbase(c, this.wrapping_add(SNDP_VBASE), vbase);
             // The `cSoundSys` constructor sets `pManager`, the word at `vbase`.
             c.lend_at(&[vbase], |c| {
-                gcall(c, SOUND_MANAGER_REF_CTOR, [vbase, audio_mode])
+                crate::streamsys::call_sound_manager_ref_ctor(c, vbase, audio_mode)
             })?;
         }
         fix_vtable(c, this, in_charge, base);
@@ -331,7 +323,7 @@ pub fn snd_play_params_ctor(c: &mut Cpu, this: u32, in_charge: u32, audio_mode: 
             (0x10, 0x0048_3208),
         ];
         for (index, (size, tag)) in allocs.into_iter().enumerate() {
-            let p = gcall(c, OPERATOR_NEW_NAMED, [size, tag])?;
+            let p = ssx3_game_mem::allocate::call_operator_new_named_a(c, size, tag, 0, 0)?;
             opts_mut(c, this, |a| set_array_member(a, index, p));
         }
 
@@ -377,7 +369,9 @@ pub fn snd_play_params_ctor(c: &mut Cpu, this: u32, in_charge: u32, audio_mode: 
         let callback = this
             .wrapping_add(SNDP_CALLBACK)
             .wrapping_add(at.wrapping_mul(8));
-        c.lend_at(&[callback], |c| gcall(c, MEMSET, [callback, 0, 8]))?;
+        c.lend_at(&[callback], |c| {
+            ssx3_game_libc::mem::call_memset(c, callback, 0, 8)
+        })?;
 
         // mPtr[mInst] = 0.
         let at = inst(c, this);
@@ -431,7 +425,7 @@ pub fn snd_play_params_ctor(c: &mut Cpu, this: u32, in_charge: u32, audio_mode: 
         // SNDplaysetdef(&mCurrent[mInst]).
         let at = inst(c, this);
         let desc = current_entry(c, this, at);
-        gcall(c, SND_PLAY_SET_DEF, [desc])?;
+        ssx3_game_sys::snd_handles::call_init_play_params(c, desc)?;
 
         // mDefault = mCurrent[mInst] (24 bytes, all read before write), then mInst--.
         let at = inst(c, this);
@@ -472,7 +466,9 @@ pub fn snd_play_params_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         }
         if flags & 2 != 0 {
             let vbase = vbase(c, this.wrapping_add(SNDP_VBASE));
-            c.lend_at(&[vbase], |c| gcall(c, SOUND_MANAGER_REF_DTOR, [vbase, 0]))?;
+            c.lend_at(&[vbase], |c| {
+                crate::streamsys::call_sound_manager_ref_dtor(c, vbase, 0)
+            })?;
         }
         if flags & 1 != 0 {
             gcall(c, BUILTIN_DELETE, [this])?;
@@ -494,6 +490,43 @@ fn a_snd_play_params_dtor(c: &mut Cpu) {
 // --- Replacements. ----------------------------------------------------------------------------
 
 /// The replacements of this unit: (address, adapter, name).
+/// SndPlayParams_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snd_play_params_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a97c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snd_play_params_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = x0;
+        let flags = x1;
+        if snd_play_params_dtor(c, this, flags).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002a_9988,

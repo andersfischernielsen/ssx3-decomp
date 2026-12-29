@@ -23,6 +23,10 @@
 //! it, stale argument registers for callees that ignore them, and the `v0` of the
 //! `UpdateViewMatrices` unwind path (left as the unwound callee left it). Kernel services: none.
 
+#[cfg(test)]
+const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
+#[cfg(test)]
+const LINE_STRIP_ADD_VERTEX: u32 = 0x0038_4fd0;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
@@ -36,8 +40,6 @@ type Mat4 = [V4; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
-const LINE_STRIP_ADD_VERTEX: u32 = 0x0038_4fd0;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 const UPDATE_VIEW_MATRICES: u32 = 0x0037_d968;
 
@@ -201,14 +203,14 @@ pub fn line_strip_begin(c: &mut Cpu, ctx: u32, v: u32, pos: u32) -> R<()> {
         c.sw(ctx.wrapping_add(CTX_PACKET_START), p as u64);
         c.sw(ctx.wrapping_add(CTX_P), p.wrapping_add(0x20) as u64);
     } else if rd32(c, ctx.wrapping_add(CTX_STRIP_TAGS)) != 0 {
-        let _ = gcall(c, LINE_STRIP_CLOSE, [ctx])?;
+        let _ = crate::particle_4::call_line_strip_close(c, ctx)?;
     }
     let tags = rd32(c, ctx.wrapping_add(CTX_P));
     c.sw(ctx.wrapping_add(CTX_COUNT), 0);
     let next = tags.wrapping_add(0x30);
     c.sw(ctx.wrapping_add(CTX_P), next as u64);
     c.sw(ctx.wrapping_add(CTX_STRIP_TAGS), tags as u64);
-    let _ = gcall(c, LINE_STRIP_ADD_VERTEX, [ctx, v, pos])?;
+    let _ = crate::particle_5::call_line_strip_add_vertex(c, ctx, v, pos)?;
     Ok(())
 }
 

@@ -7,19 +7,16 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, the argument
 //! registers the old body left stale and the `v0` it took over from its (void) callee.
 
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
 
-/// `WorldPainterQuery_ResetList()` (0x2c03a8): writes the reset float into every query slot.
-const QUERY_RESET_LIST: u32 = 0x002c_03a8;
-
 /// `void WorldPainterQuery_ResetAll(void)` (0x2c03e8): forwards to `WorldPainterQuery_ResetList`.
 pub fn world_painter_query_reset_all(c: &mut Cpu) -> R<()> {
-    gcall(c, QUERY_RESET_LIST, [])?;
+    crate::worldpainterquery::call_world_painter_query_reset_list(c)?;
     Ok(())
 }
 

@@ -64,13 +64,6 @@ const NO_ARGS: [u32; 0] = [];
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
 /// `Rider_LaunchIntoAir(rider)` (the slew step in `f12`).
 const LAUNCH_INTO_AIR: u32 = 0x0011_4298;
-/// `Rider_GetSubState(rider)` / `Rider_GetMainState(rider)` / `Rider_SetMainState(rider, s)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-const SET_MAIN_STATE: u32 = 0x0011_fe78;
-/// `Rider_HandleWallCollision(rider, push-or-0)` / `Rider_CheckRiderCollisions(rider)`.
-const HANDLE_WALL_COLLISION: u32 = 0x0010_5398;
-const CHECK_RIDER_COLLISIONS: u32 = 0x0010_7888;
 /// `RiderRailslideState_CollideWalls(state)` (the old body leaves `a1 = 3`).
 const RAIL_COLLIDE_WALLS: u32 = 0x0013_c140;
 /// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
@@ -287,7 +280,7 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
         rd32(c, STANCE_MASKS + 12),
     ];
     let rider = vbase(c, this + RS_RIDER);
-    let sub = gcall(c, GET_SUB_STATE, [rider])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, rider)?;
     let rider = vbase(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     if sub == 12 {
@@ -301,7 +294,7 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     }
 
     let rider = vbase(c, this + RS_RIDER);
-    gcall(c, HANDLE_WALL_COLLISION, [rider, 0])?;
+    crate::rider_3::call_rider_handle_wall_collision(c, rider, 0)?;
     let rider = vbase(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, hull, |x| x.sph_mask = 3);
@@ -310,14 +303,14 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, hull, |x| x.sph_mask = 0xffff_ffff);
     let rider = vbase(c, this + RS_RIDER);
-    gcall(c, CHECK_RIDER_COLLISIONS, [rider])?;
+    crate::rider_4::call_rider_check_rider_collisions(c, rider)?;
 
     if read_railslide_motion(c, this, |m| m.force_natural_air) != 0 {
         let rider = vbase(c, this + RS_RIDER);
-        let main = gcall(c, GET_MAIN_STATE, [rider])?;
+        let main = crate::rider_accessors::call_get_main_state(c, rider)?;
         if main == 4 {
             let rider = vbase(c, this + RS_RIDER);
-            gcall(c, SET_MAIN_STATE, [rider, 1])?;
+            crate::rider_main_state::call_rider_set_main_state(c, rider, 1)?;
             let audio = rd32(c, GP_BASE + GP_AUDIO);
             let rider = vbase(c, this + RS_RIDER);
             gcall(c, PLAY_TAKEOFF_SOUND, [audio, rider])?;
@@ -830,6 +823,44 @@ fn a_rider_ground_state_probe_ground(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderGroundState_ProbeGround called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_ground_state_probe_ground(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0013d1b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_ground_state_probe_ground)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(hit) = rider_ground_state_probe_ground(c, x0, x1, x2) {
+            set_ret(c, hit as u32);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0013_bfa8,

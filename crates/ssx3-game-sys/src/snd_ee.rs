@@ -41,26 +41,12 @@ const NO_ARGS: [u32; 0] = [];
 /// `SND_Lock` / `SND_Unlock` (the SND mutex), `SND_MemAlloc(size)`, `SND_MemFree(p)`.
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
-const SND_MEM_ALLOC: u32 = 0x003b_5c60;
-const SND_MEM_FREE: u32 = 0x003b_5e98;
-/// `SND_DspInsertSorted(&chain_head, node)` / `SND_DspRemove(&chain_head, node)`.
-const DSP_INSERT_SORTED: u32 = 0x003c_8f48;
-const DSP_REMOVE: u32 = 0x003c_8fb0;
 /// The DSP nodes' setup functions (`SFILTER_*` in the C++).
 const RESAMPLE_INIT: u32 = 0x003c_bb28;
-const RESAMPLE_SET_RATE: u32 = 0x003c_b538;
-const LOWPASS_INIT: u32 = 0x003c_a870;
+#[cfg(test)]
 const LOWPASS_SET_PARAMS: u32 = 0x003c_a8a0;
-const HIGHPASS_INIT: u32 = 0x003c_a990;
+#[cfg(test)]
 const HIGHPASS_SET_CUTOFF: u32 = 0x003c_a9d8;
-const DISTORTION_INIT: u32 = 0x003c_b528;
-const DISTORTION_SET_AMOUNT: u32 = 0x003c_b4a8;
-const STRETCH_SET_RATIO: u32 = 0x003c_b110;
-const STRETCH_INIT: u32 = 0x003c_b280;
-const CLIP16_INIT: u32 = 0x003c_a7a0;
-/// `SND_MixDeclick16(float *gain, short *buf)`, `SND_MixAddRamp16(block, buf)` (`f12`/`f13`
-/// carry the ramp's ends).
-const MIX_DECLICK16: u32 = 0x003c_7600;
 const MIX_ADD_RAMP16: u32 = 0x003c_7828;
 /// The EE mixer's own entries (called by address from each other).
 const VOICE_MIX_RAMP: u32 = 0x003c_7ab0;
@@ -74,22 +60,17 @@ const MIX_SCALED: u32 = 0x003c_bb78;
 /// `SNDI_New` / `SNDI_Delete` and their installers (`CODASetNew` / `CODASetDelete`).
 const DEC_ALLOC_FN: u32 = 0x003c_7cc0;
 const DEC_FREE_FN: u32 = 0x003c_7ce0;
-const DEC_SET_ALLOC: u32 = 0x003c_c918;
-const DEC_SET_FREE: u32 = 0x003c_c928;
 const REGISTER_PCM16: u32 = 0x003c_9268;
 const REGISTER_EAXA: u32 = 0x003c_92b0;
 const REGISTER_UTK: u32 = 0x003c_92f8;
+#[cfg(test)]
 const MEMSET: u32 = 0x0041_6210;
-/// The driver thread's callees.
-const SERVICE: u32 = 0x003b_5540;
 const RUN_CHANGE_CALLBACKS: u32 = 0x003b_54e0;
 const MEM_COPY: u32 = 0x003c_51e8;
 const RELEASE_FINISHED_VOICES: u32 = 0x003c_1298;
 const SAVE_SPR_DMA: u32 = 0x003c_09b8;
 const RESTORE_SPR_DMA: u32 = 0x003c_0a60;
 const RUN_STREAM_CALLBACKS: u32 = 0x003c_7080;
-const FLUSH_CACHE: u32 = 0x0042_4020;
-const SIF_SET_DMA: u32 = 0x0042_4160;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 
@@ -265,7 +246,7 @@ fn is_zero(bits: u32) -> bool {
 /// `SND_MemAlloc(size)` into `slot`, then the node header every DSP node gets: `restorefn`
 /// cleared, the order (`order`) and, optionally, the requester byte. Returns the node.
 fn new_node(c: &mut Cpu, slot: u32, size: u32, order: u32, requester: Option<u32>) -> R<u32> {
-    let node = gcall(c, SND_MEM_ALLOC, [size])?;
+    let node = crate::snd_memory::call_mem_alloc(c, size)?;
     wr32(c, slot, node);
     wr32(c, node + N_RESTORE, 0);
     let at = rd32(c, slot);
@@ -280,9 +261,9 @@ fn new_node(c: &mut Cpu, slot: u32, size: u32, order: u32, requester: Option<u32
 /// Unlink the node in `slot` from the voice's chain, free it and clear the slot.
 fn drop_node(c: &mut Cpu, voice: u32, slot: u32) -> R<()> {
     let node = rd32(c, slot);
-    gcall(c, DSP_REMOVE, [voice + V_FILTER_HEAD, node])?;
+    crate::snd_dsp::call_dsp_remove(c, voice + V_FILTER_HEAD, node)?;
     let node = rd32(c, slot);
-    gcall(c, SND_MEM_FREE, [node])?;
+    crate::snd_memory::call_mem_free(c, node)?;
     wr32(c, slot, 0);
     Ok(())
 }
@@ -290,7 +271,7 @@ fn drop_node(c: &mut Cpu, voice: u32, slot: u32) -> R<()> {
 /// Link the node in `slot` into the voice's chain (sorted by order).
 fn link_node(c: &mut Cpu, voice: u32, slot: u32) -> R<()> {
     let node = rd32(c, slot);
-    gcall(c, DSP_INSERT_SORTED, [voice + V_FILTER_HEAD, node])?;
+    crate::snd_memory::call_dsp_insert_sorted(c, voice + V_FILTER_HEAD, node)?;
     Ok(())
 }
 
@@ -382,7 +363,7 @@ pub fn voice_stop(c: &mut Cpu, voice: u32) -> R<()> {
         }
         let node = rd32(c, v + V_FILTER_HEAD);
         let next = rd32(c, node + N_NEXT);
-        gcall(c, SND_MEM_FREE, [node])?;
+        crate::snd_memory::call_mem_free(c, node)?;
         wr32(c, v + V_FILTER_HEAD, next);
         if next == 0 {
             break;
@@ -491,7 +472,7 @@ pub fn voice_start(c: &mut Cpu, p: VoiceStart) -> R<()> {
         let voice_arg = if p.ch != 0 { u32::MAX } else { p.id };
         new_node(c, ent + V_PTSS, 0x1828, 0xc8, Some(p.prio))?;
         let node = rd32(c, ent + V_PTSS);
-        gcall(c, STRETCH_INIT, [node, p.strm, voice_arg])?;
+        crate::snd_dsp::call_dsp_stretch_init(c, node, p.strm, voice_arg)?;
         link_node(c, ent, ent + V_PTSS)?;
     }
     wr8(c, ent + V_STATUS, 1);
@@ -513,7 +494,7 @@ pub fn voice_set_pitch(c: &mut Cpu, voice: u32, pitch: i32) -> R<()> {
         link_node(c, ent, ent + V_RESAMPLER)?;
     }
     let node = rd32(c, ent + V_RESAMPLER);
-    gcall(c, RESAMPLE_SET_RATE, [node, rate as u32])?;
+    crate::snd_dsp::call_dsp_resample_set_rate(c, node, rate as u32)?;
     Ok(())
 }
 
@@ -523,7 +504,7 @@ pub fn voice_set_time_stretch(c: &mut Cpu, voice: u32, ratio: u32) -> R<()> {
     let ent = voice_at(c, voice);
     let node = rd32(c, ent + V_PTSS);
     if node != 0 {
-        gcall(c, STRETCH_SET_RATIO, [node, ratio])?;
+        crate::snd_dsp::call_stretch_set_ratio(c, node, ratio)?;
     }
     Ok(())
 }
@@ -542,11 +523,11 @@ pub fn voice_set_distortion(c: &mut Cpu, voice: u32, amount: i32) -> R<()> {
     if rd32(c, ent + V_CLIP) == 0 {
         new_node(c, ent + V_CLIP, 0x50, 0x78, None)?;
         let node = rd32(c, ent + V_CLIP);
-        gcall(c, DISTORTION_INIT, [node])?;
+        crate::snd_dsp::call_dsp_distortion_init(c, node)?;
         link_node(c, ent, ent + V_CLIP)?;
     }
     let node = rd32(c, ent + V_CLIP);
-    gcall(c, DISTORTION_SET_AMOUNT, [node, amount as u32])?;
+    crate::snd_dsp::call_dsp_distortion_set_amount(c, node, amount as u32)?;
     Ok(())
 }
 
@@ -564,7 +545,7 @@ pub fn voice_set_highpass(c: &mut Cpu, voice: u32, cutoff: i32) -> R<()> {
     if rd32(c, ent + V_HIGHPASS) == 0 {
         new_node(c, ent + V_HIGHPASS, 0x120, 0x50, Some(0))?;
         let node = rd32(c, ent + V_HIGHPASS);
-        gcall(c, HIGHPASS_INIT, [node])?;
+        crate::snd_dsp::call_dsp_fir_highpass_init(c, node)?;
         link_node(c, ent, ent + V_HIGHPASS)?;
     }
     let rate = output_rate(c);
@@ -572,7 +553,7 @@ pub fn voice_set_highpass(c: &mut Cpu, voice: u32, cutoff: i32) -> R<()> {
         wr32(c, params, (cutoff as u32) << 8);
         wr32(c, params + 4, rate << 8);
         let node = rd32(c, ent + V_HIGHPASS);
-        gcall(c, HIGHPASS_SET_CUTOFF, [node, params])?;
+        crate::snd_dsp::call_dsp_fir_highpass_set_cutoff(c, node, params)?;
         Ok(())
     })
 }
@@ -593,7 +574,7 @@ pub fn voice_set_lowpass(c: &mut Cpu, voice: u32, cutoff: u32) -> R<()> {
     if rd32(c, ent + V_LOWPASS) == 0 {
         new_node(c, ent + V_LOWPASS, 0x28, 0x28, Some(0))?;
         let node = rd32(c, ent + V_LOWPASS);
-        gcall(c, LOWPASS_INIT, [node])?;
+        crate::snd_dsp::call_dsp_lowpass_init(c, node)?;
         link_node(c, ent, ent + V_LOWPASS)?;
     }
     let rate = output_rate(c);
@@ -612,7 +593,7 @@ pub fn voice_set_lowpass(c: &mut Cpu, voice: u32, cutoff: u32) -> R<()> {
         // The old body leaves the scaled cutoff in f12 (compared at the call).
         c.f[12] = scaled.0;
         let node = rd32(c, ent + V_LOWPASS);
-        gcall(c, LOWPASS_SET_PARAMS, [node, params])?;
+        crate::snd_dsp::call_dsp_lowpass_set_params(c, node, params)?;
         Ok(())
     })
 }
@@ -690,7 +671,7 @@ fn take_buffer(c: &mut Cpu, pool: &mut u32, size: u32, arrays: (u32, u32), i: u3
         wr32(c, MIXER + POOL_LEFT, left - size);
         *pool = pool.wrapping_add(size);
     } else {
-        let p = gcall(c, SND_MEM_ALLOC, [size])?;
+        let p = crate::snd_memory::call_mem_alloc(c, size)?;
         wr32(c, MIXER + raw + 4 * i, p);
         wr32(c, MIXER + aligned + 4 * i, p);
     }
@@ -705,8 +686,8 @@ fn take_buffer(c: &mut Cpu, pool: &mut u32, size: u32, arrays: (u32, u32), i: u3
 /// voice array (0x60 bytes per input); then registers the decoders and the mix routine and gives
 /// each output a clip stage on its filter chain and a cleared 0x800-byte buffer.
 pub fn mixer_init(c: &mut Cpu, cfg: u32) -> R<()> {
-    gcall(c, DEC_SET_ALLOC, [DEC_ALLOC_FN])?;
-    gcall(c, DEC_SET_FREE, [DEC_FREE_FN])?;
+    crate::snd_dec::call_dec_set_alloc_func(c, DEC_ALLOC_FN)?;
+    crate::snd_dec::call_dec_set_free_func(c, DEC_FREE_FN)?;
     wr8(c, MIXER + WET_ACTIVE, 0);
     let mut config = [0u8; 12];
     for (i, b) in config.iter_mut().enumerate() {
@@ -734,10 +715,10 @@ pub fn mixer_init(c: &mut Cpu, cfg: u32) -> R<()> {
     }
     let inputs = rd8(c, MIXER + IN_CHANNELS);
     if inputs != 0 {
-        let voices = gcall(c, SND_MEM_ALLOC, [inputs * VOICE_SIZE])?;
+        let voices = crate::snd_memory::call_mem_alloc(c, inputs * VOICE_SIZE)?;
         wr32(c, MIXER + SMV, voices);
         let bytes = rd8(c, MIXER + IN_CHANNELS) * VOICE_SIZE;
-        gcall(c, MEMSET, [voices, 0, bytes])?;
+        ssx3_game_libc::mem::call_memset(c, voices, 0, bytes)?;
     }
     gcall(c, SND_UNLOCK, NO_ARGS)?;
     gcall(c, REGISTER_PCM16, NO_ARGS)?;
@@ -750,12 +731,12 @@ pub fn mixer_init(c: &mut Cpu, cfg: u32) -> R<()> {
             let head = MIXER + OUTPUT_FILTER_HEAD + 4 * i;
             let ft = MIXER + FT16S + FT16_SIZE * i;
             wr32(c, head, 0);
-            gcall(c, CLIP16_INIT, [ft])?;
+            crate::snd_dsp::call_dsp_clip16_init(c, ft)?;
             wr16(c, ft + 0x18, 0);
             wr8(c, ft + 0x1a, 0);
-            gcall(c, DSP_INSERT_SORTED, [head, ft])?;
+            crate::snd_memory::call_dsp_insert_sorted(c, head, ft)?;
             let buf = rd32(c, MIXER + MIXBUF + 4 * i);
-            gcall(c, MEMSET, [buf, 0, 0x800])?;
+            ssx3_game_libc::mem::call_memset(c, buf, 0, 0x800)?;
             i += 1;
             if (i as i32) >= buses(c) {
                 break;
@@ -916,7 +897,7 @@ pub fn mix_block(c: &mut Cpu, outs: u32, count: u32) -> R<()> {
     if rd8s(c, MIXER + WET_ACTIVE) != 0 {
         let level = rd32(c, MIXER + STOPPED_WET);
         if !is_zero(level) {
-            gcall(c, MIX_DECLICK16, [MIXER + STOPPED_WET, FX_SEND_BUFFER])?;
+            crate::snd_dsp::call_mix_declick16(c, MIXER + STOPPED_WET, FX_SEND_BUFFER)?;
         }
     }
     // Clear every output buffer and fade its leftover in.
@@ -925,11 +906,11 @@ pub fn mix_block(c: &mut Cpu, outs: u32, count: u32) -> R<()> {
         loop {
             let level_at = MIXER + STOPPED_DRY + 4 * i;
             let buf = rd32(c, MIXER + MIXBUF + 4 * i);
-            gcall(c, MEMSET, [buf, 0, count << 2])?;
+            ssx3_game_libc::mem::call_memset(c, buf, 0, count << 2)?;
             let level = rd32(c, level_at);
             if !is_zero(level) {
                 let buf = rd32(c, MIXER + MIXBUF + 4 * i);
-                gcall(c, MIX_DECLICK16, [level_at, buf])?;
+                crate::snd_dsp::call_mix_declick16(c, level_at, buf)?;
             }
             i += 1;
             if (i as i32) >= buses(c) {
@@ -1036,7 +1017,7 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     if hook != 0 {
         gcall(c, hook, NO_ARGS)?;
     }
-    gcall(c, SERVICE, [0x5eu32])?;
+    crate::snd_handles::call_service(c, 0x5eu32)?;
     if (rd32(c, SND_SYNC + Y_SERVICE_FLAG) as i32) < 0 {
         let n = rd32(c, SND_STATE + S_TICKS).wrapping_add(1);
         wr32(c, SND_STATE + S_TICKS, n);
@@ -1067,7 +1048,7 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
         let n = rd16s(c, SND_SYNC + Y_BLOCK_SIZE) as u32;
         let dst = rd32(c, SND_SYNC + Y_COPY_DST);
         let src = rd32(c, SND_SYNC + Y_MIX_OUTS);
-        gcall(c, MEM_COPY, [dst, src, n << 1])?;
+        crate::snd_memory::call_mem_copy(c, dst, src, n << 1)?;
     }
     if rd16(c, SND_SYNC + Y_SPR_FLAG) != 0 {
         gcall(c, RESTORE_SPR_DMA, NO_ARGS)?;
@@ -1080,10 +1061,10 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     let b = rd32(c, SND_SYNC + Y_SWAP_B);
     let tag = rd32(c, SND_STATE + S_TAG_WORD);
     wr32(c, b, tag);
-    gcall(c, FLUSH_CACHE, [0u32])?;
+    crate::kernel::call_cache_nothing_a_424020(c)?;
     // The tag buffer's SIF DMA goes out with interrupts off.
     c.di();
-    gcall(c, SIF_SET_DMA, [TAG_BUFFER, 1])?;
+    crate::sif::call_sce_sif_set_dma_a(c, TAG_BUFFER, 1)?;
     c.ei();
     let hook = rd32(c, SND_STATE + S_HOOK_B);
     if hook != 0 {
@@ -1270,8 +1251,6 @@ fn a_ee_thread(c: &mut Cpu) {
 
 // --- List 2: the effect bus, the mixer's shutdown and the voices' DSP chain. ---------------------------
 
-/// `SND_ReadBigEndian(p, size)`, the effect bank's reader.
-const READ_BE: u32 = 0x003c_72f8;
 const FX_FREE: u32 = 0x003c_bec8;
 const FX_BUILD: u32 = 0x003c_c070;
 const FX_DISABLE: u32 = 0x003c_c848;
@@ -1279,22 +1258,8 @@ const FX_LOOKUP: u32 = 0x003c_bc20;
 /// `SND_EeFxProcess`, the post-mix hook `SND_EeFxLoad` installs.
 const FX_PROCESS: u32 = 0x003c_bc58;
 const MIXER_SHUTDOWN_STUB: u32 = 0x003c_7aa8;
-/// The effect graph's node setup functions, by the node kind (`SNDMIXI_buildFxGraph`).
-const DSP_BUFFER_SOURCE_INIT: u32 = 0x003c_f798;
-const DSP_PASSTHRU_INIT: u32 = 0x003c_f7b0;
-const FIR_LOWPASS_INIT: u32 = 0x003c_ee88;
-const FIR_LOWPASS_SET_CUTOFF: u32 = 0x003c_eed0;
-const FIR_BANDPASS_INIT: u32 = 0x003c_efb0;
-const FIR_BANDPASS_SET_RANGE: u32 = 0x003c_eff8;
-const RESONATOR_INIT: u32 = 0x003c_f498;
 const RESONATOR_SET_PARAMS: u32 = 0x003c_f4d0;
-const GAIN_INIT: u32 = 0x003c_f128;
-const GAIN_SET_GAIN: u32 = 0x003c_f158;
-const ALLPASS_INIT: u32 = 0x003c_f998;
 const ALLPASS_SET_PARAMS: u32 = 0x003c_f9d8;
-const SUM_INIT: u32 = 0x003c_f2c0;
-const BLOCK_DELAY_INIT: u32 = 0x003c_f6f8;
-const NODE_CONNECT: u32 = 0x003c_90c0;
 
 /// `wetbusactive` (+0x14 of the mixer): where the effect send goes when the IOP runs the effect.
 const WET_BUS: u32 = 0x14;
@@ -1324,7 +1289,7 @@ const FX_ROUTES: u32 = 0x0044_e164;
 const FX_PARAMS: u32 = 0x0044_e770;
 
 fn read_be(c: &mut Cpu, p: u32, size: u32) -> R<u32> {
-    gcall(c, READ_BE, [p, size])
+    crate::snd::call_read_big_endian(c, p, size)
 }
 
 /// `void SND_EeMixScaledVu0(int words, float *src, float *dst)` (0x3cbb78): `dst[i] += src[i] *
@@ -1424,7 +1389,7 @@ pub fn fx_free(c: &mut Cpu) -> R<()> {
             let table = rd32(c, FX_ENTRIES);
             let node = rd32(c, table.wrapping_add(off));
             if node != 0 {
-                gcall(c, SND_MEM_FREE, [node])?;
+                crate::snd_memory::call_mem_free(c, node)?;
                 let table = rd32(c, FX_ENTRIES);
                 wr32(c, table.wrapping_add(off), 0);
             }
@@ -1432,7 +1397,7 @@ pub fn fx_free(c: &mut Cpu) -> R<()> {
     }
     let table = rd32(c, FX_ENTRIES);
     if table != 0 {
-        gcall(c, SND_MEM_FREE, [table])?;
+        crate::snd_memory::call_mem_free(c, table)?;
         wr32(c, FX_ENTRIES, 0);
     }
     for i in 0..6u32 {
@@ -1444,7 +1409,7 @@ pub fn fx_free(c: &mut Cpu) -> R<()> {
     }
     let slots = rd32(c, FX_SLOTS);
     if slots != 0 {
-        gcall(c, SND_MEM_FREE, [slots])?;
+        crate::snd_memory::call_mem_free(c, slots)?;
         wr32(c, FX_SLOTS, 0);
     }
     wr32(c, FX_REC_CURSOR, 0);
@@ -1452,7 +1417,7 @@ pub fn fx_free(c: &mut Cpu) -> R<()> {
     wr32(c, FX_LINK_COPY, 0);
     wr32(c, FX_REC_COPY, 0);
     wr32(c, FX_LOADED, 0);
-    gcall(c, MEMSET, [FX_SEND_BUFFER, 0, 0x800])?;
+    ssx3_game_libc::mem::call_memset(c, FX_SEND_BUFFER, 0, 0x800)?;
     Ok(())
 }
 
@@ -1465,8 +1430,8 @@ pub fn fx_free(c: &mut Cpu) -> R<()> {
 pub fn fx_process(c: &mut Cpu, n: u32) -> R<()> {
     let wet = rd32(c, MIXER + WET_BUS);
     if wet != 0 {
-        gcall(c, MEM_COPY, [wet, FX_SEND_BUFFER, n << 2])?;
-        gcall(c, MEMSET, [FX_SEND_BUFFER, 0, n << 2])?;
+        crate::snd_memory::call_mem_copy(c, wet, FX_SEND_BUFFER, n << 2)?;
+        ssx3_game_libc::mem::call_memset(c, FX_SEND_BUFFER, 0, n << 2)?;
         return Ok(());
     }
     let scratch = rd32(c, MIXER + TEMPBUF);
@@ -1482,7 +1447,7 @@ pub fn fx_process(c: &mut Cpu, n: u32) -> R<()> {
         let index = rd32(c, FX_COUNT);
         let nodes = rd32(c, FX_ENTRIES);
         let source = rd32(c, nodes.wrapping_add(index << 2));
-        gcall(c, DSP_BUFFER_SOURCE_INIT, [source, FX_SEND_BUFFER])?;
+        crate::snd_dsp::call_dsp_buffer_source_init(c, source, FX_SEND_BUFFER)?;
         if rd8(c, MIXER + OUT_CHANNELS) != 0 {
             let mut done = [false; 256];
             let mut i = 0u32;
@@ -1533,7 +1498,7 @@ pub fn fx_process(c: &mut Cpu, n: u32) -> R<()> {
             }
         }
     }
-    gcall(c, MEMSET, [FX_SEND_BUFFER, 0, n << 2])?;
+    ssx3_game_libc::mem::call_memset(c, FX_SEND_BUFFER, 0, n << 2)?;
     Ok(())
 }
 
@@ -1561,7 +1526,7 @@ fn fx_init_node(c: &mut Cpu, rate: u32, p: u32, off: u32, rec: u32, kind: u32) -
     match kind {
         0 => {
             let node = fx_node(c, off);
-            gcall(c, DSP_PASSTHRU_INIT, [node])?;
+            crate::snd_dsp::call_dsp_pass_thru_init(c, node)?;
         }
         1 => {
             let node = fx_node(c, off);
@@ -1570,24 +1535,24 @@ fn fx_init_node(c: &mut Cpu, rate: u32, p: u32, off: u32, rec: u32, kind: u32) -
             wr32(c, p + 4, rate << 8);
             let b = read_be(c, at(6), 2)?;
             wr32(c, p + 8, b);
-            gcall(c, LOWPASS_INIT, [node])?;
-            gcall(c, LOWPASS_SET_PARAMS, [node, p])?;
+            crate::snd_dsp::call_dsp_lowpass_init(c, node)?;
+            crate::snd_dsp::call_dsp_lowpass_set_params(c, node, p)?;
         }
         2 => {
             let node = fx_node(c, off);
             let a = read_be(c, at(2), 2)?;
             wr32(c, p, a << 8);
             wr32(c, p + 4, rate << 8);
-            gcall(c, FIR_LOWPASS_INIT, [node])?;
-            gcall(c, FIR_LOWPASS_SET_CUTOFF, [node, p])?;
+            crate::snd_dsp::call_dsp_fir_lowpass_init(c, node)?;
+            crate::snd_dsp::call_dsp_fir_lowpass_set_cutoff(c, node, p)?;
         }
         3 => {
             let node = fx_node(c, off);
             let a = read_be(c, at(2), 2)?;
             wr32(c, p, a << 8);
             wr32(c, p + 4, rate << 8);
-            gcall(c, HIGHPASS_INIT, [node])?;
-            gcall(c, HIGHPASS_SET_CUTOFF, [node, p])?;
+            crate::snd_dsp::call_dsp_fir_highpass_init(c, node)?;
+            crate::snd_dsp::call_dsp_fir_highpass_set_cutoff(c, node, p)?;
         }
         4 => {
             let node = fx_node(c, off);
@@ -1596,8 +1561,8 @@ fn fx_init_node(c: &mut Cpu, rate: u32, p: u32, off: u32, rec: u32, kind: u32) -
             let b = read_be(c, at(6), 2)?;
             wr32(c, p + 4, b << 8);
             wr32(c, p + 8, rate << 8);
-            gcall(c, FIR_BANDPASS_INIT, [node])?;
-            gcall(c, FIR_BANDPASS_SET_RANGE, [node, p])?;
+            crate::snd_dsp::call_dsp_fir_bandpass_init(c, node)?;
+            crate::snd_dsp::call_dsp_fir_bandpass_set_range(c, node, p)?;
         }
         5 => {
             let node = fx_node(c, off);
@@ -1608,15 +1573,15 @@ fn fx_init_node(c: &mut Cpu, rate: u32, p: u32, off: u32, rec: u32, kind: u32) -
             wr32(c, p + 8, b << 8);
             let d = read_be(c, at(6), 2)?;
             wr32(c, p + 12, d);
-            gcall(c, RESONATOR_INIT, [node])?;
+            crate::snd_dsp::call_dsp_resonator_init(c, node)?;
             gcall(c, RESONATOR_SET_PARAMS, [node, p])?;
         }
         6 => {
             let node = fx_node(c, off);
             let a = read_be(c, at(2), 2)?;
             wr32(c, p, a);
-            gcall(c, GAIN_INIT, [node])?;
-            gcall(c, GAIN_SET_GAIN, [node, p])?;
+            crate::snd_dsp::call_dsp_gain_init(c, node)?;
+            crate::snd_dsp::call_dsp_gain_set_gain(c, node, p)?;
         }
         7 => {
             let node = fx_node(c, off);
@@ -1625,16 +1590,16 @@ fn fx_init_node(c: &mut Cpu, rate: u32, p: u32, off: u32, rec: u32, kind: u32) -
             wr32(c, p + 4, rate << 8);
             let b = read_be(c, at(4), 2)?;
             wr32(c, p + 8, b << 8);
-            gcall(c, ALLPASS_INIT, [node])?;
+            crate::snd_dsp::call_dsp_allpass_init(c, node)?;
             gcall(c, ALLPASS_SET_PARAMS, [node, p])?;
         }
         8 => {
             let node = fx_node(c, off);
-            gcall(c, SUM_INIT, [node])?;
+            crate::snd_dsp::call_dsp_sum_init(c, node)?;
         }
         _ => {
             let node = fx_node(c, off);
-            gcall(c, BLOCK_DELAY_INIT, [node])?;
+            crate::snd_dsp::call_dsp_block_delay_init(c, node)?;
         }
     }
     Ok(())
@@ -1645,13 +1610,13 @@ fn fx_build_node(c: &mut Cpu, rate: u32, p: u32, i: u32, rec: u32) -> R<u32> {
     let off = i << 2;
     let kind = rd8(c, rec);
     let size = rd32(c, FX_NODE_SIZES.wrapping_add(kind << 2));
-    let node = gcall(c, SND_MEM_ALLOC, [size])?;
+    let node = crate::snd_memory::call_mem_alloc(c, size)?;
     let table = rd32(c, FX_ENTRIES);
     wr32(c, table.wrapping_add(off), node);
     let kind = rd8(c, rec);
     let node = fx_node(c, off);
     let size = rd32(c, FX_NODE_SIZES.wrapping_add(kind << 2));
-    gcall(c, MEMSET, [node, 0, size])?;
+    ssx3_game_libc::mem::call_memset(c, node, 0, size)?;
     for k in 0..4u32 {
         wr32(c, p + 4 * k, 0);
     }
@@ -1684,9 +1649,9 @@ fn fx_build_node(c: &mut Cpu, rate: u32, p: u32, i: u32, rec: u32) -> R<u32> {
 /// nodes by the link list, primes the send buffer's idle counter and counts the records.
 pub fn fx_build(c: &mut Cpu, rate: u32) -> R<()> {
     wr32(c, FX_DESC_PTR, FX_DESC);
-    let slots = gcall(c, SND_MEM_ALLOC, [0x1c])?;
+    let slots = crate::snd_memory::call_mem_alloc(c, 0x1c)?;
     wr32(c, FX_SLOTS, slots);
-    gcall(c, MEMSET, [slots, 0, 0x1c])?;
+    ssx3_game_libc::mem::call_memset(c, slots, 0, 0x1c)?;
     let layout = rd32(c, FX_CHANNELS);
     let desc = rd32(c, FX_DESC_PTR);
     let recs = rd32(c, FX_REC_CURSOR);
@@ -1695,7 +1660,7 @@ pub fn fx_build(c: &mut Cpu, rate: u32) -> R<()> {
     wr32(c, FX_REC_COPY, recs);
     wr32(c, FX_LINK_COPY, links);
     let count = read_be(c, desc.wrapping_add(last << 2).wrapping_add(8), 4)? as i32;
-    let table = gcall(c, SND_MEM_ALLOC, [(count as u32) << 2])?;
+    let table = crate::snd_memory::call_mem_alloc(c, (count as u32) << 2)?;
     wr32(c, FX_ENTRIES, table);
     if count > 0 {
         lend(c, 0x10, |c, p| -> R<()> {
@@ -1726,10 +1691,10 @@ pub fn fx_build(c: &mut Cpu, rate: u32) -> R<()> {
         let from_node = rd32(c, from_at);
         let to_node = rd32(c, to.wrapping_shl(2).wrapping_add(table));
         link = link.wrapping_add(12);
-        gcall(c, NODE_CONNECT, [from_node, to_node, a, b])?;
+        crate::snd_dsp::call_dsp_node_connect(c, from_node, to_node, a, b)?;
     }
     wr32(c, FX_SEND_FLAG, 3000);
-    gcall(c, MEMSET, [FX_SEND_BUFFER, 0, 0x800])?;
+    ssx3_game_libc::mem::call_memset(c, FX_SEND_BUFFER, 0, 0x800)?;
     let mut rec = rd32(c, FX_REC_COPY);
     wr32(c, FX_COUNT, 0);
     if rd8(c, rec) != 0 {
@@ -1755,7 +1720,7 @@ pub fn fx_load(c: &mut Cpu, rate: u32, data: u32) -> R<()> {
     let mut at = data.wrapping_add(0x38);
     gcall(c, FX_DISABLE, NO_ARGS)?;
     wr32(c, FX_LOADED, 1);
-    gcall(c, MEM_COPY, [FX_DESC, data, 0x38])?;
+    crate::snd_memory::call_mem_copy(c, FX_DESC, data, 0x38)?;
     let counts = FX_DESC + 8;
     let mut last = (rd8(c, MIXER + OUT_CHANNELS) as i32).wrapping_sub(1);
     if read_be(c, counts.wrapping_add((last as u32) << 2), 4)? != 0 {
@@ -1809,7 +1774,7 @@ pub fn mixer_shutdown(c: &mut Cpu) -> R<()> {
     gcall(c, SND_LOCK, NO_ARGS)?;
     let voices = rd32(c, MIXER + SMV);
     if voices != 0 {
-        gcall(c, SND_MEM_FREE, [voices])?;
+        crate::snd_memory::call_mem_free(c, voices)?;
         wr32(c, MIXER + SMV, 0);
     }
     for k in 0..2u32 {
@@ -1838,7 +1803,7 @@ fn release_buffer(c: &mut Cpu, slot: u32) -> R<()> {
     if p & 0x7000_0000 == 0x7000_0000 {
         wr32(c, slot, 0);
     } else if p != 0 {
-        gcall(c, SND_MEM_FREE, [p])?;
+        crate::snd_memory::call_mem_free(c, p)?;
         wr32(c, slot, 0);
     }
     Ok(())
@@ -1863,7 +1828,7 @@ pub fn voice_get_position(c: &mut Cpu, voice: u32) -> R<u32> {
 pub fn voice_add_dsp(c: &mut Cpu, voice: u32, channel: u32, desc: u32) -> R<()> {
     let v = voice_at(c, voice);
     let size = rd32(c, desc + 4);
-    let node = gcall(c, SND_MEM_ALLOC, [size])?;
+    let node = crate::snd_memory::call_mem_alloc(c, size)?;
     let id = rd32(c, desc);
     let init = rd32(c, desc + 0xc);
     gcall(c, init, [node, id, channel])?;
@@ -1874,7 +1839,7 @@ pub fn voice_add_dsp(c: &mut Cpu, voice: u32, channel: u32, desc: u32) -> R<()> 
     let restore = rd32(c, desc + 0x14);
     wr8(c, node + N_REQUESTER, 0);
     wr32(c, node + N_RESTORE, restore);
-    gcall(c, DSP_INSERT_SORTED, [v + V_FILTER_HEAD, node])?;
+    crate::snd_memory::call_dsp_insert_sorted(c, v + V_FILTER_HEAD, node)?;
     Ok(())
 }
 
@@ -1890,8 +1855,8 @@ pub fn voice_remove_dsp(c: &mut Cpu, voice: u32, order: u64) -> R<()> {
             if restore != 0 {
                 gcall(c, restore, [node])?;
             }
-            gcall(c, DSP_REMOVE, [v + V_FILTER_HEAD, node])?;
-            gcall(c, SND_MEM_FREE, [node])?;
+            crate::snd_dsp::call_dsp_remove(c, v + V_FILTER_HEAD, node)?;
+            crate::snd_memory::call_mem_free(c, node)?;
             return Ok(());
         }
         node = rd32(c, node.wrapping_add(N_NEXT));
@@ -1993,7 +1958,7 @@ pub fn call_mixer_init(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_mixer_init)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2023,7 +1988,7 @@ pub fn call_set_output_buffer(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_bas
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_set_output_buffer)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2055,7 +2020,7 @@ pub fn call_voice_get_master_channel(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_voice_get_master_channel)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2088,7 +2053,7 @@ pub fn call_voice_get_sub_index(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_voice_get_sub_index)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2106,6 +2071,202 @@ pub fn call_voice_get_sub_index(
         let r = voice_get_sub_index(c, v);
         set_ret(c, r);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EeMixerSetMode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_mixer_set_mode(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c8148;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_mixer_set_mode)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let q = x0;
+        mixer_set_mode(c, q);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EeVoiceGetPosition called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_voice_get_position(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c8a40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_voice_get_position)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = x0;
+        let r = voice_get_position(c, v);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EeVoiceSetPitch called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_voice_set_pitch(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c8a88;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_voice_set_pitch)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (v, pitch) = (x0, x1 as i32);
+        let r = voice_set_pitch(c, v, pitch);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EeVoiceAddDsp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_voice_add_dsp(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c8e28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_voice_add_dsp)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (v, ch, desc) = (x0, x1, x2);
+        let r = voice_add_dsp(c, v, ch, desc);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EeVoiceRemoveDsp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_voice_remove_dsp(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c8ec0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_voice_remove_dsp)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (v, order) = (x0, ssx3_ee_rt::cpu::sx(x1));
+        let r = voice_remove_dsp(c, v, order);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_EeFxLoad called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fx_load(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cc630;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_fx_load)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (rate, data) = (x0, x1);
+        let r = fx_load(c, rate, data);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

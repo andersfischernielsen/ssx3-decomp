@@ -715,7 +715,7 @@ pub fn call_rider_update_board_lean(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_update_board_lean)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -745,7 +745,7 @@ pub fn call_rider_get_mass(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_get_mass)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

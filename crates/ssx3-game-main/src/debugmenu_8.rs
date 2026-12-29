@@ -35,9 +35,6 @@ type R<T> = Result<T, Unwound>;
 
 const PAGE_CTOR: u32 = 0x002c_aa58;
 const PAGE_ADD_ITEM: u32 = 0x002c_bcc8;
-const LABEL_ITEM_CTOR: u32 = 0x002c_d2a0;
-const SPACER_ITEM_CTOR: u32 = 0x002c_d350;
-const INT_ITEM_CTOR: u32 = 0x002c_d8f8;
 const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
 
 // --- Guest data and constants. -----------------------------------------------------------------
@@ -246,7 +243,7 @@ fn add_item(c: &mut Cpu, this: u64, item: u32) -> R<()> {
 /// `cIntMenuItem(item, index, &gp[var], min, max, name)`.
 fn int_item(c: &mut Cpu, item: u32, index: u32, var: u32, min: u32, max: u32, name: u32) -> R<()> {
     let var = (c.g[GP][0] as u32).wrapping_add(var);
-    gcall(c, INT_ITEM_CTOR, [item, index, var, min, max, name])?;
+    ssx3_game_util::menu::call_int_item_ctor_3(c, item, index, var, min, max, name)?;
     Ok(())
 }
 
@@ -287,8 +284,8 @@ pub fn shadow_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(SHADOW_VTBL), SHADOW_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, SHADOW_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, SHADOW_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(c, enable, 0, SHADOW_VAR_ENABLE, 0, 1, SHADOW_NAME_ENABLE)?;
     int_item(
@@ -394,8 +391,8 @@ pub fn snow_surface_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(SNOW_VTBL), SNOW_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, SNOW_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, SNOW_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(c, enable, 0, SNOW_VAR_ENABLE, 0, 1, SNOW_NAME_ENABLE)?;
     int_item(c, show, 1, SNOW_VAR_SHOW, 0, 1, SNOW_NAME_SHOW)?;
@@ -487,8 +484,8 @@ pub fn board_trail_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(BTM_VTBL), BTM_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, BTM_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, BTM_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(c, enable, 0, BTM_VAR_ENABLE, 0, 1, BTM_NAME_ENABLE)?;
     float_item(

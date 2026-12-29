@@ -65,10 +65,6 @@ const METRIX_AWARD_BONUS_POINTS: u32 = 0x0011_9608;
 const METRIX_ON_MISSION_COMPLETED: u32 = 0x0011_a110;
 /// `RiderMetrix_AwardPoints(metrix, kind)` (0x119ef8).
 const METRIX_AWARD_POINTS: u32 = 0x0011_9ef8;
-/// `BERewardInt_OnMissionCompleted(iface, char, result)` (0x159b08).
-const REWARD_ON_MISSION_COMPLETED: u32 = 0x0015_9b08;
-/// `BERewardInt_OnCollectibleCollected(iface, char, item)` (0x1599a0).
-const REWARD_ON_COLLECTIBLE: u32 = 0x0015_99a0;
 /// `AI_ResetRiderRelations(ai)` (0x10f3b8).
 #[cfg(test)]
 const AI_RESET_RIDER_RELATIONS: u32 = 0x0010_f3b8;
@@ -80,8 +76,6 @@ const GET_TRACK_INFO: u32 = 0x0014_4bc0;
 /// `Rider_OnFinishRace(rider)` (0x125108).
 #[cfg(test)]
 const ON_FINISH_RACE: u32 = 0x0012_5108;
-/// `Replay_OnRiderCheckpoint(replay, rider, index)` (0x270ab0).
-const REPLAY_ON_RIDER_CHECKPOINT: u32 = 0x0027_0ab0;
 /// `GameModule_GetSplashManager(holder)` (0x2306a8).
 const GET_SPLASH_MANAGER: u32 = 0x0023_06a8;
 /// `WorldPainterQuery_ResetAll()` (0x2c03e8).
@@ -285,7 +279,7 @@ fn handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
         let replay = c.read_object::<GameModule, _>(holder, |g| g.replay);
         let checkpoint = gvcall(c, this + R_MOTION, 0, SLOT_CHECKPOINT, &[])?;
         let index = event_word(c, this, event, 1);
-        gcall(c, REPLAY_ON_RIDER_CHECKPOINT, [replay, checkpoint, index])?;
+        ssx3_game_replay::replaycache::call_on_rider_checkpoint(c, replay, checkpoint, index)?;
     }
     Ok(())
 }
@@ -342,7 +336,7 @@ pub fn rider_on_mission_completed(c: &mut Cpu, this: u32, what: u32, result: u32
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 0xd])?;
     let id = read_rider(c, this, |x| x.ai_index as u32);
-    gcall(c, REWARD_ON_MISSION_COMPLETED, [iface, id, what])?;
+    ssx3_game_be::beintreward_2::call_be_reward_int_on_mission_completed(c, iface, id, what)?;
     Ok(())
 }
 
@@ -355,7 +349,7 @@ pub fn rider_on_item_collected(c: &mut Cpu, this: u32, item: u32, a2: u32) -> R<
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 0xd])?;
     let id = read_rider(c, this, |x| x.ai_index as u32);
-    gcall(c, REWARD_ON_COLLECTIBLE, [iface, id, item])?;
+    ssx3_game_be::beintreward_2::call_be_reward_int_on_collectible_collected(c, iface, id, item)?;
     Ok(())
 }
 
@@ -685,7 +679,7 @@ pub fn call_rider_on_split_marker(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_on_split_marker)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -718,7 +712,7 @@ pub fn call_ai_count_riders_on_path(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ai_count_riders_on_path)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -753,7 +747,7 @@ pub fn call_rider_base_update_main_state(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_base_update_main_state)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -785,7 +779,7 @@ pub fn call_rider_base_post_update_main_state(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_base_post_update_main_state)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -819,7 +813,7 @@ pub fn call_rider_base_handle_sub_state_input(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_base_handle_sub_state_input)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, 0, x3]);
     }
@@ -852,7 +846,7 @@ pub fn call_rider_base_reset_fx(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_base_reset_fx)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -868,6 +862,41 @@ pub fn call_rider_base_reset_fx(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = rider_base_reset_fx(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_OnItemCollected called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_on_item_collected(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010f338;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_on_item_collected)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_on_item_collected(c, x0, x1, x2);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

@@ -53,8 +53,6 @@ type V4 = [VuF32; 4];
 
 /// `int ComputerActorRider_FindSpeedMarker(rider, float *dist, int *out)` (0x10bb18).
 const FIND_SPEED_MARKER: u32 = 0x0010_bb18;
-/// `ComputerActorRider_SetCruiseCrouch(rider, input)` (0x10c0a8).
-const SET_CRUISE_CROUCH: u32 = 0x0010_c0a8;
 /// `int ComputerActorRider_FindBoardPressMarker(rider, int *out)` (0x10bbf8).
 const FIND_BOARD_PRESS_MARKER: u32 = 0x0010_bbf8;
 /// `int ComputerActorRider_FindJumpMarker(rider, float *dist, five out pointers)` (0x10b980).
@@ -63,8 +61,6 @@ const FIND_JUMP_MARKER: u32 = 0x0010_b980;
 const SELECT_TARGET_RIDER: u32 = 0x0010_bd10;
 /// `Rider_SetAnimTimeScale(model, float scale in f12)` (0x120090).
 const SET_ANIM_TIME_SCALE: u32 = 0x0012_0090;
-/// `EA_MemSet(p, value, size)` (0x3e6448).
-const EA_MEM_SET: u32 = 0x003e_6448;
 /// The think steps by sub-state (`ComputerActorRider_Think*(rider, input)`).
 const THINK_CRUISE: u32 = 0x0010_a960;
 const THINK_BOARD_PRESS: u32 = 0x0010_ad78;
@@ -374,7 +370,7 @@ fn compute_steer(c: &mut Cpu, rider: u32, velocity: Velocity) -> R<FpuF32> {
 /// have no step, anything above is ignored too). Only a spinning rider (sub-state 5) keeps the
 /// "control taken over" word, every other state clears it.
 pub fn computer_actor_rider_get_control_input(c: &mut Cpu, rider: u32, input: u32) -> R<()> {
-    gcall(c, EA_MEM_SET, [input, 0, 8])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, input, 0, 8)?;
     crate::computer_7::call_computer_actor_rider_compute_rubber_band(c, rider)?;
     let scale = c.f[0];
     let model = vbase(c, rider + AI_RIDER);
@@ -469,7 +465,7 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
             }
         } else if length.lt(dist - k) {
             if target == 0 {
-                gcall(c, SET_CRUISE_CROUCH, [rider, input])?;
+                crate::race_state::call_computer_actor_rider_set_cruise_crouch(c, rider, input)?;
             } else {
                 crate::computer_6::call_computer_actor_rider_crouch_and_boost(c, rider, input)?;
             }
@@ -512,7 +508,7 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
                     }
                 }
             }
-            gcall(c, SET_CRUISE_CROUCH, [rider, input])?;
+            crate::race_state::call_computer_actor_rider_set_cruise_crouch(c, rider, input)?;
         }
     }
 
@@ -800,7 +796,7 @@ pub fn call_computer_actor_rider_compute_steer(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_computer_actor_rider_compute_steer)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -821,6 +817,39 @@ pub fn call_computer_actor_rider_compute_steer(
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ComputerActorRider_CruiseFollowPath called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_computer_actor_rider_cruise_follow_path(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00100680;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_computer_actor_rider_cruise_follow_path)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = computer_actor_rider_cruise_follow_path(c, x0, x1);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

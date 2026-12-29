@@ -33,6 +33,9 @@
 //! one of the seven arms (the table is fixed read-only data) halts with a message instead of
 //! jumping out.
 
+/// `UIList_First(list)`: the first screen of a `cList`.
+#[cfg(test)]
+const UI_LIST_FIRST: u32 = 0x0039_7840;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -45,13 +48,13 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `UIList_First(list)`: the first screen of a `cList`.
-const UI_LIST_FIRST: u32 = 0x0039_7840;
 /// `sprintf(buf, fmt, ...)`.
 const SPRINTF: u32 = 0x0041_7828;
 /// `StrHash(str)` (`GetHashValue32`).
+#[cfg(test)]
 const STR_HASH: u32 = 0x0031_7670;
 /// `UIScreen_FindObject(screen, hash)`: 0 when the screen has no such object.
+#[cfg(test)]
 const UI_SCREEN_FIND_OBJECT: u32 = 0x0039_d860;
 /// `BELibrary_GetInstance()`.
 const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
@@ -74,10 +77,13 @@ const UI_TEXTURE_SET_FIND: u32 = 0x0039_8380;
 /// `cFEStateUberTrick_SetButtonIcon(object, colour, float a)`.
 const SET_BUTTON_ICON: u32 = 0x0018_3d08;
 /// `UIText_GetTextSize(object, float3* out)`.
+#[cfg(test)]
 const UI_TEXT_GET_TEXT_SIZE: u32 = 0x003a_1030;
 /// `UIObject_GetWorldPosition(object, float3* out)`.
+#[cfg(test)]
 const UI_OBJECT_GET_WORLD_POSITION: u32 = 0x003a_0290;
 /// `FE_FormatMoney(amount)`: the dollar string.
+#[cfg(test)]
 const FE_FORMAT_MONEY: u32 = 0x0019_8af0;
 /// `BENewPlayerInt_GetCharacterBySlot(iface, player)`.
 const GET_CHARACTER_BY_SLOT: u32 = 0x0014_7488;
@@ -244,14 +250,14 @@ fn interface(c: &mut Cpu, kind: u32) -> R<u32> {
 
 /// The object of the screen named `name` (a string address).
 fn find_object(c: &mut Cpu, screen: u32, name: u32) -> R<u32> {
-    let hash = gcall(c, STR_HASH, [name])?;
-    gcall(c, UI_SCREEN_FIND_OBJECT, [screen, hash])
+    let hash = ssx3_game_fe::ui_boundaries::call_str_hash_a(c, name)?;
+    ssx3_game_fe::widget_support::call_ui_screen_find_object_a(c, screen, hash)
 }
 
 /// The colour named `name` in the manager's texture set.
 fn find_colour(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
     let manager = rd32(c, this.wrapping_add(THIS_MANAGER));
-    let hash = gcall(c, STR_HASH, [name])?;
+    let hash = ssx3_game_fe::ui_boundaries::call_str_hash_a(c, name)?;
     gcall(
         c,
         UI_TEXTURE_SET_FIND,
@@ -293,7 +299,8 @@ pub fn cfe_state_uber_trick_refresh_trick_list(c: &mut Cpu, this: u32) -> R<()> 
 }
 
 fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
-    let screen = gcall(c, UI_LIST_FIRST, [this.wrapping_add(THIS_LIST)])?;
+    let screen =
+        ssx3_game_fe::widget_support::call_ui_list_first_a(c, this.wrapping_add(THIS_LIST))?;
     let mut labels = [0u32; SHOWN as usize];
     let mut marks = [0u32; SHOWN as usize];
     let name = sp.wrapping_add(F_NAME);
@@ -421,14 +428,14 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let w1 = find_object(c, screen, WIDGET_NAMES[1])?;
     let w2 = find_object(c, screen, WIDGET_NAMES[2])?;
     // The callees fill their vectors; only the `x` of each is used, read once after the call.
-    gcall(c, UI_TEXT_GET_TEXT_SIZE, [w0, sp + F_SIZE0])?;
+    ssx3_game_fe::text_support::call_get_text_size_a(c, w0, sp + F_SIZE0)?;
     let size0 = rdf(c, sp + F_SIZE0) + TEN;
-    gcall(c, UI_TEXT_GET_TEXT_SIZE, [w1, sp + F_SIZE1])?;
-    gcall(c, UI_TEXT_GET_TEXT_SIZE, [w2, sp + F_SIZE2])?;
+    ssx3_game_fe::text_support::call_get_text_size_a(c, w1, sp + F_SIZE1)?;
+    ssx3_game_fe::text_support::call_get_text_size_a(c, w2, sp + F_SIZE2)?;
     let size2 = rdf(c, sp + F_SIZE2) + TEN;
-    gcall(c, UI_OBJECT_GET_WORLD_POSITION, [w0, sp + F_POS_W0])?;
+    ssx3_game_ui::uithing::call_ui_object_get_world_position(c, w0, sp + F_POS_W0)?;
     let pos_w0_x = rdf(c, sp + F_POS_W0);
-    gcall(c, UI_OBJECT_GET_WORLD_POSITION, [w2, sp + F_POS_W2])?;
+    ssx3_game_ui::uithing::call_ui_object_get_world_position(c, w2, sp + F_POS_W2)?;
     let pos_w2_x = rdf(c, sp + F_POS_W2);
     let mut pos_t0 = get12(c, t0.wrapping_add(OBJ_POSITION));
     let mut pos_t1 = get12(c, t1.wrapping_add(OBJ_POSITION));
@@ -489,12 +496,13 @@ fn update_cost(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let iface = interface(c, 6)?;
     let who = player(c, this);
     let table = gcall(c, GET_TRICK_TABLE_ENTRY, [iface, who, category, sp])?;
-    let screen = gcall(c, UI_LIST_FIRST, [this.wrapping_add(THIS_LIST)])?;
+    let screen =
+        ssx3_game_fe::widget_support::call_ui_list_first_a(c, this.wrapping_add(THIS_LIST))?;
     let cost = find_object(c, screen, COST_NAME)?;
     if cost != 0 {
         let entry = table.wrapping_add(trick << 3);
         let id = c.lhu(entry.wrapping_add(TRICK_ENTRY_ID)) as u32;
-        let text = gcall(c, FE_FORMAT_MONEY, [id])?;
+        let text = ssx3_game_fe::messagecenter::call_format_adapter(c, id)?;
         gcall(c, UI_TEXT_SET_STRING, [cost, text])?;
     }
     let money_text = find_object(c, screen, MONEY_NAME)?;
@@ -506,7 +514,7 @@ fn update_cost(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
         let iface = interface(c, 0xb)?;
         let who = player(c, this);
         let money = gcall(c, GET_MONEY, [iface, who, character])?;
-        let text = gcall(c, FE_FORMAT_MONEY, [money])?;
+        let text = ssx3_game_fe::messagecenter::call_format_adapter(c, money)?;
         gcall(c, UI_TEXT_SET_STRING, [money_text, text])?;
     }
     Ok(())

@@ -61,50 +61,25 @@ type R<T> = Result<T, Unwound>;
 
 const APP_LOAD_PROGRESS_INIT: u32 = 0x0031_7530;
 const APP_LOAD_PROGRESS_SET_TARGET: u32 = 0x0031_7550;
-const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BOLTS_LOAD_GLOBAL_DB: u32 = 0x0014_bd78;
 const BE_BOLT_INT_RESTORE_ALL_EQUIP_FLAGS: u32 = 0x0014_af10;
-const FE_LOCALE_LOAD_FE_TABLES: u32 = 0x0019_5be0;
-const UI_ENGINE_LOAD_PACKAGE: u32 = 0x0039_7c40;
 const FE_MODULE_LOAD_ANIM_DATA: u32 = 0x001a_2b00;
 const BOLT_FILE_CACHE_INIT: u32 = 0x0019_ce68;
 const FE_MODULE_SET_RIDER_PREVIEW_INDICES: u32 = 0x001a_0498;
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const FE_UI_CUSTOM_CTOR: u32 = 0x001a_0720;
-const FE_UI_SOUND_CTOR: u32 = 0x001a_2e20;
 const IRRADIANCE_LOAD: u32 = 0x0038_acd0;
-const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_SYSTEM_LOAD_FRONT_END_AUDIO: u32 = 0x0028_5fb0;
 
-const SND_LOCK: u32 = 0x003b_58a0;
-const SND_UNLOCK: u32 = 0x003b_58d8;
-const SNDSTRM_CLOSE: u32 = 0x003b_7838;
-const SNDSTRM_GET_STATUS: u32 = 0x003b_7b48;
 const SNDSTRM_GET_REQUEST_STATUS: u32 = 0x003b_7c40;
-const SNDSTRM_SET_VOLUME: u32 = 0x003b_7e70;
-const SND_FADE_VOLUME: u32 = 0x003b_8530;
-const SNDMIDI_FADE_VOLUME: u32 = 0x003b_9f38;
-const AUDIO_GET_FRAME_RATE: u32 = 0x0028_b240;
-const PS2_SOUND_MANAGER_CREATE: u32 = 0x002a_8fa0;
-const MEM_FREE: u32 = 0x0025_23a8;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
-const EA_FILE_PATH_EXISTS: u32 = 0x0031_7f38;
-const STRCPY: u32 = 0x0041_66f4;
 const EA_FILE_LOAD_BIG_HEADER: u32 = 0x003e_1ec8;
 
-const STREAM_BUFFER_DTOR: u32 = 0x002a_9df0;
-const STREAM_BUFFER_SET_FILE: u32 = 0x002a_9e78;
 const STREAM_BUFFER_CTOR: u32 = 0x002a_99d8;
-const STREAM_BUFFER_UPDATE_VOLUME: u32 = 0x002a_9f80;
+#[cfg(test)]
 const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
-const STREAM_BUFFER_GET_STATE: u32 = 0x002a_a428;
 const STREAM_BUFFER_GET_TIME_REMAINING: u32 = 0x002a_a108;
-const STREAM_BUFFER_IS_PLAYING: u32 = 0x002a_a1b8;
-const STREAM_BUFFER_STOP: u32 = 0x002a_a408;
-const BANK_MONITOR_INSTANCE_FADE_OUT: u32 = 0x002a_c180;
-const BANK_MONITOR_INSTANCE_PLAY: u32 = 0x002a_c220;
 
 // --- Guest state. -------------------------------------------------------------------------------
 
@@ -289,13 +264,13 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
         [progress.wrapping_add(PROGRESS_HANDLE)],
     )?;
 
-    let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [])?;
+    let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let interface = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, 9])?;
     gcall(c, BOLTS_LOAD_GLOBAL_DB, [interface])?;
     gcall(c, BE_BOLT_INT_RESTORE_ALL_EQUIP_FLAGS, [interface])?;
     let engine = rd32(c, gp.wrapping_sub(GP_ENGINE_BASE));
     let fec = rd32(c, engine.wrapping_add(ENGINE_F8C));
-    gcall(c, FE_LOCALE_LOAD_FE_TABLES, [fec])?;
+    ssx3_game_util::locale::call_load_fe_tables(c, fec)?;
 
     c.f[12] = 0x4248_0000;
     let progress = rd32(c, gp.wrapping_add(GP_PROGRESS));
@@ -315,7 +290,7 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
     )?;
 
     let ui_owner = rd32(c, module.wrapping_add(FE_UI_OBJECT));
-    gcall(c, UI_ENGINE_LOAD_PACKAGE, [ui_owner, FEMODULE_PACKAGE])?;
+    ssx3_game_ui::uiengine::call_ui_engine_load_package(c, ui_owner, FEMODULE_PACKAGE)?;
 
     c.f[12] = 0x4296_0000;
     let progress = rd32(c, gp.wrapping_add(GP_PROGRESS));
@@ -366,7 +341,8 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
         [progress.wrapping_add(PROGRESS_HANDLE)],
     )?;
 
-    let object = gcall(c, EA_MEM_ALLOC_NAMED, [0x1c, FEMODULE_ALLOC_TAG_1C, 0, 0])?;
+    let object =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x1c, FEMODULE_ALLOC_TAG_1C, 0, 0)?;
     let owner = rd32(c, module.wrapping_add(FE_UI_OBJECT));
     wr8(c, object.wrapping_add(4), 0);
     wr32(c, object.wrapping_add(8), FEMODULE_GRAPH_VALUE);
@@ -376,14 +352,16 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
     wr32(c, object.wrapping_add(0x14), 0);
     wr32(c, owner.wrapping_add(FE_UI_OBJECT), object);
 
-    let custom = gcall(c, EA_MEM_ALLOC_NAMED, [0x14, FEMODULE_ALLOC_TAG_14, 0, 0])?;
+    let custom =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x14, FEMODULE_ALLOC_TAG_14, 0, 0)?;
     let owner = rd32(c, module.wrapping_add(FE_UI_OBJECT));
     let custom = gcall(c, FE_UI_CUSTOM_CTOR, [custom, owner])?;
     let owner = rd32(c, module.wrapping_add(FE_UI_OBJECT));
     wr32(c, owner, custom);
 
-    let sound = gcall(c, EA_MEM_ALLOC_NAMED, [0x8, FEMODULE_ALLOC_TAG_08, 0, 0])?;
-    let sound = gcall(c, FE_UI_SOUND_CTOR, [sound])?;
+    let sound =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x8, FEMODULE_ALLOC_TAG_08, 0, 0)?;
+    let sound = ssx3_game_fe::fereal::call_feui_sound_ctor_a(c, sound)?;
     let owner = rd32(c, module.wrapping_add(FE_UI_OBJECT));
     let engine = rd32(c, gp.wrapping_sub(GP_ENGINE_BASE));
     wr32(c, owner.wrapping_add(0x14), sound);
@@ -395,7 +373,7 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
     wr32(c, owner.wrapping_add(8), value);
 
     gcall(c, IRRADIANCE_LOAD, [FEMODULE_IRRADIANCE_ID, value, engine])?;
-    let audio = gcall(c, SSX_AUDIO_SYSTEM_GET_INSTANCE, [])?;
+    let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
     gcall(c, SSX_AUDIO_SYSTEM_LOAD_FRONT_END_AUDIO, [audio])
 }
 
@@ -407,7 +385,7 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
 pub fn stream_buffer_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     if rd32(c, this.wrapping_add(SB_BUFFER)) != 0 {
         let handle = rd32(c, this.wrapping_add(SB_HANDLE));
-        gcall(c, SNDSTRM_CLOSE, [handle])?;
+        ssx3_game_sys::sndstrm::call_adapt_close(c, handle)?;
         if rd32(c, this.wrapping_add(SB_SKIP_FREE)) == 0 {
             let buffer = rd32(c, this.wrapping_add(SB_BUFFER));
             if buffer != 0 {
@@ -417,7 +395,7 @@ pub fn stream_buffer_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     }
     let header = rd32(c, this.wrapping_add(SB_HEADER));
     if header != 0 {
-        gcall(c, MEM_FREE, [header])?;
+        ssx3_game_mem::block_alloc::call_free(c, header)?;
     }
     if flags & 1 != 0 {
         gcall(c, BUILTIN_DELETE, [this])?;
@@ -429,12 +407,12 @@ pub fn stream_buffer_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 /// exists, copies its name into the buffer, loads its big header and stores the result at
 /// `+0x74`.
 pub fn stream_buffer_set_file(c: &mut Cpu, buf: u32, name: u32) -> R<()> {
-    let exists = gcall(c, EA_FILE_PATH_EXISTS, [name])?;
+    let exists = ssx3_game_sys::eafile::call_adapt_path_exists(c, name)?;
     if exists == 0 {
         return Ok(());
     }
     let path = buf.wrapping_add(SB_NAME);
-    gcall(c, STRCPY, [path, name])?;
+    ssx3_game_libc::mem::call_strcpy(c, path, name)?;
     let heap = rd32(c, buf.wrapping_add(SB_HEAP));
     let header = gcall(c, EA_FILE_LOAD_BIG_HEADER, [path, heap])?;
     wr32(c, buf.wrapping_add(SB_HEADER), header);
@@ -489,7 +467,7 @@ pub fn stream_array_set_stream_file(c: &mut Cpu, array: u32, index: u32, file: u
     let slot = stream_array_slot(c, array, index);
     let stream = rd32(c, slot);
     if stream != 0 {
-        gcall(c, STREAM_BUFFER_SET_FILE, [stream, file])?;
+        call_stream_buffer_set_file(c, stream, file)?;
     }
     Ok(())
 }
@@ -501,7 +479,7 @@ pub fn stream_array_destroy_stream(c: &mut Cpu, array: u32, index: u32) -> R<()>
     let before = stream_table(c, array);
     let stream = rd32(c, before.wrapping_add(off));
     if stream != 0 {
-        gcall(c, STREAM_BUFFER_DTOR, [stream, 3])?;
+        call_stream_buffer_dtor(c, stream, 3)?;
     }
     // The old body reloads the table pointer after the destructor.
     let after = stream_table(c, array);
@@ -520,7 +498,7 @@ pub fn stream_array_create_stream(
     extra: u32,
 ) -> R<u32> {
     let slot = stream_array_slot(c, array, idx);
-    let object = gcall(c, EA_MEM_ALLOC_NAMED, [0x84, 0x0048_3228, heap, 0])?;
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x84, 0x0048_3228, heap, 0)?;
     let parent = vbase(c, array.wrapping_add(SA_PARENT));
     let stream = gcall(
         c,
@@ -545,7 +523,7 @@ pub fn stream_array_update_all(c: &mut Cpu, array: u32) -> R<()> {
         let slot = base.wrapping_add((i as u32).wrapping_shl(2));
         let buffer = rd32(c, slot);
         if buffer != 0 {
-            gcall(c, STREAM_BUFFER_UPDATE_VOLUME, [buffer])?;
+            call_stream_buffer_update_volume(c, buffer)?;
         }
         count = stream_count(c, array);
         i = i.wrapping_add(1);
@@ -565,7 +543,7 @@ pub fn stream_array_get_state(c: &mut Cpu, array: u32, index: u32) -> R<u32> {
     if stream == 0 {
         return Ok(0);
     }
-    gcall(c, STREAM_BUFFER_GET_STATE, [stream])
+    call_stream_buffer_get_state(c, stream)
 }
 
 /// `float StreamArray_GetTimeRemaining(StreamArray *self, int i)` (0x002aae78): the remaining
@@ -590,7 +568,7 @@ pub fn stream_array_is_playing(c: &mut Cpu, array: u32, index: u32) -> R<u32> {
     if stream == 0 {
         return Ok(0);
     }
-    gcall(c, STREAM_BUFFER_IS_PLAYING, [stream])
+    call_stream_buffer_is_playing(c, stream)
 }
 
 // --- StreamBuffer status / volume. --------------------------------------------------------------
@@ -599,7 +577,7 @@ pub fn stream_array_is_playing(c: &mut Cpu, array: u32, index: u32) -> R<u32> {
 /// `SNDSTRM_GetStatus(self->stream, out)` under the sound lock; returns its result.
 pub fn stream_buffer_get_status(c: &mut Cpu, this: u32, out: u32) -> R<u32> {
     with_stream(c, this, |c, handle| {
-        gcall(c, SNDSTRM_GET_STATUS, [handle, out])
+        ssx3_game_sys::sndstrm::call_adapt_get_status(c, handle, out)
     })
 }
 
@@ -626,10 +604,10 @@ pub(crate) fn locked_request_status(c: &mut Cpu, request: u32) -> R<RequestStatu
 /// Ask the driver about the buffer's stream under the sound lock. The handle is read once the
 /// lock is held.
 fn with_stream<T>(c: &mut Cpu, this: u32, ask: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    gcall(c, SND_LOCK, [])?;
+    ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
     let handle = rd32(c, this.wrapping_add(SB_HANDLE));
     let answer = ask(c, handle)?;
-    gcall(c, SND_UNLOCK, [])?;
+    ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
     Ok(answer)
 }
 
@@ -662,18 +640,18 @@ fn with_current_request<T>(
 ) -> R<T> {
     let request = match stream {
         Some(record) => {
-            gcall(c, STREAM_BUFFER_GET_STATUS, [this, record])?;
-            gcall(c, SND_LOCK, [])?;
+            call_stream_buffer_get_status(c, this, record)?;
+            ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
             rd32(c, record.wrapping_add(STATUS_REQUEST))
         }
         None => {
             let status = stream_buffer_get_status_value(c, this)?;
-            gcall(c, SND_LOCK, [])?;
+            ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
             status.request_handle
         }
     };
     let answer = ask(c, request)?;
-    gcall(c, SND_UNLOCK, [])?;
+    ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
     Ok(answer)
 }
 
@@ -698,11 +676,11 @@ pub fn stream_buffer_get_time_remaining(c: &mut Cpu, this: u32) -> R<FpuF32> {
 /// for more than two frame-rate frames (and clears the counter); otherwise, with a volume
 /// scale, sets its volume to `volume byte * scale` clamped to 0..127 under the sound lock.
 pub fn stream_buffer_update_volume(c: &mut Cpu, sb: u32) -> R<()> {
-    let rate = gcall(c, AUDIO_GET_FRAME_RATE, [])?;
+    let rate = crate::asyncsys::call_audio_get_frame_rate(c)?;
     let starved = rd32(c, sb.wrapping_add(SB_STARVED));
     let limit = rate.wrapping_shl(1) as i32;
     if limit < starved as i32 {
-        gcall(c, STREAM_BUFFER_STOP, [sb])?;
+        crate::streamsys_2::call_stream_buffer_stop(c, sb)?;
         wr32(c, sb.wrapping_add(SB_STARVED), 0);
         return Ok(());
     }
@@ -721,10 +699,10 @@ pub fn stream_buffer_update_volume(c: &mut Cpu, sb: u32) -> R<()> {
         clamped = 0;
     }
     let clamped = clamped as u32;
-    gcall(c, SND_LOCK, [])?;
+    ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
     let handle = rd32(c, sb.wrapping_add(SB_HANDLE));
-    gcall(c, SNDSTRM_SET_VOLUME, [handle, clamped])?;
-    gcall(c, SND_UNLOCK, [])?;
+    ssx3_game_sys::sndstrm::call_adapt_set_volume(c, handle, clamped)?;
+    ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
     Ok(())
 }
 
@@ -802,7 +780,7 @@ pub fn bank_monitor_calc_doppler_pitch(
 /// `void BankMonitorInstance_Reset(BankMonitorInstance *self)` (0x002abb38): fades the
 /// instance out, then clears its state to the constructor sentinels.
 pub fn bank_monitor_instance_reset(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, BANK_MONITOR_INSTANCE_FADE_OUT, [this])?;
+    call_bank_monitor_instance_fade_out(c, this)?;
     let inst = c.object::<BankMonitorInstance>(this);
     inst.sent_pitch = 0x8000;
     inst.sent_pan = 0xffff;
@@ -826,16 +804,16 @@ pub fn bank_monitor_instance_fade_out(c: &mut Cpu, this: u32) -> R<()> {
     inst.fading = 1;
     match kind {
         1 => {
-            gcall(c, SND_LOCK, [])?;
+            ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
             let handle = c.read_object::<BankMonitorInstance, _>(this, |i| i.handle);
-            gcall(c, SND_FADE_VOLUME, [handle, BMI_FADE_TICKS, u32::MAX])?;
-            gcall(c, SND_UNLOCK, [])?;
+            ssx3_game_sys::snd::call_fade_volume(c, handle, BMI_FADE_TICKS, u32::MAX)?;
+            ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
         }
         2 => {
-            gcall(c, SND_LOCK, [])?;
+            ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
             let handle = c.read_object::<BankMonitorInstance, _>(this, |i| i.handle);
-            gcall(c, SNDMIDI_FADE_VOLUME, [handle, BMI_FADE_TICKS, u32::MAX])?;
-            gcall(c, SND_UNLOCK, [])?;
+            ssx3_game_sys::ealib::call_adapt_midi_fade_volume(c, handle, BMI_FADE_TICKS, u32::MAX)?;
+            ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
         }
         _ => {}
     }
@@ -858,13 +836,13 @@ pub fn bank_monitor_instance_update_range(
     let playing = c.read_object::<BankMonitorInstance, _>(this, |i| i.playing);
     if playing != 0 {
         if range.lt(dist) {
-            gcall(c, BANK_MONITOR_INSTANCE_FADE_OUT, [this])?;
+            call_bank_monitor_instance_fade_out(c, this)?;
             Ok(0)
         } else {
             Ok(1)
         }
     } else if dist.lt(range) {
-        gcall(c, BANK_MONITOR_INSTANCE_PLAY, [this, play_stack])?;
+        crate::streamsys_2::call_bank_monitor_instance_play(c, this, play_stack)?;
         Ok(1)
     } else {
         Ok(0)
@@ -898,7 +876,7 @@ pub fn bank_monitor_instance_update_distance(c: &mut Cpu, this: u32, listener: u
 pub fn sound_manager_ref_ctor(c: &mut Cpu, this: u32, arg1: u32, gp: u32) -> R<u32> {
     wr32(c, this.wrapping_add(REF_VTABLE), REF_VTABLE_VALUE);
     wr32(c, gp.wrapping_add(GP_SOUND_MANAGER_REF), this);
-    let manager = gcall(c, PS2_SOUND_MANAGER_CREATE, [])?;
+    let manager = crate::soundsys_8::call_ps2_sound_manager_create(c)?;
     with_audio_base(c, this, SOUND_SYS, |a| a.sound_sys_manager = manager);
     let methods = rd32(c, manager);
     let delta = c.lh(methods.wrapping_add(8)) as u32;
@@ -1151,7 +1129,7 @@ pub fn call_bank_monitor_instance_ctor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_bank_monitor_instance_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1188,7 +1166,7 @@ pub fn call_sound_manager_ref_ctor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sound_manager_ref_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1230,7 +1208,7 @@ pub fn call_sound_manager_ref_dtor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sound_manager_ref_dtor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1250,6 +1228,573 @@ pub fn call_sound_manager_ref_dtor(
         let ra = c.g[RA][0];
         let gp = c.g[GP][0] as u32;
         let r = sound_manager_ref_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1), gp);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamBuffer_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_buffer_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a9df0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_buffer_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stream_buffer_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamBuffer_SetFile called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_buffer_set_file(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a9e78;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_buffer_set_file)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stream_buffer_set_file(c, x0, x1);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamBuffer_SetBaseVolume called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_buffer_set_base_volume(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a9f30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_buffer_set_base_volume)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        stream_buffer_set_base_volume(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamBuffer_UpdateVolume called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_buffer_update_volume(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a9f80;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_buffer_update_volume)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stream_buffer_update_volume(c, x0);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamBuffer_GetStatus called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_buffer_get_status(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002aa020;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_buffer_get_status)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stream_buffer_get_status(c, x0, x1);
+        finish_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamBuffer_IsPlaying called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_buffer_is_playing(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002aa1b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_buffer_is_playing)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stream_buffer_is_playing(c, x0);
+        finish_u32(c, ra, r.map(u32::from));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamBuffer_GetState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_buffer_get_state(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002aa428;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_buffer_get_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stream_buffer_get_state(c, x0);
+        finish_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamArray_DestroyStream called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_array_destroy_stream(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002aabd0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_array_destroy_stream)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stream_array_destroy_stream(c, x0, x1);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamArray_GetState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_array_get_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002aae08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_array_get_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stream_array_get_state(c, x0, x1);
+        finish_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamArray_GetTimeRemaining called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_array_get_time_remaining(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002aae78;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_array_get_time_remaining)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let index = x0;
+        let index64 = ssx3_ee_rt::cpu::sx(x1);
+        let r = stream_array_get_time_remaining(c, index, index64);
+        finish_f(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamArray_IsPlaying called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_array_is_playing(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ab028;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_array_is_playing)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stream_array_is_playing(c, x0, x1);
+        finish_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamArray_SetVolumeScalePtr called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_array_set_volume_scale_ptr(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ab0d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_array_set_volume_scale_ptr)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        stream_array_set_volume_scale_ptr(c, x0, x1, x2);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// StreamArray_GetStreamHandle called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_array_get_stream_handle(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ab128;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_array_get_stream_handle)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = stream_array_get_stream_handle(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BankMonitorInstance_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bank_monitor_instance_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002aba18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bank_monitor_instance_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = bank_monitor_instance_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BankMonitorInstance_Reset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bank_monitor_instance_reset(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002abb38;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bank_monitor_instance_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = bank_monitor_instance_reset(c, x0);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BankMonitorInstance_UpdateDistance called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bank_monitor_instance_update_distance(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002abd48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bank_monitor_instance_update_distance)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = bank_monitor_instance_update_distance(c, x0, x1);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BankMonitorInstance_FadeOut called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bank_monitor_instance_fade_out(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ac180;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_bank_monitor_instance_fade_out)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = bank_monitor_instance_fade_out(c, x0);
         finish(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

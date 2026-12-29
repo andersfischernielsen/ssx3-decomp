@@ -41,11 +41,9 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SSX_AUDIO_SYSTEM_GET_APP: u32 = 0x0028_b180;
 const SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE: u32 = 0x0029_b960;
 const WORLD_TRIGGER_INSTANCE_STOP: u32 = 0x002b_5758;
 const WORLD_TRIGGER_INSTANCE_UPDATE: u32 = 0x002b_4c38;
-const SSX_AUDIO_SYSTEM_GET_GAME_MODULE: u32 = 0x0028_b1c8;
 const WORLD_SOUND_COMPUTE_FALLOFF: u32 = 0x002b_82b8;
 const MATH_ASIN: u32 = 0x0031_c128;
 const WORLD_TRIGGER_MANAGER_ADD_TRIGGER: u32 = 0x002b_5c68;
@@ -599,7 +597,7 @@ fn refresh_moved(c: &mut Cpu, list: u32, pos: [u32; 4]) -> bool {
 /// Fill the list again: the emitters of the cells that hold `pos`.
 fn refresh_query(c: &mut Cpu, list: u32, pos: [u32; 4]) -> R<()> {
     c.object::<WorldSoundList>(list).count = 0;
-    let module = gcall(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [])?;
+    let module = crate::audio_update::call_get_game_module(c)?;
     let nash = c.read_object::<GameModule, _>(module, |g| g.nash);
     let point = [pos[0], pos[1], pos[2]].map(FpuF32);
     cells_at(c, nash, |_| point, &mut |c, _, cell| {
@@ -638,7 +636,7 @@ fn add_emitters(c: &mut Cpu, list: u32, mut item: u32) {
 /// system about an "empty" trigger when the name differs) deactivate and stop it; then clear the
 /// touched flag.
 pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
-    let app = gcall(c, SSX_AUDIO_SYSTEM_GET_APP, [])?;
+    let app = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
     let paused = read_audio(c, app, |a| a.sfx_paused) != 0;
     if paused {
         return Ok(());
@@ -657,7 +655,7 @@ pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
         } else {
             // `strcmp` of the swap name against the empty name, in Rust.
             if crate::sound_state::world_trigger_name_cmp(c, inst, EMPTY_TRIGGER_NAME) != 0 {
-                let app = gcall(c, SSX_AUDIO_SYSTEM_GET_APP, [])?;
+                let app = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
                 let list = c.read_object::<WorldTriggerManager, _>(self_, |m| m.instances);
                 let name = list.wrapping_add(off).wrapping_add(TRIGGER_NAME);
                 gcall(c, SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE, [app, name])?;
@@ -704,6 +702,42 @@ fn a_world_trigger_manager_update(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cWorldSound_RefreshNearbyEmitters called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_world_sound_refresh_nearby_emitters(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b75d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_world_sound_refresh_nearby_emitters)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = world_sound_refresh_nearby_emitters(c, x0, x1);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002b_7908,

@@ -22,6 +22,12 @@
 //! callees that do not read them, cycle charges, stack frames and saved registers are not
 //! reproduced.
 
+/// `SndLoadQueue_FinishCurrent(queue, flush)`.
+#[cfg(test)]
+const LOAD_QUEUE_FINISH_CURRENT: u32 = 0x0028_9df0;
+/// `SndLoadQueue_StartNext(queue)`.
+#[cfg(test)]
+const LOAD_QUEUE_START_NEXT: u32 = 0x0028_a298;
 use crate::abi::{arg, arg64};
 use crate::asyncsys::{Ring, async_busy, peek_queue, ring_set_head, ring_set_tail, ring_state};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
@@ -111,10 +117,6 @@ const NEW_NAMED_NAME: u64 = 0x0048_2988;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `SndLoadQueue_FinishCurrent(queue, flush)`.
-const LOAD_QUEUE_FINISH_CURRENT: u32 = 0x0028_9df0;
-/// `SndLoadQueue_StartNext(queue)`.
-const LOAD_QUEUE_START_NEXT: u32 = 0x0028_a298;
 /// `strcpy(dst, src)`.
 const STRCPY: u32 = 0x0041_66f4;
 /// `operator_new_named(size, name, flags, align)`.
@@ -133,6 +135,7 @@ const BANK_MOVE: u32 = 0x003b_6548;
 const MEM_ALLOC_NAMED128: u32 = 0x0025_2fa0;
 const MEM_FREE: u32 = 0x0025_23a8;
 /// `EATimer_Delay(ticks)` and `EA_MemFree(ptr)`.
+#[cfg(test)]
 const TIMER_DELAY: u32 = 0x003e_4fb0;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 
@@ -241,7 +244,7 @@ pub fn snd_load_queue_cancel_bank(c: &mut Cpu, this: u32, bank: u64) -> R<()> {
     if async_busy(c, this) != 0 {
         let current = ring_peek(c, this, Ring::UserHandle);
         if sx(current) == bank {
-            gcall(c, LOAD_QUEUE_FINISH_CURRENT, [this, 0])?;
+            crate::ssxaudio_7::call_snd_load_queue_finish_current(c, this, 0)?;
             return Ok(());
         }
     }
@@ -277,7 +280,7 @@ pub fn snd_load_queue_cancel_bank(c: &mut Cpu, this: u32, bank: u64) -> R<()> {
         }
     }
     if async_busy(c, this) == 0 {
-        gcall(c, LOAD_QUEUE_START_NEXT, [this])?;
+        crate::asyncsys::call_snd_load_queue_start_next(c, this)?;
     }
     Ok(())
 }
@@ -448,7 +451,7 @@ pub fn snd_load_queue_push(
     let dst = this
         .wrapping_add(Q_NAMES)
         .wrapping_add(slot.wrapping_shl(6));
-    gcall(c, STRCPY, [dst, name])?;
+    ssx3_game_libc::mem::call_strcpy(c, dst, name)?;
 
     let old_slot = read_audio_base(c, this, ASYNC_SYS, |a| a.async_file_index as u32);
     with_audio_base(c, this, ASYNC_SYS, |a| {
@@ -460,7 +463,7 @@ pub fn snd_load_queue_push(
             a.async_file_index = 0;
         }
     });
-    gcall(c, LOAD_QUEUE_START_NEXT, [this])?;
+    crate::asyncsys::call_snd_load_queue_start_next(c, this)?;
     Ok(())
 }
 
@@ -492,11 +495,11 @@ pub fn snd_bank_man_notify_queue_heads(c: &mut Cpu, this: u32, queue: u64) -> R<
 /// with `EA_MemFree` and clears the buffer pointer and size.
 pub fn snd_load_queue_flush(c: &mut Cpu, this: u32) -> R<()> {
     loop {
-        gcall(c, LOAD_QUEUE_FINISH_CURRENT, [this, 1])?;
+        crate::ssxaudio_7::call_snd_load_queue_finish_current(c, this, 1)?;
         if async_busy(c, this) == 0 {
             break;
         }
-        gcall(c, TIMER_DELAY, [2])?;
+        ssx3_game_sys::ealib::call_adapt_timer_delay(c, 2)?;
     }
     let buffer = read_audio_base(c, this, ASYNC_SYS, |a| a.async_buffer);
     if buffer != 0 {
@@ -514,14 +517,14 @@ pub fn snd_load_queue_flush(c: &mut Cpu, this: u32) -> R<()> {
 /// `void SndLoadQueue_FinishCurrentOk(SndLoadQueue* a)` (0x002b_9e70): finishes the current
 /// load without flushing (`flush = 0`).
 pub fn snd_load_queue_finish_current_ok(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, LOAD_QUEUE_FINISH_CURRENT, [this, 0])?;
+    crate::ssxaudio_7::call_snd_load_queue_finish_current(c, this, 0)?;
     Ok(())
 }
 
 /// `void SndLoadQueue_FinishCurrentFail(SndLoadQueue* a)` (0x002b_9e90): finishes the current
 /// load with the queue flushed (`flush = 1`).
 pub fn snd_load_queue_finish_current_fail(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, LOAD_QUEUE_FINISH_CURRENT, [this, 1])?;
+    crate::ssxaudio_7::call_snd_load_queue_finish_current(c, this, 1)?;
     Ok(())
 }
 
@@ -591,7 +594,7 @@ pub fn call_snd_load_queue_flush(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_snd_load_queue_flush)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -627,7 +630,7 @@ pub fn call_snd_load_queue_push(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_snd_load_queue_push)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
     }
@@ -666,7 +669,7 @@ pub fn call_snd_load_queue_cancel_bank(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_snd_load_queue_cancel_bank)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -686,6 +689,61 @@ pub fn call_snd_load_queue_cancel_bank(
         let ra = c.g[RA][0];
         let r = snd_load_queue_cancel_bank(c, x0, ssx3_ee_rt::cpu::sx(x1));
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SndBank_Load called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snd_bank_load(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028b320;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snd_bank_load)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = snd_bank_load(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            ssx3_ee_rt::cpu::sx(x2),
+        );
+        if let Ok(v) = r {
+            c.g[V0][0] = v;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

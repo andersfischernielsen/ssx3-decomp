@@ -19,6 +19,7 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const LOBBY_API_SEND_COMMAND: u32 = 0x003e_8b10;
+#[cfg(test)]
 const EA_MEM_ALLOC: u32 = 0x0031_7d70;
 const LOBBY_MAN_PARSE_NAME_SUGGESTIONS: u32 = 0x0025_bc48;
 
@@ -84,24 +85,48 @@ pub fn lobby_man_on_connect_reply(c: &mut Cpu, this: u64, msg: u64) -> R<u32> {
             LOBBY_API_SEND_COMMAND,
             [api, KEY_SELECT, COMMAND_SUBSCRIBE, 0, 0],
         )?;
-        let event = gcall(c, EA_MEM_ALLOC, [8, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
+        let event = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            8,
+            ALLOC_EVENT_TAG,
+            ALLOC_FLAGS,
+            0,
+        )?;
         let h = rd32(c, this_lo.wrapping_add(L_EVENT_HEAD));
         wr32(c, event, 0xc9);
         wr32(c, event.wrapping_add(4), EVENT_VTABLE);
-        let node = gcall(c, EA_MEM_ALLOC, [0xc, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
+        let node = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            0xc,
+            ALLOC_LIST_TAG,
+            ALLOC_FLAGS,
+            0,
+        )?;
         let probe = node.wrapping_add(8);
         if probe != 0 {
             wr32(c, probe, event);
         }
         (h, node)
     } else {
-        let event = gcall(c, EA_MEM_ALLOC, [0xc, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
+        let event = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            0xc,
+            ALLOC_EVENT_TAG,
+            ALLOC_FLAGS,
+            0,
+        )?;
         let status2 = rd32(c, msg_lo.wrapping_add(8));
         let h = rd32(c, this_lo.wrapping_add(L_EVENT_HEAD));
         wr32(c, event.wrapping_add(8), status2);
         wr32(c, event, 0x102);
         wr32(c, event.wrapping_add(4), ERROR_EVENT_VTABLE);
-        let node = gcall(c, EA_MEM_ALLOC, [0xc, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
+        let node = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            0xc,
+            ALLOC_LIST_TAG,
+            ALLOC_FLAGS,
+            0,
+        )?;
         let probe = node.wrapping_add(8);
         if probe != 0 {
             wr32(c, probe, event);
@@ -135,11 +160,23 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
     let status = rd32(c, msg_lo.wrapping_add(8));
 
     let (head, list_node) = if status == 0 {
-        let node = gcall(c, EA_MEM_ALLOC, [8, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
+        let node = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            8,
+            ALLOC_EVENT_TAG,
+            ALLOC_FLAGS,
+            0,
+        )?;
         let h = rd32(c, this_lo.wrapping_add(L_EVENT_HEAD));
         wr32(c, node, 0xcb);
         wr32(c, node.wrapping_add(4), EVENT_VTABLE);
-        let list = gcall(c, EA_MEM_ALLOC, [0xc, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
+        let list = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            0xc,
+            ALLOC_LIST_TAG,
+            ALLOC_FLAGS,
+            0,
+        )?;
         let probe = list.wrapping_add(8);
         if probe != 0 {
             wr32(c, probe, node);
@@ -149,13 +186,25 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
         let field_ptr = rd32(c, msg_lo.wrapping_add(0xc));
         let field = crate::tags::call_tag_field_find(c, field_ptr, KEY_AGE)?;
         let age = crate::tags_3::call_tag_field_get_number(c, field, 0)?;
-        let node = gcall(c, EA_MEM_ALLOC, [0x10, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
+        let node = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            0x10,
+            ALLOC_EVENT_TAG,
+            ALLOC_FLAGS,
+            0,
+        )?;
         let h = rd32(c, this_lo.wrapping_add(L_EVENT_HEAD));
         wr32(c, node, 0x102);
         wr32(c, node.wrapping_add(8), status);
         wr32(c, node.wrapping_add(4), TOOY_EVENT_VTABLE);
         wr32(c, node.wrapping_add(0xc), age);
-        let list = gcall(c, EA_MEM_ALLOC, [0xc, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
+        let list = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            0xc,
+            ALLOC_LIST_TAG,
+            ALLOC_FLAGS,
+            0,
+        )?;
         let probe = list.wrapping_add(8);
         if probe != 0 {
             wr32(c, probe, node);
@@ -169,13 +218,25 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
                 [this, msg, 0, 0, 0, 0, 0, 0],
             )?;
         }
-        let node = gcall(c, EA_MEM_ALLOC, [0xc, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
+        let node = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            0xc,
+            ALLOC_EVENT_TAG,
+            ALLOC_FLAGS,
+            0,
+        )?;
         let st = rd32(c, msg_lo.wrapping_add(8));
         let h = rd32(c, this_lo.wrapping_add(L_EVENT_HEAD));
         wr32(c, node.wrapping_add(8), st);
         wr32(c, node, 0x102);
         wr32(c, node.wrapping_add(4), ERROR_EVENT_VTABLE);
-        let list = gcall(c, EA_MEM_ALLOC, [0xc, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
+        let list = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            0xc,
+            ALLOC_LIST_TAG,
+            ALLOC_FLAGS,
+            0,
+        )?;
         let probe = list.wrapping_add(8);
         if probe != 0 {
             wr32(c, probe, node);
@@ -195,7 +256,6 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
 // --- Lobby account requests. -----------------------------------------------------------------
 
 const LOBBY_MAN_SEND_REQUEST: u32 = 0x0025_b608;
-const VOIP_MAN_GET_SHARED_STATUS: u32 = 0x0026_6f38;
 const RECORD_SIZE: u32 = 0x200;
 const STATE_CREATE_ACCOUNT: u64 = 4;
 const STATE_LOST_BY_EMAIL: u64 = 6;
@@ -233,7 +293,7 @@ pub(crate) fn post_event(
 }
 
 pub(crate) fn alloc_event(c: &mut Cpu, size: u32) -> R<u32> {
-    gcall(c, EA_MEM_ALLOC, [size, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, size, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0)
 }
 
 /// The head of the lobby's event list.
@@ -244,7 +304,8 @@ pub(crate) fn event_list(c: &mut Cpu, this: u32) -> u64 {
 /// Link `event` at the end of the list at `head` and return `head`.
 pub(crate) fn queue_event(c: &mut Cpu, head: u64, event: u32) -> R<u64> {
     c.g[V1][0] = head;
-    let node = gcall(c, EA_MEM_ALLOC, [12, ALLOC_LIST_TAG, ALLOC_FLAGS, 0])?;
+    let node =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 12, ALLOC_LIST_TAG, ALLOC_FLAGS, 0)?;
     if node.wrapping_add(8) != 0 {
         wr32(c, node.wrapping_add(8), event);
     }
@@ -594,7 +655,7 @@ fn login_hardware(c: &mut Cpu) -> R<(u64, u64)> {
         }
     }
     c.g[V0][0] = scan_result;
-    let status = gcall(c, VOIP_MAN_GET_SHARED_STATUS, [voip])?;
+    let status = crate::tagsunk_6::call_c_voip_man_get_shared_status(c, voip)?;
     if status & 0x10 != 0 {
         flags |= HW_VOICE;
     }

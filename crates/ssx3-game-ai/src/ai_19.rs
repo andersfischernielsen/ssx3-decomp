@@ -42,8 +42,6 @@ type V4 = [VuF32; 4];
 
 /// `EA_MemAllocNamed(size, name, flags, 0)`.
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `BELibrary_GetInstance()` and `BELibrary_GetInterface(be, kind)`.
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 /// `BENewRaceInt_SetRiderSlot(race, slot, rider)`.
 const BE_RACE_SET_RIDER_SLOT: u32 = 0x0014_4d70;
@@ -52,31 +50,12 @@ const BE_RACE_SET_RIDER_SLOT: u32 = 0x0014_4d70;
 const BE_PLAYER_SET_PAD_INDEX: u32 = 0x0014_7220;
 const BE_PLAYER_SET_CHARACTER: u32 = 0x0014_7338;
 const BE_PLAYER_SET_ALT_CHARACTER: u32 = 0x0014_73d0;
-/// `BECharInt_SetAllAttribs(chars, slot, 5)`.
-const BE_CHAR_SET_ALL_ATTRIBS: u32 = 0x0014_8aa8;
-/// `Rider_ctor(this, inChrg)`, `Player_ctor(mem, inChrg)`, `ComputerActorRider_ctor(mem, 1, 1)`.
-const RIDER_CTOR: u32 = 0x0011_b698;
-const PLAYER_CTOR: u32 = 0x0012_5c70;
-const COMPUTER_ACTOR_RIDER_CTOR: u32 = 0x0010_8c80;
-/// `Rider_CreateFocusBox(rider)`, `Rider_CreateRiderMetrix(rider)`, `Rider_Load(rider, 0)`.
-const RIDER_CREATE_FOCUS_BOX: u32 = 0x0011_bb40;
-const RIDER_CREATE_RIDER_METRIX: u32 = 0x0011_bb98;
-const RIDER_LOAD: u32 = 0x0011_c230;
 /// `RiderModel_SetColorScale(model)` (the scale, 0.5, is in `f12` and `f13`).
 const RIDER_MODEL_SET_COLOR_SCALE: u32 = 0x0030_dba0;
 /// `Rider_InitTrackPaths(rider, 0)`, `Rider_SetSubState(rider, 0)`, `Rider_SetMainState(rider,
 /// 0)` and `Rider_Place(rider, &point, &direction, 5, f12 = 0.0)`.
 const RIDER_INIT_TRACK_PATHS: u32 = 0x0011_2180;
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
-const RIDER_SET_MAIN_STATE: u32 = 0x0011_fe78;
 const RIDER_PLACE: u32 = 0x0011_d660;
-/// The path data: `PathData_Free(list)`, `PathData_LoadFile(list, file)`,
-/// `PathData_GetTrackPath(list, i)`, `Path_GetFirstEventType1Start(path)` (answers the marker
-/// distance in `f0`) and `Path_GetPointAtDistance(out, path, 0, f12 = distance)`.
-const PATH_DATA_FREE: u32 = 0x0026_af00;
-const PATH_DATA_LOAD_FILE: u32 = 0x0026_ada8;
-const PATH_DATA_GET_TRACK_PATH: u32 = 0x0026_af70;
-const PATH_FIRST_MARKER: u32 = 0x0026_a138;
 const PATH_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -255,7 +234,7 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
     if list_count(c, ai, RiderList::Missions) > 0 {
         return Ok(());
     }
-    let be = gcall(c, BE_GET_INSTANCE, [])?;
+    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let rm = gcall(c, BE_GET_INTERFACE, [be, 0])?;
     let module = gp_word(c, G_GAME);
     let game = rd32(c, module.wrapping_add(APP_GAME_MODULE));
@@ -270,8 +249,8 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
     for off in MISSION_BASE_LINKS {
         set_vbase(c, mem.wrapping_add(off), base);
     }
-    gcall(c, RIDER_CTOR, [base])?;
-    gcall(c, PLAYER_CTOR, [mem, 0])?;
+    crate::rider_24::call_rider_ctor(c, base)?;
+    crate::rider_25::call_player_ctor(c, mem, 0)?;
     let rider = vbase(c, mem.wrapping_add(PLAYER_RIDER));
     wr32(c, rider.wrapping_add(RB_VT_6E8), VT_6E8);
     wr32(c, rider.wrapping_add(RB_VT_6D0), VT_6D0);
@@ -287,9 +266,9 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
     c.f[13] = HALF_BITS;
     let model = read_rider(c, rider, |r| r.anim_model);
     gcall(c, RIDER_MODEL_SET_COLOR_SCALE, [model])?;
-    let be = gcall(c, BE_GET_INSTANCE, [])?;
+    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let chars = gcall(c, BE_GET_INTERFACE, [be, 3])?;
-    gcall(c, BE_CHAR_SET_ALL_ATTRIBS, [chars, index, 5])?;
+    ssx3_game_be::beintplayer_2::call_be_char_int_set_all_attribs(c, chars, index, 5)?;
     let rider = if mem == 0 {
         0
     } else {
@@ -302,11 +281,11 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
     // The rider's creation and load (register-level) look at the slot table in guest RAM.
     c.release_object(ai);
     let rider = vbase(c, mem.wrapping_add(PLAYER_RIDER));
-    gcall(c, RIDER_CREATE_FOCUS_BOX, [rider])?;
+    crate::rider_5::call_rider_create_focus_box(c, rider)?;
     let rider = vbase(c, mem.wrapping_add(PLAYER_RIDER));
-    gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
+    crate::rider_25::call_rider_create_rider_metrix(c, rider)?;
     let rider = list_get(c, ai, RiderList::Roster, index);
-    gcall(c, RIDER_LOAD, [rider, 0])?;
+    crate::rider_25::call_rider_load(c, rider, 0)?;
     gcall(c, BE_RACE_SET_RIDER_SLOT, [rm, index, index])?;
     let n = list_count(c, ai, RiderList::Missions) as u32;
     list_set(c, ai, RiderList::Missions, n, mem);
@@ -324,7 +303,7 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
 /// to the interface, create its metrics and record the actor. Finally the interface updates and
 /// the first free slot moves on.
 pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
-    let be = gcall(c, BE_GET_INSTANCE, [])?;
+    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 1])?;
     let (required, allocated) =
         c.read_object::<Ai, _>(ai, |a| (a.actors_required, a.actors_allocated));
@@ -340,7 +319,7 @@ pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
                 EA_MEM_ALLOC_NAMED,
                 [ACTOR_SIZE, NAME_ACTOR, 0x8000_0000, 0],
             )?;
-            let actor = gcall(c, COMPUTER_ACTOR_RIDER_CTOR, [mem, 1, 1])?;
+            let actor = crate::computer_8::call_computer_actor_rider_ctor(c, mem, 1, 1)?;
             let rider = if actor == 0 {
                 0
             } else {
@@ -359,7 +338,7 @@ pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
             slot = slot.wrapping_add(1);
             with_rider(c, rider, |r| r.view_index = -1);
             let rider = vbase(c, actor.wrapping_add(PLAYER_RIDER));
-            gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
+            crate::rider_25::call_rider_create_rider_metrix(c, rider)?;
             idx = idx.wrapping_add(1);
             let n = list_count(c, ai, RiderList::Actors) as u32;
             list_set(c, ai, RiderList::Actors, n, actor);
@@ -381,8 +360,8 @@ pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
 /// `void AI_LoadTrackPaths(AI *ai, const char *file)` (0x12a2b0): free the track path data, load
 /// the path file, and let every rider initialise its track paths.
 pub fn ai_load_track_paths(c: &mut Cpu, ai: u32, file: u32) -> R<()> {
-    gcall(c, PATH_DATA_FREE, [PATH_DATA])?;
-    gcall(c, PATH_DATA_LOAD_FILE, [PATH_DATA, file])?;
+    ssx3_game_bx::bxstringctor_3::call_path_data_free(c, PATH_DATA)?;
+    ssx3_game_bx::bxstringctor_3::call_path_data_load_file(c, PATH_DATA, file)?;
     if list_count(c, ai, RiderList::Roster) <= 0 {
         return Ok(());
     }
@@ -415,8 +394,10 @@ pub fn ai_place_riders_at_path_start(c: &mut Cpu, ai: u32, which: u32) -> R<()> 
     ssx3_game_base::scratch::lend(c, PLACE_LEND, |c, buf| -> R<()> {
         let mut i = 0i32;
         loop {
-            let path = gcall(c, PATH_DATA_GET_TRACK_PATH, [PATH_DATA, i as u32])?;
-            gcall(c, PATH_FIRST_MARKER, [path])?;
+            let path = ssx3_game_bx::bxstringctor_3::call_path_data_get_track_path(
+                c, PATH_DATA, i as u32,
+            )?;
+            ssx3_game_path::path_data::call_path_first_event(c, path)?;
             let marker = FpuF32(c.f[0]);
             c.f[12] = marker.0;
             if marker.eq_s(MINUS_ONE) {
@@ -440,9 +421,9 @@ pub fn ai_place_riders_at_path_start(c: &mut Cpu, ai: u32, which: u32) -> R<()> 
             loop {
                 if which == 0xffff_ffff || which == j {
                     let rider = list_get(c, ai, RiderList::Roster, j);
-                    gcall(c, RIDER_SET_SUB_STATE, [rider, 0])?;
+                    crate::rider_main_state::call_rider_set_sub_state(c, rider, 0)?;
                     let rider = list_get(c, ai, RiderList::Roster, j);
-                    gcall(c, RIDER_SET_MAIN_STATE, [rider, 0])?;
+                    crate::rider_main_state::call_rider_set_main_state(c, rider, 0)?;
                     place_direction(c, buf, ai, j);
                     c.f[12] = 0;
                     let rider = list_get(c, ai, RiderList::Roster, j);
@@ -470,8 +451,10 @@ pub fn ai_place_riders_staggered(c: &mut Cpu, ai: u32, count: u32) -> R<()> {
         let mut count = count;
         let mut i = 0i32;
         loop {
-            let path = gcall(c, PATH_DATA_GET_TRACK_PATH, [PATH_DATA, i as u32])?;
-            gcall(c, PATH_FIRST_MARKER, [path])?;
+            let path = ssx3_game_bx::bxstringctor_3::call_path_data_get_track_path(
+                c, PATH_DATA, i as u32,
+            )?;
+            ssx3_game_path::path_data::call_path_first_event(c, path)?;
             let marker = FpuF32(c.f[0]);
             if marker.eq_s(MINUS_ONE) {
                 i += 1;
@@ -499,9 +482,9 @@ pub fn ai_place_riders_staggered(c: &mut Cpu, ai: u32, count: u32) -> R<()> {
                 c.f[12] = before.0;
                 gcall(c, PATH_POINT_AT_DISTANCE, [buf + 0x10, path, 0])?;
                 let rider = list_get(c, ai, RiderList::Roster, j);
-                gcall(c, RIDER_SET_SUB_STATE, [rider, 0])?;
+                crate::rider_main_state::call_rider_set_sub_state(c, rider, 0)?;
                 let rider = list_get(c, ai, RiderList::Roster, j);
-                gcall(c, RIDER_SET_MAIN_STATE, [rider, 0])?;
+                crate::rider_main_state::call_rider_set_main_state(c, rider, 0)?;
                 let rider = list_get(c, ai, RiderList::Roster, j);
                 let penalty = count.wrapping_mul(PENALTY_STEP).wrapping_add(PENALTY_STEP);
                 with_rider(c, rider, |r| r.penalty_ticks = penalty as i32);
@@ -551,6 +534,38 @@ void_adapter!(
 void_adapter!(a_ai_place_riders_staggered, ai_place_riders_staggered, 0, 1);
 
 /// The replacements of this unit: (address, adapter, name).
+/// AI_CreateActorRiders called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_create_actor_riders(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00129ff8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_create_actor_riders)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ai_create_actor_riders(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_9c00,

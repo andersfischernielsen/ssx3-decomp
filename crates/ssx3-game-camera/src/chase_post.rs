@@ -64,6 +64,7 @@ const COMPUTE_ANGLES: u32 = 0x0016_6640;
 /// `ChaseCameraAlgorithm_SmoothPitch(this, x, y, z, w)` (floats in `f12`..`f15`).
 const SMOOTH_PITCH: u32 = 0x0016_62a0;
 /// `ChaseCameraAlgorithm_CheckDistanceReset_Wrapper(this)`.
+#[cfg(test)]
 const CHECK_DISTANCE: u32 = 0x0016_6530;
 /// `ChaseCameraAlgorithm_BuildOutputView(this)`.
 const BUILD_OUTPUT_VIEW: u32 = 0x0016_6f90;
@@ -161,7 +162,7 @@ pub fn chase_camera_algorithm_post_update(c: &mut Cpu, algorithm: u32) -> R<()> 
         c.f[15] = w.0;
         gcall(c, SMOOTH_PITCH, [algorithm])?;
     }
-    gcall(c, CHECK_DISTANCE, [algorithm])?;
+    crate::camera::call_chase_camera_check_distance_reset_wrapper(c, algorithm)?;
     gcall(c, BUILD_OUTPUT_VIEW, [algorithm])?;
     Ok(())
 }

@@ -907,7 +907,7 @@ pub fn call_emitter_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::ca
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_emitter_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -940,7 +940,7 @@ pub fn call_memitter_reset_particles(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_memitter_reset_particles)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -974,7 +974,7 @@ pub fn call_m_emitter_render(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_m_emitter_render)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

@@ -49,16 +49,12 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Sequence* AnimController_GetLayerSequence(AnimController*, int layer)`.
-const GET_LAYER_SEQUENCE: u32 = 0x0031_1b20;
 /// `int AI_GetFrameCounter()`.
 const FRAME_COUNTER: u32 = 0x0012_98c8;
 /// `int RiderSphereTree_Intersect(tree, other, Vec4* push, Vec4* point)`.
 const SPHERE_TREE_INTERSECT: u32 = 0x0032_9f98;
 /// `int Rider_IsOnGround(Rider*)`.
 const IS_ON_GROUND: u32 = 0x0012_31a8;
-/// `void Rider_Translate(Rider*, Vec4* by)`.
-const TRANSLATE: u32 = 0x0010_6538;
 /// `void Rider_ResolveRiderCollision(Rider*, Rider* other, Vec4* dir, int knock)`, the impulse in
 /// `f12`.
 const RESOLVE_RIDER_COLLISION: u32 = 0x0010_7e70;
@@ -244,7 +240,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// `FLAGS64_TEST(sequence(anim, 1) + 0xb0, flag)` for the rider's animation controller.
 fn layer_flag(c: &mut Cpu, rider: u32, flag: u32) -> R<bool> {
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    let seq = gcall(c, GET_LAYER_SEQUENCE, [anim, LAYER])?;
+    let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER)?;
     let flags = seq.wrapping_add(SEQ_FLAGS);
     let set = c.peek_at(&[flags], |c| {
         crate::handplantcontrol_6::call_flags64_test(c, flags, flag)
@@ -385,11 +381,11 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     }
     lend(c, 0x10, |c, at| {
         wrq(c, at, self_shift);
-        gcall(c, TRANSLATE, [r, at])
+        crate::rider_motion::call_translate(c, r, at)
     })?;
     lend(c, 0x10, |c, at| {
         wrq(c, at, other_shift);
-        gcall(c, TRANSLATE, [other, at])
+        crate::rider_motion::call_translate(c, other, at)
     })?;
 
     // Resolve the relative velocity when the pair's resolve timer allows.
@@ -643,7 +639,7 @@ pub fn call_rider_check_rider_collisions(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_check_rider_collisions)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -675,7 +671,7 @@ pub fn call_rider_update_timed_event_anim(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_update_timed_event_anim)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

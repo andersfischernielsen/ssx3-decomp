@@ -43,7 +43,9 @@ const EA_FILE_RELEASE_REQUEST: u32 = 0x003d_d310;
 const EA_FILE_QUEUE_OPEN: u32 = 0x003d_d4e8;
 const EA_FILE_QUEUE_CLOSE: u32 = 0x003d_d5a0;
 const EA_FILE_SET_REQUEST_CALLBACK: u32 = 0x003d_cf70;
+#[cfg(test)]
 const STR_CMP: u32 = 0x0041_65a8;
+#[cfg(test)]
 const STR_CPY: u32 = 0x0041_66f4;
 /// The SIF/DMA layer and the libpad helpers.
 #[cfg(test)]
@@ -673,11 +675,11 @@ pub fn stream_file_start_next_request(c: &mut Cpu, this: u32, priority: u32) -> 
         let this_name = this.wrapping_add(SNR_NAME);
         let req_name = job.wrapping_add(SNR_REQ_NAME);
         wr32(c, this.wrapping_add(SNR_LEFT), size);
-        let _ = gcall(c, STR_CMP, [req_name, this_name])?;
+        let _ = ssx3_game_libc::mem::call_strcmp(c, req_name, this_name)?;
         let same = c.g[V0][0] == 0;
         if !same {
             read_now = false;
-            gcall(c, STR_CPY, [this_name, req_name])?;
+            ssx3_game_libc::mem::call_strcpy(c, this_name, req_name)?;
             let file = rd32(c, this.wrapping_add(SNR_FILE));
             let (queued_full, callback) = if file == 0 {
                 let _ = gcall(c, EA_FILE_QUEUE_OPEN, [this_name, 1, priority, this])?;
@@ -853,7 +855,7 @@ pub fn call_stream_file_start_next_request(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_stream_file_start_next_request)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -890,7 +892,7 @@ pub fn call_libpad_send_act_dma(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_libpad_send_act_dma)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

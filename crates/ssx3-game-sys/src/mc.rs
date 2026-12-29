@@ -787,7 +787,7 @@ pub fn call_sce_mc_open_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(sce_mc_open_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -821,7 +821,7 @@ pub fn call_libmc_delay_thread_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(libmc_delay_thread_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -855,7 +855,7 @@ pub fn call_sce_mc_sync_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(sce_mc_sync_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }

@@ -853,7 +853,7 @@ pub fn call_ds_timeinsecs(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwo
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ds_timeinsecs)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -886,7 +886,7 @@ pub fn call_utf8_decode_code_pt(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_utf8_decode_code_pt)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -919,7 +919,7 @@ pub fn call_utf8_encode_from_ucs2_code_pt(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_utf8_encode_from_ucs2_code_pt)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

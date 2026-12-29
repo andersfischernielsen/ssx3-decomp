@@ -38,37 +38,20 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const PLAYBACK_MAN_RESET: u32 = 0x0026_ca90;
-const WSCRIPT_MAN_RESTART: u32 = 0x0030_9030;
 const PROCESS_LIST_MERGE_PENDING: u32 = 0x0035_4c98;
-const PROCESS_LIST_DELETE_PRIORITY: u32 = 0x0035_5118;
-const AVALANCHE_DESTROY_ALL: u32 = 0x002d_9b40;
-const GAME_VIEW_MAN_RESET_CAMERAS: u32 = 0x0022_e7c8;
 const WORLD_RESET_SECTIONS: u32 = 0x003a_6800;
-const REPLAY_RESET: u32 = 0x0026_f228;
 const SCRIPT_ENGINE_STOP_LISTS: u32 = 0x0027_89e0;
-const GAME_CAMERA_RESET_ALL: u32 = 0x0015_db58;
-const CROWD_MAN2D_CLEAR: u32 = 0x0022_9498;
-const CROWD_MAN3D_RESET: u32 = 0x0034_3bc0;
-const MULTI_PARTICLE_MAN_CLEAR: u32 = 0x0035_7b38;
 const STR_HASH: u32 = 0x0031_7670;
 const UI_STATE_MGR_FIND_STATE: u32 = 0x0039_f9d8;
-const WSCRIPT_MAN_SHUTDOWN: u32 = 0x0030_9f18;
-const WSCRIPT_MAN_SPAWN_MISSIONS: u32 = 0x0030_8c60;
 const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_SYSTEM_ON_RESET_RACE: u32 = 0x0028_7108;
 
 const REPLAY_FINISH: u32 = 0x0027_06f0;
 const GAME_MODULE_REQUEST_STATE: u32 = 0x0023_1250;
-const GAME_COMM_QUIT_RACE: u32 = 0x0025_8ae0;
-const C_VOIP_MAN_STOP: u32 = 0x0026_6df8;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const PRE_GAME_LOAD_SCREEN_CTOR: u32 = 0x0023_2720;
 const PRE_FE_LOAD_SCREEN_CTOR: u32 = 0x0023_2738;
 const APP_SET_NEXT_STATE: u32 = 0x0031_6ef8;
-
-const REPLAY_BEGIN_PLAYBACK: u32 = 0x0026_f8a0;
-const MENU_SYS_SET_ACTIVE: u32 = 0x002c_c0b8;
 
 const SCRIPT_ENGINE_IS_ACTIVE_LIST_SKIPPABLE: u32 = 0x0027_8da0;
 
@@ -268,32 +251,32 @@ pub fn game_module_reset_race(c: &mut Cpu, this: u32) -> R<()> {
     let bm = gp.wrapping_add(GP_BUCKET_MAN);
 
     let arg = c.read_object::<GameModule, _>(this, |g| g.playback_man);
-    gcall(c, PLAYBACK_MAN_RESET, [arg])?;
+    ssx3_game_replay::playbackman::call_reset(c, arg)?;
     let arg = c.read_object::<GameModule, _>(this, |g| g.wscript_man);
-    gcall(c, WSCRIPT_MAN_RESTART, [arg])?;
+    ssx3_game_wscript::wscriptprocess::call_man_restart(c, arg)?;
     gcall(c, PROCESS_LIST_MERGE_PENDING, [bm, 1])?;
-    gcall(c, PROCESS_LIST_DELETE_PRIORITY, [bm, 1])?;
-    gcall(c, PROCESS_LIST_DELETE_PRIORITY, [bm, 8])?;
+    ssx3_game_object::bucketman::call_process_list_delete_priority(c, bm, 1)?;
+    ssx3_game_object::bucketman::call_process_list_delete_priority(c, bm, 8)?;
 
     let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
     gvcall(c, ai, AI_VTABLE, AI_PARTIAL_RESET_SLOT, &[3])?;
 
-    gcall(c, AVALANCHE_DESTROY_ALL, [])?;
+    ssx3_game_visualfx::worldlightman::call_avalanche_destroy_all(c)?;
     let arg = c.read_object::<GameModule, _>(this, |g| g.view_man);
-    gcall(c, GAME_VIEW_MAN_RESET_CAMERAS, [arg])?;
+    crate::gamerender::call_game_view_man_reset_cameras(c, arg)?;
     let arg = c.read_object::<GameModule, _>(this, |g| g.world);
     gcall(c, WORLD_RESET_SECTIONS, [arg])?;
     let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
-    gcall(c, REPLAY_RESET, [replay])?;
+    ssx3_game_replay::frameptr::call_reset(c, replay)?;
     let script_engine = rd32(c, gp.wrapping_sub(GP_SCRIPT_ENGINE));
     gcall(c, SCRIPT_ENGINE_STOP_LISTS, [script_engine])?;
-    gcall(c, GAME_CAMERA_RESET_ALL, [])?;
+    ssx3_game_camera::cameraalgorithms::call_game_camera_reset_all(c)?;
     let arg = c.read_object::<GameModule, _>(this, |g| g.crowd_man_2d);
-    gcall(c, CROWD_MAN2D_CLEAR, [arg])?;
+    crate::ssxapp::call_crowd_man2d_clear(c, arg)?;
     let arg = c.read_object::<GameModule, _>(this, |g| g.crowd_man_3d);
-    gcall(c, CROWD_MAN3D_RESET, [arg])?;
+    ssx3_game_object::debouncenode::call_crowd_man3d_reset(c, arg)?;
     let arg = c.read_object::<GameModule, _>(this, |g| g.multi_particle_man);
-    gcall(c, MULTI_PARTICLE_MAN_CLEAR, [arg])?;
+    ssx3_game_object::movenode_2::call_multi_particle_man_clear(c, arg)?;
 
     let list = c
         .read_object::<GameModule, _>(this, |g| g.ui_engine)
@@ -315,9 +298,9 @@ pub fn game_module_reset_race(c: &mut Cpu, this: u32) -> R<()> {
     }
 
     let wscript = rd32(c, gp.wrapping_add(GP_WSCRIPT_MAN_PTR));
-    gcall(c, WSCRIPT_MAN_SHUTDOWN, [wscript])?;
+    ssx3_game_wscript::wscriptman::call_wscript_man_shutdown(c, wscript)?;
     let wscript = c.read_object::<GameModule, _>(this, |g| g.wscript_man);
-    gcall(c, WSCRIPT_MAN_SPAWN_MISSIONS, [wscript])?;
+    ssx3_game_wscript::wscriptprocess::call_man_spawn_missions(c, wscript)?;
     let audio = gcall_full(c, SSX_AUDIO_SYSTEM_GET_INSTANCE, &[])?;
     call_full(
         c,
@@ -345,11 +328,11 @@ pub fn game_module_quit_to_load_screen(c: &mut Cpu, this_full: u64, to_front_end
 
     let comm = rd32(c, gp.wrapping_sub(GP_GAME_COMM));
     if comm != 0 {
-        gcall(c, GAME_COMM_QUIT_RACE, [comm])?;
+        ssx3_game_dirtysock::gamecomm_4::call_c_game_comm_quit_race(c, comm)?;
     }
     let voip = rd32(c, gp.wrapping_add(GP_VOIP_MAN));
     if voip != 0 {
-        gcall(c, C_VOIP_MAN_STOP, [voip])?;
+        ssx3_game_dirtysock::tagsunk_5::call_c_voip_man_stop(c, voip)?;
     }
 
     let (arena, ctor) = if to_front_end {
@@ -379,9 +362,9 @@ pub fn game_module_begin_replay_playback(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, gp.wrapping_sub(GP_PAUSE_STACK_COUNT), count);
 
     let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
-    gcall(c, REPLAY_BEGIN_PLAYBACK, [replay, 0, 0, 0])?;
+    ssx3_game_replay::frameptr::call_begin_playback(c, replay, 0, 0, 0)?;
     let menu = c.read_object::<GameModule, _>(this, |g| g.menu_sys);
-    gcall(c, MENU_SYS_SET_ACTIVE, [menu, 0])?;
+    ssx3_game_util::menu::call_sys_set_active(c, menu, 0)?;
     Ok(())
 }
 

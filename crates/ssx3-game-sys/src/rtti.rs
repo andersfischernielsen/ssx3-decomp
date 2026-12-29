@@ -35,6 +35,7 @@ type R<T> = Result<T, Unwound>;
 
 /// `operator delete(void *)` (`__builtin_delete`).
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
+#[cfg(test)]
 const STRCMP: u32 = 0x0041_65a8;
 const TYPE_INFO_EQ: u32 = 0x0041_4b98;
 
@@ -84,7 +85,7 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 /// `void *__throw_type_match(const char *a, const char *b, void *c)` (0x4103d8):
 /// `strcmp(a, b) == 0 ? c : 0`.
 pub fn throw_type_match(c: &mut Cpu, a: u32, b: u32, ptr: u32) -> R<u32> {
-    Ok(if gcall(c, STRCMP, [a, b])? == 0 {
+    Ok(if ssx3_game_libc::mem::call_strcmp(c, a, b)? == 0 {
         ptr
     } else {
         0
@@ -177,7 +178,7 @@ pub fn type_info_eq(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
     }
     let a = c.lw(this.wrapping_add(TI_NAME)) as u32;
     let b = c.lw(other.wrapping_add(TI_NAME)) as u32;
-    Ok((gcall(c, STRCMP, [a, b])? == 0) as u32)
+    Ok((ssx3_game_libc::mem::call_strcmp(c, a, b)? == 0) as u32)
 }
 
 /// `bool type_info::operator!=(const type_info &) const` (0x4151b8): `!(*this == other)`.
@@ -202,7 +203,7 @@ pub fn type_info_ctor(c: &mut Cpu, this: u32, name: u32) -> u32 {
 pub fn type_info_before(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
     let a = c.lw(this.wrapping_add(TI_NAME)) as u32;
     let b = c.lw(other.wrapping_add(TI_NAME)) as u32;
-    Ok(gcall(c, STRCMP, [a, b])? >> 31)
+    Ok(ssx3_game_libc::mem::call_strcmp(c, a, b)? >> 31)
 }
 
 // --- RCMP type_info getters. -----------------------------------------------------------------------
@@ -258,7 +259,6 @@ const TI_VOID: u32 = 0x0045_0000 + 0x4158;
 const TF9_EXCEPTION: u32 = 0x0041_2f18;
 const TF9_TYPE_INFO: u32 = 0x0041_51f8;
 const TF16_USER_TYPE_INFO: u32 = 0x0041_5018;
-const TYPE_INFO_DTOR: u32 = 0x0041_4b68;
 
 /// `void __rtti_si(void *obj, int name, int base)` (0x414c00): a single-inheritance type info:
 /// name at `+0`, the `__si_type_info` vtable at `+4`, the base at `+8`. Nothing when `obj` is
@@ -422,7 +422,7 @@ pub fn tfv(c: &mut Cpu) -> u32 {
 /// destructors (0x414f50, 0x414fe0, 0x415068, 0x415cf8): all just `type_info::~type_info`
 /// (called by address) with the same arguments.
 pub fn type_info_subclass_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
-    gcall(c, TYPE_INFO_DTOR, [this, flags])
+    call_type_info_dtor(c, this, flags)
 }
 
 // --- Builders, dynamic-cast helpers and the pointer/attr/func getters (list n4-rtti-3). ------------
@@ -1172,7 +1172,7 @@ pub fn call_rtti_si(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rtti_si)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -1202,7 +1202,7 @@ pub fn call_rtti_user(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_ba
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rtti_user)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1231,7 +1231,7 @@ pub fn call_is_pointer(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_is_pointer)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1247,6 +1247,39 @@ pub fn call_is_pointer(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = is_pointer(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// type_info_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_type_info_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00414b68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_type_info_dtor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = type_info_dtor(c, x0, x1);
         done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

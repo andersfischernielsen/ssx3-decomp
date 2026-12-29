@@ -38,12 +38,6 @@ const STATIC_INIT_DESTROY: u32 = 0x0024_e8d8;
 
 /// `MenuSysPage_ctor(this)` (0x2caa58).
 const PAGE_CTOR: u32 = 0x002c_aa58;
-/// `cNullMenuItem_ctor(item, text)` (0x2cd2a0).
-const LABEL_ITEM_CTOR: u32 = 0x002c_d2a0;
-/// `cSpaceMenuItem_ctor(item, height)` (0x2cd350).
-const SPACER_ITEM_CTOR: u32 = 0x002c_d350;
-/// `cIntMenuItem_ctor(item, index, &gp[var], min, max, name)` (0x2cd8f8).
-const INT_ITEM_CTOR: u32 = 0x002c_d8f8;
 /// `cFloatMenuItem_ctor(item, index, &gp[var], name)` with bounds in `f12`/`f13` (0x2cdce8).
 const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
 /// `MenuSysPage_InsertItem(this, item, -1)` (0x2cbcc8).
@@ -559,18 +553,18 @@ fn item_at(this: u32, offset: u32) -> u32 {
 }
 
 fn label_item(c: &mut Cpu, item: u32, text: u32) -> R<()> {
-    gcall(c, LABEL_ITEM_CTOR, [item, text])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, item, text)?;
     Ok(())
 }
 
 fn spacer_item(c: &mut Cpu, item: u32, height: u32) -> R<()> {
-    gcall(c, SPACER_ITEM_CTOR, [item, height])?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, item, height)?;
     Ok(())
 }
 
 fn int_item(c: &mut Cpu, item: u32, index: u32, var: u32, min: u32, max: u32, name: u32) -> R<()> {
     let var = (c.g[GP][0] as u32).wrapping_add(var);
-    gcall(c, INT_ITEM_CTOR, [item, index, var, min, max, name])?;
+    ssx3_game_util::menu::call_int_item_ctor_3(c, item, index, var, min, max, name)?;
     Ok(())
 }
 

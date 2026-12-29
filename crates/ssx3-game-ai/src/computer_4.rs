@@ -49,8 +49,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ----------------------------------------------------
 
-/// `EA_MemCopy(dst, src, bytes)` (0x3e6574).
-const EA_MEM_COPY: u32 = 0x003e_6574;
 /// `Rider_UpdateDistToFinish(rider, a1, along_out, closest)` (0x112fb0).
 const UPDATE_DIST_TO_FINISH: u32 = 0x0011_2fb0;
 /// `Rider_SelectRacePath(rider, forced)` (0x1127f0).
@@ -67,8 +65,6 @@ const PATH_GET_CLOSEST_FROM: u32 = 0x0026_a638;
 const PATH_GET_CLOSEST: u32 = 0x0026_a428;
 /// `Path_GetPointAtDistance(out, path, clamped, distance in f12)` (0x26ab20).
 const PATH_GET_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
-/// `float Path_GetLength(path)` (0x26ac48): `f0` out.
-const PATH_GET_LENGTH: u32 = 0x0026_ac48;
 /// `Math_Atan(x in f12)` (0x31c228): `f0` out.
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `int AI_GetFrameCounter()` (0x1298c8).
@@ -408,7 +404,7 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let n0 = read_rider(c, rider, |x| x.num_path_events_cur) as u32;
     // A bulk copy out of the rider's `path_events_cur`.
     c.peek_span(entries, n0 << 4, |c| {
-        gcall(c, EA_MEM_COPY, [RACE_EVENTS, entries, n0 << 4])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, RACE_EVENTS, entries, n0 << 4)
     })?;
     let s3 = read_rider(c, rider, |x| x.num_path_events_cur);
     gcall(c, UPDATE_DIST_TO_FINISH, [rider, p_along, p_other, buf])?;
@@ -426,7 +422,7 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
         if !selected {
             // The path's own end check.
             let path = read_rider(c, rider, |x| x.track_path);
-            gcall(c, PATH_GET_LENGTH, [path])?;
+            ssx3_game_path::path_data::call_path_get_length(c, path)?;
             let length = FpuF32(c.f[0]);
             let other = rdf(c, p_other);
             let left = length - fc(200.0);
@@ -594,7 +590,7 @@ fn ai_path_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
         if !selected {
             // The path's own end check.
             let (path, progress) = read_rider(c, rider, |x| (x.ai_path, x.path_param));
-            gcall(c, PATH_GET_LENGTH, [path])?;
+            ssx3_game_path::path_data::call_path_get_length(c, path)?;
             let length = FpuF32(c.f[0]);
             c.f[13] = FpuF32::from_f32(progress).0;
             let left = length - fc(200.0);
@@ -971,7 +967,7 @@ pub fn call_rider_get_ai_path_look_ahead_dist(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_get_ai_path_look_ahead_dist)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1006,7 +1002,7 @@ pub fn call_rider_get_dist_to_finish(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_get_dist_to_finish)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1039,7 +1035,7 @@ pub fn call_rider_dtor_free(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_dtor_free)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1056,6 +1052,35 @@ pub fn call_rider_dtor_free(
         let ra = c.g[RA][0];
         let r = rider_dtor_free(c, x0, x1);
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AirPredictor_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_air_predictor_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00113138;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_air_predictor_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = air_predictor_ctor(c, x0);
+        done_ret(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

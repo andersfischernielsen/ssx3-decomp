@@ -67,6 +67,7 @@ const PATH_PLAYER_COUNT: u32 = 4;
 const PATH_PLAYER_LOOP_HEAD: u32 = 0x003d_51d8;
 
 const PATH_PLAT_GET_TIME_MS: u32 = 0x002a_f370;
+#[cfg(test)]
 const PATH_PLAT_REFRESH_STATUS: u32 = 0x002a_efa8;
 const PATH_SELECT_MASTER_TRACK: u32 = 0x003d_4b00;
 const PATH_UPDATE_TRACKS: u32 = 0x003d_4f10;
@@ -96,7 +97,7 @@ pub fn path_update(c: &mut Cpu, mode: u8) -> R<u64> {
     let _ = gcall(c, PATH_PLAT_GET_TIME_MS, [mode as u32])?;
     let time = c.g[V0][0] as u32;
     c.sw(PATH_TIME, time as u64);
-    let _ = gcall(c, PATH_PLAT_REFRESH_STATUS, [0u32])?;
+    let _ = ssx3_game_sound::bankmonitor::call_path_plat_refresh_status(c, 0u32)?;
     let mut index = 0u32;
     loop {
         let offset = index.wrapping_mul(PATH_PLAYER_SIZE);
@@ -129,7 +130,7 @@ pub fn path_update(c: &mut Cpu, mode: u8) -> R<u64> {
                 deliver_event_here(c, PATH_PLAYER_LOOP_HEAD);
             }
         } else {
-            let _ = gcall(c, PATH_PLAT_REFRESH_STATUS, [1u32])?;
+            let _ = ssx3_game_sound::bankmonitor::call_path_plat_refresh_status(c, 1u32)?;
             c.sw(PATH_CURRENT, 0);
             c.sw(PATH_STATE, 0);
             return Ok(c.g[V0][0]);
@@ -258,8 +259,6 @@ const SLOT32_TYPE_FLOAT: u32 = 2;
 /// `gp-0x3368`: 1/30 (frames to seconds); the controller's slot-32 virtual (`vtable + 0x100`).
 const SLOT32_GP_FRAME_TIME: u32 = 0x3368;
 const SLOT32_CONTROLLER_VSLOT: u32 = 0x100;
-/// `LunoVMRegister_AsInt(reg)` (returns the register's int slot).
-const REGISTER_AS_INT: u32 = 0x0022_6610;
 /// The argument loop head (the back-edge event point).
 const SLOT32_ARG_LOOP_HEAD: u32 = 0x0030_1a60;
 
@@ -334,7 +333,7 @@ pub fn wscript_fn_get_object_slot32(c: &mut Cpu, ret_full: u64, n: u64, args: u3
         }
     };
     c.sw(ret.wrapping_add(8), 1);
-    let int_slot = gcall(c, REGISTER_AS_INT, [ret])?;
+    let int_slot = ssx3_game_luno::lunovm::call_pass_through_226610(c, ret)?;
     c.sw(int_slot, value);
     Ok(ret_full)
 }
@@ -500,10 +499,6 @@ fn a_tanf(c: &mut Cpu) {
 
 // --- ComputerActorRider_CruiseChaseRider (0x00100f88). ----------------------------------------
 
-/// `ComputerActorRider_CruiseChaseRider(self, pad)` helpers still called by address:
-/// `ComputerActorRider_SetCruiseCrouch`, `_CrouchAndBoost`, `Rider_SelectAIPath(model, 0)` and
-/// `Math_Atan(f12)`.
-const CHASE_SET_CRUISE_CROUCH: u32 = 0x0010_c0a8;
 const CHASE_MATH_ATAN: u32 = 0x0031_c228;
 const CHASE_NO_ARGS: [u32; 0] = [];
 
@@ -685,7 +680,7 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
         if own_speed.lt(his_speed) {
             ssx3_game_ai::computer_6::call_computer_actor_rider_crouch_and_boost(c, this, pad)?;
         } else {
-            gcall(c, CHASE_SET_CRUISE_CROUCH, [this, pad])?;
+            ssx3_game_ai::race_state::call_computer_actor_rider_set_cruise_crouch(c, this, pad)?;
         }
     } else {
         // Ahead: how close the angle must be, from the distance to the target.
@@ -705,7 +700,7 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
         };
         if limit.lt(ang_abs) || own_speed.le(his_speed) {
             steer = chase_steer(c, this)?;
-            gcall(c, CHASE_SET_CRUISE_CROUCH, [this, pad])?;
+            ssx3_game_ai::race_state::call_computer_actor_rider_set_cruise_crouch(c, this, pad)?;
         } else {
             // Faster than the target: only when it is ready.
             let ready = ssx3_game_ai_gvcall(c, iface, CHASE_SLOT_READY)?;
@@ -717,7 +712,9 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
                     ssx3_game_ai::computer_6::call_rider_select_ai_path(c, model, 0)?;
                 }
                 steer = chase_steer(c, this)?;
-                gcall(c, CHASE_SET_CRUISE_CROUCH, [this, pad])?;
+                ssx3_game_ai::race_state::call_computer_actor_rider_set_cruise_crouch(
+                    c, this, pad,
+                )?;
             }
         }
     }
@@ -822,7 +819,7 @@ pub fn call_libpad_get_dma_buffer(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_libpad_get_dma_buffer)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

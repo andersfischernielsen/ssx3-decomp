@@ -91,7 +91,9 @@ macro_rules! lref_mut {
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const MEM_FREE: u32 = 0x0031_7e98;
 const QSORT: u32 = 0x0041_8ef8;
+#[cfg(test)]
 const MEM_SET: u32 = 0x003e_6448;
+#[cfg(test)]
 const MEM_COPY: u32 = 0x003e_6574;
 const SHPS_GET_ENTRY_NAME: u32 = 0x003b_3d00;
 const RIDER_MODEL_COMPARE_INT: u32 = 0x0030_db90;
@@ -328,7 +330,13 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                 read_model(c, this, |m| (m.num_parts, m.max_parts, m.parts));
             if count < cap {
                 let size = count.wrapping_mul(PART_STRIDE as i32) as u32;
-                let new_parts = gcall(c, OPERATOR_NEW_NAMED, [size, TAG_MODEL_REFS, 0, 0])?;
+                let new_parts = ssx3_game_mem::allocate::call_operator_new_named_a(
+                    c,
+                    size,
+                    TAG_MODEL_REFS,
+                    0,
+                    0,
+                )?;
                 let cnt = read_model(c, this, |m| m.num_parts);
                 with_model(c, this, |m| m.parts = new_parts);
                 if cnt > 0 {
@@ -414,7 +422,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         let first_set_size = (read_model(c, this, |m| m.max_part_index) as u32)
             .wrapping_add(1)
             .wrapping_shl(2);
-        gcall(c, MEM_SET, [tbl, u32::MAX, first_set_size, 0])?;
+        ssx3_game_libc::mem::call_ea_mem_set(c, tbl, u32::MAX, first_set_size)?;
         let second_max = read_model(c, this, |m| m.max_part_index) as u32;
         let second_size = second_max.wrapping_add(1).wrapping_shl(2);
         let part_index = gcall(
@@ -426,7 +434,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         let third_size = (read_model(c, this, |m| m.max_part_index) as u32)
             .wrapping_add(1)
             .wrapping_shl(2);
-        gcall(c, MEM_SET, [part_index, u32::MAX, third_size, 0])?;
+        ssx3_game_libc::mem::call_ea_mem_set(c, part_index, u32::MAX, third_size)?;
 
         let part_count = read_model(c, this, |m| m.num_parts);
         if part_count > 0 {
@@ -528,7 +536,8 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             [size_matrices, TAG_SKEL_MATRICES, 0, 0],
         )?;
         with_model(c, this, |m| m.skel_matrices_scaled = skel_scaled);
-        let bones = gcall(c, OPERATOR_NEW_NAMED, [s2, TAG_SKEL_POSES, 0, 0])?;
+        let bones =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, s2, TAG_SKEL_POSES, 0, 0)?;
         with_model(c, this, |m| m.bones = bones);
         let total_bits_loop = total_bits as i32 as i64;
         if total_bits_loop > 0 {
@@ -561,11 +570,19 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             }
         }
 
-        let local_pos = gcall(c, OPERATOR_NEW_NAMED, [s3, TAG_BONE_OFFSET, 0, 0])?;
+        let local_pos =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, s3, TAG_BONE_OFFSET, 0, 0)?;
         with_model(c, this, |m| m.local_pos = local_pos);
-        let local_rot = gcall(c, OPERATOR_NEW_NAMED, [s3, TAG_BONE_QUATERNION, 0, 0])?;
+        let local_rot =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, s3, TAG_BONE_QUATERNION, 0, 0)?;
         with_model(c, this, |m| m.local_rot = local_rot);
-        let bone_channel = gcall(c, OPERATOR_NEW_NAMED, [s4, TAG_BONE_CHANNEL_OFFSET, 0, 0])?;
+        let bone_channel = ssx3_game_mem::allocate::call_operator_new_named_a(
+            c,
+            s4,
+            TAG_BONE_CHANNEL_OFFSET,
+            0,
+            0,
+        )?;
         with_model(c, this, |m| m.bone_channel_index = bone_channel);
 
         // --- Per-bone channel offsets from the bone records' flag bits. ----------------------
@@ -623,7 +640,13 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
 
         if morph_sum != 0 {
             let size = (morph_sum as u32).wrapping_shl(2);
-            let morph = gcall(c, OPERATOR_NEW_NAMED, [size, TAG_MORPH_CHANNELS, 0, 0])?;
+            let morph = ssx3_game_mem::allocate::call_operator_new_named_a(
+                c,
+                size,
+                TAG_MORPH_CHANNELS,
+                0,
+                0,
+            )?;
             with_model(c, this, |m| m.morph_channels = morph);
         }
 
@@ -773,7 +796,9 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                                         )?;
                                         lref_mut!(c, refs, variant, |r| r.blend_table = table);
                                         let size2 = n.wrapping_mul(0xc);
-                                        gcall(c, MEM_COPY, [table, slots, size2, 0])?;
+                                        ssx3_game_libc::mem::call_ea_mem_copy(
+                                            c, table, slots, size2,
+                                        )?;
                                         c.sw(out_count, 0);
                                     }
                                 }
@@ -810,7 +835,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                     )?;
                     with_model(c, this, |m| m.lod_info[li][1] = table);
                     let size2 = n.wrapping_mul(0xc);
-                    gcall(c, MEM_COPY, [table, slots, size2, 0])?;
+                    ssx3_game_libc::mem::call_ea_mem_copy(c, table, slots, size2)?;
                     c.sw(out_count, 0);
                 }
             }
@@ -1001,7 +1026,13 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             let count_lw = c.lw(gfx.wrapping_add(GFX_NUM_TEXTURE_REFS));
             with_model(c, this, |m| m.num_texture_refs = count_lw as u32 as i32);
             let size = (count_lw as i32).wrapping_mul(0xc) as u32;
-            let refs = gcall(c, OPERATOR_NEW_NAMED, [size, TAG_TEXTURE_REFS, 0, 0])?;
+            let refs = ssx3_game_mem::allocate::call_operator_new_named_a(
+                c,
+                size,
+                TAG_TEXTURE_REFS,
+                0,
+                0,
+            )?;
             let n = with_model(c, this, |m| {
                 m.texture_refs = refs;
                 m.num_texture_refs

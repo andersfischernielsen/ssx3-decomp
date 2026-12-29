@@ -38,19 +38,12 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const GET_BE: u32 = 0x0014_dc80;
 const GET_INTERFACE: u32 = 0x0014_dd58;
 const GET_TRACK_RECORD: u32 = 0x0014_4bc0;
-const GET_BE_LIBRARY: u32 = 0x0028_b1e8;
 const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const GET_SURFACE_BANK: u32 = 0x0029_17b8;
-const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 const SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
-const MEMSET: u32 = 0x0041_6210;
-const GET_CHANNEL_VOLUME: u32 = 0x0028_7920;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -191,7 +184,9 @@ fn push_new_entry(c: &mut Cpu, sys: u32, monitor: u32, bank: u32, sample: u32) -
     let slots_at = queue
         .wrapping_add(n.wrapping_shl(3))
         .wrapping_add(QUEUE_SLOTS);
-    c.lend_at(&[slots_at], |c| gcall(c, MEMSET, [slots_at, 0, 8]))?;
+    c.lend_at(&[slots_at], |c| {
+        ssx3_game_libc::mem::call_memset(c, slots_at, 0, 8)
+    })?;
     // Entry parameters (volume 100, pan 90, 50, 127, flag 1).
     table_set(c, monitor, |a| a.opts_ptr, 4, 0, 0);
     table_set(c, monitor, |a| a.opts_viewport, 4, 0, 0);
@@ -249,7 +244,7 @@ pub fn ssx_audio_system_start_board_edge_loop(
         return Ok(());
     }
     let mut s7: u32 = 0;
-    gcall(c, GET_BE, [])?;
+    ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let be = c.g[V0][0] as u32;
     gcall(c, GET_INTERFACE, [be, 0])?;
     if c.lb(MODE_BYTE) == 2 {
@@ -303,7 +298,7 @@ pub fn ssx_audio_system_start_board_edge_loop(
 
     // gains[count] = GetChannelGainPtr(sys, 6, 0).
     let root_ptr0 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    gcall(c, GET_CHANNEL_GAIN_PTR, [sys, 6, 0])?;
+    crate::audio_update::call_get_channel_gain_ptr(c, sys, 6, 0)?;
     let gain = c.g[V0][0] as u32;
     let root_mon0 = vbase(c, root_ptr0);
     let count_g = bm(c, root_mon0, |a| a.opts_inst as u32);
@@ -334,7 +329,7 @@ pub fn ssx_audio_system_start_board_edge_loop(
     wr32(c, table_238.wrapping_add(count_r.wrapping_shl(2)), rider);
     // root table 0x23c[count] = GetRiderListenerIndex(sys, rider).
     let root_ptr_before_listener = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    gcall(c, GET_RIDER_LISTENER_INDEX, [sys, rider])?;
+    crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, sys, rider)?;
     let listener = c.g[V0][0] as u32;
     let root_mon5 = vbase(c, root_ptr_before_listener);
     let count_l = bm(c, root_mon5, |a| a.opts_inst as u32);
@@ -366,7 +361,7 @@ pub fn ssx_audio_system_start_board_edge_loop(
             rider_listener,
         );
     }
-    gcall(c, PLAY_PUSHED_SOUND, [sys])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     Ok(())
 }
 
@@ -399,7 +394,7 @@ pub fn ssx_audio_system_start_object_loop(
         return Ok(());
     }
     if sound == 0x66 {
-        gcall(c, GET_BE, [])?;
+        ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
         let be = c.g[V0][0] as u32;
         gcall(c, GET_INTERFACE, [be, 0])?;
         let iface = c.g[V0][0] as u32;
@@ -520,7 +515,7 @@ pub fn ssx_audio_system_start_object_loop(
         a.attached_sounds[slot_index].patch = sound as u32 as i32
     });
     if sound == 0xc9 {
-        gcall(c, GET_BE_LIBRARY, [])?;
+        crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
         let lib = c.g[V0][0] as u32;
         gcall(c, GET_INTERFACE, [lib, 0])?;
         let iface = c.g[V0][0] as u32;
@@ -536,7 +531,7 @@ pub fn ssx_audio_system_start_object_loop(
 
     // Root gains/position, radius/vanish and priority.
     let root_ptr = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    gcall(c, GET_CHANNEL_GAIN_PTR, [sys, 5, 0])?;
+    crate::audio_update::call_get_channel_gain_ptr(c, sys, 5, 0)?;
     let gain = c.g[V0][0] as u32;
     let root_mon = vbase(c, root_ptr);
     let gains = bm(c, root_mon, |a| a.opts_vol_control);
@@ -562,7 +557,7 @@ pub fn ssx_audio_system_start_object_loop(
         priorities.wrapping_add(count_p.wrapping_shl(2)),
         priority,
     );
-    gcall(c, PLAY_PUSHED_SOUND, [sys])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     let handle = c.g[V0][0] as u32;
     with_audio(c, sys, |a| {
         a.attached_sounds[slot_index].handle = handle as i32
@@ -581,7 +576,7 @@ fn a_ssx_audio_system_start_object_loop(c: &mut Cpu) {
 /// `bool SSXAudioSystem::IsSpeechVolumeOn()` (0x29f0a0): whether this channel 4 volume is not
 /// zero, using the PS2 float compare (denormals compare equal to zero).
 pub fn ssx_audio_system_is_speech_volume_on(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, GET_CHANNEL_VOLUME, [this, 4])?;
+    crate::soundsys::call_ssx_audio_system_get_channel_volume(c, this, 4)?;
     let volume = FpuF32(c.f[0]);
     c.f[1] = 0;
     let silent = volume.eq_s(FpuF32::ZERO);
@@ -613,6 +608,38 @@ fn done_value(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_IsSpeechVolumeOn called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_is_speech_volume_on(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0029f0a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_is_speech_volume_on)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_is_speech_volume_on(c, x0);
+        done_value(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0029_2508,

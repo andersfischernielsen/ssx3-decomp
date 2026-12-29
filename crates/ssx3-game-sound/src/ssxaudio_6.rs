@@ -33,14 +33,8 @@ const SSX_AUDIO_SYSTEM_SET_CHANNEL_VOLUME: u32 = 0x0028_7700;
 const SSX_AUDIO_SYSTEM_SET_SFX_SUB_CHANNELS_ENABLED: u32 = 0x0028_75d0;
 
 const SSX_AUDIO_UNLOAD_LOADING_SCREEN_BANK: u32 = 0x0028_f730;
-const SNDSYS_REMOVE_USERDATA_CLIENT: u32 = 0x003b_5a60;
-const SPEECH_SYS_SHUTDOWN: u32 = 0x002b_0da0;
 const FILESYS_DELBIGSYNC: u32 = 0x003d_edc0;
 const MEM_MAN_FREE: u32 = 0x0031_7e98;
-const CONTROLLER_DTOR: u32 = 0x002a_b478;
-const STREAM_SYS_DTOR: u32 = 0x002a_a648;
-const SND_BANK_MAN_DTOR: u32 = 0x0028_bb10;
-const BANK_MONITOR_DTOR: u32 = 0x002a_dee8;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 /// `SSXAudioSystem_HandleUserChunk` / callback address passed to `SNDSYS_removeuserdataclient`
@@ -293,8 +287,8 @@ pub fn ssx_audio_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         }
 
         gcall(c, SSX_AUDIO_UNLOAD_LOADING_SCREEN_BANK, [this])?;
-        gcall(c, SNDSYS_REMOVE_USERDATA_CLIENT, [USERDATA_CALLBACK])?;
-        gcall(c, SPEECH_SYS_SHUTDOWN, [this.wrapping_add(AUD_SPEECH_SUB)])?;
+        ssx3_game_sys::snd_util::call_remove_event_callback(c, USERDATA_CALLBACK)?;
+        crate::bankmonitor_2::call_speechsystem_shutdown(c, this.wrapping_add(AUD_SPEECH_SUB))?;
         let big = read_audio(c, this, |a| a.language_big_file) as u32;
 
         let history = if big != 0 {
@@ -306,18 +300,18 @@ pub fn ssx_audio_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         if history != 0 {
             gcall(c, MEM_MAN_FREE, [history])?;
         }
-        gcall(c, CONTROLLER_DTOR, [this, 0])?;
+        crate::streamsys_4::call_ssx_audio_system_base_dtor(c, this, 0)?;
 
         if flags & 2 != 0 {
             let vp = rd32(c, this.wrapping_add(AUD_VBASE_PTR));
-            gcall(c, STREAM_SYS_DTOR, [vp, 0])?;
+            crate::streamsys_4::call_stream_array_dtor(c, vp, 0)?;
             let vp = rd32(c, this.wrapping_add(AUD_VBASE_PTR));
             let bm = rd32(c, vp);
-            gcall(c, SND_BANK_MAN_DTOR, [bm, 0])?;
+            crate::bankmanager_5::call_snd_bank_man_dtor(c, bm, 0)?;
             let vp = rd32(c, this.wrapping_add(AUD_VBASE_PTR));
             let bm = rd32(c, vp);
             let monitor = rd32(c, bm.wrapping_add(0x1d8));
-            gcall(c, BANK_MONITOR_DTOR, [monitor, 0])?;
+            crate::streamsys::call_sound_manager_ref_dtor(c, monitor, 0)?;
         }
         if flags & 1 != 0 {
             gcall(c, BUILTIN_DELETE, [this])?;
@@ -361,6 +355,42 @@ fn a_set_music_event1(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_SetDebugMode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_debug_mode(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00288f60;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_debug_mode)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_set_debug_mode(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0028_8f60, a_set_debug_mode, "SSXAudioSystem_SetDebugMode"),
     (0x0028_5210, a_dtor, "SSXAudioSystem_dtor"),

@@ -23,7 +23,7 @@
 //! Kernel services: none.
 
 use crate::abi::{arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -42,7 +42,6 @@ const AVALANCHE_INIT: u32 = 0x002d_6410;
 const SPEED_BOOST_STREAMER_RESET: u32 = 0x002e_6640;
 const TRANSITION_EFFECT_CTOR: u32 = 0x002e_4d70;
 const GAME_PROCESS_DTOR: u32 = 0x0035_46c8;
-const VISUAL_EFFECTS_STATIC_INIT: u32 = 0x002f_6b88;
 
 // --- Guest data and constants. -----------------------------------------------------------------
 
@@ -222,14 +221,22 @@ pub fn c_cut_scene_transition_man_dtor(c: &mut Cpu, this_full: u64, flags_full: 
 /// `void VisualEffectsMan_GlobalCtors(void)` (0x2f8370):
 /// `VisualEffectsMan_StaticInitDestroy(1, 0xffff)`.
 pub fn visual_effects_man_global_ctors(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, VISUAL_EFFECTS_STATIC_INIT, [1, INIT_PRIORITY as u32])?;
+    let _ = crate::worldlightman_8::call_visual_effects_man_static_init_destroy(
+        c,
+        1,
+        INIT_PRIORITY as u32,
+    )?;
     Ok(())
 }
 
 /// `void VisualEffectsMan_GlobalDtors(void)` (0x2f8390):
 /// `VisualEffectsMan_StaticInitDestroy(0, 0xffff)`.
 pub fn visual_effects_man_global_dtors(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, VISUAL_EFFECTS_STATIC_INIT, [0, INIT_PRIORITY as u32])?;
+    let _ = crate::worldlightman_8::call_visual_effects_man_static_init_destroy(
+        c,
+        0,
+        INIT_PRIORITY as u32,
+    )?;
     Ok(())
 }
 
@@ -368,7 +375,7 @@ pub fn call_attached_emitter_type_data_static_init1(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_attached_emitter_type_data_static_init1)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

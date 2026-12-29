@@ -50,6 +50,7 @@ const IN_SEQ_HEAP_ALLOC: u32 = 0x0027_2308;
 /// `InSeq_HeapNew(base, heap)`.
 const IN_SEQ_HEAP_NEW: u32 = 0x0027_2488;
 /// `InSeq_HeapFree(heap, p)`.
+#[cfg(test)]
 const IN_SEQ_HEAP_FREE: u32 = 0x0027_23a8;
 /// `InSeq_HeapDelete(p)`.
 const IN_SEQ_HEAP_DELETE: u32 = 0x0027_24e8;
@@ -58,8 +59,10 @@ const IN_SEQ_HEAP_NEW_ARRAY: u32 = 0x0027_24c8;
 /// `InSeq_HeapDeleteArray(p)`.
 const IN_SEQ_HEAP_DELETE_ARRAY: u32 = 0x0027_2510;
 /// `InSeq_HeapInit(heap, data, size)`.
+#[cfg(test)]
 const IN_SEQ_HEAP_INIT: u32 = 0x0027_22e0;
 /// `InSeq_Instance_ctor(this)`.
+#[cfg(test)]
 const IN_SEQ_INSTANCE_CTOR: u32 = 0x0027_4518;
 /// The four track constructors: curve, ramp, span and event.
 const IN_SEQ_CURVE_TRACK_CTOR: u32 = 0x0027_25b8;
@@ -67,24 +70,33 @@ const IN_SEQ_RAMP_TRACK_CTOR: u32 = 0x0027_34a8;
 const IN_SEQ_SPAN_TRACK_CTOR: u32 = 0x0027_2d68;
 const IN_SEQ_EVENT_TRACK_CTOR: u32 = 0x0027_3180;
 /// `InSeq_InstanceGetListener(owner_or_instance)`.
+#[cfg(test)]
 const IN_SEQ_INSTANCE_GET_LISTENER: u32 = 0x0027_4d70;
 /// `InSeq_ChannelStop(channel)`, `InSeq_Channel_ctor(channel)`, `InSeq_ChannelSetup(channel,
 /// data, listener)`, `InSeq_ChannelRelease(channel)`, `InSeq_Channel_dtor(channel, flags)`.
+#[cfg(test)]
 const IN_SEQ_CHANNEL_STOP: u32 = 0x0027_3dc0;
+#[cfg(test)]
 const IN_SEQ_CHANNEL_CTOR: u32 = 0x0027_3938;
 const IN_SEQ_CHANNEL_SETUP: u32 = 0x0027_39b8;
+#[cfg(test)]
 const IN_SEQ_CHANNEL_RELEASE: u32 = 0x0027_3a00;
+#[cfg(test)]
 const IN_SEQ_CHANNEL_DTOR: u32 = 0x0027_3970;
 /// `InSeq_InstanceStop(instance)`.
+#[cfg(test)]
 const IN_SEQ_INSTANCE_STOP: u32 = 0x0027_4918;
 /// `InSeq_RampTrackActivateKey(track, key)` and `InSeq_RampTrackNextKey(track)`.
+#[cfg(test)]
 const IN_SEQ_RAMP_TRACK_ACTIVATE_KEY: u32 = 0x0027_3860;
+#[cfg(test)]
 const IN_SEQ_RAMP_TRACK_NEXT_KEY: u32 = 0x0027_38f8;
 /// `Replay_FreeSaveBuffers(replay)` and `Replay_ResetState(replay)`.
 const REPLAY_FREE_SAVE_BUFFERS: u32 = 0x0027_0f78;
 const REPLAY_RESET_STATE: u32 = 0x0026_f228;
 /// The save-out steps `Replay_WriteSaveBlock` runs by state, in state order 0 to 9, and
 /// `Replay_FlushSaveOutput`.
+#[cfg(test)]
 const REPLAY_FLUSH_SAVE_OUTPUT: u32 = 0x0027_0fc0;
 const REPLAY_SAVE_STEPS: [u32; 10] = [
     0x0027_1228, // Replay_SaveBuildHeader
@@ -99,6 +111,7 @@ const REPLAY_SAVE_STEPS: [u32; 10] = [
     0x0027_1708, // Replay_SaveWriteFooter
 ];
 /// `Replay_SaveEmit(replay, data, size)`.
+#[cfg(test)]
 const REPLAY_SAVE_EMIT: u32 = 0x0027_1058;
 /// The Huffman encoder `(src, src_len, dst, &out)` returning the encoded size.
 const HUFFMAN_ENCODE: u32 = 0x002c_a100;
@@ -175,7 +188,7 @@ fn rd8(c: &mut Cpu, a: u32) -> u32 {
 /// metadata) and the object is the block advanced by the header size.
 pub fn in_seq_heap_new(c: &mut Cpu, base: u32, heap: u32) -> R<u32> {
     let header = rd32(c, GP_BASE.wrapping_add(GP_HEAP_HEADER));
-    let block = gcall(c, IN_SEQ_HEAP_ALLOC, [heap, base.wrapping_add(header)])?;
+    let block = crate::replaycache::call_a5_heap_alloc(c, heap, base.wrapping_add(header))?;
     wr32(c, block, heap);
     Ok(block.wrapping_add(header))
 }
@@ -186,7 +199,7 @@ pub fn in_seq_heap_delete(c: &mut Cpu, p: u32) -> R<()> {
     let header_size = rd32(c, GP_BASE.wrapping_add(GP_HEAP_HEADER));
     let header = p.wrapping_sub(header_size);
     let heap = rd32(c, header);
-    gcall(c, IN_SEQ_HEAP_FREE, [heap, header])?;
+    crate::replaycache::call_in_seq_heap_free(c, heap, header)?;
     Ok(())
 }
 
@@ -272,7 +285,7 @@ fn encode_and_emit(c: &mut Cpu, this: u32, block: u32, len: u32, tmp: u32) -> R<
     })?;
     let tmp = read_replay(c, this, |r| r.write_tmp);
     wr32(c, tmp, size);
-    gcall(c, REPLAY_SAVE_EMIT, [this, tmp, size.wrapping_add(4)])?;
+    crate::replaycache::call_save_emit(c, this, tmp, size.wrapping_add(4))?;
     Ok(())
 }
 
@@ -291,7 +304,7 @@ pub fn replay_save_write_cache(c: &mut Cpu, this: u32) -> R<()> {
         )
     });
     if setup != 0 {
-        gcall(c, REPLAY_SAVE_EMIT, [this, setup, 8])?;
+        crate::replaycache::call_save_emit(c, this, setup, 8)?;
         with_replay(c, this, |r| r.write_cache_save = 0);
         return Ok(());
     }
@@ -389,7 +402,7 @@ pub fn replay_save_write_snapshot(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, out.wrapping_add(0x1c), highlight_end[0] as u32);
     wr32(c, out.wrapping_add(0x20), highlight_end[1] as u32);
     wr32(c, out.wrapping_add(0x1c), highlight_end[0] as u32);
-    gcall(c, REPLAY_SAVE_EMIT, [this, out, 0x28])?;
+    crate::replaycache::call_save_emit(c, this, out, 0x28)?;
     // The frame's block becomes the pending one; the queue moves on.
     let f = read_replay(c, this, |r| r.write_frame);
     let (block, size, next) = read_frame(c, f, |fr| (fr.block, fr.size, fr.next));
@@ -443,7 +456,7 @@ pub fn replay_write_save_block_value(c: &mut Cpu, this: u32) -> R<Option<(u32, u
     }
     let mut rounds = 0u32;
     loop {
-        gcall(c, REPLAY_FLUSH_SAVE_OUTPUT, [this])?;
+        crate::replaycache::call_flush_save_output(c, this)?;
         let (used, state) = read_replay(c, this, |r| (r.write_size, r.write_state));
         if used >= SAVE_BLOCK_SIZE {
             break;
@@ -518,8 +531,8 @@ pub fn in_seq_ramp_track_start(
                 let word = rd32(c, flags);
                 wr32(c, flags, word | 1);
                 let cursor = read_channel_object(c, this, |t| t.next_key);
-                gcall(c, IN_SEQ_RAMP_TRACK_ACTIVATE_KEY, [this, cursor])?;
-                gcall(c, IN_SEQ_RAMP_TRACK_NEXT_KEY, [this])?;
+                crate::replaycache::call_ramp_track_activate_key(c, this, cursor)?;
+                crate::replaycache::call_ramp_track_next_key(c, this)?;
                 let cursor = read_channel_object(c, this, |t| t.next_key);
                 if cursor == 0 || rd16(c, cursor.wrapping_add(4)) != 0 {
                     break;
@@ -558,7 +571,7 @@ pub fn in_seq_channel_start(c: &mut Cpu, this: u32) -> R<u32> {
     if rd8(c, header.wrapping_add(2)) != 0 {
         let heap = read_script_player(c, owner, |p| p.manager).wrapping_add(IN_SEQ_HEAP);
         let count = rd8(c, header.wrapping_add(2));
-        let tracks = gcall(c, IN_SEQ_HEAP_ALLOC, [heap, count << 2])?;
+        let tracks = crate::replaycache::call_a5_heap_alloc(c, heap, count << 2)?;
         let header = with_script_player_entity(c, this, |e| {
             e.channel_players = tracks;
             e.system_header
@@ -574,7 +587,7 @@ pub fn in_seq_channel_start(c: &mut Cpu, this: u32) -> R<u32> {
                 if let Some((kind, ctor)) = channel_kind(kind) {
                     let table = read_script_player_entity(c, this, |e| e.channel_players);
                     let slot = table.wrapping_add(i << 2);
-                    let object = gcall(c, IN_SEQ_HEAP_NEW, [kind.size(), heap])?;
+                    let object = call_heap_new(c, kind.size(), heap)?;
                     let made = gcall(c, ctor, [object])?;
                     wr32(c, slot, made);
                 }
@@ -611,7 +624,7 @@ pub fn in_seq_channel_start(c: &mut Cpu, this: u32) -> R<u32> {
         e.is_playing = 1;
         e.owner
     });
-    let listener = gcall(c, IN_SEQ_INSTANCE_GET_LISTENER, [owner])?;
+    let listener = crate::replaycache::call_a5_instance_get_listener(c, owner)?;
     if listener != 0 {
         let vtable = rd32(c, listener);
         let header = read_script_player_entity(c, this, |e| e.system_header);
@@ -659,7 +672,7 @@ pub fn in_seq_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
         let (mut i, mut off) = (0u32, 0u32);
         loop {
             let base = read_script_player(c, this, |p| p.entity_players);
-            gcall(c, IN_SEQ_CHANNEL_STOP, [base.wrapping_add(off)])?;
+            crate::replaycache::call_a5_channel_stop(c, base.wrapping_add(off))?;
             i += 1;
             off = off.wrapping_add(ENTITY_SIZE);
             let header = read_script_player(c, this, |p| p.system_header);
@@ -676,7 +689,7 @@ pub fn in_seq_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
         p.jump_frame = -1;
         p.script_length = -1;
     });
-    let listener = gcall(c, IN_SEQ_INSTANCE_GET_LISTENER, [this])?;
+    let listener = crate::replaycache::call_a5_instance_get_listener(c, this)?;
     if listener != 0 {
         let vtable = rd32(c, listener);
         let delta = c.lh(vtable.wrapping_add(0x20)) as u32;
@@ -734,7 +747,7 @@ pub fn in_seq_instance_setup(
             if array != 0 {
                 adopt_script_player_entity(c, at);
             }
-            gcall(c, IN_SEQ_CHANNEL_CTOR, [at])?;
+            crate::replaycache::call_channel_ctor(c, at)?;
             at = at.wrapping_add(ENTITY_SIZE);
         }
         let header = with_script_player(c, this, |p| {
@@ -772,13 +785,13 @@ pub fn in_seq_instance_release(c: &mut Cpu, this: u32) -> R<()> {
     if read_script_player(c, this, |p| p.data) == 0 {
         return Ok(());
     }
-    gcall(c, IN_SEQ_INSTANCE_STOP, [this])?;
+    call_instance_stop(c, this)?;
     let header = read_script_player(c, this, |p| p.system_header);
     if rd8(c, header.wrapping_add(1)) != 0 {
         let (mut i, mut off) = (0u32, 0u32);
         loop {
             let base = read_script_player(c, this, |p| p.entity_players);
-            gcall(c, IN_SEQ_CHANNEL_RELEASE, [base.wrapping_add(off)])?;
+            crate::replaycache::call_channel_release(c, base.wrapping_add(off))?;
             i += 1;
             off = off.wrapping_add(ENTITY_SIZE);
             let header = read_script_player(c, this, |p| p.system_header);
@@ -794,7 +807,7 @@ pub fn in_seq_instance_release(c: &mut Cpu, this: u32) -> R<()> {
         if array != end {
             let mut entity = end.wrapping_sub(ENTITY_SIZE);
             loop {
-                gcall(c, IN_SEQ_CHANNEL_DTOR, [entity, 0])?;
+                crate::replaycache::call_channel_dtor(c, entity, 0)?;
                 let first = read_script_player(c, this, |p| p.entity_players);
                 let more = first != entity;
                 entity = entity.wrapping_sub(ENTITY_SIZE);
@@ -846,7 +859,7 @@ pub fn in_seq_ctor(
     comm: u32,
 ) -> R<u32> {
     let heap = this.wrapping_add(IN_SEQ_HEAP);
-    gcall(c, IN_SEQ_HEAP_INIT, [heap, heap_data, heap_size])?;
+    crate::replaycache::call_in_seq_heap_init(c, heap, heap_data, heap_size)?;
     with_in_seq(c, this, |s| {
         s.comm_interface = comm;
         s.max_scripts = max_scripts;
@@ -871,7 +884,7 @@ pub fn in_seq_ctor(
         if array != 0 {
             adopt_script_main_node(c, node);
         }
-        gcall(c, IN_SEQ_INSTANCE_CTOR, [node.wrapping_add(NODE_PLAYER)])?;
+        crate::replaycache::call_instance_ctor(c, node.wrapping_add(NODE_PLAYER))?;
         node = node.wrapping_add(NODE_SIZE);
     }
     let count = with_in_seq(c, this, |s| {
@@ -1025,6 +1038,173 @@ adapter!(a_ctor, |c| {
 });
 
 /// The replacements of this unit: (address, adapter, name).
+/// InSeq_HeapNew called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_heap_new(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00272488;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_heap_new)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r: R<u32> = {
+            let (a, b) = (x0, x1);
+            in_seq_heap_new(c, a, b)
+        };
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_HeapDelete called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_heap_delete(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002724e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_heap_delete)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r: R<u32> = {
+            let a = x0;
+            in_seq_heap_delete(c, a).map(|_| 0)
+        };
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_ChannelGetHeaderField4 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_channel_get_header_field4(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00274388;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_channel_get_header_field4)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v: u32 = {
+            let a = x0;
+            in_seq_channel_get_header_field4(c, a)
+        };
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_InstanceStop called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_instance_stop(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00274918;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_instance_stop)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r: R<u32> = {
+            let a = x0;
+            in_seq_instance_stop(c, a).map(|_| 0)
+        };
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InSeq_InstanceSetUserData called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_instance_set_user_data(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00274c10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_instance_set_user_data)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v: u32 = {
+            let (a, b) = (x0, x1);
+            in_seq_instance_set_user_data(c, a, b)
+        };
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0027_2488, a_heap_new, "InSeq_HeapNew"),
     (0x0027_24e8, a_heap_delete, "InSeq_HeapDelete"),

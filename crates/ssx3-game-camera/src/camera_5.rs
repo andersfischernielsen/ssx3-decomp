@@ -45,8 +45,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ChaseCameraAlgorithm_dtor(this, flags)`, the base destructor the chase variants chain to.
-const CHASE_ALGORITHM_DTOR: u32 = 0x0016_2458;
 /// `ChaseCameraAlgorithm_ctor(this)`.
 const CHASE_ALGORITHM_CTOR: u32 = 0x0016_2318;
 /// `operator delete(p)`.
@@ -249,7 +247,7 @@ fn spline_point(c: &mut Cpu, this: u32, t: FpuF32) -> R<V4> {
 /// with the same flags) after storing its own vtable at `this + 0x10`.
 fn chained_chase_dtor(c: &mut Cpu, this: u32, flags: u32, vtable: u32) -> R<()> {
     wr32(c, this + CA_VTABLE, vtable);
-    gcall(c, CHASE_ALGORITHM_DTOR, [this, flags])?;
+    crate::camera::call_chase_camera_algorithm_dtor(c, this, flags)?;
     Ok(())
 }
 

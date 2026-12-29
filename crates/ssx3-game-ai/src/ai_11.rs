@@ -58,7 +58,6 @@ type V4 = [VuF32; 4];
 /// `AnimController_GetLayerAnimEntry(ctrl, layer)` (a 64-bit answer),
 /// `GetLayerSequence(ctrl, layer)` and `FadeOutLayer(ctrl, layer)` (blend in `f12`).
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
-const ANIM_LAYER_SEQUENCE: u32 = 0x0031_1b20;
 const ANIM_FADE_OUT_LAYER: u32 = 0x0031_1e88;
 /// `AI_GetFrameCounter()`.
 const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
@@ -283,7 +282,8 @@ fn exit_fade(c: &mut Cpu, this: u32, rider_at: u32, blend: u32) -> R<()> {
     let anim = rider_anim(c, rider);
     gcall(c, ANIM_FADE_OUT_LAYER, [anim, 0])?;
     let anim = rider_anim(c, rider);
-    let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER_CRUISE])?;
+    let seq =
+        ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER_CRUISE)?;
     set_seq_scale(c, seq, FpuF32::ONE);
     Ok(())
 }
@@ -501,7 +501,8 @@ pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let k5 = lit(c, LIT_SPIN_K5);
     let s = (attrib * k4 + FpuF32::ONE) * scale_b.max(scale_a) * k5;
     let anim = rider_anim(c, rider);
-    let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER_WIPEOUT])?;
+    let seq =
+        ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, LAYER_WIPEOUT)?;
     set_seq_scale(c, seq, s);
     with_spin_control(c, this, |s| s.air_adj_state = 1);
     Ok(())

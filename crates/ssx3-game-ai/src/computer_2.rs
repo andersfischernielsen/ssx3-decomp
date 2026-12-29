@@ -51,20 +51,10 @@ const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 const RAND_U: u32 = 0x0031_7810;
 /// `Math_Atan(x in f12)` (0x31c228): `f0` out.
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `int Rider_GetMainState(rider)` (0x11fe98).
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `int Rider_GetSubState(rider)` (0x11fee8).
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-/// `Rider* ComputerActorRider_GetHumanRider(self)` (0x10deb0).
-const GET_HUMAN_RIDER: u32 = 0x0010_deb0;
-/// `float Rider_GetDistToFinish(rider)` (0x113128): answers a float in `f0`.
-const GET_DIST_TO_FINISH: u32 = 0x0011_3128;
 /// `BEAggressionInt* BEAggressionInt_GetInstance()` (0x155a50).
 const AGGRESSION_INSTANCE: u32 = 0x0015_5a50;
 /// `int BEAggressionInt_GetRivalLevel(instance, rider_index, rival_index)` (0x155b50).
 const AGGRESSION_RIVAL_LEVEL: u32 = 0x0015_5b50;
-/// `ComputerActorRider_InitDifficulty(self)` (0x10c758).
-const INIT_DIFFICULTY: u32 = 0x0010_c758;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 
@@ -376,7 +366,7 @@ pub fn computer_actor_rider_apply_difficulty(c: &mut Cpu, this: u32, level: u32,
 /// `void ComputerActorRider_InitDifficulty_2(ComputerActorRider *self)` (0x10cab8): a tail wrapper
 /// around `ComputerActorRider_InitDifficulty` (which reads `a0` only); answers the callee's `v0`.
 pub fn computer_actor_rider_init_difficulty_2(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, INIT_DIFFICULTY, [this])
+    crate::computer_10::call_computer_actor_rider_init_difficulty(c, this)
 }
 
 // --- ResetTrickCounts. ---------------------------------------------------------------------------
@@ -439,13 +429,13 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
     let mut wrong = !((wrong_time as i32 as i64) < wrong_limit);
     let mut add_stuck = false;
     let rider = vbase(c, this.wrapping_add(AI_RIDER));
-    if gcall(c, GET_MAIN_STATE, [rider])? == 2 {
+    if crate::rider_accessors::call_get_main_state(c, rider)? == 2 {
         wrong = false;
         add_stuck = true;
     } else {
         // State 4 with wrong-way frames resets at once.
         let rider = vbase(c, this.wrapping_add(AI_RIDER));
-        if gcall(c, GET_MAIN_STATE, [rider])? == 4
+        if crate::rider_accessors::call_get_main_state(c, rider)? == 4
             && read_computer_fields(c, own(this), |o| o.bad_heading_time) > 0
         {
             return Ok(1);
@@ -453,7 +443,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
         // State 1 or a speed below 1000 clears the stuck counter.
         let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let mut check_predictor = true;
-        if gcall(c, GET_MAIN_STATE, [rider])? == 1 {
+        if crate::rider_accessors::call_get_main_state(c, rider)? == 1 {
             with_computer_fields(c, own(this), |o| o.wander_time = 0);
         } else {
             let rider = vbase(c, this.wrapping_add(AI_RIDER));
@@ -469,7 +459,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
             // State 1 with the predictor more than 30 above resets.
             wrong = false;
             let rider = vbase(c, this.wrapping_add(AI_RIDER));
-            if gcall(c, GET_MAIN_STATE, [rider])? == 1 {
+            if crate::rider_accessors::call_get_main_state(c, rider)? == 1 {
                 let rider = vbase(c, this.wrapping_add(AI_RIDER));
                 let pred = read_rider(c, rider, |r| r.air_predictor);
                 let height = FpuF32::from_f32(read_air_predictor(c, pred, |a| a.cur_air_time));
@@ -491,7 +481,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
     let stuck = wrong || !(stuck_time < stuck_limit);
     // Sub state 8 keeps the verdict; any other needs dir < 0 too.
     let rider = vbase(c, this.wrapping_add(AI_RIDER));
-    if gcall(c, GET_SUB_STATE, [rider])? == 8 {
+    if crate::rider_accessors::call_get_sub_state(c, rider)? == 8 {
         return Ok(stuck as u32);
     }
     if stuck {
@@ -520,11 +510,11 @@ pub fn computer_actor_rider_find_human_rider_index(c: &mut Cpu, this: u32) -> u3
 /// The shared tail of `IsFarBehindHuman` / `IsFarAheadOfHuman`: the human rider's finish distance
 /// minus this actor's rider's (`+0x4d0`), against the rider's threshold at `threshold_off`.
 fn far_from_human(c: &mut Cpu, this: u32, behind: bool) -> R<u32> {
-    let human = gcall(c, GET_HUMAN_RIDER, [this])?;
+    let human = crate::rider_motion::call_get_human_rider(c, this)?;
     if human == 0 {
         return Ok(0);
     }
-    gcall(c, GET_DIST_TO_FINISH, [human])?;
+    crate::computer_4::call_rider_get_dist_to_finish(c, human)?;
     let human_dist = FpuF32(c.f[0]);
     let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let (own, threshold) = read_rider(c, rider, |r| {
@@ -821,7 +811,7 @@ pub fn call_computer_actor_rider_apply_difficulty(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_computer_actor_rider_apply_difficulty)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -839,6 +829,71 @@ pub fn call_computer_actor_rider_apply_difficulty(
         let ra = c.g[RA][0];
         computer_actor_rider_apply_difficulty(c, x0, x1, x2);
         done_void(c, ra, Ok(()));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ComputerActorRider_InitDifficulty_2 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_computer_actor_rider_init_difficulty_2(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010cab8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_computer_actor_rider_init_difficulty_2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = computer_actor_rider_init_difficulty_2(c, x0);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ComputerActorRider_IsRivalTarget called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_computer_actor_rider_is_rival_target(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010d9e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_computer_actor_rider_is_rival_target)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = computer_actor_rider_is_rival_target(c, x0, x1);
+        done_u32(c, ra, Ok(v));
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

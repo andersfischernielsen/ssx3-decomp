@@ -41,10 +41,6 @@ const FIND_HUMAN_RIDER_INDEX: u32 = 0x0010_d8f8;
 /// `AnimController_Update(controller, flag)` (the step is in `f12`) and its end-of-animation
 /// dispatch.
 const ANIM_CONTROLLER_UPDATE: u32 = 0x0031_23c0;
-const ANIM_CONTROLLER_DISPATCH_END_EVENTS: u32 = 0x0031_2490;
-/// The collision object's "moved" notification.
-const COLLISION_MOVED: u32 = 0x0032_9b40;
-const EA_MEM_SET: u32 = 0x003e_6448;
 /// `BEAggressionInt_GetInstance()` and `GetRivalLevel(instance, i, j)`.
 const AGGRESSION_INSTANCE: u32 = 0x0015_5a50;
 const RIVAL_LEVEL: u32 = 0x0015_5b50;
@@ -263,7 +259,7 @@ pub fn rider_tick_animation(c: &mut Cpu, rider: u32, dt: FpuF32) -> R<()> {
     let (flag, anim) = read_rider(c, rider, |r| (r.update_min_anim_only as u32, r.rider_anim));
     gcall(c, ANIM_CONTROLLER_UPDATE, [anim, flag])?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, ANIM_CONTROLLER_DISPATCH_END_EVENTS, [anim])?;
+    ssx3_game_animation::rideranimbase::call_anim_controller_dispatch_end_events(c, anim)?;
     Ok(())
 }
 
@@ -284,7 +280,7 @@ pub fn rider_translate(c: &mut Cpu, rider: u32, delta: u32) -> R<()> {
     shift(c, rider, delta, |r| &mut r.model_offset);
     let collision = read_rider(c, rider, |r| r.sphere_tree);
     // The old body leaves the delta in `a1` (the `jal` at 0x106570).
-    gcall(c, COLLISION_MOVED, [collision, delta])?;
+    ssx3_game_intersect::riderspheretree_7::call_rider_sphere_tree_translate(c, collision, delta)?;
     shift(c, rider, delta, |r| &mut r.bounds_min);
     shift(c, rider, delta, |r| &mut r.bounds_max);
     Ok(())
@@ -333,7 +329,9 @@ pub fn rider_metrix_reset_trick(c: &mut Cpu, m: u32) -> R<()> {
         x.cur_trick_long_rail_bonus_level = 0;
     });
     let ids = m.wrapping_add(METRIX_TRICK_IDS);
-    c.lend_span(ids, 12, |c| gcall(c, EA_MEM_SET, [ids, 0, 12]))?;
+    c.lend_span(ids, 12, |c| {
+        ssx3_game_libc::mem::call_ea_mem_set(c, ids, 0, 12)
+    })?;
     Ok(())
 }
 
@@ -667,6 +665,126 @@ fn a_reset_trick(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_Translate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_translate(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00106538;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_translate)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (rider, delta) = (x0, x1);
+        let r = rider_translate(c, rider, delta);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ComputerActorRider_GetHumanRider called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_human_rider(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010deb0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_human_rider)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = x0;
+        let r = computer_actor_rider_get_human_rider(c, this);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AI_UpdateRivals called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_update_rivals(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010f878;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_update_rivals)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let ai = x0;
+        let r = ai_update_rivals(c, ai);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_ResetTrick called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_reset_trick(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00117838;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_reset_trick)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let m = x0;
+        let r = rider_metrix_reset_trick(c, m);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0010_6538, a_translate, "Rider_Translate"),
     (0x0010_65b0, a_deflect_along_wall, "Rider_DeflectAlongWall"),

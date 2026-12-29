@@ -1039,7 +1039,7 @@ pub fn call_usb_kb_request_info(c: &mut Cpu) -> Result<u32, ssx3_game_base::call
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_usb_kb_request_info)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -1068,7 +1068,7 @@ pub fn call_usb_kb_sync_info(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::U
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_usb_kb_sync_info)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -1097,7 +1097,7 @@ pub fn call_usb_kb_sync_read(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::U
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_usb_kb_sync_read)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }

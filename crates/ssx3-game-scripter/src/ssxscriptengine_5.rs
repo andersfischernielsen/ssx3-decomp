@@ -99,10 +99,14 @@ const SCRIPT_OBJ_DEACTIVATE: u32 = 0x0028_3440;
 #[cfg(test)]
 const CAM_BUILD_MATRIX: u32 = 0x0027_d970;
 /// `Rider_AttachScriptObject(controller, cam)` / `Rider_RemoveScriptObject(controller, cam)`.
+#[cfg(test)]
 const RIDER_ADD_SCRIPT_OBJECT: u32 = 0x0016_9190;
+#[cfg(test)]
 const RIDER_REMOVE_SCRIPT_OBJECT: u32 = 0x0016_92d8;
 /// `Rider_SetScriptState(rider, state)` / `Rider_ScriptCleanup(arg)`.
+#[cfg(test)]
 const RIDER_SET_SCRIPT_STATE: u32 = 0x0015_dfd8;
+#[cfg(test)]
 const RIDER_SCRIPT_CLEANUP: u32 = 0x0016_2170;
 /// `ScriptBinding_ctor(self)` / `ScriptObj_ctor(obj, kind)`.
 #[cfg(test)]
@@ -110,7 +114,9 @@ const SCRIPT_BINDING_CTOR: u32 = 0x0028_2f60;
 #[cfg(test)]
 const SCRIPT_OBJ_CTOR: u32 = 0x0028_3200;
 /// `Rider_IsLoaded(rider)` / `Rider_GetCharacter(rider)`.
+#[cfg(test)]
 const RIDER_IS_LOADED: u32 = 0x0011_d640;
+#[cfg(test)]
 const RIDER_GET_CHARACTER: u32 = 0x0012_3128;
 /// `ScriptRider_GetParams(msg)`.
 #[cfg(test)]
@@ -325,10 +331,12 @@ pub fn script_obj_cam_activate(c: &mut Cpu, this: u32) -> R<()> {
     let view = read_script_obj_camera(c, this, |k| k.view_index) as u32;
     let camera = camera_of(c, race, view);
     let controller = c.read_object::<GameCamera, _>(camera, |k| k.script_controller);
-    gcall(c, RIDER_ADD_SCRIPT_OBJECT, [controller, this])?;
+    ssx3_game_camera::scriptcontroller_4::call_script_cam_controller_start_script_camera(
+        c, controller, this,
+    )?;
     let controller = c.read_object::<GameCamera, _>(camera, |k| k.script_controller);
     if rd32(c, controller.wrapping_add(CONTROLLER_ATTACHED)) != 0 {
-        gcall(c, RIDER_SET_SCRIPT_STATE, [camera, 3])?;
+        ssx3_game_camera::camera_dispatch::call_set_controller(c, camera, 3)?;
     }
     Ok(())
 }
@@ -349,12 +357,14 @@ pub fn script_obj_cam_deactivate(c: &mut Cpu, this: u32) -> R<()> {
     }) as u32;
     let camera = camera_of(c, race, view);
     let controller = c.read_object::<GameCamera, _>(camera, |k| k.script_controller);
-    gcall(c, RIDER_REMOVE_SCRIPT_OBJECT, [controller, this])?;
+    ssx3_game_camera::scriptcontroller::call_script_cam_controller_stop_script_camera(
+        c, controller, this,
+    )?;
     let controller = c.read_object::<GameCamera, _>(camera, |k| k.script_controller);
     if rd32(c, controller.wrapping_add(CONTROLLER_ATTACHED)) == 0 {
-        gcall(c, RIDER_SET_SCRIPT_STATE, [camera, 2])?;
+        ssx3_game_camera::camera_dispatch::call_set_controller(c, camera, 2)?;
         let cleanup = c.read_object::<GameCamera, _>(camera, |k| k.chase_controller);
-        gcall(c, RIDER_SCRIPT_CLEANUP, [cleanup])?;
+        ssx3_game_camera::camera::call_chase_cam_reset_to_default(c, cleanup)?;
         let obj = c.read_object::<GameCamera, _>(camera, |k| k.controller);
         let (target, f) = vslot(c, obj, RIDER_OBJ_VTABLE, RIDER_OBJ_SLOT);
         gcall(c, f, [target, obj])?;
@@ -405,10 +415,10 @@ pub fn rider_script_obj_accept_command(c: &mut Cpu, this: u32, msg: u32, cmd: u3
     }
     let (target, f) = vslot(c, this, RS_VTABLE, RS_SLOT_RIDER);
     let rider = gcall(c, f, [target])?;
-    if gcall(c, RIDER_IS_LOADED, [rider])? == 0 {
+    if ssx3_game_ai::rider_accessors::call_is_loaded(c, rider)? == 0 {
         return Ok(0);
     }
-    let character = gcall(c, RIDER_GET_CHARACTER, [rider])?;
+    let character = ssx3_game_ai::rider_16::call_rider_get_character(c, rider)?;
     let team = rd32(c, CHARACTER_TABLE.wrapping_add(character << 2));
     let params = crate::ssxscriptengine_7::call_rider_get_params(c, msg)?;
     let mask = c.lh(params.wrapping_add(PARAMS_MASK));
@@ -805,7 +815,7 @@ pub fn call_cam_is_bound(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cam_is_bound)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -840,7 +850,7 @@ pub fn call_rider_matches_slot(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_matches_slot)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -876,7 +886,7 @@ pub fn call_view_add_cam(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_view_add_cam)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -893,6 +903,67 @@ pub fn call_view_add_cam(
         let ra = c.g[RA][0];
         let r = script_view_obj_add_cam(c, x0, x1);
         done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptViewObj_Reset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_view_reset(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00281a50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_view_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        script_view_obj_reset(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptViewObj_GetSlotCam called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_view_get_slot_cam(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00281c40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_view_get_slot_cam)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = script_view_obj_get_slot_cam(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

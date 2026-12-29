@@ -25,7 +25,7 @@
 //! registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -34,8 +34,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const LIBC_STRLEN: u32 = 0x0041_6810;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -464,7 +462,7 @@ pub fn tag_field_get_delim(
             return Ok(sx64(0xffff_ffff));
         }
         if buf == 0 {
-            gcall(c, LIBC_STRLEN, [dflt])?;
+            ssx3_game_lib::memory::call_strlen_a(c, dflt)?;
             return Ok(c.g[V0][0]);
         }
         let mut t0: u64 = 1;
@@ -690,7 +688,7 @@ fn read_string(
             return Ok(sx64(0xffff_ffff));
         }
         if measure {
-            gcall(c, LIBC_STRLEN, [dflt])?;
+            ssx3_game_lib::memory::call_strlen_a(c, dflt)?;
             return Ok(c.g[V0][0]);
         }
         let mut t0: u64 = 1;
@@ -990,7 +988,7 @@ pub fn call_tag_field_get_number(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_tag_field_get_number)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

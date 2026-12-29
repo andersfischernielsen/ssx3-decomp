@@ -767,7 +767,8 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
 
         c.f[12] = F12_LEFTOVER;
         c.f[13] = F13_LEFTOVER;
-        let bone = gcall(c, OPERATOR_NEW_NAMED, [BONE_SIZE, BONE_NAME, 0, 0])?;
+        let bone =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, BONE_SIZE, BONE_NAME, 0, 0)?;
         with_dynamic_spray_fx(c, this, |d| d.bone_indicies = bone);
 
         for target in [CONFIGURE_FOR_RIDER, SETUP_EMITTERS, SPRAY_FX_RESET] {

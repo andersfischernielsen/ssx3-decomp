@@ -49,18 +49,13 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Rider_CheckResetPath(rider, force, 0)`, `Rider_TryStartHandplant(rider, dir)`,
-/// `Rider_TryStartRailslide(rider)`, `Rider_HandleBoostInput(rider, 0, 0)`.
-const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
-const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
 /// `RiderSpinSub_UpdateTrick(self, trick, held)` (answers whether a trick plays),
 /// `RiderSpinSub_TryReverse(self)`, `RiderSpinSub_SetSpinDirection(self)` (`f12` = flip,
 /// `f13` = spin).
 const UPDATE_TRICK: u32 = 0x0013_52a8;
 const TRY_REVERSE: u32 = 0x0013_5be0;
 const SET_SPIN_DIRECTION: u32 = 0x0013_5b30;
-const ANIM_IS_LAYER_ANIM_FINISHED: u32 = 0x0031_2ae8;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Input_QuantizeStickDirection(rider, &flip, &spin)` (`f12`, `f13` = the angle and zero).
 const INPUT_QUANTIZE_STICK_DIRECTION: u32 = 0x0011_58b8;
@@ -866,7 +861,7 @@ fn pick_anim(
                 let at_target = at_spin && getf(c, this, G_FLIP).eq_s(getf(c, this, G_FLIP_TARGET));
                 if !at_target {
                     let model = anim_model(c, rider);
-                    let finished = gcall(c, ANIM_IS_LAYER_ANIM_FINISHED, [model, 2])?;
+                    let finished = ssx3_game_animation::anim_pose::call_anim_controller_is_layer_anim_finished(c, model, 2)?;
                     if finished != 0 || anim == 0x11f {
                         let des_flip = getf(c, this, G_FLIP_TARGET);
                         let cur_flip = getf(c, this, G_FLIP);
@@ -988,7 +983,7 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     let buttons = rd32(c, pad + PAD_BUTTONS);
     let rider = vbase(c, this + RIDER);
     let force = ((buttons as i32) >> 12) as u32 & 1;
-    if gcall(c, RIDER_CHECK_RESET_PATH, [rider, force, 0])? != 0 {
+    if crate::race_state::call_rider_check_reset_path(c, rider, force, 0)? != 0 {
         return Ok(());
     }
     if (rd32(c, pad + PAD_BUTTONS) & 0x2000) != 0 && geti(c, this, G_PHASE) == 3 {
@@ -999,7 +994,7 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
             return Ok(());
         }
     }
-    if gcall(c, RIDER_TRY_START_RAILSLIDE, [rider])? != 0 {
+    if crate::rider_2::call_rider_try_start_railslide(c, rider)? != 0 {
         return Ok(());
     }
 

@@ -25,7 +25,7 @@
 
 use crate::abi::{arg64, ret, set_ret};
 use crate::board_loops::LoopOutput;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::soundsys_20::{mgr_word, opts_word, set_mgr_dword, set_mgr_word};
@@ -53,7 +53,6 @@ const AUDIO_EVAL_CURVE5: u32 = 0x0029_0b58;
 const SSX_AUDIO_SYSTEM_GET_BOARD_BANK: u32 = 0x0029_17b8;
 const SSX_AUDIO_SYSTEM_CALC_SURFACE_LOOP_GROUP2: u32 = 0x0029_3948;
 const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const MEMSET: u32 = 0x0041_6210;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -290,7 +289,7 @@ fn push_common_entry(c: &mut Cpu, monitor: u32) -> R<()> {
     // field), lent to the memset.
     let count = mgr_word(c, monitor, MON_COUNT);
     let slot = queue.wrapping_add(count.wrapping_shl(3)).wrapping_add(0x40);
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
     for off in [Q_TABLE_60, Q_TABLE_64, Q_TABLE_68, Q_TABLE_6C] {
         queue_store(c, monitor, queue, off, 2, 0, 0);
     }
@@ -415,7 +414,7 @@ pub fn audio_on_delayed_sound_pitched(c: &mut Cpu, req64: u64) -> R<u32> {
         .wrapping_add(count.wrapping_mul(0x18))
         .wrapping_add(0xc);
     c.sh(pitch_at, pitch);
-    gcall(c, AUDIO_PLAY_PUSHED_SOUND, [bank_sys_play])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, bank_sys_play)?;
     Ok(1)
 }
 
@@ -791,7 +790,7 @@ pub fn call_ssx_audio_clear_rider_air_flags(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ssx_audio_clear_rider_air_flags)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

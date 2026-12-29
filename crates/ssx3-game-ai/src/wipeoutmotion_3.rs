@@ -435,7 +435,7 @@ fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
         }
     }
     if reset {
-        gcall(c, CHECK_RESET, [rider, 0, 1])?;
+        crate::race_state::call_rider_check_reset_path(c, rider, 0, 1)?;
     }
     Ok(())
 }

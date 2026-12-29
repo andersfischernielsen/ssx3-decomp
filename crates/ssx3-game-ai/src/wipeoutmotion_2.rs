@@ -225,8 +225,9 @@ pub fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// `+0x2e0` are cleared.
 pub fn enter(c: &mut Cpu, state: u32, launched: u32) -> R<()> {
     if rd32(c, state + WS_TREE) == 0 {
-        let memory = gcall(c, MEM_ALLOC_NAMED, [TREE_SIZE, TREE_NAME, 0, 0])?;
-        let tree = gcall(c, TREE_CTOR, [memory])?;
+        let memory =
+            ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, TREE_SIZE, TREE_NAME, 0, 0)?;
+        let tree = ssx3_game_intersect::sphere_tree::call_rider_sphere_tree_ctor(c, memory)?;
         wr32(c, state + WS_TREE, tree);
     }
     let rider = vbase(c, state + WS_RIDER);
@@ -435,9 +436,11 @@ const TB_LENT: u32 = 0x3c0;
 fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let hit = buf + TB_HIT;
     let query = buf + TB_QUERY;
-    c.lend_at(&[state], |c| gcall(c, BUILD_SPHERES, [state]))?;
+    c.lend_at(&[state], |c| {
+        crate::wipeoutmotion::call_build_board_spheres(c, state)
+    })?;
     let tree = rd32(c, state + WS_TREE);
-    gcall(c, HULL_CTOR, [query, tree, 1])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_hull_ctor(c, query, tree, 1)?;
     copyq(c, query + Q_BOX_B, state + WS_BOX_A);
     copyq(c, query + Q_BOX_A, state + WS_BOX_B);
     let gp = c.g[GP][0] as u32;
@@ -447,7 +450,7 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     gcall(c, FIND_CLOSEST, [nash, query, hit, 0])?;
     let depth = FpuF32(c.f[0]);
     if depth.lt(FpuF32::ZERO) {
-        gcall(c, HULL_DTOR, [query, 2])?;
+        ssx3_game_intersect::riderspheretree_3::call_coll_hull_dtor(c, query, 2)?;
         return Ok(());
     }
 
@@ -463,7 +466,7 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     // The translation reads the push through a pointer; the box corners take it as it is after.
     let push = lend(c, 0x10, |c, at| {
         wrq(c, at, push);
-        gcall(c, TREE_TRANSLATE, [tree, at])?;
+        ssx3_game_intersect::riderspheretree_7::call_rider_sphere_tree_translate(c, tree, at)?;
         Ok::<_, Unwound>(rdq(c, at))
     })?;
     for at in [WS_BOX_A, WS_BOX_B] {
@@ -498,7 +501,7 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
             s.board_ang_velocity = floats(zero);
         });
     }
-    gcall(c, HULL_DTOR, [query, 2])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_hull_dtor(c, query, 2)?;
     Ok(())
 }
 

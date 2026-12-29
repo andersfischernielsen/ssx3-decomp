@@ -52,6 +52,7 @@ const READ_TRIGGER: u32 = 0x0016_c428;
 #[cfg(test)]
 const ADD_TRIGGER: u32 = 0x0016_c120;
 /// `operator_new(size, tag, flags, align)` with a name tag (the trigger objects).
+#[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7d70;
 /// `CameraTrigger_dtor(trigger, flags)`.
 #[cfg(test)]
@@ -308,12 +309,19 @@ pub fn camera_trigger_man_parse(c: &mut Cpu, this: u32, buffer: u32) -> R<u64> {
             return Ok(status);
         }
         let bytes = rd32(c, this.wrapping_add(LIST_NUM_TRIGGERS)) << 2;
-        let array = gcall(c, OPERATOR_NEW, [bytes, TRIGGER_ARRAY_TAG, 0, 0])?;
+        let array =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, bytes, TRIGGER_ARRAY_TAG, 0, 0)?;
         let mut count = c.lw(this.wrapping_add(LIST_NUM_TRIGGERS)) as i64;
         wr32(c, this.wrapping_add(LIST_TRIGGERS), array);
         let mut i: i32 = 0;
         while count > 0 {
-            let trigger = gcall(c, OPERATOR_NEW_NAMED, [TRIGGER_SIZE, TRIGGER_TAG, 0, 0])?;
+            let trigger = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+                c,
+                TRIGGER_SIZE,
+                TRIGGER_TAG,
+                0,
+                0,
+            )?;
             let cookie = rd32(c, this.wrapping_add(LIST_COOKIE));
             wr32(c, slot, trigger);
             wr32(c, trigger.wrapping_add(TRIGGER_KIND), TRIGGER_INIT_KIND);
@@ -452,7 +460,7 @@ pub fn call_camera_trigger_man_free_triggers(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_camera_trigger_man_free_triggers)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -484,7 +492,7 @@ pub fn call_camera_trigger_man_destroy(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_camera_trigger_man_destroy)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -518,7 +526,7 @@ pub fn call_camera_trigger_man_add_trigger(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_camera_trigger_man_add_trigger)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -554,7 +562,7 @@ pub fn call_camera_trigger_man_parse(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_camera_trigger_man_parse)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -587,7 +595,7 @@ pub fn call_camera_trigger_man_read_version(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_camera_trigger_man_read_version)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

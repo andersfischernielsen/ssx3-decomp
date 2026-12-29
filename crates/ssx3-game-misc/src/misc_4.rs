@@ -66,8 +66,6 @@ const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 const ANIM_CONTROLLER_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `SNDMIDI_UpdateFade(int slot)`.
 const SNDMIDI_UPDATE_FADE: u32 = 0x003b_8de8;
-/// `SNDMIDI_ProcessEvent(int slot)`.
-const SNDMIDI_PROCESS_EVENT: u32 = 0x003b_94b0;
 
 // --- Guest data, templates and named offsets. --------------------------------------------------
 
@@ -545,7 +543,7 @@ pub fn sndmidi_service(c: &mut Cpu) -> R<()> {
                 break 'slot;
             }
             loop {
-                gcall(c, SNDMIDI_PROCESS_EVENT, [slot_index])?;
+                ssx3_game_sys::snd_chan::call_midi_process_event(c, slot_index)?;
                 let next = (c.lw(slot.wrapping_add(SEQ_NEXT_EVENT)) as u32).wrapping_add(1);
                 let done = scaled < next;
                 c.sw(slot.wrapping_add(SEQ_NEXT_EVENT), sx(next));

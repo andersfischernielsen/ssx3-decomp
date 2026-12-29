@@ -64,8 +64,6 @@ const MATH_SIN: u32 = 0x0031_bf60;
 const MATH_SIN_COS: u32 = 0x0031_be50;
 /// `void Rider_BuildWorldMatrix(Rider*)`.
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
 /// `BoaderShadow_ComputeProjection(shadow, centre, up, light_dir, bones /*t0*/, 0 /*t1*/)`.
 const SHADOW_COMPUTE_PROJECTION: u32 = 0x0037_4d00;
 /// `BoaderShadow_Submit(shadow)`.
@@ -553,7 +551,7 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     gm_call(c, VT_SET_UV, &[texture, scratch])?;
 
     // Darkness: 0.3 unless the rider has no main state.
-    let state = gcall(c, GET_MAIN_STATE, [rider])?;
+    let state = crate::rider_accessors::call_get_main_state(c, rider)?;
     let darkness = if state != 0 { darkness } else { FpuF32::ZERO };
 
     // The projection matrix (copied to the scratch frame) and corners to the manager.

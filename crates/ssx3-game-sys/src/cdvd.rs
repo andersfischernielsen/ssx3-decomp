@@ -1247,7 +1247,7 @@ pub fn call_delay_thread(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::ca
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_delay_thread)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1276,7 +1276,7 @@ pub fn call_cd_callback(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::cal
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_callback)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1308,7 +1308,7 @@ pub fn call_callback_cmd_handler(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_callback_cmd_handler)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1336,7 +1336,7 @@ pub fn call_sema_init(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound>
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sema_init)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -1366,7 +1366,7 @@ pub fn call_exit(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_exit)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -1395,7 +1395,7 @@ pub fn call_cd_poff_callback(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_poff_callback)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1424,7 +1424,7 @@ pub fn call_install_poff_handler(c: &mut Cpu) -> Result<u32, ssx3_game_base::cal
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_install_poff_handler)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -1454,7 +1454,7 @@ pub fn call_cd_layer_search_file(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_layer_search_file)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -1483,7 +1483,7 @@ pub fn call_ncmd_pre_check(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ncmd_pre_check)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1511,7 +1511,7 @@ pub fn call_ncmd_disk_ready(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Un
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ncmd_disk_ready)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -1536,7 +1536,7 @@ pub fn call_cd_sync(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::U
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_sync)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1565,7 +1565,7 @@ pub fn call_cd_sync_s(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call:
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_sync_s)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1594,7 +1594,7 @@ pub fn call_scmd_pre_check(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_scmd_pre_check)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1622,7 +1622,7 @@ pub fn call_cd_init(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::U
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_init)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1651,7 +1651,7 @@ pub fn call_disk_ready_old(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_disk_ready_old)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1679,7 +1679,7 @@ pub fn call_cd_disk_ready(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::c
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_disk_ready)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1713,7 +1713,7 @@ pub fn call_cd_read(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_read)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -1744,7 +1744,7 @@ pub fn call_cd_get_toc(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_get_toc)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1772,7 +1772,7 @@ pub fn call_cd_get_disk_type(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::U
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_get_disk_type)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -1797,7 +1797,7 @@ pub fn call_cd_get_error(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwou
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_get_error)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -1822,7 +1822,7 @@ pub fn call_cd_mmode(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cd_mmode)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

@@ -27,8 +27,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEMSET: u32 = 0x0041_6210;
-const RAND_GET_DEFAULT_STATE: u32 = 0x0031_7930;
 const SPR_STREAM_SET_MODE: u32 = 0x0038_f300;
 const RENDERER_BUILD_SINE_TABLE: u32 = 0x0039_2df0;
 
@@ -378,13 +376,13 @@ fn renderer_construct_statics(c: &mut Cpu) -> R<()> {
     wr16(c, RENDERER_HALF_PAIR, 0xffff);
     wr16(c, RENDERER_HALF_PAIR + 2, 0xffff);
 
-    gcall(c, MEMSET, [RENDERER_CLEARED_BLOCK, 0, 0x10])?;
+    ssx3_game_libc::mem::call_memset(c, RENDERER_CLEARED_BLOCK, 0, 0x10)?;
 
     wr32(c, gp.wrapping_add(RENDERER_GP_FLAG), 0xffff_ffff);
     renderer_write_vec4s(c, RENDERER_VEC4S_B, &RENDERER_VEC4S_B_INIT);
     renderer_write_vec4s(c, RENDERER_HALF_SCALE_MATRIX, &RENDERER_HALF_SCALE_INIT);
     renderer_write_vec4s(c, RENDERER_AXIS_MATRIX, &RENDERER_AXIS_INIT);
-    gcall(c, RAND_GET_DEFAULT_STATE, [RENDERER_RAND_STATE])?;
+    ssx3_game_bx::bxrandom::call_rand_get_default_state(c, RENDERER_RAND_STATE)?;
 
     renderer_write_microcode_records(c);
 

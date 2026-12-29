@@ -44,19 +44,11 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `AnimSequence* AnimController_GetLayerSequence(AnimController*, int layer)`.
-const GET_LAYER_SEQUENCE: u32 = 0x0031_1b20;
-/// `int AnimController_GetLayerAnimId(AnimController*, int layer)`.
-const GET_LAYER_ANIM_ID: u32 = 0x0031_2aa0;
 /// `void AnimController_PlayAnim(AnimController*, int anim, int flags, float blend /*f12*/)`.
 const PLAY_ANIM: u32 = 0x0031_28e8;
-/// `int AnimController_GetLayerAnimEntry(AnimController*, int layer)`.
-const GET_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
 const UPDATE_SPEED_ANIMS_ENTRY: u32 = 0x0012_0378;
 /// `int AI_GetFrameCounter()`.
 const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `int Rider_GetSubState(Rider*)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `void OverlapList_GatherAll(OverlapList*, Bounds*)` (called by value: the box core).
 #[cfg(test)]
 const OVERLAP_LIST_GATHER_ALL: u32 = 0x0033_2db8;
@@ -385,9 +377,10 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
     }
     for layer in RATE_LAYERS {
         let anim = read_rider(c, r, |x| x.rider_anim);
-        if gcall(c, GET_LAYER_SEQUENCE, [anim, layer])? != 0 {
+        if ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, layer)? != 0 {
             let anim = read_rider(c, r, |x| x.rider_anim);
-            let seq = gcall(c, GET_LAYER_SEQUENCE, [anim, layer])?;
+            let seq =
+                ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, layer)?;
             with_sequence(c, seq, |s| s.time_scale = rate.to_f32());
         }
     }
@@ -400,7 +393,7 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
     }
     let still_speed = lit(c, LIT_STILL_SPEED);
     let mut still = speed.le(still_speed);
-    if gcall(c, GET_SUB_STATE, [r])? == SUB_STATE_HANDPLANT {
+    if crate::rider_accessors::call_get_sub_state(c, r)? == SUB_STATE_HANDPLANT {
         still = false;
         let lift = [VuF32::ZERO, VuF32::ZERO, LIFT, VuF32::ZERO];
         v = vadd(v, lift);
@@ -410,7 +403,7 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
             continue;
         }
         let anim = read_rider(c, r, |x| x.rider_anim);
-        let current = gcall(c, GET_LAYER_ANIM_ID, [anim, ch.layer])?;
+        let current = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim, ch.layer)?;
         let wanted = if still {
             ch.base
         } else {
@@ -442,7 +435,7 @@ fn a_rider_update_speed_anims(c: &mut Cpu) {
 /// `target - step` it rises by it, inside the band it snaps to the target.
 pub fn rider_update_leg_ik_blend(c: &mut Cpu, r: u32) -> R<()> {
     let anim = read_rider(c, r, |x| x.rider_anim);
-    let entry = gcall(c, GET_LAYER_ANIM_ENTRY, [anim, LEG_IK_LAYER])?;
+    let entry = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, LEG_IK_LAYER)?;
     let blend = FpuF32::from_f32(read_rider(c, r, |x| x.leg_ik));
     let at_60 = tick::rate(c) == 60;
     let new = if entry.wrapping_sub(AIR_ANIM_FIRST) < AIR_ANIM_COUNT {
@@ -520,6 +513,76 @@ fn a_rider_refresh_overlaps(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_UpdateLegIKBlend called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_update_leg_ik_blend(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00120d90;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_update_leg_ik_blend)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_update_leg_ik_blend(c, x0);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_RefreshOverlaps called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_refresh_overlaps(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00120e50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_refresh_overlaps)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_refresh_overlaps(c, x0);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_0378,

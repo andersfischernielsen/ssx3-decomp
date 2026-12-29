@@ -43,7 +43,6 @@ const SCE_SIF_BIND_RPC: u32 = 0x0042_6b48;
 const SCE_SIF_CALL_RPC: u32 = 0x0042_6d18;
 const SCE_SIF_SEND_CMD_INNER: u32 = 0x0042_6078;
 const MEMCMP: u32 = 0x0041_5fc8;
-const MEMSET: u32 = 0x0041_6210;
 
 // --- Guest data and named offsets. -------------------------------------------------------------
 
@@ -312,7 +311,7 @@ pub fn sce_fs_needs_rebind(c: &mut Cpu) -> R<u32> {
 /// 4-byte server stamp (`memset`), returning 0.
 pub fn sce_fs_reset(c: &mut Cpu) -> R<u32> {
     wr32(c, FS_INITIALISED, 0);
-    gcall(c, MEMSET, [FS_STAMP, 0, 4])?;
+    ssx3_game_libc::mem::call_memset(c, FS_STAMP, 0, 4)?;
     Ok(0)
 }
 
@@ -628,7 +627,7 @@ pub fn call_sce_sif_send_cmd(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sce_sif_send_cmd)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4, x5]);
     }
@@ -668,7 +667,7 @@ pub fn call_sce_sif_write_back_d_cache(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sce_sif_write_back_d_cache)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -702,7 +701,7 @@ pub fn call_sce_sif_rpc_get_packet(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sce_sif_rpc_get_packet)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -734,7 +733,7 @@ pub fn call_sce_sif_rpc_free_packet(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sce_sif_rpc_free_packet)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

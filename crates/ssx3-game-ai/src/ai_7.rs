@@ -44,15 +44,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Rider_TryEnterFinishLine(rider)`, `Rider_CheckResetPath(rider, pressed, 0)`,
-/// `Rider_TryStartRailslide(rider)`.
-const TRY_ENTER_FINISH_LINE: u32 = 0x0011_6378;
-const CHECK_RESET_PATH: u32 = 0x0011_6120;
-const TRY_START_RAILSLIDE: u32 = 0x0010_6848;
 /// `Input_QuantizeStickDirection(rider, &slew5.value, &slew0.value, f12, f13)`.
 const QUANTIZE_STICK_DIRECTION: u32 = 0x0011_58b8;
-const RIDER_SET_MAIN_STATE: u32 = 0x0011_fe78;
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 /// `Rider_LaunchIntoAir(rider, speed in f12)`, `Rider_EmptyStanceHook(rider)`.
 const RIDER_LAUNCH_INTO_AIR: u32 = 0x0011_4298;
 /// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
@@ -232,7 +225,7 @@ fn prewind_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     if crate::rider_accessors::call_get_main_state(c, rider)? != 1 {
         c.f[12] = read_rider(c, rider, |x| x.slewed[SLEW_C].cur.to_bits());
         gcall(c, RIDER_LAUNCH_INTO_AIR, [rider])?;
-        gcall(c, RIDER_SET_MAIN_STATE, [rider, 1])?;
+        crate::rider_main_state::call_rider_set_main_state(c, rider, 1)?;
         let audio = rd32(c, GP_BASE + GP_AUDIO);
         gcall(c, PLAY_TAKEOFF_SOUND, [audio, rider])?;
     }
@@ -241,7 +234,7 @@ fn prewind_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     c.f[12] = 0;
     c.f[13] = c.f[12];
     gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
-    gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
+    crate::rider_main_state::call_rider_set_sub_state(c, rider, 5)?;
     Ok(())
 }
 
@@ -354,14 +347,14 @@ fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) ->
 /// rider over; then the released path (bit 13 of the buttons clear) or the held path.
 pub fn rider_prewind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
     let rider = vbase(c, this + SUB_RIDER);
-    if gcall(c, TRY_ENTER_FINISH_LINE, [rider])? != 0 {
+    if crate::race_state::call_rider_try_enter_finish_line(c, rider)? != 0 {
         return Ok(());
     }
     let buttons = rd32(c, input + PAD_BUTTONS);
-    if gcall(c, CHECK_RESET_PATH, [rider, bit(buttons, 12), 0])? != 0 {
+    if crate::race_state::call_rider_check_reset_path(c, rider, bit(buttons, 12), 0)? != 0 {
         return Ok(());
     }
-    if gcall(c, TRY_START_RAILSLIDE, [rider])? != 0 {
+    if crate::rider_2::call_rider_try_start_railslide(c, rider)? != 0 {
         return Ok(());
     }
     let buttons = rd32(c, input + PAD_BUTTONS);
@@ -406,11 +399,11 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
         cc = zero;
     }
 
-    if gcall(c, TRY_ENTER_FINISH_LINE, [rider])? != 0 {
+    if crate::race_state::call_rider_try_enter_finish_line(c, rider)? != 0 {
         return Ok(());
     }
     let buttons = rd32(c, input + PAD_BUTTONS);
-    if gcall(c, CHECK_RESET_PATH, [rider, bit(buttons, 12), 0])? != 0 {
+    if crate::race_state::call_rider_check_reset_path(c, rider, bit(buttons, 12), 0)? != 0 {
         return Ok(());
     }
     if gcall(c, CRUISE_CHECK_AIRBORNE, [this])? != 0 {
@@ -426,7 +419,7 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
         y = FpuF32::ONE;
         cc = zero;
     } else {
-        if gcall(c, TRY_START_RAILSLIDE, [rider])? != 0 {
+        if crate::rider_2::call_rider_try_start_railslide(c, rider)? != 0 {
             return Ok(());
         }
     }

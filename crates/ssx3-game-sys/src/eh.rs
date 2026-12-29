@@ -63,8 +63,6 @@ const EH_CONTEXT_CHAIN: u32 = 0x0052_adb8;
 
 // Functions called by address.
 const ABORT: u32 = 0x0041_8790;
-const MEMSET: u32 = 0x0041_6210;
-const MEMCPY: u32 = 0x0041_605c;
 const GET_EH_INFO: u32 = 0x0041_0490;
 const TERMINATE: u32 = 0x0041_03b0;
 const TERMINATE_CPP: u32 = 0x0041_2800;
@@ -200,7 +198,7 @@ pub fn eh_context_initialize(c: &mut Cpu) -> R<u32> {
 pub fn eh_context_static(c: &mut Cpu) -> R<u32> {
     if rd(c, EH_CONTEXT_READY) == 0 {
         wr(c, EH_CONTEXT_READY, 1);
-        gcall(c, MEMSET, [EH_CONTEXT, 0, 0x10])?;
+        ssx3_game_libc::mem::call_memset(c, EH_CONTEXT, 0, 0x10)?;
         wr(c, EH_CONTEXT + 4, EH_CONTEXT_CHAIN);
     }
     Ok(EH_CONTEXT)
@@ -392,7 +390,7 @@ pub fn copy_reg(c: &mut Cpu, reg: u32, src: u32, dst: u32) -> R<u32> {
     } else {
         4
     };
-    gcall(c, MEMCPY, [to, from, size])
+    ssx3_game_lib::memory::call_memcpy_a(c, to, from, size)
 }
 
 /// `frame_state *next_stack_level(void *pc, frame_state *udata, frame_state *sub)` (0x410b80):
@@ -1274,7 +1272,7 @@ pub fn new_eh_context(c: &mut Cpu) -> R<u32> {
     if p == 0 {
         gcall(c, TERMINATE, [p])?;
     }
-    gcall(c, MEMSET, [p, 0, 0x18])?;
+    ssx3_game_libc::mem::call_memset(c, p, 0, 0x18)?;
     wr(c, p.wrapping_add(4), p.wrapping_add(0x10));
     Ok(p)
 }
@@ -1824,7 +1822,7 @@ fn frame_state_scan(c: &mut Cpu, sp: u32, pc: u32, udata: u32) -> R<u32> {
     if insn == 0 {
         return Ok(0);
     }
-    gcall(c, MEMSET, [state, 0, 0x2f8])?;
+    ssx3_game_libc::mem::call_memset(c, state, 0, 0x2f8)?;
     let cie = fde.wrapping_sub(rd(c, fde.wrapping_add(FDE_CIE)).wrapping_sub(4));
     let column = c.lhu(info + CIE_RETADDR_COL) as u16;
     let eh_ptr = rd(c, info + CIE_EH_PTR);
@@ -2131,7 +2129,7 @@ pub fn call_old_find_exception_handler_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(old_find_exception_handler_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2164,7 +2162,7 @@ pub fn call_get_reg_addr_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(get_reg_addr_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2196,7 +2194,7 @@ pub fn call_copy_reg_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(copy_reg_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2229,7 +2227,7 @@ pub fn call_next_stack_level_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(next_stack_level_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2263,7 +2261,7 @@ pub fn call_throw_helper_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(throw_helper_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -2293,7 +2291,7 @@ pub fn call_eh_alloc_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(eh_alloc_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2320,7 +2318,7 @@ pub fn call_eh_free_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call:
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(eh_free_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2352,7 +2350,7 @@ pub fn call_cp_push_exception_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(cp_push_exception_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2380,7 +2378,7 @@ pub fn call_cp_pop_exception_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_ba
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(cp_pop_exception_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2415,7 +2413,7 @@ pub fn call_decode_uleb128_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(decode_uleb128_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2448,7 +2446,7 @@ pub fn call_fde_merge_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(fde_merge_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2480,7 +2478,7 @@ pub fn call_end_fde_sort_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(end_fde_sort_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2507,7 +2505,7 @@ pub fn call_count_fdes_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::ca
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(count_fdes_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2536,7 +2534,7 @@ pub fn call_frame_init_a(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::ca
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(frame_init_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2567,7 +2565,7 @@ pub fn call_register_frame_info_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(register_frame_info_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2599,7 +2597,7 @@ pub fn call_register_frame_info_table_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(register_frame_info_table_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2630,7 +2628,7 @@ pub fn call_deregister_frame_info_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(deregister_frame_info_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2661,7 +2659,7 @@ pub fn call_frame_state_for_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(frame_state_for_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2692,7 +2690,7 @@ pub fn call_fde_split_a(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(fde_split_a)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2707,6 +2705,39 @@ pub fn call_fde_split_a(
     #[allow(clippy::redundant_closure_call)]
     (|c: &mut Cpu| {
         fde_split(c, x0, x1);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// decode_sleb128 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_decode_sleb128_a(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00413b80;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(decode_sleb128_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = decode_sleb128(c, x0, x1);
+        abi::set_ret(c, v);
         abi::ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

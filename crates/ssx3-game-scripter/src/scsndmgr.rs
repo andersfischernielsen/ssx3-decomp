@@ -23,6 +23,9 @@
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! saved registers, the scratch values the old bodies left in registers.
 
+/// `operator new(size, tag, flags, 0)` (`operator_new_named`).
+#[cfg(test)]
+const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
@@ -64,8 +67,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `operator new(size, tag, flags, 0)` (`operator_new_named`).
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `EA_MemFree(ptr)`.
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `__builtin_delete(ptr)`.
@@ -73,8 +74,10 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `SSXAudioSystem_GetInstance()`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SndBankMan_LoadBankFromMemory(banks, number, data, a3)`.
+#[cfg(test)]
 const LOAD_BANK_FROM_MEMORY: u32 = 0x0028_be60;
 /// `SndBankMan_UnloadMemoryBank(banks, number)`.
+#[cfg(test)]
 const UNLOAD_MEMORY_BANK: u32 = 0x0028_be90;
 /// `ScriptSoundBankMan_RemoveAll(self)`.
 const REMOVE_ALL: u32 = 0x0028_3658;
@@ -159,7 +162,8 @@ pub fn script_sound_bank_man_ctor(
     m.mem_flags = flags as i32;
     m.max_banks = count as i32;
     wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
-    let entries = gcall(c, OPERATOR_NEW_NAMED, [size, STR_BANK_INFO, flags, 0])?;
+    let entries =
+        ssx3_game_mem::allocate::call_operator_new_named_a(c, size, STR_BANK_INFO, flags, 0)?;
     with_bank_manager(c, this, |m| m.bank_info = entries);
     for i in 0..(count as i32).max(0) as u32 {
         let entry = entries.wrapping_add(i.wrapping_mul(ENTRY_SIZE));
@@ -208,14 +212,16 @@ pub fn script_sound_bank_man_add_bank(
     let banks_ptr = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
     let banks = vbase(c, banks_ptr);
     let number = rd32(c, entry.wrapping_add(E_BANK_NUM));
-    gcall(c, LOAD_BANK_FROM_MEMORY, [banks, number, data, a3])?;
+    ssx3_game_sound::bankmanager_3::call_snd_bank_man_load_bank_from_memory(
+        c, banks, number, data, a3,
+    )?;
     Ok(rd32(c, entry.wrapping_add(E_BANK_NUM)))
 }
 
 /// `void ScriptSoundBankMan_RemoveBank(ScriptSoundBankMan* self, int id)` (0x283610): when the
 /// bank exists, unlink it through the manager's vtable (slot 2, called with the entry).
 pub fn script_sound_bank_man_remove_bank(c: &mut Cpu, this: u32, id: u32) -> R<()> {
-    let entry = gcall(c, FIND_BANK, [this, id])?;
+    let entry = call_find_bank(c, this, id)?;
     if entry != 0 {
         gvcall(c, this, M_VTABLE, SLOT_UNLINK, &[entry])?;
     }
@@ -250,7 +256,7 @@ pub fn script_sound_bank_man_free_entry(c: &mut Cpu, this: u32, entry: u32) -> R
     let banks_ptr = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
     let number = rd32(c, entry.wrapping_add(E_BANK_NUM));
     let banks = vbase(c, banks_ptr);
-    gcall(c, UNLOAD_MEMORY_BANK, [banks, number])?;
+    ssx3_game_sound::bankmanager::call_snd_bank_man_unload_memory_bank(c, banks, number)?;
     wr32(c, entry.wrapping_add(E_DATA), 0);
     wr32(c, entry.wrapping_add(E_ID), 0xffff_ffff);
     Ok(())
@@ -359,7 +365,7 @@ pub fn call_add_bank(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_add_bank)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -379,6 +385,35 @@ pub fn call_add_bank(
         let ra = c.g[RA][0];
         let r = script_sound_bank_man_add_bank(c, x0, x1, x2, x3);
         done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptSoundBankMan_FindBank called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_find_bank(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002836d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_find_bank)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = script_sound_bank_man_find_bank(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

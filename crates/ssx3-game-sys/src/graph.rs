@@ -54,7 +54,6 @@ pub const GRAPH_PARAM: u32 = 0x0045_1550;
 
 // Callees that are still register-level (by address).
 const SCE_GS_GET_GPARAM: u32 = 0x003f_daa0;
-const GS_PUT_IMR: u32 = 0x0042_40e0;
 const SET_GS_CRT: u32 = 0x0042_39a0;
 const SCE_PRINTF: u32 = 0x0042_5c60;
 
@@ -623,7 +622,7 @@ pub fn sce_gs_reset_graph(c: &mut Cpu, mode: i32, dx: i32, dy: i32, inter: i32) 
         let csr = c.ld(GS_CSR);
         c.sh(p.wrapping_add(2), dy as u64);
         c.sh(p.wrapping_add(6), (csr >> 16) & 0xff);
-        gcall(c, GS_PUT_IMR, [0xff00u32])?;
+        crate::kernel::call_gs_put_imr_a(c, 0xff00u32)?;
         let handler = lw(c, p.wrapping_add(0x8));
         c.sh(p.wrapping_add(4), interlaced);
         if handler != 0 {

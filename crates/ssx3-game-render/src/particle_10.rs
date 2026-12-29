@@ -865,7 +865,7 @@ pub fn call_dynamic_emitter_render(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_dynamic_emitter_render)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

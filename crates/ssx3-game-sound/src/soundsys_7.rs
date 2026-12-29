@@ -46,23 +46,13 @@ const CROWD_INSTANCE_REMOVE_SOURCE: u32 = 0x002a_62f0;
 const CROWD_INSTANCE_STOP_SOUND: u32 = 0x002a_6848;
 const CROWD_INSTANCE_STOP_ANTICIPATE: u32 = 0x002a_6808;
 const CROWD_STOP_ALL: u32 = 0x002a_7718;
-const CROWD_FREE_SAMPLE_LIST: u32 = 0x002a_4cf8;
 const CROWD_DESTROY_INSTANCE: u32 = 0x002a_4e38;
 const CROWD_INSTANCE_PLAY_TRICK: u32 = 0x002a_64a0;
 const CROWD_INSTANCE_PLAY_FALL: u32 = 0x002a_6648;
-const CROWD_INSTANCE_SET_SOURCE_PARAM: u32 = 0x002a_5cd8;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
-const LIBC_MEMSET: u32 = 0x0041_6210;
 
-const INI_SKIP_WHITESPACE: u32 = 0x002a_78f8;
-const INI_NEXT_SECTION: u32 = 0x002a_7b08;
-const INI_AT_SECTION_END: u32 = 0x002a_7f90;
-const INI_GET_CHAR: u32 = 0x002a_78e0;
-const INI_EXPECT: u32 = 0x002a_7ef0;
 const INI_READ_FLOAT: u32 = 0x002a_7e60;
 const INI_READ_INT: u32 = 0x002a_7ea8;
-const LIBC_STRCASECMP: u32 = 0x0041_aa88;
-const LIBC_STRSTR: u32 = 0x0041_ad80;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -374,7 +364,9 @@ pub fn crowd_audio_unload(c: &mut Cpu, this: u32) -> R<()> {
         // anticipate, fall and trick lists: each is handed to the raw sample-list free.
         for list in [0x30, 0x18, 0] {
             let at = data.wrapping_add(list);
-            c.lend_at(&[at], |c| gcall(c, CROWD_FREE_SAMPLE_LIST, [at]))?;
+            c.lend_at(&[at], |c| {
+                crate::soundsys_5::call_crowd_audio_free_sample_list(c, at)
+            })?;
         }
     }
     Ok(())
@@ -418,7 +410,7 @@ pub fn crowd_audio_set_source_param(c: &mut Cpu, this: u32, id: u64, param: u32)
     }
     let (index, source) = decode_source_handle(id as u32);
     let voice = instances.wrapping_add(index.wrapping_mul(CROWD_VOICE_SIZE));
-    gcall(c, CROWD_INSTANCE_SET_SOURCE_PARAM, [voice, source, param])?;
+    crate::soundsys_13::call_crowd_audio_instance_set_source_param(c, voice, source, param)?;
     Ok(())
 }
 
@@ -509,7 +501,7 @@ pub fn crowd_audio_push_play_params(c: &mut Cpu, holder: u32) -> R<()> {
     let mem = s1
         .wrapping_add(idx.wrapping_shl(3))
         .wrapping_add(PP_EMBEDDED);
-    c.lend_at(&[mem], |c| gcall(c, LIBC_MEMSET, [mem, 0, 8]))?;
+    c.lend_at(&[mem], |c| ssx3_game_libc::mem::call_memset(c, mem, 0, 8))?;
 
     let array_60 = level(c, |a| a.opts_ptr);
     wr32(c, array_60.wrapping_add(idx.wrapping_shl(2)), 0);
@@ -583,26 +575,26 @@ pub fn ini_parser_skip_comment(c: &mut Cpu, parser: u32) -> R<i32> {
     if ch != b'#' as i32 && ch != b';' as i32 {
         return Ok(0);
     }
-    let skipped = gcall(c, 0x002a_7a90, [parser])?;
+    let skipped = call_ini_parser_skip_to_eol(c, parser)?;
     Ok(if skipped != 0 { 1 } else { 0 })
 }
 
 /// `void IniParser_SkipSectionHeaders(IniParser* self)` (0x002a7a20): skip whitespace, then
 /// walk past consecutive `[...]` section headers, ending at the section end.
 pub fn ini_parser_skip_section_headers(c: &mut Cpu, parser: u32) -> R<()> {
-    gcall(c, INI_SKIP_WHITESPACE, [parser])?;
+    crate::soundsys_20::call_ini_parser_skip_whitespace(c, parser)?;
     let cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
     if (c.lb(cursor) as i32) == b'[' as i32 {
         loop {
-            gcall(c, INI_NEXT_SECTION, [parser])?;
-            gcall(c, INI_SKIP_WHITESPACE, [parser])?;
+            crate::soundsys_22::call_ini_parser_next_section(c, parser)?;
+            crate::soundsys_20::call_ini_parser_skip_whitespace(c, parser)?;
             let cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
             if (c.lb(cursor) as i32) != b'[' as i32 {
                 break;
             }
         }
     }
-    gcall(c, INI_AT_SECTION_END, [parser])?;
+    crate::bankmonitor::call_ini_parser_at_section_end(c, parser)?;
     Ok(())
 }
 
@@ -618,7 +610,7 @@ pub fn ini_parser_skip_to_eol(c: &mut Cpu, parser: u32) -> R<i32> {
         if ch == 0xd || ch == 0xa {
             return Ok(0);
         }
-        gcall(c, INI_GET_CHAR, [parser])?;
+        call_ini_parser_get_char(c, parser)?;
         cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
         if (c.lb(cursor) as i32) == 0 {
             return Ok(1);
@@ -635,11 +627,11 @@ pub fn ini_parser_find_section(c: &mut Cpu, parser: u32, name: u32) -> R<i32> {
         if (c.lb(cursor) as i32) == 0 {
             return Ok(0);
         }
-        let section = gcall(c, INI_NEXT_SECTION, [parser])?;
+        let section = crate::soundsys_22::call_ini_parser_next_section(c, parser)?;
         if section == 0 {
             return Ok(0);
         }
-        let cmp = gcall(c, LIBC_STRCASECMP, [section, name])?;
+        let cmp = ssx3_game_seg::seg_316fb8_4::call_strcasecmp(c, section, name)?;
         if cmp == 0 {
             return Ok(1);
         }
@@ -655,15 +647,15 @@ pub fn ini_parser_find_section_prefix(c: &mut Cpu, parser: u32, prefix: u32) -> 
         if (c.lb(cursor) as i32) == 0 {
             return Ok(0);
         }
-        let section = gcall(c, INI_NEXT_SECTION, [parser])?;
+        let section = crate::soundsys_22::call_ini_parser_next_section(c, parser)?;
         if section == 0 {
             return Ok(0);
         }
-        let found = gcall(c, LIBC_STRSTR, [prefix, section])?;
+        let found = ssx3_game_sys::string::call_strstr(c, prefix, section)?;
         if found == prefix {
             return Ok(1);
         }
-        let found = gcall(c, LIBC_STRSTR, [section, prefix])?;
+        let found = ssx3_game_sys::string::call_strstr(c, section, prefix)?;
         if found == section {
             return Ok(1);
         }
@@ -675,14 +667,14 @@ pub fn ini_parser_find_section_prefix(c: &mut Cpu, parser: u32, prefix: u32) -> 
 /// character is a quote (an empty `""` copies nothing), expect the closing quote, and
 /// NUL-terminate the buffer.
 pub fn ini_parser_read_quoted_string(c: &mut Cpu, parser: u32) -> R<()> {
-    gcall(c, INI_SKIP_WHITESPACE, [parser])?;
-    gcall(c, INI_EXPECT, [parser, STR_QUOTE])?;
+    crate::soundsys_20::call_ini_parser_skip_whitespace(c, parser)?;
+    crate::soundsys_22::call_ini_parser_expect(c, parser, STR_QUOTE)?;
     let out = parser.wrapping_add(INI_BUFFER);
     let mut len: u32 = 0;
     let mut cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
     if (c.lb(cursor) as i32) != b'"' as i32 {
         loop {
-            let ch = gcall(c, INI_GET_CHAR, [parser])?;
+            let ch = call_ini_parser_get_char(c, parser)?;
             let dst = out.wrapping_add(len);
             c.sb(dst, ch as u64);
             cursor = rd32(c, parser.wrapping_add(INI_CURSOR));
@@ -693,7 +685,7 @@ pub fn ini_parser_read_quoted_string(c: &mut Cpu, parser: u32) -> R<()> {
             }
         }
     }
-    gcall(c, INI_EXPECT, [parser, STR_QUOTE])?;
+    crate::soundsys_22::call_ini_parser_expect(c, parser, STR_QUOTE)?;
     let dst = out.wrapping_add(len);
     c.sb(dst, 0);
     Ok(())
@@ -703,11 +695,12 @@ pub fn ini_parser_read_quoted_string(c: &mut Cpu, parser: u32) -> R<()> {
 /// compare the parser's token with `name`, expect `"="`, read the float into `f0` and store it
 /// to `out`; returns 1 on success, 0 on any failed check.
 pub fn ini_parser_get_float(c: &mut Cpu, parser: u32, name: u32, out: u32) -> R<i32> {
-    let cmp = gcall(c, LIBC_STRCASECMP, [parser.wrapping_add(INI_BUFFER), name])?;
+    let cmp =
+        ssx3_game_seg::seg_316fb8_4::call_strcasecmp(c, parser.wrapping_add(INI_BUFFER), name)?;
     if cmp != 0 {
         return Ok(0);
     }
-    let bad = gcall(c, INI_EXPECT, [parser, STR_EQUALS])?;
+    let bad = crate::soundsys_22::call_ini_parser_expect(c, parser, STR_EQUALS)?;
     if bad != 0 {
         return Ok(0);
     }
@@ -720,11 +713,12 @@ pub fn ini_parser_get_float(c: &mut Cpu, parser: u32, name: u32, out: u32) -> R<
 /// compare the parser's token with `name`, expect `"="`, read the int and store it to `out`;
 /// returns 1 on success, 0 on any failed check.
 pub fn ini_parser_get_int(c: &mut Cpu, parser: u32, name: u32, out: u32) -> R<i32> {
-    let cmp = gcall(c, LIBC_STRCASECMP, [parser.wrapping_add(INI_BUFFER), name])?;
+    let cmp =
+        ssx3_game_seg::seg_316fb8_4::call_strcasecmp(c, parser.wrapping_add(INI_BUFFER), name)?;
     if cmp != 0 {
         return Ok(0);
     }
-    let bad = gcall(c, INI_EXPECT, [parser, STR_EQUALS])?;
+    let bad = crate::soundsys_22::call_ini_parser_expect(c, parser, STR_EQUALS)?;
     if bad != 0 {
         return Ok(0);
     }
@@ -1214,7 +1208,7 @@ pub fn call_crowd_audio_unload(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_ba
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_crowd_audio_unload)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1231,6 +1225,311 @@ pub fn call_crowd_audio_unload(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_ba
         let ra = c.g[RA][0];
         let r = crowd_audio_unload(c, x0);
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CrowdAudio_SetSourceParam called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_crowd_audio_set_source_param(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a7340;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_crowd_audio_set_source_param)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), x2 as u64, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = crowd_audio_set_source_param(c, x0, ssx3_ee_rt::cpu::sx(x1), x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CrowdAudio_PlayTrick called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_crowd_audio_play_trick(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a73a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_crowd_audio_play_trick)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = crowd_audio_play_trick(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CrowdAudio_PlayFall called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_crowd_audio_play_fall(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a73d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_crowd_audio_play_fall)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = crowd_audio_play_fall(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CrowdAudio_StopAnticipate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_crowd_audio_stop_anticipate(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a7438;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_crowd_audio_stop_anticipate)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = crowd_audio_stop_anticipate(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CrowdAudio_PushPlayParams called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_crowd_audio_push_play_params(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a7468;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_crowd_audio_push_play_params)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = crowd_audio_push_play_params(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// IniParser_GetChar called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ini_parser_get_char(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a78e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ini_parser_get_char)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ini_parser_get_char(c, x0);
+        done_value(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// IniParser_SkipComment called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ini_parser_skip_comment(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a79c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ini_parser_skip_comment)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ini_parser_skip_comment(c, x0);
+        done_value(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// IniParser_SkipToEol called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ini_parser_skip_to_eol(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a7a90;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ini_parser_skip_to_eol)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ini_parser_skip_to_eol(c, x0);
+        done_value(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// IniParser_ReadQuotedString called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ini_parser_read_quoted_string(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a7cf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ini_parser_read_quoted_string)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let parser = x0;
+        let r = ini_parser_read_quoted_string(c, parser);
+        if r.is_ok() {
+            c.g[V0][0] = sx(parser.wrapping_add(INI_BUFFER));
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

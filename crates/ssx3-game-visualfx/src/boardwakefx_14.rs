@@ -381,7 +381,13 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
         // The wake lines are typed state from their allocation on (nothing wrote them yet).
         c.object::<WakeLines>(first);
         with_board_wake_fx(c, this, |w| w.wake_lines = first);
-        let second = gcall(c, OPERATOR_NEW_NAMED, [BWFX_ROW_POOL_SIZE, BWFX_ROWS_NAME])?;
+        let second = ssx3_game_mem::allocate::call_operator_new_named_a(
+            c,
+            BWFX_ROW_POOL_SIZE,
+            BWFX_ROWS_NAME,
+            0,
+            0,
+        )?;
         // The wake's vertices are typed state from their allocation on (nothing wrote them yet).
         adopt_wake_verts(c, second);
         with_board_wake_fx(c, this, |w| w.wake_verts[0] = second);
@@ -592,7 +598,7 @@ pub fn call_cdynamic_spray_fx_find_bones(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_cdynamic_spray_fx_find_bones)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -624,7 +630,7 @@ pub fn call_lensfx_flare_ctor_stub(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_lensfx_flare_ctor_stub)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

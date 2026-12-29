@@ -34,10 +34,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `void Rider_SetSubState(Rider*, int state)`.
-const SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `void Rider_Translate(Rider*, sVec4 offset)`.
-const TRANSLATE: u32 = 0x0010_6538;
 /// `void Rider_DeflectAlongWall(Rider*, WallHit*)`.
 const DEFLECT_ALONG_WALL: u32 = 0x0010_65b0;
 /// `void Rider_BuildWorldMatrix(Rider*)`.
@@ -256,8 +252,8 @@ fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32
         });
         let switched = ((stance ^ natural) != 0) as u32;
         gcall(c, INTERRUPT_TRICK, [metrix, switched, 0])?;
-        gcall(c, SET_SUB_STATE, [rider, SUB_STATE_BAIL])?;
-        gcall(c, SET_SUB_STATE, [rider, SUB_STATE_5])?;
+        ssx3_game_ai::rider_main_state::call_rider_set_sub_state(c, rider, SUB_STATE_BAIL)?;
+        ssx3_game_ai::rider_main_state::call_rider_set_sub_state(c, rider, SUB_STATE_5)?;
         let anim_id = read_rider(c, rider, |r| r.rider_anim);
         c.f[12] = NEG_ONE;
         gcall(c, ANIM_PLAY, [anim_id, BAIL_ANIM, PLAY_LAYER])?;
@@ -336,7 +332,7 @@ pub fn rider_bounce_off_wall(
         let offset = vscale(normal, push);
         lend(c, 0x10, |c, at| {
             wrq(c, at, offset);
-            gcall(c, TRANSLATE, [rider, at])
+            ssx3_game_ai::rider_motion::call_translate(c, rider, at)
         })?;
         if vn.lt(FpuF32::ZERO) {
             vn = FpuF32::ZERO;

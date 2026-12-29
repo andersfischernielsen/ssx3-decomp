@@ -65,6 +65,7 @@ const OBJ_TABLE_DTOR: u32 = 0x0027_ce58;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `BankMonitor_StopHandle(bm, id, kind, fade /* f12 */)` / `BankMonitor_FindInstance(bm, id, kind)`.
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
+#[cfg(test)]
 const BANK_MONITOR_FIND_INSTANCE: u32 = 0x002a_d550;
 /// `SpeechSystem_IsInstanceReady(speech, index)`.
 const SPEECH_IS_INSTANCE_READY: u32 = 0x002b_0e28;
@@ -72,6 +73,7 @@ const SPEECH_IS_INSTANCE_READY: u32 = 0x002b_0e28;
 #[cfg(test)]
 const LIST_SKIP: u32 = 0x0027_9070;
 /// `AsyncFile_IsDone(handle)` (through the function table).
+#[cfg(test)]
 const ASYNC_FILE_IS_DONE: u32 = 0x003d_f980;
 /// `ScriptEngine_OnFilterLoaded(engine, handle)` / `ScriptEngine_OnBankLoaded(engine, handle)`.
 #[cfg(test)]
@@ -99,7 +101,9 @@ const SCRIPT_DATA_GET_INFO: u32 = 0x0027_c070;
 /// `BXNash_GetGroundHeight(nash, pos, &hit, &normal)`.
 const GROUND_HEIGHT: u32 = 0x0033_69d8;
 /// `InSeq_ChannelGetTrack(channel, index)` / `InSeq_ChannelGetId(channel)`.
+#[cfg(test)]
 const CHANNEL_GET_TRACK: u32 = 0x0027_42c8;
+#[cfg(test)]
 const CHANNEL_GET_ID: u32 = 0x0027_43c8;
 /// `ScriptCam_Get{Manual,Target,Subject,Algorithmic}Params(owner)`.
 const GET_MANUAL_PARAMS: u32 = 0x0027_c098;
@@ -123,6 +127,7 @@ const FIND_ANIM_BANK: u32 = 0x0027_9ed8;
 #[cfg(test)]
 const FIND_SOUND_BANK: u32 = 0x0027_9ef8;
 /// `strncmp(a, b, n)`.
+#[cfg(test)]
 const STRNCMP: u32 = 0x0041_6b18;
 /// `ScriptData_GetBankList(data)`, `ScriptEngine_RegisterScript(engine, data, list)`,
 /// `ScriptAnimBankMan_AddBank(manager, bank, data)`, `ScriptSoundBankMan_AddBank(manager, bank,
@@ -139,11 +144,14 @@ const SOUND_BANK_ADD: u32 = 0x0028_3580;
 /// i)`, `InSeq_ChannelGetHeaderField4(channel)`, `ScriptRider_GetKeyBlock(channel, k)`,
 /// `BXrand()`, `InSeq_ChannelSelectBlock(channel, k)`.
 const EVAL_CHOICE_PARAMS: u32 = 0x0027_bdb8;
+#[cfg(test)]
 const INSEQ_INSTANCE_GET_CHANNEL: u32 = 0x0027_4c20;
+#[cfg(test)]
 const INSEQ_CHANNEL_HEADER_FIELD4: u32 = 0x0027_4388;
 #[cfg(test)]
 const SCRIPT_RIDER_GET_KEY_BLOCK: u32 = 0x0027_c960;
 const BXRAND: u32 = 0x0031_77f0;
+#[cfg(test)]
 const INSEQ_CHANNEL_SELECT_BLOCK: u32 = 0x0027_3a60;
 /// `ScriptEngine_AddScriptObj(engine, obj)`, `ScriptViewObj_AddCam(view, obj)`,
 /// `ScriptViewObj_SetTransition(view, obj)`.
@@ -167,6 +175,7 @@ const IS_OBJ_BOUND_TO_PROCESS: u32 = 0x0027_d210;
 #[cfg(test)]
 const GET_INSTANCE_SCRIPT: u32 = 0x0027_a668;
 /// `PathData_FindMarker(paths, id, path)`.
+#[cfg(test)]
 const PATH_DATA_FIND_MARKER: u32 = 0x0026_b5e0;
 /// `cBE_getBE()`, `cBE_getInterface(be, 0)`, `cBENewRaceInterface_getLocation(interface)`.
 const BE_GET_BE: u32 = 0x0014_dc80;
@@ -495,7 +504,10 @@ pub fn script_audio_obj_update_sounds(c: &mut Cpu, this: u32) -> R<()> {
             c.f[12] = 0;
             gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle, KIND_SND])?;
             cleared[k] = true;
-        } else if gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle, KIND_SND])? == 0 {
+        } else if ssx3_game_sound::bank_lookup::call_bank_monitor_find_instance(
+            c, bm, handle, KIND_SND,
+        )? == 0
+        {
             cleared[k] = true;
         }
     }
@@ -537,7 +549,7 @@ pub fn script_engine_poll_async_loads(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if filter != 0 {
-        let done = gcall(c, ASYNC_FILE_IS_DONE, [filter])?;
+        let done = ssx3_game_sys::ea_stream_file::call_is_done(c, filter)?;
         if done != 0 {
             let handle = read_script_engine(c, this, |e| e.filter_table_async_handle);
             crate::ssxscriptengine_3::call_on_filter_loaded(c, this, handle)?;
@@ -546,7 +558,7 @@ pub fn script_engine_poll_async_loads(c: &mut Cpu, this: u32) -> R<()> {
     for i in 0..BANK_SLOT_COUNT {
         let handle = read_bank_slot(c, bank_slot_at(this, i), |b| b.async_handle);
         if handle != 0 {
-            let done = gcall(c, ASYNC_FILE_IS_DONE, [handle])?;
+            let done = ssx3_game_sys::ea_stream_file::call_is_done(c, handle)?;
             if done != 0 {
                 crate::ssxscriptengine_3::call_on_bank_loaded(c, this, handle)?;
             }
@@ -882,7 +894,7 @@ pub fn script_engine_get_rider_path_pose(
     yaw: u32,
 ) -> R<()> {
     let path = gvcall(c, rider.wrapping_add(0x6c0), 0, 7, &[])?;
-    let marker = gcall(c, PATH_DATA_FIND_MARKER, [PATHS, 1, path])?;
+    let marker = ssx3_game_path::pathsys::call_find_marker(c, PATHS, 1, path)?;
     let at = |k: u32| marker.wrapping_add(k);
     let v = [rd32(c, at(0x8)), rd32(c, at(0xc)), rd32(c, at(0x10)), ONE];
     wr_vec(c, pos, v);
@@ -1025,7 +1037,8 @@ pub fn script_rider_read_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
         (8, T_SLOT_VALUE, Store::Deref, 0x2c),
     ];
     for (track_index, slot, store, dst) in STEPS {
-        let track = gcall(c, CHANNEL_GET_TRACK, [this, track_index])?;
+        let track =
+            ssx3_game_replay::replaycache::call_in_seq_channel_get_track(c, this, track_index)?;
         let v = track_call(c, track, slot)?;
         let w = match store {
             Store::Deref => c.peek_at(&[v], |c| rd32(c, v)),
@@ -1223,7 +1236,7 @@ fn camera_algorithmic(c: &mut Cpu, base: &mut BaseTransform, entity: u32) -> R<(
 pub fn script_obj_cam_build_matrix_from_script(c: &mut Cpu, this: u32, arg: u32) -> R<()> {
     let entity = rd32(c, arg.wrapping_add(8));
     let mut base = BaseTransform::reset(c);
-    match gcall(c, CHANNEL_GET_ID, [entity])? as i32 {
+    match ssx3_game_replay::replaycache::call_in_seq_channel_get_id(c, entity)? as i32 {
         0 => camera_mode(c, &mut base, entity, GET_MANUAL_PARAMS, GP_MANUAL_DEG2RAD)?,
         1 => camera_mode(c, &mut base, entity, GET_TARGET_PARAMS, GP_TARGET_DEG2RAD)?,
         2 => camera_mode(c, &mut base, entity, GET_SUBJECT_PARAMS, GP_SUBJECT_DEG2RAD)?,
@@ -1255,7 +1268,7 @@ pub fn script_engine_on_data_added(
     kind: u32,
     bank: u32,
 ) -> R<()> {
-    if gcall(c, STRNCMP, [EXT_SCRIPT, ext, 3])? == 0 {
+    if ssx3_game_seg::seg_316fb8::call_strncmp(c, EXT_SCRIPT, ext, 3)? == 0 {
         let list = crate::ssxscriptengine_7::call_data_get_bank_list(c, data)?;
         let current = attaching_bank(c, this);
         wr32(c, list.wrapping_add(0x1c), current);
@@ -1264,7 +1277,7 @@ pub fn script_engine_on_data_added(
         crate::bxscriptengine::call_register_script(c, this, data, registered)?;
         return Ok(());
     }
-    if gcall(c, STRNCMP, [EXT_ANIM, ext, 3])? == 0 {
+    if ssx3_game_seg::seg_316fb8::call_strncmp(c, EXT_ANIM, ext, 3)? == 0 {
         let current = attaching_bank(c, this);
         wr32(c, kind, 1);
         wr32(c, bank, current);
@@ -1272,7 +1285,7 @@ pub fn script_engine_on_data_added(
         crate::scanimmgr::call_add_bank(c, banks, current, data)?;
         return Ok(());
     }
-    if gcall(c, STRNCMP, [EXT_SOUND, ext, 3])? == 0 {
+    if ssx3_game_seg::seg_316fb8::call_strncmp(c, EXT_SOUND, ext, 3)? == 0 {
         let current = attaching_bank(c, this);
         wr32(c, kind, 2);
         wr32(c, bank, current);
@@ -1321,9 +1334,9 @@ pub fn script_engine_v10(c: &mut Cpu, this: u32, script: u32, idx: u32, players:
         if (event as i32) >= (events as i32) {
             break;
         }
-        let ev = gcall(c, INSEQ_INSTANCE_GET_CHANNEL, [script, event])?;
-        let id = gcall(c, CHANNEL_GET_ID, [ev])?;
-        let count = gcall(c, INSEQ_CHANNEL_HEADER_FIELD4, [ev])? as i32;
+        let ev = ssx3_game_replay::replaycache::call_a5_instance_get_channel(c, script, event)?;
+        let id = ssx3_game_replay::replaycache::call_in_seq_channel_get_id(c, ev)?;
+        let count = ssx3_game_replay::replaycache_6::call_channel_get_header_field4(c, ev)? as i32;
         if id == 5 {
             if count >= 2 {
                 let mut m = 0usize;
@@ -1349,7 +1362,7 @@ pub fn script_engine_v10(c: &mut Cpu, this: u32, script: u32, idx: u32, players:
                 if m > 0 {
                     let r = gcall(c, BXRAND, NO_ARGS)?;
                     let cand = cands[(r % m as u32) as usize % cands.len()];
-                    gcall(c, INSEQ_CHANNEL_SELECT_BLOCK, [ev, cand])?;
+                    ssx3_game_replay::replaycache::call_channel_select_block(c, ev, cand)?;
                     let params = crate::ssxscriptengine_7::call_rider_get_params(c, ev)?;
                     let slot = c.lb(params) as u32;
                     if let Some(i) = flag_index(choice_slot(c, slot)) {
@@ -1363,7 +1376,7 @@ pub fn script_engine_v10(c: &mut Cpu, this: u32, script: u32, idx: u32, players:
             }
         } else if count >= 2 {
             let r = gcall(c, BXRAND, NO_ARGS)?;
-            gcall(c, INSEQ_CHANNEL_SELECT_BLOCK, [ev, r % count as u32])?;
+            ssx3_game_replay::replaycache::call_channel_select_block(c, ev, r % count as u32)?;
         }
         event += 1;
     }
@@ -1755,7 +1768,7 @@ pub fn call_poll_async_loads(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_poll_async_loads)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1789,7 +1802,7 @@ pub fn call_get_target_object(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_get_target_object)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -1824,7 +1837,7 @@ pub fn call_is_obj_bound_to_process(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_is_obj_bound_to_process)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -1859,7 +1872,7 @@ pub fn call_add_binding(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_add_binding)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -1893,7 +1906,7 @@ pub fn call_build_matrix(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_build_matrix)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1927,7 +1940,7 @@ pub fn call_bind_cam_slot(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_bind_cam_slot)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }

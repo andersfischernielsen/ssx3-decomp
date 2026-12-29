@@ -37,8 +37,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Rider_Translate(rider, offset)`.
-const TRANSLATE: u32 = 0x0010_6538;
 /// `Rider_UpdateBounds(rider, 0)`, `Rider_WallCollision(rider, 0)`, `Rider_RiderCollisions(rider)`.
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
 
@@ -240,7 +238,7 @@ fn contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
     let rider = vbase(c, state + WS_RIDER);
     lend(c, 0x10, |c, at| {
         wrq(c, at, push);
-        gcall(c, TRANSLATE, [rider, at])
+        crate::rider_motion::call_translate(c, rider, at)
     })?;
 
     // `v = -n . (vel - contact vel)`: moving into the contact bounces.

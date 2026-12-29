@@ -25,6 +25,13 @@
 //! keep the address (the chunked transfer's job, an open's handle word) and the fixtures address
 //! the buffers there (the `side` effects at `SP - frame`, offsets from the callee's `sp`).
 
+/// `sceOpen`, `sceClose`, `sceRead` (the host file calls), libc `memcpy`, `qsort`, `bsearch`.
+#[cfg(test)]
+const SCE_OPEN: u32 = 0x0042_7d60;
+#[cfg(test)]
+const SCE_CLOSE: u32 = 0x0042_7fe8;
+#[cfg(test)]
+const SCE_READ: u32 = 0x0042_83a0;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::waits::{pass_scanlines, wait_round};
@@ -44,7 +51,7 @@ pub fn call_adapt_path_exists(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_bas
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_path_exists)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -75,7 +82,7 @@ pub fn call_adapt_get_path_size(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_get_path_size)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -106,7 +113,7 @@ pub fn call_adapt_get_request_status(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_get_request_status)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -140,7 +147,7 @@ pub fn call_adapt_set_request_priority(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_set_request_priority)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -170,7 +177,7 @@ pub fn call_adapt_wait_request(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_ba
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_wait_request)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -201,7 +208,7 @@ pub fn call_adapt_release_request(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_release_request)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -232,7 +239,7 @@ pub fn call_adapt_service_queue(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_service_queue)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -263,7 +270,7 @@ pub fn call_adapt_complete_request(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_complete_request)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -291,7 +298,7 @@ pub fn call_adapt_alloc_request(c: &mut Cpu) -> Result<u32, ssx3_game_base::call
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_alloc_request)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -318,7 +325,7 @@ pub fn call_adapt_alloc_file_handle(c: &mut Cpu) -> Result<u32, ssx3_game_base::
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_alloc_file_handle)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -348,7 +355,7 @@ pub fn call_adapt_free_file_handle(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_free_file_handle)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -380,7 +387,7 @@ pub fn call_adapt_str_icmp(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_str_icmp)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -413,7 +420,7 @@ pub fn call_adapt_platform_close(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_platform_close)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -444,7 +451,7 @@ pub fn call_adapt_platform_get_size(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_platform_get_size)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -475,7 +482,7 @@ pub fn call_adapt_platform_get_lsn(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_platform_get_lsn)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -503,7 +510,7 @@ pub fn call_adapt_delay_ticks(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_bas
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_delay_ticks)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -532,7 +539,7 @@ pub fn call_adapt_cd_reset(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unw
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_cd_reset)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -563,7 +570,7 @@ pub fn call_adapt_cd_init(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_cd_init)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -591,7 +598,7 @@ pub fn call_adapt_yieldticks(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_yieldticks)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -619,7 +626,7 @@ pub fn call_adapt_thread_yield(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_ba
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_thread_yield)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -650,7 +657,7 @@ pub fn call_adapt_thread_is_current(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_thread_is_current)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -680,7 +687,7 @@ pub fn call_adapt_mutex_init(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_mutex_init)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -713,7 +720,7 @@ pub fn call_adapt_mutex_destroy(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(adapt_mutex_destroy)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -730,6 +737,88 @@ pub fn call_adapt_mutex_destroy(
         let m = x0;
         ea_mutex_destroy(c, m);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_EmptyStub called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_empty_stub(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00317fc0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_empty_stub)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ea_file_empty_stub();
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CdMountDisc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_cd_mount_disc(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e3d78;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_cd_mount_disc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        guest_ret(c, |c| ea_file_cd_mount_disc(c).map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// EAFile_CdShutdown called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_adapt_cd_shutdown(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003e44b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(adapt_cd_shutdown)
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        guest_ret(c, |c| ea_file_cd_shutdown(c).map(|_| None));
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
@@ -1079,25 +1168,31 @@ const LIBRARY_MUTEX: u32 = 0x0051_ed88;
 const THREAD_SIGNATURE: u32 = 0x5053_3254;
 
 // Register-level callees.
+#[cfg(test)]
 const SCE_CD_INIT: u32 = 0x0040_1718;
-const SCE_CD_MMODE: u32 = 0x0040_2450;
-const SCE_CD_DISK_READY: u32 = 0x0040_1bf0;
 #[cfg(test)]
 const SCE_CD_GET_DISK_TYPE: u32 = 0x0040_2268;
 const SCE_CD_INIT_EE_CB: u32 = 0x0040_0a78;
+#[cfg(test)]
 const SCE_CD_READ: u32 = 0x0040_1df8;
+#[cfg(test)]
 const SCE_CD_SYNC: u32 = 0x0040_13e8;
+#[cfg(test)]
 const SCE_CD_GET_ERROR: u32 = 0x0040_2300;
+#[cfg(test)]
 const STRCPY: u32 = 0x0041_66f4;
+#[cfg(test)]
 const STRLEN: u32 = 0x0041_6810;
+#[cfg(test)]
 const STRCAT: u32 = 0x0041_62d0;
 const STRNCMP: u32 = 0x0041_6b18;
-const EA_MEM_SET: u32 = 0x003e_6448;
 const EA_MEM_ZERO: u32 = 0x003e_6220;
 const EA_MEM_COPY: u32 = 0x003e_6574;
+#[cfg(test)]
 const EA_FILE_CD_RESET: u32 = 0x003e_3618;
 const EA_FILE_CD_SCAN_DIR: u32 = 0x003e_3758;
 const EA_FILE_CD_BUILD_HASH_TABLE: u32 = 0x003e_39a8;
+#[cfg(test)]
 const EA_FILE_COMPLETE_REQUEST: u32 = 0x003d_e420;
 #[cfg(test)]
 const EA_FILE_DELAY_TICKS: u32 = 0x003e_35b0;
@@ -1108,7 +1203,6 @@ const EA_TIMER_GET_TICK_RATE: u32 = 0x003e_5008;
 #[cfg(test)]
 const EA_TIMER_SET_VIDEO_MODE: u32 = 0x003e_6690;
 const EA_ADD_SHUTDOWN_HANDLER: u32 = 0x003e_4a30;
-const EA_MUTEX_DESTROY: u32 = 0x003e_56e0;
 /// `EATimer_GetTicks` (0x3e4e98, `TIMER_gettick`): the library tick count.
 const EA_TIMER_GET_TICKS: u32 = 0x003e_4e98;
 /// `EAThread_Destroy` (0x3e51a0), `EAThread_Exit` (0x3e5678): where an ended caller's
@@ -1206,9 +1300,9 @@ fn deliver_events(c: &mut Cpu) {
 /// Returns the number of files, or 0 when the drive or disc is wrong or there are more files
 /// than `n`. The semaphore, the read thread and their id words are gone.
 pub fn ea_file_cd_init(c: &mut Cpu, n: u32, files: u32) -> Result<u32, Unwound> {
-    gcall(c, EA_MEM_SET, [CD, 0, 0x40])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, CD, 0, 0x40)?;
     let entry_size = rw(c, SET_NAMELEN).wrapping_add(0xc);
-    gcall(c, EA_MEM_SET, [files, 0, entry_size.wrapping_mul(n)])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, files, 0, entry_size.wrapping_mul(n))?;
     if crate::cdvd::call_cd_init(c, 0)? == 0 {
         return Ok(0);
     }
@@ -1289,7 +1383,7 @@ fn read_builtin_files(c: &mut Cpu, list: u32, path: u32, name: u32) -> Result<()
     let mut entry = rw(c, DIR_ENTRIES);
     loop {
         let src = rw(c, file + 0xc).wrapping_add(7);
-        gcall(c, STRCPY, [path, src])?;
+        ssx3_game_libc::mem::call_strcpy(c, path, src)?;
         if c.lb(path) != 0 {
             let mut p = path;
             loop {
@@ -1303,11 +1397,11 @@ fn read_builtin_files(c: &mut Cpu, list: u32, path: u32, name: u32) -> Result<()
             }
         }
         let file_name = rw(c, file);
-        gcall(c, STRCPY, [name, file_name])?;
-        let len = gcall(c, STRLEN, [file_name])?;
+        ssx3_game_libc::mem::call_strcpy(c, name, file_name)?;
+        let len = ssx3_game_lib::memory::call_strlen_a(c, file_name)?;
         c.sb(len.wrapping_add(name).wrapping_sub(2), 0);
         crate::string::call_strcat(c, path, name)?;
-        gcall(c, STRCPY, [entry, path])?;
+        ssx3_game_libc::mem::call_strcpy(c, entry, path)?;
         let lba = rw(c, file + 4);
         let size = rw(c, file + 8);
         let count = rw(c, DIR_COUNT);
@@ -1497,7 +1591,7 @@ pub fn ea_file_cd_mount_disc(c: &mut Cpu) -> Result<u32, Unwound> {
     // A copy of the read in progress (0x18 bytes, lent at the bottom of the old 0xd0-byte frame,
     // where the fixtures fill it), read back at once.
     let (mut lba, mut nsect, mut buf) = lend(c, 0xd0, |c, copy| -> Result<_, Unwound> {
-        gcall(c, EA_MEM_COPY, [copy, CD_READ, 0x18])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, copy, CD_READ, 0x18)?;
         Ok((
             rw(c, copy + 0xc),
             rw(c, copy + 0x10) as i32,
@@ -2255,7 +2349,6 @@ const EA_FILE_ON_BIG_HEADER_READ: u32 = 0x003d_d8e8;
 
 // Register-level callees of the layer.
 const EA_FILE_QUEUE_SIGNAL_STUB: u32 = 0x003d_e668;
-const EA_FILE_SERVICE_QUEUE: u32 = 0x003d_dfa8;
 #[cfg(test)]
 const EA_FILE_ALLOC_FILE_HANDLE: u32 = 0x003d_e800;
 #[cfg(test)]
@@ -2559,7 +2652,7 @@ pub fn ea_file_alloc_file_handle(c: &mut Cpu) -> Result<u32, Unwound> {
 /// is all zero).
 pub fn ea_file_free_file_handle(c: &mut Cpu, handle: u32) -> Result<(), Unwound> {
     crate::ea_mutex::call_lock(c, FS_MUTEX)?;
-    gcall(c, EA_MEM_SET, [handle, 0, H_SIZE])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, handle, 0, H_SIZE)?;
     crate::ea_mutex::call_unlock(c, FS_MUTEX)?;
     Ok(())
 }
@@ -2716,7 +2809,7 @@ fn service_open(c: &mut Cpu, run: u32) -> Result<(), Unwound> {
             if rw(c, run + OP_VALUE) & 1 != 0 {
                 how = 3;
                 let name = rw(c, run + OP_HANDLE).wrapping_add(H_NAME);
-                gcall(c, STRCPY, [entry_name, name])?;
+                ssx3_game_libc::mem::call_strcpy(c, entry_name, name)?;
             }
         } else {
             if c.lb(handle + H_NAME) as i8 != b'|' as i8 {
@@ -2735,7 +2828,7 @@ fn service_open(c: &mut Cpu, run: u32) -> Result<(), Unwound> {
             // The entry name after the bar.
             let name = rw(c, run + OP_HANDLE).wrapping_add(H_NAME);
             let bar = crate::ealib::call_adapt_strchr(c, name, b'|' as u32)?;
-            gcall(c, STRCPY, [entry_name, bar.wrapping_add(1)])?;
+            ssx3_game_libc::mem::call_strcpy(c, entry_name, bar.wrapping_add(1))?;
         }
         let mut found = false;
         if how & 1 != 0 {
@@ -2772,7 +2865,8 @@ fn service_open(c: &mut Cpu, run: u32) -> Result<(), Unwound> {
             while big != 0 {
                 let try_it = if named {
                     let archive = rw(c, big + BIG_HANDLE);
-                    gcall(c, STRCMP, [archive.wrapping_add(H_NAME), big_name])? == 0
+                    ssx3_game_libc::mem::call_strcmp(c, archive.wrapping_add(H_NAME), big_name)?
+                        == 0
                 } else {
                     true
                 };
@@ -2861,7 +2955,7 @@ pub fn ea_file_init(
     ww(c, FS_OPLIST, memory);
     let size = gcall(c, EA_FILE_CALC_MEM_SIZE, [open_files, dir_files, requests])?;
     let oplist = rw(c, FS_OPLIST);
-    gcall(c, EA_MEM_SET, [oplist, 0, size])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, oplist, 0, size)?;
     let oplist = rw(c, FS_OPLIST);
     let handles = oplist.wrapping_add(rw(c, FS_MAXOPS).wrapping_mul(OP_SIZE));
     ww(c, FS_HANDLES, handles);
@@ -3594,7 +3688,7 @@ pub fn ea_file_set_priority(c: &mut Cpu, priority: u32) -> Result<(), Unwound> {
 /// current directory, with a closing `/` added when it is not full and does not end in one.
 pub fn ea_file_set_root_path(c: &mut Cpu, path: u32) -> Result<(), Unwound> {
     let device = rw(c, SET_DEVICE);
-    let n = gcall(c, STRLEN, [device])?;
+    let n = ssx3_game_lib::memory::call_strlen_a(c, device)?;
     let str_i = rw(c, SET_STR_I);
     let mut path = path;
     if gcall(c, STRNCMP, [path, str_i, 3])? == 0 {
@@ -3613,11 +3707,11 @@ pub fn ea_file_set_root_path(c: &mut Cpu, path: u32) -> Result<(), Unwound> {
             path = path.wrapping_add(n);
         }
     }
-    gcall(c, STRCPY, [CURRENT_DIR, path])?;
+    ssx3_game_libc::mem::call_strcpy(c, CURRENT_DIR, path)?;
     if c.lb(CURRENT_DIR + 0xff) != 0 {
         return Ok(());
     }
-    let len = gcall(c, STRLEN, [CURRENT_DIR])? as i32;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, CURRENT_DIR)? as i32;
     if len > 0 && c.lb(CURRENT_DIR.wrapping_add(len as u32).wrapping_sub(1)) as u8 != b'/' {
         crate::string::call_strcat(c, CURRENT_DIR, STR_SLASH_E)?;
     }
@@ -3679,10 +3773,10 @@ fn parse_big_path_result(
                 how = 2;
             }
             let bar = crate::ealib::call_adapt_strchr(c, name, b'|' as u32)?;
-            gcall(c, STRCPY, [entry, bar.wrapping_add(1)])?;
+            ssx3_game_libc::mem::call_strcpy(c, entry, bar.wrapping_add(1))?;
         } else if flags & 1 != 0 {
             how = 3;
-            gcall(c, STRCPY, [entry, name])?;
+            ssx3_game_libc::mem::call_strcpy(c, entry, name)?;
         } else {
             how = 1;
         }
@@ -3785,7 +3879,7 @@ pub fn ea_file_get_settings(c: &mut Cpu, out: u32) -> Result<u32, Unwound> {
         gcall(c, EA_MEM_ZERO, [out, size])?;
     }
     refresh_file_settings(c);
-    gcall(c, EA_MEM_COPY, [out, OPT_BASE, size])?;
+    ssx3_game_libc::mem::call_ea_mem_copy(c, out, OPT_BASE, size)?;
     Ok(1)
 }
 
@@ -3798,7 +3892,7 @@ pub fn ea_file_set_settings(c: &mut Cpu, settings: u32) -> Result<u32, Unwound> 
         gcall(c, EA_MEM_ZERO, [OPT_BASE, 0x24])?;
     }
     let size = rw(c, settings);
-    gcall(c, EA_MEM_COPY, [OPT_BASE, settings, size])?;
+    ssx3_game_libc::mem::call_ea_mem_copy(c, OPT_BASE, settings, size)?;
     let root = rw(c, OPT_BASE + OPT_ROOT);
     let device = rw(c, OPT_BASE + OPT_DEVICE);
     let namelen = rw(c, OPT_BASE + OPT_NAMELEN);
@@ -4274,7 +4368,9 @@ const EA_FILE_LOAD_DECOMPRESSED: u32 = 0x003e_2190;
 const EA_FILE_LOAD_DECOMPRESSED_INTO: u32 = 0x003e_2310;
 const REFPACK_UNPACK: u32 = 0x003b_4740;
 const EAC_GET_UNPACKED_SIZE: u32 = 0x003b_4818;
+#[cfg(test)]
 const SCE_LSEEK: u32 = 0x0042_8168;
+#[cfg(test)]
 const SCE_WRITE: u32 = 0x0042_8600;
 
 /// `SET_BOOT_PREFIX` (0x450c3c): the pointer to the `boot` device prefix `EAFile_ResolvePath`
@@ -4643,7 +4739,7 @@ pub fn ea_file_load_big_header_worker(
             let tag = rw(c, request + 8);
             let big = gcall(c, alloc, [path, size, tag])?;
             if big != 0 {
-                gcall(c, EA_MEM_COPY, [big, first, FIRST])?;
+                ssx3_game_libc::mem::call_ea_mem_copy(c, big, first, FIRST)?;
                 let free = rw(c, OPT_FREE);
                 gcall(c, free, [first])?;
                 gcall6(
@@ -4729,7 +4825,7 @@ pub fn ea_file_load_decompressed(c: &mut Cpu, path: u32, tag: u32) -> Result<u32
         gcall(c, free, [packed])?;
         return Ok(0);
     }
-    gcall(c, EA_MEM_COPY, [copy, packed, size])?;
+    ssx3_game_libc::mem::call_ea_mem_copy(c, copy, packed, size)?;
     let free = rw(c, OPT_FREE);
     gcall(c, free, [packed])?;
     let alloc = rw(c, OPT_ALLOC);
@@ -4792,7 +4888,7 @@ pub fn ea_file_load_decompressed_into(
     if (max as i32) > 0 && (max as i32) < size as i32 {
         size = max;
     }
-    gcall(c, EA_MEM_COPY, [dst, buf, size])?;
+    ssx3_game_libc::mem::call_ea_mem_copy(c, dst, buf, size)?;
     let free = rw(c, OPT_FREE);
     gcall(c, free, [buf])?;
     Ok(size)
@@ -4847,7 +4943,7 @@ pub fn ea_file_resolve_path(c: &mut Cpu, src: u32, dst: u32, kind_out: u32) -> R
     let mut kind = rw(c, SET_CURRENT);
     if crate::ealib::call_adapt_strchr(c, src, 0x3a)? != 0 {
         let device = rw(c, SET_DEVICE);
-        let n = gcall(c, STRLEN, [device])?;
+        let n = ssx3_game_lib::memory::call_strlen_a(c, device)?;
         let boot = rw(c, SET_BOOT_PREFIX);
         if gcall(c, STRNCMP, [src, boot, 3])? == 0 {
             kind = FS_DISC;
@@ -5058,23 +5154,15 @@ fn adapt_platform_write(c: &mut Cpu) {
 // The CD directory table, the host file service and the small platform functions
 // (`target/gate/native/n3/list-n3-w4-eafile.txt`).
 
-/// `sceOpen`, `sceClose`, `sceRead` (the host file calls), libc `memcpy`, `qsort`, `bsearch`.
-const SCE_OPEN: u32 = 0x0042_7d60;
-const SCE_CLOSE: u32 = 0x0042_7fe8;
-const SCE_READ: u32 = 0x0042_83a0;
-const MEMCPY: u32 = 0x0041_605c;
 const QSORT: u32 = 0x0041_8ef8;
 const BSEARCH: u32 = 0x0041_87e8;
 const EA_FILE_HASH_NAME: u32 = 0x003e_36f8;
 const EA_FILE_CD_COMPARE_HASH: u32 = 0x003e_3968;
 const EA_FILE_CD_LOOKUP: u32 = 0x003e_4508;
 const EA_FILE_CD_GET_ENTRY: u32 = 0x003e_48d8;
-const EA_FILE_CD_SHUTDOWN: u32 = 0x003e_44b0;
-const EA_FILE_CD_MOUNT_DISC: u32 = 0x003e_3d78;
 #[cfg(test)]
 const EA_FILE_PARSE_BIG_PATH: u32 = 0x003d_e4d0;
 const EA_FILE_RESOLVE_PATH: u32 = 0x003e_3098;
-const EA_FILE_EMPTY_STUB: u32 = 0x0031_7fc0;
 /// `EAFile_QueueWrite`, the chunk function of `EAFile_Write`.
 const EA_FILE_QUEUE_WRITE: u32 = 0x003d_d720;
 
@@ -5112,7 +5200,7 @@ pub fn ea_file_delay_ticks(c: &mut Cpu, ticks: u32) {
 /// last byte of `name` to the first, starting at `seed`. An empty name still takes the byte
 /// before it (the loop tests after its first round).
 pub fn ea_file_hash_name(c: &mut Cpu, name: u32, seed: u32) -> Result<u32, Unwound> {
-    let len = gcall(c, STRLEN, [name])?;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, name)?;
     let mut p = name.wrapping_add(len).wrapping_sub(1);
     let mut h = seed;
     loop {
@@ -5149,7 +5237,7 @@ pub fn ea_file_cd_build_hash_table(
                 let size = rw(c, name + 0x104);
                 ww(c, entry + 8, size);
                 if (rw(c, SET_NAMELEN) as i32) > 0 {
-                    gcall(c, STRCPY, [entry + 0xc, name])?;
+                    ssx3_game_libc::mem::call_strcpy(c, entry + 0xc, name)?;
                 }
                 let stride = rw(c, SET_NAMELEN).wrapping_add(0xc);
                 name = name.wrapping_add(0x108);
@@ -5173,7 +5261,7 @@ pub fn ea_file_cd_remount(c: &mut Cpu) -> Result<u32, Unwound> {
     let flags = rw(c, CD_FLAGS);
     if flags & 6 == 6 {
         ww(c, CD_FLAGS, flags & !6);
-        gcall(c, EA_FILE_CD_MOUNT_DISC, [])?;
+        call_adapt_cd_mount_disc(c)?;
     }
     Ok(0)
 }
@@ -5312,7 +5400,7 @@ pub fn ea_file_empty_stub() {}
 
 /// `void EAFile_EmptyStub_Wrapper(void)` (0x317fc8): calls the empty stub.
 pub fn ea_file_empty_stub_wrapper(c: &mut Cpu) -> Result<(), Unwound> {
-    gcall(c, EA_FILE_EMPTY_STUB, [])?;
+    call_adapt_empty_stub(c)?;
     Ok(())
 }
 
@@ -5360,27 +5448,27 @@ pub fn ea_file_cd_reset(c: &mut Cpu) -> Result<u32, Unwound> {
     loop {
         if tries == 0 {
             tries = 10;
-            gcall(c, SCE_CD_INIT, [0])?;
+            crate::cdvd::call_cd_init(c, 0)?;
             let mmode = rw(c, SET_MMODE);
-            gcall(c, SCE_CD_MMODE, [mmode])?;
+            crate::cdvd::call_cd_mmode(c, mmode)?;
         }
-        gcall(c, SCE_CD_DISK_READY, [0])?;
+        crate::cdvd::call_cd_disk_ready(c, 0)?;
         let left = tries - 1;
         loop {
             let lba = rw(c, CD_LBA);
-            if gcall(c, SCE_CD_READ, [lba, 1, SECTOR_BUFFER, CD_MODE])? != 0 {
+            if crate::cdvd::call_cd_read(c, lba, 1, SECTOR_BUFFER, CD_MODE)? != 0 {
                 break;
             }
             delay(c, 0x1e0)?;
         }
         loop {
-            let busy = gcall(c, SCE_CD_SYNC, [1])?;
+            let busy = crate::cdvd::call_cd_sync(c, 1)?;
             delay(c, 0x1e0)?;
             if busy == 0 {
                 break;
             }
         }
-        if gcall(c, SCE_CD_GET_ERROR, [])? == 0 {
+        if crate::cdvd::call_cd_get_error(c)? == 0 {
             return Ok(SECTOR_BUFFER);
         }
         tries = left;
@@ -5399,7 +5487,7 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
         let mut left = sectors.wrapping_sub(1);
         let saved_lba = rw(c, CD_LBA);
         ww(c, CD_LBA, lba);
-        let sector = gcall(c, EA_FILE_CD_RESET, [])?;
+        let sector = call_adapt_cd_reset(c)?;
         // Skip the "." and ".." records.
         let mut rec = sector.wrapping_add(c.lb(sector) as u32);
         rec = rec.wrapping_add(c.lb(rec) as u32);
@@ -5409,12 +5497,12 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
                 let name_len = c.lb(rec + 0x20) as u32;
                 if flags & 2 != 0 {
                     // A directory: scan it with the path and the sector saved.
-                    gcall(c, MEMCPY, [sp, rec + 0x21, name_len])?;
+                    ssx3_game_lib::memory::call_memcpy_a(c, sp, rec + 0x21, name_len)?;
                     c.sb(sp.wrapping_add(name_len), b'/' as u64);
                     c.sb(sp.wrapping_add(name_len).wrapping_add(1), 0);
-                    gcall(c, STRCPY, [saved_path, DIR_PATH])?;
-                    gcall(c, STRCAT, [DIR_PATH, sp])?;
-                    gcall(c, EA_MEM_COPY, [saved_sector, SECTOR_BUFFER, 0x800])?;
+                    ssx3_game_libc::mem::call_strcpy(c, saved_path, DIR_PATH)?;
+                    crate::string::call_strcat(c, DIR_PATH, sp)?;
+                    ssx3_game_libc::mem::call_ea_mem_copy(c, saved_sector, SECTOR_BUFFER, 0x800)?;
                     let lba = ulw(c, rec + 2);
                     let size = ulw(c, rec + 0xa);
                     gcall(
@@ -5422,11 +5510,16 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
                         EA_FILE_CD_SCAN_DIR,
                         [lba, size.wrapping_add(0x7ff) >> 11],
                     )?;
-                    gcall(c, EA_MEM_COPY, [SECTOR_BUFFER, saved_sector, 0x800])?;
-                    gcall(c, STRCPY, [DIR_PATH, saved_path])?;
+                    ssx3_game_libc::mem::call_ea_mem_copy(c, SECTOR_BUFFER, saved_sector, 0x800)?;
+                    ssx3_game_libc::mem::call_strcpy(c, DIR_PATH, saved_path)?;
                 } else {
                     // A file: its name without the ";1" (and a trailing dot) after the path.
-                    gcall(c, EA_MEM_COPY, [sp, rec + 0x21, name_len.wrapping_sub(2)])?;
+                    ssx3_game_libc::mem::call_ea_mem_copy(
+                        c,
+                        sp,
+                        rec + 0x21,
+                        name_len.wrapping_sub(2),
+                    )?;
                     c.sb(sp.wrapping_add(name_len).wrapping_sub(2), 0);
                     let dot = sp.wrapping_add(name_len).wrapping_sub(3);
                     if c.lb(dot) == b'.' as u64 {
@@ -5435,8 +5528,8 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
                     let count = rw(c, DIR_COUNT);
                     let entries = rw(c, DIR_ENTRIES);
                     let entry = entries.wrapping_add(count.wrapping_mul(0x108));
-                    gcall(c, STRCPY, [entry, DIR_PATH])?;
-                    gcall(c, STRCAT, [entry, sp])?;
+                    ssx3_game_libc::mem::call_strcpy(c, entry, DIR_PATH)?;
+                    crate::string::call_strcat(c, entry, sp)?;
                     let lba = ulw(c, rec + 2);
                     ww(c, entry + 0x100, lba);
                     let count = rw(c, DIR_COUNT).wrapping_add(1);
@@ -5452,7 +5545,7 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
             left = left.wrapping_sub(1);
             let next = rw(c, CD_LBA).wrapping_add(1);
             ww(c, CD_LBA, next);
-            rec = gcall(c, EA_FILE_CD_RESET, [])?;
+            rec = call_adapt_cd_reset(c)?;
         }
         ww(c, CD_LBA, saved_lba);
         Ok(())
@@ -5463,7 +5556,7 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
 /// down, free every mounted archive's header and close its file, destroy the request mutex
 /// and clear the manager, then free the manager's memory.
 pub fn ea_file_shutdown(c: &mut Cpu) -> Result<(), Unwound> {
-    gcall(c, EA_FILE_CD_SHUTDOWN, [])?;
+    call_adapt_cd_shutdown(c)?;
     let mut big = rw(c, FS_BIGLIST);
     if big != 0 {
         loop {
@@ -5479,7 +5572,7 @@ pub fn ea_file_shutdown(c: &mut Cpu) -> Result<(), Unwound> {
             }
         }
     }
-    gcall(c, EA_MUTEX_DESTROY, [FS_MUTEX])?;
+    call_adapt_mutex_destroy(c, FS_MUTEX)?;
     gcall(c, EA_MEM_ZERO, [FS, 0x38])?;
     let memory = rw(c, FS_MEM);
     if memory != 0 {
@@ -5499,14 +5592,14 @@ fn host_write(c: &mut Cpu, path: u32, buf: u32, len: u32, check: bool) -> Result
     let fd = lend(c, 0x150, |c, full| {
         c.sb(full, 0);
         let device = rw(c, SET_DEVICE);
-        let n = gcall(c, STRLEN, [device])?;
+        let n = ssx3_game_lib::memory::call_strlen_a(c, device)?;
         let device = rw(c, SET_DEVICE);
         if gcall(c, STRNCMP, [path, device, n])? != 0 {
             let device = rw(c, SET_DEVICE);
-            gcall(c, STRCPY, [full, device])?;
+            ssx3_game_libc::mem::call_strcpy(c, full, device)?;
         }
-        gcall(c, STRCAT, [full, path])?;
-        gcall(c, SCE_OPEN, [full, 0x602])
+        crate::string::call_strcat(c, full, path)?;
+        crate::fs::call_sce_open(c, full, 0x602, 0)
     })?;
     if (fd as i32) < 0 {
         return Ok(0);
@@ -5515,11 +5608,11 @@ fn host_write(c: &mut Cpu, path: u32, buf: u32, len: u32, check: bool) -> Result
     let mut at = buf;
     loop {
         let written = if left < 0x1001 {
-            let r = gcall(c, SCE_WRITE, [fd, at, left as u32])?;
+            let r = crate::fs::call_sce_write(c, fd, at, left as u32)?;
             left = 0;
             r
         } else {
-            let r = gcall(c, SCE_WRITE, [fd, at, 0x1000])?;
+            let r = crate::fs::call_sce_write(c, fd, at, 0x1000)?;
             left = left.wrapping_sub(0x1000);
             r
         };
@@ -5531,7 +5624,7 @@ fn host_write(c: &mut Cpu, path: u32, buf: u32, len: u32, check: bool) -> Result
         }
         at = at.wrapping_add(0x1000);
     }
-    let closed = gcall(c, SCE_CLOSE, [fd])?;
+    let closed = crate::fs::call_sce_close(c, fd)?;
     if check && (closed as i32) < 0 {
         return Ok(0);
     }
@@ -5586,7 +5679,7 @@ pub fn ea_file_complete_request(c: &mut Cpu, ok: u32) -> Result<(), Unwound> {
     let count = rw(c, FS_PAUSED).wrapping_sub(1);
     ww(c, FS_PAUSED, count);
     if rw(c, FS_PAUSED) == 0 {
-        gcall(c, EA_FILE_SERVICE_QUEUE, [0])?;
+        call_adapt_service_queue(c, 0)?;
     }
     Ok(())
 }
@@ -5629,7 +5722,7 @@ pub fn ea_file_platform_open(
                 return Ok(0);
             }
         };
-        let fd = gcall(c, SCE_OPEN, [sp, mode])?;
+        let fd = crate::fs::call_sce_open(c, sp, mode, 0)?;
         ww(c, handle, fd);
         if (fd as i32) < 0 {
             ww(c, handle, 0);
@@ -5648,7 +5741,7 @@ pub fn ea_file_platform_get_size(c: &mut Cpu, handle: u32) -> Result<u32, Unwoun
     if device == 1 {
         gcall(c, EA_FILE_CD_GET_ENTRY, [id, 0, 0, 0])
     } else {
-        gcall(c, SCE_LSEEK, [id, 0, 2])
+        crate::fs::call_sce_lseek(c, id, 0, 2)
     }
 }
 
@@ -5658,7 +5751,7 @@ pub fn ea_file_platform_close(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> 
     let device = (handle as i32) >> 24;
     let fd = handle & 0x00ff_ffff;
     if device == 2 {
-        gcall(c, SCE_CLOSE, [fd])?;
+        crate::fs::call_sce_close(c, fd)?;
         if rw(c, HOST_FD) == fd {
             ww(c, HOST_FD, 0xffff_ffff);
         }
@@ -5681,12 +5774,12 @@ pub fn ea_file_host_read_service(c: &mut Cpu) -> Result<u32, Unwound> {
     if seek {
         let fd = rw(c, HOST_REQ + 4);
         let offset = rw(c, HOST_REQ + 0xc);
-        gcall(c, SCE_LSEEK, [fd, offset, 0])?;
+        crate::fs::call_sce_lseek(c, fd, offset, 0)?;
     }
     let fd = rw(c, HOST_REQ + 4);
     let buffer = rw(c, HOST_REQ + 8);
     let bytes = rw(c, HOST_REQ + 0x10);
-    let got = gcall(c, SCE_READ, [fd, buffer, bytes])?;
+    let got = crate::fs::call_sce_read(c, fd, buffer, bytes)?;
     let bytes = rw(c, HOST_REQ + 0x10);
     let fd = rw(c, HOST_REQ + 4);
     let offset = rw(c, HOST_REQ + 0xc);
@@ -5695,7 +5788,7 @@ pub fn ea_file_host_read_service(c: &mut Cpu) -> Result<u32, Unwound> {
     let bytes = rw(c, HOST_REQ + 0x10);
     ww(c, HOST_REQ, 0);
     ww(c, HOST_POS, offset.wrapping_add(bytes));
-    gcall(c, EA_FILE_COMPLETE_REQUEST, [ok])?;
+    call_adapt_complete_request(c, ok)?;
     Ok(0)
 }
 

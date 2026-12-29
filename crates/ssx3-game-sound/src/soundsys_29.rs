@@ -46,10 +46,6 @@ type R<T> = Result<T, Unwound>;
 
 const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const MEMSET: u32 = 0x0041_6210;
-const SSX_AUDIO_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const SSX_AUDIO_GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
-const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 const SSX_AUDIO_ARCADE_SAY_2133: u32 = 0x002a_3de0;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
@@ -189,7 +185,7 @@ fn push_voice_entry(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
     let slot = queue
         .wrapping_add(cur.wrapping_shl(3))
         .wrapping_add(SUB_SLOTS);
-    let _ = c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
+    let _ = c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
 
     queue_store(c, mgr, |a| a.opts_ptr, 2, 0, 0);
     queue_store(c, mgr, |a| a.opts_viewport, 2, 0, 0);
@@ -250,13 +246,13 @@ pub fn ssx_audio_system_start_trick_meter_sound(c: &mut Cpu, self_: u32, rider: 
     push_voice_entry(c, self_, 0x66)?;
 
     let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 9, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, self_, 9, 0)?;
     let root = vbase(c, holder);
     let cur = bm(c, root, |a| a.opts_inst as u32);
     let gain_table = bm(c, root, |a| a.opts_vol_control);
     wr32(c, gain_table.wrapping_add(cur.wrapping_shl(2)), gain);
 
-    let handle = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
+    let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, self_)?;
     with_audio(c, self_, |a| a.uber_spin_handle = handle as i32);
     Ok(())
 }
@@ -291,13 +287,13 @@ pub fn ssx_audio_system_on_trick_landed(
     push_voice_entry(c, self_, 0x67)?;
 
     let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 9, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, self_, 9, 0)?;
     let root = vbase(c, holder);
     let cur = bm(c, root, |a| a.opts_inst as u32);
     let gain_table = bm(c, root, |a| a.opts_vol_control);
     wr32(c, gain_table.wrapping_add(cur.wrapping_shl(2)), gain);
 
-    let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, self_)?;
 
     let sum = sx((ubers as u32).wrapping_add(run_ubers));
     if (ubers as i64) < 4 && (sum as i64) >= 4 && (sum as i64) < 9 {
@@ -368,7 +364,7 @@ pub fn ssx_audio_system_play_anim_event_sound51(c: &mut Cpu, self_: u32, rider: 
 
     // Gain pointer in the root's gain table (holder captured before the call).
     let holder_gain = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, self_, 5, 0)?;
     let root_gain = vbase(c, holder_gain);
     let cur_gain = bm(c, root_gain, |a| a.opts_inst as u32);
     let gain_table = bm(c, root_gain, |a| a.opts_vol_control);
@@ -383,7 +379,8 @@ pub fn ssx_audio_system_play_anim_event_sound51(c: &mut Cpu, self_: u32, rider: 
 
     // Listener index in the root's listener table.
     let holder_lst = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-    let listener = gcall(c, SSX_AUDIO_GET_RIDER_LISTENER_INDEX, [self_, rider])?;
+    let listener =
+        crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, self_, rider)?;
     let root_lst = vbase(c, holder_lst);
     let cur_lst = bm(c, root_lst, |a| a.opts_inst as u32);
     let listener_table = bm(c, root_lst, |a| a.opts_viewport);
@@ -393,7 +390,7 @@ pub fn ssx_audio_system_play_anim_event_sound51(c: &mut Cpu, self_: u32, rider: 
         listener,
     );
 
-    let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, self_)?;
     Ok(())
 }
 

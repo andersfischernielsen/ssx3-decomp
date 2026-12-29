@@ -34,8 +34,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `QuadTree_InitFreeList(tree)` (0x2c17c0).
 const QUAD_TREE_INIT_FREE_LIST: u32 = 0x002c_17c0;
-/// `WPData_Relocate(data)` (0x2baf08, same unit; called by address).
-const WP_DATA_RELOCATE: u32 = 0x002b_af08;
 /// `EA_MemFree(ptr)` (0x317e98).
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 
@@ -473,7 +471,7 @@ pub fn wp_file_relocate(c: &mut Cpu, this: u32) -> R<u64> {
                         let data_now = rd32(c, this.wrapping_add(WP_HEADER));
                         let rebased = sx(data_now.wrapping_add(word as u32));
                         c.sw(entry, rebased);
-                        gcall(c, WP_DATA_RELOCATE, [rebased as u32])?;
+                        call_wp_data_relocate(c, rebased as u32)?;
                     } else {
                         c.sw(entry, 0);
                     }
@@ -767,6 +765,35 @@ fn a_wp_in_game_weather_set_defaults(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// WPData_Relocate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wp_data_relocate(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002baf08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wp_data_relocate)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wp_data_relocate(c, x0);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002b_9100, a_audio_debug_printf, "Audio_DebugPrintf"),
     (

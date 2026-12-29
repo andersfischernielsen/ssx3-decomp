@@ -73,14 +73,18 @@ const PLAYER_OPEN: u32 = 0x0025_34a8;
 /// `VidEnginePlayer_dtor(player, 3)`.
 const PLAYER_DTOR: u32 = 0x0025_3418;
 /// `VidEnginePlayer_Play(player)`.
+#[cfg(test)]
 const PLAYER_PLAY: u32 = 0x0025_3860;
 /// `VidEnginePlayer_Render(player, skip)`.
+#[cfg(test)]
 const PLAYER_RENDER: u32 = 0x0025_3890;
 /// `VidEnginePlayer_Update(player)`.
 const PLAYER_UPDATE: u32 = 0x0025_3938;
 /// `VidEnginePlayer_Pause(player)`.
+#[cfg(test)]
 const PLAYER_PAUSE: u32 = 0x0025_39e0;
 /// `VidEnginePlayer_Resume(player)`.
+#[cfg(test)]
 const PLAYER_RESUME: u32 = 0x0025_3a40;
 /// `cCutSceneTransitionMan_ForceOff(manager)`.
 const CUT_SCENE_FORCE_OFF: u32 = 0x002e_a820;
@@ -88,12 +92,8 @@ const CUT_SCENE_FORCE_OFF: u32 = 0x002e_a820;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SSXAudioSystem_PauseSfx(audio)`.
 const AUDIO_PAUSE_SFX: u32 = 0x0029_ce28;
-/// `ScriptCmdQueue_Clear(queue)`.
-const QUEUE_CLEAR: u32 = 0x0028_3c20;
 /// `ScriptCmdQueue_IsFull(queue)`.
 const QUEUE_IS_FULL: u32 = 0x0028_3c58;
-/// `ScriptCmdQueue_NextIndex(queue, index)`.
-const QUEUE_NEXT_INDEX: u32 = 0x0028_3c60;
 /// `ScriptCmdQueue_IsEmpty(queue)`.
 const QUEUE_IS_EMPTY: u32 = 0x0028_3da0;
 
@@ -222,7 +222,7 @@ pub fn script_movie_start(c: &mut Cpu, this: u32) -> R<u32> {
     if playing != 0 {
         return Ok(1);
     }
-    gcall(c, PLAYER_PLAY, [player])?;
+    ssx3_game_mem::memstd::call_vid_engine_player_play(c, player)?;
     let gp = c.g[GP][0] as u32;
     let idx_at = gp.wrapping_sub(GP_PAUSE_STACK_IDX);
     let n = rd32(c, idx_at).wrapping_add(1);
@@ -290,17 +290,17 @@ pub fn script_movie_toggle_pause(c: &mut Cpu, this: u32) -> R<()> {
         if paused == 0 {
             reload = false;
         } else {
-            gcall(c, PLAYER_RESUME, [player])?;
+            ssx3_game_mem::memstd::call_vid_engine_player_resume(c, player)?;
         }
     } else if paused == 0 {
-        gcall(c, PLAYER_PAUSE, [player])?;
+        ssx3_game_mem::memstd::call_vid_engine_player_pause(c, player)?;
     }
     let (updated, reloaded) = if reload {
         read_vid_engine(c, this, |v| (v.frame_updated, v.player))
     } else {
         (updated, player)
     };
-    gcall(c, PLAYER_RENDER, [reloaded, updated as u32 ^ 1])?;
+    ssx3_game_mem::memstd::call_vid_engine_player_render(c, reloaded, updated as u32 ^ 1)?;
     with_vid_engine(c, this, |v| v.frame_updated = 0);
     Ok(())
 }
@@ -348,7 +348,7 @@ pub fn script_cmd_queue_clear(c: &mut Cpu, this: u32) {
 
 /// `ScriptCmdQueue* ScriptCmdQueue_ctor(ScriptCmdQueue* q)` (0x283c30): cleared; gives `q`.
 pub fn script_cmd_queue_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, QUEUE_CLEAR, [this])?;
+    call_queue_clear(c, this)?;
     Ok(this)
 }
 
@@ -370,7 +370,7 @@ pub fn script_cmd_queue_is_full(c: &mut Cpu, this: u32) -> u32 {
 /// `int ScriptCmdQueue_Count(ScriptCmdQueue* q)` (0x283d28): 5 when full, else tail minus head
 /// (plus 5 when negative).
 pub fn script_cmd_queue_count(c: &mut Cpu, this: u32) -> R<u32> {
-    let full = gcall(c, QUEUE_IS_FULL, [this])?;
+    let full = call_queue_is_full(c, this)?;
     if full != 0 {
         return Ok(ENTRY_COUNT);
     }
@@ -418,7 +418,7 @@ pub fn script_cmd_queue_pop(c: &mut Cpu, this: u32, out: u32) -> R<u32> {
         copy_entry(c, from, out);
     }
     let head = rd32(c, this.wrapping_add(Q_HEAD));
-    let next = gcall(c, QUEUE_NEXT_INDEX, [this, head])?;
+    let next = call_queue_next_index(c, this, head)?;
     wr32(c, this.wrapping_add(Q_HEAD), next);
     Ok(1)
 }
@@ -435,7 +435,7 @@ pub fn script_cmd_queue_push(c: &mut Cpu, this: u32, cmd: u32) -> R<u32> {
     let to = this.wrapping_add(tail.wrapping_mul(ENTRY_SIZE));
     copy_entry(c, cmd, to);
     let tail = rd32(c, this.wrapping_add(Q_TAIL));
-    let next = gcall(c, QUEUE_NEXT_INDEX, [this, tail])?;
+    let next = call_queue_next_index(c, this, tail)?;
     let head = rd32(c, this.wrapping_add(Q_HEAD));
     wr32(c, this.wrapping_add(Q_TAIL), next);
     if next == head {
@@ -548,7 +548,7 @@ pub fn call_toggle_pause(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::ca
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_toggle_pause)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -565,6 +565,154 @@ pub fn call_toggle_pause(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::ca
         let ra = c.g[RA][0];
         let r = script_movie_toggle_pause(c, x0);
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptCmdQueue_Clear called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_queue_clear(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00283c20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_queue_clear)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        script_cmd_queue_clear(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptCmdQueue_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_queue_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00283c30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_queue_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_cmd_queue_ctor(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptCmdQueue_IsFull called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_queue_is_full(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00283c58;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_queue_is_full)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = script_cmd_queue_is_full(c, x0);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptCmdQueue_NextIndex called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_queue_next_index(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00283c60;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_queue_next_index)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = script_cmd_queue_next_index(x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptCmdQueue_At called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_queue_at(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00283d70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_queue_at)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = script_cmd_queue_at(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

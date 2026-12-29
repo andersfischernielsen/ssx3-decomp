@@ -27,7 +27,7 @@
 //! old stack buffer (unreached by fixtures and real script data).
 
 use crate::abi::{arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -42,7 +42,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEM_COPY: u32 = 0x003e_6574;
 const MOD_OBJ_ADD_PARENT: u32 = 0x0035_5978;
 const MOVE_ADD_TEX_FLIP: u32 = 0x0035_5bf0;
 const MOVE_ADD_BOOST: u32 = 0x0035_5c50;
@@ -270,7 +269,7 @@ pub fn wscript_fn_add_parent_modifier(
     }
     let mut rec = copy_template(c, PARENT_TEMPLATE, 7);
     lend(c, 0x1c, |c, buf_ptr| {
-        gcall(c, MEM_COPY, [buf_ptr, PARENT_TEMPLATE, 0x1c])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, PARENT_TEMPLATE, 0x1c)
     })?;
     fill_record(c, &mut rec, count, params, PARENT_TYPES, PARENT_FILL_HEAD)?;
 
@@ -386,7 +385,7 @@ fn wsm_add_modifier(c: &mut Cpu, site: &ModSite, out_full: u64, count: u64, para
             c.sw(gp.wrapping_add(site.flag_gp), 1);
         }
         let mut rec = copy_template(c, site.template, site.words);
-        gcall(c, MEM_COPY, [buf_ptr, site.template, site.copy_len])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, site.template, site.copy_len)?;
         fill_record(c, &mut rec, count, params, site.types, site.fill_head)?;
         let inst = lookup_instance(c, rec[0]);
         let node = rd32(c, inst.wrapping_add(INSTANCE_ACTIVE_NODE));
@@ -482,7 +481,7 @@ fn wsc_rail_factory(
             c.sw(gp.wrapping_add(site.flag_gp), 1);
         }
         let mut rec = copy_template(c, site.template, 22);
-        gcall(c, MEM_COPY, [buf_ptr, site.template, 0x58])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf_ptr, site.template, 0x58)?;
         fill_record(c, &mut rec, count, params, site.types, site.fill_head)?;
         let inst = lookup_instance(c, rec[0]);
         if inst != 0 {

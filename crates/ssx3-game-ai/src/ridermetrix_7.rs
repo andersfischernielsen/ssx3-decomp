@@ -73,7 +73,6 @@ const SHOW_HUD_TEXT: u32 = 0x0011_7ae8;
 const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
 /// `float RiderMetrix_FinishTrick(m, a1, a2, a3, t0, t1)`.
 const FINISH_TRICK: u32 = 0x0011_a228;
-const RESET_TRICK: u32 = 0x0011_7838;
 const RESET: u32 = 0x0011_7540;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(be, 13)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
@@ -145,7 +144,7 @@ pub fn finish_handplant(c: &mut Cpu, m: u32) -> R<FpuF32> {
     c.g[T1][0] = 1;
     gcall(c, FINISH_TRICK, [m, 0, 0, 0])?;
     let finished = c.f[0];
-    gcall(c, RESET_TRICK, [m])?;
+    crate::rider_motion::call_reset_trick(c, m)?;
     with_metrix(c, m, |x| x.cur_trick_air_sec = 0.0);
     Ok(FpuF32(finished))
 }
@@ -382,7 +381,7 @@ pub fn call_ctor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -420,7 +419,7 @@ pub fn call_dtor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_dtor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }

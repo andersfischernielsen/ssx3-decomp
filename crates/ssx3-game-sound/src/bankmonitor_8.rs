@@ -46,7 +46,6 @@ const SPCH_START_NEXT_REQUEST: u32 = 0x003d_7ec8;
 const C_SOUNDSYS_CTOR: u32 = 0x002a_de88;
 const C_STREAMSYS_CTOR: u32 = 0x002a_a490;
 const C_SPEECHSYS_CLEAR_REQUESTS: u32 = 0x002b_1428;
-const OPERATOR_NEW: u32 = 0x0031_7e30;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -415,7 +414,8 @@ pub fn speech_system_ctor(
         });
         let at = gp(c, GP_SPEECH_SYSTEM);
         wr32(c, at, this);
-        let array = gcall(c, OPERATOR_NEW, [8, SPEECH_INSTANCE_NAME, 0, 0])?;
+        let array =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, 8, SPEECH_INSTANCE_NAME, 0, 0)?;
         with_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance = array);
         for i in 0..2u32 {
             let array = read_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance);
@@ -514,6 +514,38 @@ fn a_speech_system_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// PATH_PlatStopTrack called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_plat_stop_track(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ae690;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_plat_stop_track)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_plat_stop_track(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_e4c0, a_path_plat_add_track, "PATH_PlatAddTrack"),
     (0x002a_e690, a_path_plat_stop_track, "PATH_PlatStopTrack"),

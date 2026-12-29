@@ -42,13 +42,8 @@ type V4 = [VuF32; 4];
 /// `int Rider_GetSubState(Rider*)`.
 /// The spin sub-state's pose record (`RiderSpinSub_ApplyPoseRotation`'s first argument).
 const SPIN_SUB_POSE: u32 = 0x230;
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `void RiderSpinSub_ApplyPoseRotation(SpinSub*, Xform* root)`.
 const SPIN_SUB_APPLY_POSE_ROTATION: u32 = 0x0013_4dd0;
-/// `void Rider_UpdateBoardLean(Rider*, Xform* root)`.
-const UPDATE_BOARD_LEAN: u32 = 0x0011_fa10;
-/// `void RiderModel_ApplyPose(RiderModel*, Pose*)`.
-const MODEL_APPLY_POSE: u32 = 0x0031_0200;
 /// `float Math_Asin(float)` (`f12` in, `f0` out).
 const MATH_ASIN: u32 = 0x0031_c128;
 /// `void Math_SinCos(float angle /*f12*/, float* sin, float* cos)`.
@@ -322,7 +317,7 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
     let (pos, rot) = lend(c, 0x20, |c, xf| {
         wrq(c, xf + XF_ROT, rot);
         wrq(c, xf + XF_POS, pos);
-        let sub = gcall(c, GET_SUB_STATE, [r])?;
+        let sub = crate::rider_accessors::call_get_sub_state(c, r)?;
         if sub == SUB_STATE_SPIN {
             let spin_sub = read_rider(c, r, |x| x.rider_handler);
             gcall(
@@ -331,14 +326,14 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
                 [spin_sub.wrapping_add(SPIN_SUB_POSE), xf],
             )?;
         }
-        gcall(c, UPDATE_BOARD_LEAN, [r, xf])?;
+        crate::rider_8::call_rider_update_board_lean(c, r, xf)?;
         Ok::<_, Unwound>((rdq(c, xf + XF_POS), rdq(c, xf + XF_ROT)))
     })?;
 
     // The pose root: the transform twice (position, rotation, position, rotation), the first
     // position offset along the Y axis by the spin.
     let mut pose_pos = pos;
-    let sub = gcall(c, GET_SUB_STATE, [r])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, r)?;
     if sub != SUB_STATE_NO_LEGS {
         let spin = FpuF32::from_f32(read_rider(c, r, |x| x.slewed[SPIN_CHANNEL].cur));
         if !spin.eq_s(FpuF32::ZERO) {
@@ -366,7 +361,7 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
         wrq(c, pose + 0x10, rot);
         wrq(c, pose + 0x20, root_pos);
         wrq(c, pose + 0x30, root_rot);
-        gcall(c, MODEL_APPLY_POSE, [model, pose])
+        ssx3_game_animation::skeleton::call_apply_pose(c, model, pose)
     })?;
 
     // The spine: twist, tilt, and the pelvis hung from it.
@@ -391,7 +386,7 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
     }
 
     // The legs.
-    let sub = gcall(c, GET_SUB_STATE, [r])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, r)?;
     if sub != SUB_STATE_NO_LEGS {
         let weight = FpuF32::from_f32(read_rider(c, r, |x| x.leg_ik));
         if !weight.eq_s(FpuF32::ZERO) {

@@ -40,7 +40,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const MEMSET: u32 = 0x0041_6210;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const FONT_DRAW_TEXT_VARARGS: u32 = 0x0039_1c48;
@@ -149,7 +148,7 @@ pub fn defer_man_ctor(c: &mut Cpu, this: u64) -> R<u64> {
             .wrapping_add(i.wrapping_mul(DEFER_RECORD_STRIDE));
         c.sh(rec.wrapping_add(DEFER_MARK_0), 0xffff);
         c.sh(rec.wrapping_add(DEFER_MARK_1), 0xffff);
-        gcall(c, MEMSET, [rec, 0, DEFER_BLOCK_CLEAR])?;
+        ssx3_game_libc::mem::call_memset(c, rec, 0, DEFER_BLOCK_CLEAR)?;
     }
     for i in 0..DEFER_STATE_COUNT {
         let rec = base
@@ -157,12 +156,12 @@ pub fn defer_man_ctor(c: &mut Cpu, this: u64) -> R<u64> {
             .wrapping_add(i.wrapping_mul(DEFER_STATE_STRIDE));
         c.sh(rec.wrapping_add(DEFER_MARK_0), 0xffff);
         c.sh(rec.wrapping_add(DEFER_MARK_1), 0xffff);
-        gcall(c, MEMSET, [rec, 0, DEFER_BLOCK_CLEAR])?;
+        ssx3_game_libc::mem::call_memset(c, rec, 0, DEFER_BLOCK_CLEAR)?;
     }
     let rec = base.wrapping_add(DEFER_EMIT_STATE);
     c.sh(rec.wrapping_add(DEFER_MARK_0), 0xffff);
     c.sh(rec.wrapping_add(DEFER_MARK_1), 0xffff);
-    gcall(c, MEMSET, [rec, 0, DEFER_BLOCK_CLEAR])?;
+    ssx3_game_libc::mem::call_memset(c, rec, 0, DEFER_BLOCK_CLEAR)?;
     Ok(this)
 }
 

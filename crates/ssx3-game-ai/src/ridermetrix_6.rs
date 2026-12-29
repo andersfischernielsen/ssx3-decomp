@@ -96,11 +96,6 @@ const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const AWARD_POINTS: u32 = 0x0011_9ef8;
 /// `RiderMetrix_SetSpinAmount(m, o)`.
 const SET_SPIN_AMOUNT: u32 = 0x0011_9898;
-/// `strcasecmp(a, b)`.
-const STRCASECMP: u32 = 0x0041_aa88;
-/// `operator_new_named(size, tag)` and `cHUDFX_ctor(this)`.
-const NEW_NAMED: u32 = 0x0031_7e30;
-const HUDFX_CTOR: u32 = 0x0011_6fa8;
 
 // --- Memory and float helpers. ------------------------------------------------------------------
 
@@ -234,7 +229,7 @@ pub fn build_trick_desc(
     style: u32,
     flag: u32,
 ) -> R<i32> {
-    gcall(c, EA_MEMSET, [id, 0, 8])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, id, 0, 8)?;
     let id1 = id.wrapping_add(4);
     let uber = read_metrix(c, m, |x| x.cur_trick_uber_grind) as u32;
     if uber != 0 {
@@ -498,7 +493,7 @@ fn a_build_trick_desc(c: &mut Cpu) {
 /// `int Rider_LoadListCompare(const char *a, const char *b)` (0x11b678): the load list's sort
 /// callback, `strcasecmp(a, b)`.
 pub fn load_list_compare(c: &mut Cpu, a: u32, b: u32) -> R<i32> {
-    Ok(gcall(c, STRCASECMP, [a, b])? as i32)
+    Ok(ssx3_game_seg::seg_316fb8_4::call_strcasecmp(c, a, b)? as i32)
 }
 
 fn a_load_list_compare(c: &mut Cpu) {
@@ -518,10 +513,11 @@ pub fn init_hudfx(c: &mut Cpu, m: u32, rider: u32) -> R<()> {
         return Ok(());
     }
     with_metrix(c, m, |x| x.num_hu_dfx = HUD_COUNT as i32);
-    let array = gcall(c, NEW_NAMED, [HUD_BYTES, HUD_POOL_TAG])?;
+    let array =
+        ssx3_game_mem::allocate::call_operator_new_named_a(c, HUD_BYTES, HUD_POOL_TAG, 0, 0)?;
     let mut p = array;
     for _ in 0..HUD_COUNT {
-        gcall(c, HUDFX_CTOR, [p])?;
+        ssx3_game_visualfx::hudfx::call_chudfx_ctor(c, p)?;
         p = p.wrapping_add(HUD_SLOT_SIZE);
     }
     with_metrix(c, m, |x| x.hu_dfx = array);
@@ -663,7 +659,7 @@ pub fn call_init_hudfx(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_init_hudfx)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -697,7 +693,7 @@ pub fn call_start_uber_grind(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_start_uber_grind)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -716,6 +712,44 @@ pub fn call_start_uber_grind(
         set_ret(c, 1);
         set_fret(c, FpuF32::ZERO);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_SetGrindOrientation called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_grind_orientation(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00119918;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_grind_orientation)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        match set_grind_orientation(c, x0, x1) {
+            Ok(v) => {
+                set_ret(c, v);
+                done_void(c, ra, Ok(()));
+            }
+            Err(e) => done_void(c, ra, Err(e)),
+        }
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

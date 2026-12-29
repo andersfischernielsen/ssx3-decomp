@@ -264,7 +264,7 @@ pub fn game_module_process_state_change(c: &mut Cpu, m: u32) -> R<()> {
         return Ok(());
     }
     let loader = c.read_object::<GameModule, _>(m, |g| g.view_man);
-    gcall(c, 0x0022_e550, [loader])?;
+    crate::gamerender::call_game_view_man_update_split_screen(c, loader)?;
     let cur = c.read_object::<GameModule, _>(m, |g| g.current_state);
     state_call(c, cur, VT_START, &[next_arg])?;
     Ok(())
@@ -312,7 +312,7 @@ fn gmu_hold(c: &mut Cpu, m_full: u64) -> R<()> {
     let cache = world_cache(c, world_ref);
     set_reader_throttled(c, cache, false);
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
-    gcall(c, 0x003a_6928, [world_ref])?;
+    ssx3_game_world::world_update::call_update_world(c, world_ref)?;
     let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
     gcall(c, 0x0022_e840, [view_man])?;
     let section_man = c.read_object::<GameModule, _>(m, |g| g.section_man);
@@ -324,7 +324,7 @@ fn gmu_hold(c: &mut Cpu, m_full: u64) -> R<()> {
     let was_held = c.read_object::<GameModule, _>(m, |g| g.stream_paused) as u32 != 0;
     if !was_held {
         let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
-        let views_ready = gcall(c, 0x0022_e920, [view_man])? != 0;
+        let views_ready = crate::view_cameras::call_all_views_ready(c, view_man)? != 0;
         if !views_ready {
             c.object::<GameModule>(m).flush_streamer = 1;
         }
@@ -338,10 +338,10 @@ fn gmu_hold(c: &mut Cpu, m_full: u64) -> R<()> {
         let method = rd32(c, vt.wrapping_add(0x9c));
         gcall(c, method, [audio.wrapping_add(delta as u32)])?;
         let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
-        gcall(c, 0x0022_e8b8, [view_man])?;
+        crate::gamerender::call_game_view_man_prefetch_views(c, view_man)?;
         let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
         let cache = world_cache(c, world_ref);
-        gcall(c, 0x003a_88a8, [cache])?;
+        ssx3_game_world::worldcache_3::call_c_world_cache_flush_hull_pages_2(c, cache)?;
         c.object::<GameModule>(m).flush_streamer = 0;
     }
     Ok(())
@@ -355,20 +355,20 @@ fn gmu_resume(c: &mut Cpu, m_full: u64) -> R<()> {
     c.object::<GameModule>(m).stream_paused = 0;
     c.object::<GameModule>(m).flush_streamer = 0;
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
-    gcall(c, 0x003a_6928, [world_ref])?;
+    ssx3_game_world::world_update::call_update_world(c, world_ref)?;
     let section_man = c.read_object::<GameModule, _>(m, |g| g.section_man);
     gcall(c, 0x0022_d8d8, [section_man])?;
     Ok(())
 }
 
 fn gmu_event_overlay(c: &mut Cpu) -> R<()> {
-    gcall(c, 0x0020_ab50, [0x1d])?;
+    ssx3_game_fe::menu_ui_support::call_open_screen_adapter(c, 0x1d)?;
     let depth = rd32(c, gp_off(c, GP_STATE_DEPTH)).wrapping_add(1);
     let flags3 = rd32(c, STATE_FLAGS_3);
     wr32(c, gp_off(c, GP_STATE_FLAGS), flags3);
     wr32(c, STATE_STACK.wrapping_add(depth.wrapping_shl(2)), 3);
     wr32(c, gp_off(c, GP_STATE_DEPTH), depth);
-    let screen = gcall(c, 0x0028_b180, [])?;
+    let screen = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
     c.f[12] = 0x3f80_0000;
     gcall(c, 0x0029_ced8, [screen, 4, 0])?;
     Ok(())
@@ -403,11 +403,13 @@ fn menu_queue_entry(c: &mut Cpu, queue: u32, event: u32) -> (u32, u32, u32) {
 fn gmu_mission_event(c: &mut Cpu, m_full: u64, mission_id: u32, being: u32) -> R<()> {
     let m = m_full as u32;
     let wscript = c.read_object::<GameModule, _>(m, |g| g.wscript_man);
-    gcall(c, 0x0030_a868, [wscript, mission_id, 5, being])?;
+    ssx3_game_wscript::wscriptman::call_wscript_man_mission_command(
+        c, wscript, mission_id, 5, being,
+    )?;
     let ui = c
         .read_object::<GameModule, _>(m, |g| g.ui_engine)
         .wrapping_add(0x18);
-    let name = gcall(c, 0x0031_7670, [MISSION_STATE_NAME])?;
+    let name = ssx3_game_fe::ui_boundaries::call_str_hash_a(c, MISSION_STATE_NAME)?;
     let found = gcall(c, 0x0039_f9d8, [ui, name])? != 0;
     let wscript_global = rd32(c, gp_off(c, GP_WSCRIPT));
     if found {
@@ -417,27 +419,27 @@ fn gmu_mission_event(c: &mut Cpu, m_full: u64, mission_id: u32, being: u32) -> R
             [wscript_global.wrapping_add(WScriptMan::MENU_QUEUE)],
         )?;
     } else {
-        gcall(c, 0x0020_ab50, [0x1e])?;
+        ssx3_game_fe::menu_ui_support::call_open_screen_adapter(c, 0x1e)?;
         let depth = rd32(c, gp_off(c, GP_STATE_DEPTH)).wrapping_add(1);
         let flags3 = rd32(c, STATE_FLAGS_3);
         wr32(c, gp_off(c, GP_STATE_DEPTH), depth);
         wr32(c, STATE_STACK.wrapping_add(depth.wrapping_shl(2)), 3);
         wr32(c, gp_off(c, GP_STATE_FLAGS), flags3);
         let ui = c.read_object::<GameModule, _>(m, |g| g.ui_engine);
-        gcall(c, 0x0039_8038, [ui])?;
+        ssx3_game_fe::menu_ui_support::call_engine_update_adapter(c, ui)?;
     }
     Ok(())
 }
 
 fn gmu_pending_overlay(c: &mut Cpu) -> R<()> {
-    gcall(c, 0x0020_ab50, [0x22])?;
+    ssx3_game_fe::menu_ui_support::call_open_screen_adapter(c, 0x22)?;
     let depth = rd32(c, gp_off(c, GP_STATE_DEPTH)).wrapping_add(1);
     let flags12 = rd32(c, STATE_FLAGS_12);
     wr32(c, gp_off(c, GP_STATE_FLAGS), flags12);
     wr32(c, STATE_STACK.wrapping_add(depth.wrapping_shl(2)), 12);
     wr32(c, gp_off(c, GP_PENDING_OVERLAY), u32::MAX);
     wr32(c, gp_off(c, GP_STATE_DEPTH), depth);
-    let screen = gcall(c, 0x0028_b180, [])?;
+    let screen = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
     gcall(c, 0x0029_ed18, [screen])?;
     Ok(())
 }
@@ -445,8 +447,8 @@ fn gmu_pending_overlay(c: &mut Cpu) -> R<()> {
 fn gmu_open_pause(c: &mut Cpu, m_full: u64) -> R<()> {
     let m = m_full as u32;
     let pad = rd32(c, gp_off(c, GP_PAD_QUEUE));
-    gcall(c, 0x0032_6ae0, [pad])?;
-    gcall(c, 0x0020_ca10, [])?;
+    ssx3_game_input::inputparse::call_stop_all_actuators(c, pad)?;
+    ssx3_game_fe::festatesmisc_6::call_game_ui_open_pause_menu_a(c)?;
     let depth = rd32(c, gp_off(c, GP_STATE_DEPTH)).wrapping_add(1);
     let flags2 = rd32(c, STATE_FLAGS_2);
     wr32(c, gp_off(c, GP_STATE_DEPTH), depth);
@@ -456,18 +458,18 @@ fn gmu_open_pause(c: &mut Cpu, m_full: u64) -> R<()> {
     let pause_arg = c.read_object::<GameModule, _>(m, |g| g.pause_owner) as u32 & 0xff;
     let ui_state = rd32(c, ui.wrapping_add(0xc));
     gvcall(c, ui_state, 8, 0x160 / 8, &[pause_arg])?;
-    let screen = gcall(c, 0x0028_b180, [])?;
-    gcall(c, 0x0028_9b70, [screen])?;
-    let screen = gcall(c, 0x0028_b180, [])?;
-    gcall(c, 0x0029_4f48, [screen])?;
+    let screen = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
+    ssx3_game_fe::menu_audio_support::call_pause_game_adapter(c, screen)?;
+    let screen = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
+    ssx3_game_sound::soundsys::call_ssx_audio_system_tick_listener(c, screen)?;
     Ok(())
 }
 
 fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
     let m = m_full as u32;
-    gcall(c, 0x0020_cfd0, [])?;
+    ssx3_game_fe::festatesmisc_6::call_game_ui_update_a(c)?;
     let __a = c.read_object::<GameModule, _>(m, |g| g.menu_sys);
-    let menu = gcall(c, 0x002c_c098, [__a])? != 0;
+    let menu = ssx3_game_util::menu_state::call_menu_is_active(c, __a)? != 0;
     let mut pending_overlay = rd32(c, gp_off(c, GP_PENDING_OVERLAY));
     if !menu {
         let wscript = c.read_object::<GameModule, _>(m, |g| g.wscript_man);
@@ -476,7 +478,7 @@ fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
         if head == tail {
             pending_overlay = rd32(c, gp_off(c, GP_PENDING_OVERLAY));
         } else {
-            let event = gcall(c, 0x0030_c870, [queue])?;
+            let event = ssx3_game_wscript::event_ring::call_event_queue_peek(c, queue)?;
             let (mission_id, kind, being) = menu_queue_entry(c, queue, event);
             if kind == 8 {
                 gmu_event_overlay(c)?;
@@ -494,12 +496,12 @@ fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
         return Ok(false);
     }
     let __a = c.read_object::<GameModule, _>(m, |g| g.menu_sys);
-    let menu = gcall(c, 0x002c_c098, [__a])? != 0;
+    let menu = ssx3_game_util::menu_state::call_menu_is_active(c, __a)? != 0;
     if menu {
         let __a = c.read_object::<GameModule, _>(m, |g| g.ui_engine);
-        gcall(c, 0x0039_8038, [__a])?;
+        ssx3_game_fe::menu_ui_support::call_engine_update_adapter(c, __a)?;
         let __a = c.read_object::<GameModule, _>(m, |g| g.menu_sys);
-        gcall(c, 0x002c_c0c0, [__a])?;
+        ssx3_game_util::menu::call_sys_update(c, __a)?;
         return Ok(false);
     }
     let requested = call_full(c, 0x0023_1840, [m_full, 0, 0, 0, 0, 0, 0, 0])? != 0;
@@ -514,7 +516,8 @@ fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
             let not_playing = (rd32(c, playback.wrapping_add(0x70)) ^ 1) != 0;
             flags = rd32(c, gp_off(c, GP_STATE_FLAGS));
             if not_playing {
-                let can_open = gcall(c, 0x0020_cbe8, [])? != 0;
+                let can_open =
+                    ssx3_game_fe::festatesmisc_6::call_game_ui_can_open_pause_menu_a(c)? != 0;
                 flags = rd32(c, gp_off(c, GP_STATE_FLAGS));
                 if can_open {
                     gmu_open_pause(c, m_full)?;
@@ -525,15 +528,15 @@ fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
     }
     let was_paused = (flags & 1) != 0;
     let __a = c.read_object::<GameModule, _>(m, |g| g.ui_engine);
-    gcall(c, 0x0039_8038, [__a])?;
-    let stop = gcall(c, 0x0020_cba0, [])? != 0;
+    ssx3_game_fe::menu_ui_support::call_engine_update_adapter(c, __a)?;
+    let stop = ssx3_game_fe::festatesmisc_6::call_game_ui_is_pause_menu_open_a(c)? != 0;
     if stop {
         return Ok(false);
     }
     let playback = c.read_object::<GameModule, _>(m, |g| g.playback_man);
-    gcall(c, 0x0026_c5f8, [playback])?;
+    ssx3_game_replay::playbackman::call_poll_file_load(c, playback)?;
     let __a = c.read_object::<GameModule, _>(m, |g| g.menu_sys);
-    let menu = gcall(c, 0x002c_c098, [__a])? != 0;
+    let menu = ssx3_game_util::menu_state::call_menu_is_active(c, __a)? != 0;
     if menu {
         return Ok(false);
     }
@@ -549,7 +552,7 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
         let mode: u32 = if input_sync == 0 {
             c.read_object::<GameModule, _>(m, |g| g.current_state_id) as u32
         } else {
-            let ready = gcall(c, 0x0023_7950, [input_sync])? != 0;
+            let ready = crate::gamestate_2::call_input_sync_is_ready(c, input_sync)? != 0;
             if !ready {
                 break 'tick;
             }
@@ -563,10 +566,10 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
         }
         if (rd32(c, gp_off(c, GP_STATE_FLAGS)) & 1) == 0 {
             let race = c.read_object::<GameModule, _>(m, |g| g.replay);
-            gcall(c, 0x0026_f4a8, [race])?;
+            ssx3_game_replay::frameptr::call_update(c, race)?;
         }
         let race = c.read_object::<GameModule, _>(m, |g| g.replay);
-        let replay_paused = gcall(c, 0x0027_0280, [race])? != 0;
+        let replay_paused = ssx3_game_replay::replaycache::call_is_paused(c, race)? != 0;
         if replay_paused {
             break 'tick;
         }
@@ -585,7 +588,7 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     let mut stalled = paused;
     if !paused {
         let race = c.read_object::<GameModule, _>(m, |g| g.replay);
-        if gcall(c, 0x0027_0280, [race])? != 0 {
+        if ssx3_game_replay::replaycache::call_is_paused(c, race)? != 0 {
             stalled = true;
         }
     }
@@ -594,12 +597,12 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     } else {
         let sync = c.read_object::<GameModule, _>(m, |g| g.input_sync);
         let mut missed = false;
-        if sync != 0 && gcall(c, 0x0023_79c8, [sync])? == 0 {
+        if sync != 0 && crate::gamestate_2::call_inputsync_apply_input(c, sync)? == 0 {
             missed = true;
         }
         if !missed {
             let playback = c.read_object::<GameModule, _>(m, |g| g.playback_man);
-            if gcall(c, 0x0026_ce50, [playback])? != 0 {
+            if ssx3_game_replay::playbackman::call_read_input_frame(c, playback)? != 0 {
                 missed = true;
             }
         }
@@ -640,7 +643,12 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
             let eye = camera.wrapping_add(0x20);
             let call_i = i;
             i = i.wrapping_add(1);
-            gcall(c, 0x002b_7848, [world_sound, eye, call_i])?;
+            ssx3_game_sound::worldtriggermanager_4::call_c_world_sound_update(
+                c,
+                world_sound,
+                eye,
+                call_i,
+            )?;
             let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
             if sx(i) >= sx(view_count(c, view_man)) {
                 break;
@@ -691,13 +699,13 @@ fn gmu_simulate(c: &mut Cpu, m_full: u64, flags: u32) -> R<()> {
         gmu_process_list(c, 0x0035_4f98, 3)?;
     }
     let wscript = c.read_object::<GameModule, _>(m, |g| g.wscript_man);
-    gcall(c, 0x0030_9270, [wscript])?;
+    ssx3_game_wscript::wscriptprocess::call_man_update(c, wscript)?;
     let crowd2d = c.read_object::<GameModule, _>(m, |g| g.crowd_man_2d);
-    gcall(c, 0x0022_94c8, [crowd2d])?;
+    crate::ssxapp::call_crowd_man2d_update(c, crowd2d)?;
     let crowd3d = c.read_object::<GameModule, _>(m, |g| g.crowd_man_3d);
-    gcall(c, 0x0034_40c8, [crowd3d])?;
+    ssx3_game_object::debouncenode_2::call_crowd_man3d_update(c, crowd3d)?;
     let particles = c.read_object::<GameModule, _>(m, |g| g.multi_particle_man);
-    gcall(c, 0x0035_7bf8, [particles])?;
+    ssx3_game_object::movenode_3::call_multi_particle_man_update(c, particles)?;
     gmu_process_list(c, 0x0035_4c98, 1)?;
     Ok(())
 }
@@ -705,7 +713,7 @@ fn gmu_simulate(c: &mut Cpu, m_full: u64, flags: u32) -> R<()> {
 fn gmu_frame(c: &mut Cpu, m_full: u64) -> R<bool> {
     let m = m_full as u32;
     let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
-    let section_ready = if gcall(c, 0x0022_e920, [view_man])? == 0 {
+    let section_ready = if crate::view_cameras::call_all_views_ready(c, view_man)? == 0 {
         let _ = c.read_object::<GameModule, _>(m, |g| g.world);
         false
     } else {
@@ -721,7 +729,7 @@ fn gmu_frame(c: &mut Cpu, m_full: u64) -> R<bool> {
     gmu_resume(c, m_full)?;
     let sync = c.read_object::<GameModule, _>(m, |g| g.input_sync);
     if sync != 0 {
-        gcall(c, 0x0023_73b8, [sync])?;
+        crate::gamestate_4::call_input_sync_update(c, sync)?;
     }
     let run = gmu_update_state(c, m_full)?;
     let mut sync = c.read_object::<GameModule, _>(m, |g| g.input_sync);
@@ -749,7 +757,7 @@ pub fn game_module_update(c: &mut Cpu, m_full: u64) -> R<()> {
         let fog = rd32(c, gp_off(c, GP_FOG));
         wr32(c, fog.wrapping_add(0x34), 1);
     } else {
-        gcall(c, 0x002e_e400, [6])?;
+        ssx3_game_visualfx::view_colours::call_sky_box08(c, 6)?;
         let fog_min = FpuF32(rd32(c, gp_off(c, GP_SKY_FOG_MIN)));
         let above = fog_min.lt(FpuF32(c.f[0]));
         let fog = rd32(c, gp_off(c, GP_FOG));
@@ -757,7 +765,7 @@ pub fn game_module_update(c: &mut Cpu, m_full: u64) -> R<()> {
     }
     let game_comm = rd32(c, gp_off(c, GP_GAME_COMM));
     if game_comm != 0 {
-        gcall(c, 0x0025_70d8, [game_comm])?;
+        ssx3_game_dirtysock::gamecomm_2::call_update(c, game_comm)?;
     }
     let script_engine = rd32(c, gp_off(c, GP_SCRIPT_ENGINE));
     gcall(c, 0x0027_8918, [script_engine])?;
@@ -780,16 +788,16 @@ pub fn game_module_update(c: &mut Cpu, m_full: u64) -> R<()> {
     if net {
         let world = rd32(c, gp_off(c, GP_WORLD));
         let _ = world;
-        gcall(c, 0x003f_42a0, [])?;
+        ssx3_game_dirtysock::lobbyutil_6::call_net_conn_idle(c)?;
     }
     let world = rd32(c, gp_off(c, GP_WORLD));
     let fe_async = rd32(c, world.wrapping_add(0x11c));
     if fe_async != 0 {
-        gcall(c, 0x001a_39f0, [fe_async])?;
+        ssx3_game_fe::feasyncfile_3::call_fe_async_manager_update_a(c, fe_async)?;
     }
-    gcall(c, 0x001e_1458, [])?;
+    ssx3_game_fe::fepopups_4::call_update_a(c)?;
     let indicator = c.read_object::<GameModule, _>(m, |g| g.load_indicator);
-    gcall(c, 0x001f_3188, [indicator])?;
+    ssx3_game_fe::festates_7::call_load_indicator_update_a(c, indicator)?;
     Ok(())
 }
 
@@ -835,6 +843,40 @@ fn a_app_module_update(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// GameModule_ProcessStateChange called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_game_module_process_state_change(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00230f40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_game_module_process_state_change)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if game_module_process_state_change(c, x0).is_ok() {
+            c.g[RA][0] = ra;
+            ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0023_0f40,

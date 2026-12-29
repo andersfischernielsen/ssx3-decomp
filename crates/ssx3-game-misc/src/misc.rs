@@ -44,8 +44,6 @@ fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
 
 // --- LensFX_UpdateSunPosition (0x002f4db8). ----------------------------------------------------
 
-/// `WorldPainter_GetSunTexture`, `GetSunAzimuth` and `GetSunElevation`.
-const SUN_TEXTURE: u32 = 0x002e_e220;
 const SUN_AZIMUTH: u32 = 0x002e_e0b8;
 const SUN_ELEVATION: u32 = 0x002e_e070;
 
@@ -124,7 +122,7 @@ fn sun_world_position(
 pub fn lens_fx_update_sun_position(c: &mut Cpu, fx: u32, cam: u32, alt: u64) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let renderer = rd32(c, gp.wrapping_add(LENS_GRAPHICS_GP));
-    gcall(c, SUN_TEXTURE, [6])?;
+    ssx3_game_visualfx::view_colours::call_sun_texture(c, 6)?;
     if c.g[V0][0] == u64::MAX {
         // No sun.
         c.object::<FlareSet>(fx).flags = [0; 2];

@@ -115,12 +115,6 @@ const HUD_DRAW_PANEL_SEGMENT: u32 = 0x0021_ea00;
 
 const WORLD_LIGHT_MAN_GET_INSTANCE_LIGHTING: u32 = 0x002f_5400;
 
-const PATH_PLAT_SET_VOLUME: u32 = 0x002a_f6c0;
-
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-const EA_FILE_SET_REQUEST_PRIORITY: u32 = 0x003d_cfc0;
-
 // --- Guest data and named offsets. -------------------------------------------------------------
 
 /// `logf`: `_LIB_VERSION` and the libm doubles/string (`0x4a0000 - offset`).
@@ -1000,7 +994,7 @@ pub fn path_track_set_volume(c: &mut Cpu, track: u32, volume: u32) -> R<u64> {
     }
     let product = crate::abi::mult(c, scale, signed_volume);
     let (q, _) = crate::abi::div(c, product, 100);
-    gcall(c, PATH_PLAT_SET_VOLUME, [plat, q])?;
+    ssx3_game_sound::bankmonitor_3::call_path_plat_set_volume(c, plat, q)?;
     Ok(c.g[V0][0])
 }
 
@@ -1013,12 +1007,12 @@ pub fn path_track_set_volume(c: &mut Cpu, track: u32, volume: u32) -> R<u64> {
 /// call's `v0`.
 pub fn stream_file_consume_bytes(c: &mut Cpu, st: u32, n: u32) -> R<u64> {
     let mutex = st.wrapping_add(SF_MUTEX);
-    gcall(c, EA_MUTEX_LOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_lock(c, mutex)?;
     let old_word = c.lw(st.wrapping_add(SF_BUFFERED)) as u32;
     let old = old_word as i32;
     let new_word = old_word.wrapping_sub(n);
     c.sw(st.wrapping_add(SF_BUFFERED), new_word as u64);
-    gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, mutex)?;
     let low_word = c.lw(st.wrapping_add(SF_LOW_WATER)) as u32;
     let low = low_word as i32;
     if old < low {
@@ -1032,7 +1026,7 @@ pub fn stream_file_consume_bytes(c: &mut Cpu, st: u32, n: u32) -> R<u64> {
         if mode == SF_MODE_STREAMING {
             let priority = c.lw(st.wrapping_add(SF_PRIORITY)) as u32;
             let handle = c.lw(st.wrapping_add(SF_HANDLE)) as u32;
-            gcall(c, EA_FILE_SET_REQUEST_PRIORITY, [handle, priority])?;
+            ssx3_game_sys::eafile::call_adapt_set_request_priority(c, handle, priority)?;
             return Ok(c.g[V0][0]);
         }
     }
@@ -1041,11 +1035,6 @@ pub fn stream_file_consume_bytes(c: &mut Cpu, st: u32, n: u32) -> R<u64> {
 
 // --- ComputerActorRider_CruiseApproachJump (0x001009e0). -------------------------------------
 
-/// `ComputerActorRider_CruiseFollowPath(self, pad)`, `ComputerActorRider_PlanAirTricks(self, f1,
-/// f0, f2, f3)` and `ComputerActorRider_CrouchAndBoost(self, pad)`.
-const CAJ_CRUISE_FOLLOW_PATH: u32 = 0x0010_0680;
-const CAJ_PLAN_AIR_TRICKS: u32 = 0x0010_bfa8;
-const CAJ_CROUCH_AND_BOOST: u32 = 0x0010_c140;
 /// The AI actor: its rider (+0x18, the ground motion's `_vb$6cRider` word, through `vbase`), the
 /// cruise speed word (`desired_speed`, which `FindJumpMarker` fills), the think state
 /// (`cruise_logic_id`) and the think handler (+0xf44, an 8-byte member pointer, raw: no declared
@@ -1116,7 +1105,7 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
             CAJ_THINK_TABLE.wrapping_add(8),
         );
         with_computer_fields(c, me.wrapping_add(OWN_FIELDS), |f| f.cruise_logic_id = 1);
-        gcall(c, CAJ_CRUISE_FOLLOW_PATH, [me, pad])?;
+        ssx3_game_ai::computer::call_computer_actor_rider_cruise_follow_path(c, me, pad)?;
         return Ok(());
     };
 
@@ -1140,7 +1129,7 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
     if tricks {
         // `PlanAirTricks(self, o5, o6, o4, o3)`: the flag bits 1, 0, 2, 3.
         let [f3, f2, f1, f0] = marker.flags;
-        gcall(c, CAJ_PLAN_AIR_TRICKS, [me, f1, f0, f2, f3])?;
+        crate::misc_10::call_computer_actor_rider_plan_air_tricks(c, me, f1, f0, f2, f3)?;
         let word = caj_rd(c, pad);
         caj_wr(c, pad, word | 0xc000);
         return Ok(());
@@ -1150,7 +1139,7 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
     }));
     let band = caj_rdf(c, gp.wrapping_sub(CAJ_SPEED_BAND_GP));
     if len.lt(speed - band) {
-        gcall(c, CAJ_CROUCH_AND_BOOST, [me, pad])?;
+        ssx3_game_ai::computer_6::call_computer_actor_rider_crouch_and_boost(c, me, pad)?;
     } else if (speed + band).lt(len) {
         let word = caj_rd(c, pad.wrapping_add(4));
         caj_wr(c, pad.wrapping_add(4), word & 0xffff_ffc0 | 0x1f);
@@ -1442,9 +1431,6 @@ fn a_computer_actor_rider_cruise_approach_jump(c: &mut Cpu) {
 
 // --- StreamFile_ReleaseChunk (0x003e13e8). -----------------------------------------------------
 
-/// `StreamFile_ConsumeBytes` and `StreamFile_IssueRead` (the mutex calls are `EA_MUTEX_*`).
-const SF_CONSUME_BYTES: u32 = 0x003d_fc48;
-const SF_ISSUE_READ: u32 = 0x003e_03d0;
 /// Stream block (`SF_MUTEX` above): the chunk buffer's start and end, the read state (2 = stalled for
 /// space, set to 1 = reading again), the two read sizes and the low-water flag choosing one.
 const SF_BUFFER_START: u32 = 0x30;
@@ -1488,13 +1474,13 @@ pub fn stream_file_release_chunk(c: &mut Cpu, handle: u64, chunk: u64) -> R<()> 
     }
     let bytes = rd32(c, at.wrapping_add(SF_CHUNK_BYTES));
     wr32(c, at.wrapping_add(SF_CHUNK_STATUS), SF_CHUNK_RELEASED);
-    gcall(c, SF_CONSUME_BYTES, [stream, bytes])?;
-    gcall(c, EA_MUTEX_LOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    call_stream_file_consume_bytes(c, stream, bytes)?;
+    ssx3_game_sys::ea_mutex::call_lock(c, stream.wrapping_add(SF_MUTEX))?;
     let state = rd32(c, stream.wrapping_add(SF_READ_STATE));
     if state == SF_STALLED {
         wr32(c, stream.wrapping_add(SF_READ_STATE), 1);
     }
-    gcall(c, EA_MUTEX_UNLOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, stream.wrapping_add(SF_MUTEX))?;
     if state != SF_STALLED {
         return Ok(());
     }
@@ -1504,7 +1490,7 @@ pub fn stream_file_release_chunk(c: &mut Cpu, handle: u64, chunk: u64) -> R<()> 
         SF_READ_SIZE_LOW
     };
     let size = rd32(c, stream.wrapping_add(size_at));
-    gcall(c, SF_ISSUE_READ, [stream, size])?;
+    ssx3_game_sys::ealib::call_adapt_issue_read(c, stream, size)?;
     Ok(())
 }
 
@@ -1515,6 +1501,41 @@ fn a_stream_file_release_chunk(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// StreamFile_ConsumeBytes called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_file_consume_bytes(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dfc48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stream_file_consume_bytes)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let st = x0;
+        let n = x1;
+        let r = stream_file_consume_bytes(c, st, n);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x003e_13e8,

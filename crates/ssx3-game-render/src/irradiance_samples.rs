@@ -245,7 +245,7 @@ pub fn call_get_entry(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_ba
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_get_entry)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

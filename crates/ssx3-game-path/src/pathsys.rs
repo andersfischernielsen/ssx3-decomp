@@ -38,13 +38,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const READ_VEC3: u32 = 0x0026_ba48;
-const READ_INT: u32 = 0x0026_ba68;
-const READ_FLOAT: u32 = 0x0026_ba88;
-const PATH_READ: u32 = 0x0026_a180;
-const STATIC_INIT: u32 = 0x0026_bae8;
-/// `operator new(size, tag, 0, 0)`.
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `BELibrary_GetInstance()`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 /// `BELibrary_GetInterface(be, kind)`.
@@ -119,7 +112,7 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 /// `PathData_ReadInt(&value, at)` by address into a lent word, and the value it read.
 fn read_int(c: &mut Cpu, at: u32) -> R<u32> {
     lend(c, 4, |c, buf| {
-        gcall(c, READ_INT, [buf, at])?;
+        ssx3_game_bx::bxstringctor::call_path_data_read_int(c, buf, at)?;
         Ok(rd32(c, buf))
     })
 }
@@ -254,9 +247,9 @@ pub fn read_float_int_pairs(c: &mut Cpu, this: u32, data: u32) -> R<u32> {
         let mut dist = this + PS_CHECKPOINTS + 4;
         let mut i: i32 = 0;
         loop {
-            gcall(c, READ_FLOAT, [dist, at])?;
+            ssx3_game_bx::bxstringctor::call_path_data_read_float(c, dist, at)?;
             at = at.wrapping_add(4);
-            gcall(c, READ_INT, [bonus, at])?;
+            ssx3_game_bx::bxstringctor::call_path_data_read_int(c, bonus, at)?;
             i += 1;
             at = at.wrapping_add(4);
             dist = dist.wrapping_add(8);
@@ -285,15 +278,15 @@ pub fn read_markers(c: &mut Cpu, this: u32, data: u32) -> R<u32> {
         let mut off: u32 = 0;
         loop {
             let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
-            gcall(c, READ_INT, [entry + SP_ARG, at])?;
+            ssx3_game_bx::bxstringctor::call_path_data_read_int(c, entry + SP_ARG, at)?;
             at = at.wrapping_add(4);
             let code = read_int(c, at)?;
             at = at.wrapping_add(4);
             let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
-            gcall(c, READ_VEC3, [entry + SP_POS, at])?;
+            ssx3_game_bx::bxstringctor::call_path_data_read_vec3(c, entry + SP_POS, at)?;
             at = at.wrapping_add(0xc);
             let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
-            gcall(c, READ_VEC3, [entry + SP_DIR, at])?;
+            ssx3_game_bx::bxstringctor::call_path_data_read_vec3(c, entry + SP_DIR, at)?;
             at = at.wrapping_add(0xc);
             let ai_index = read_int(c, at)?;
             at = at.wrapping_add(4);
@@ -381,7 +374,8 @@ fn read_path_table(c: &mut Cpu, this: u32, data: u32, t: &PathTable) -> R<u32> {
     let count = read_int(c, data)?;
     let mut at = data.wrapping_add(4);
     wr32(c, this + count_off, count);
-    let array = gcall(c, OPERATOR_NEW_NAMED, [count.wrapping_mul(size), tag])?;
+    let array =
+        ssx3_game_mem::allocate::call_operator_new_named_a(c, count.wrapping_mul(size), tag, 0, 0)?;
     // The constructors: every record becomes a typed path with its vtable.
     let mut record = array;
     for _ in 0..count {
@@ -395,7 +389,7 @@ fn read_path_table(c: &mut Cpu, this: u32, data: u32, t: &PathTable) -> R<u32> {
         loop {
             let record = rd32(c, this + array_off).wrapping_add(off);
             i += 1;
-            let used = gcall(c, PATH_READ, [record, at])?;
+            let used = ssx3_game_bx::bxstringctor_3::call_path_read(c, record, at)?;
             off = off.wrapping_add(size);
             at = at.wrapping_add(used);
             if i >= rd32(c, this + count_off) as i32 {
@@ -519,7 +513,7 @@ pub fn static_init(c: &mut Cpu, initialize: u32, priority: u32) {
 /// `PathData_GlobalCtors` (0x26c438): the unit's constructor stub, `PathData_StaticInit(1, 0xffff)`.
 /// Returns what the initialiser left in `v0`.
 pub fn global_ctors(c: &mut Cpu) -> R<u32> {
-    gcall(c, STATIC_INIT, [1, INIT_PRIORITY])
+    call_static_init(c, 1, INIT_PRIORITY)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -613,6 +607,139 @@ fn a_empty(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// PathData_GetTrackPathIndex called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_track_path_index(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0026b508;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_track_path_index)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = get_track_path_index(c, x0, x1);
+        set_ret(c, r as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PathData_GetAIPathIndex called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_ai_path_index(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0026b550;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_ai_path_index)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = get_ai_path_index(c, x0, x1);
+        set_ret(c, r as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PathData_FindMarker called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_find_marker(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0026b5e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_find_marker)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = find_marker(c, x0, x1, x2);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PathData_StaticInit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_static_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0026bae8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_static_init)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        static_init(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_b598, a_has_marker, "PathData_HasMarker"),
     (0x0026_b5e0, a_find_marker, "PathData_FindMarker"),

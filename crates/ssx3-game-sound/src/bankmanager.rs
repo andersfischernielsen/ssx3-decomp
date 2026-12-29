@@ -33,28 +33,20 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. -------------------------------------------------
 
 const MEM_ALLOC_NAMED_128: u32 = 0x0025_2fa0;
-const MEM_FREE: u32 = 0x0025_23a8;
-const STRCPY: u32 = 0x0041_66f4;
-const STRCMP: u32 = 0x0041_65a8;
 
 const SND_BANK_FREE_MEMORY: u32 = 0x0028_b650;
-const SND_BANK_UNLOAD: u32 = 0x0028_b528;
 const SND_BANK_UNLOAD_MEMORY: u32 = 0x0028_b7e0;
 const SND_BANK_RELEASE: u32 = 0x0028_b878;
 const SND_BANK_IS_LOADED_WITH_NAME: u32 = 0x0028_b830;
 const SND_BANK_MAN_INIT_LOAD_REQUEST: u32 = 0x0028_b930;
-const SND_BANK_MAN_UNLOAD_BANK: u32 = 0x0028_bce8;
 const SND_BANK_GET_BUFFER: u32 = 0x0028_b8d8;
 const SND_BANK_GET_BUFFER_SIZE: u32 = 0x0028_b928;
 
 const SSX_AUDIO_SYSTEM_PLAY_MUSIC: u32 = 0x0028_cf98;
-const SSX_AUDIO_SYSTEM_SELECT_RANDOM_SONG: u32 = 0x0028_d488;
 const SSX_AUDIO_SYSTEM_STOP_LOADING_SCREEN_LOOP: u32 = 0x0028_fa98;
 const SSX_AUDIO_SYSTEM_RESUME_SFX: u32 = 0x0029_ce70;
-const SSX_AUDIO_SYSTEM_IS_TRACK_GROUP5: u32 = 0x002a_3f90;
 const SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 
-const MUSIC_PLAYER_POST_EVENT: u32 = 0x002b_3b88;
 const MUSIC_PLAYER_GET_SONG_TAG: u32 = 0x002b_49e0;
 const MUSIC_PLAYER_STOP_SONG: u32 = 0x002b_3ac0;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
@@ -184,7 +176,7 @@ pub fn snd_bank_set_memory(c: &mut Cpu, this: u32, size: u32, extra: u32, tag: u
 /// `void SndBank_FreeMemory(SndBank* bank)` (0x28b650): unload the bank, stop its stream when
 /// kind 2, free its memory block and clear the memory/kind fields.
 pub fn snd_bank_free_memory(c: &mut Cpu, bank: u32) -> R<()> {
-    gcall(c, SND_BANK_UNLOAD, [bank])?;
+    ssx3_game_fe::menu_audio_lifetime_support::call_unload_bank_adapter(c, bank)?;
     let kind = rd(c, bank.wrapping_add(BANK_KIND));
     if kind == 0 {
         return Ok(());
@@ -201,7 +193,7 @@ pub fn snd_bank_free_memory(c: &mut Cpu, bank: u32) -> R<()> {
         wr(c, bank.wrapping_add(BANK_STREAM), 0xffff_ffff);
     }
     let mem = rd(c, bank.wrapping_add(BANK_MEM));
-    gcall(c, MEM_FREE, [mem])?;
+    ssx3_game_mem::block_alloc::call_free(c, mem)?;
     wr(c, bank.wrapping_add(BANK_KIND), 0);
     wr(c, bank.wrapping_add(BANK_MEM), 0);
     wr(c, bank.wrapping_add(BANK_SIZE), 0);
@@ -293,13 +285,13 @@ pub fn snd_bank_is_loaded_with_name(c: &mut Cpu, self_: u32, name: u32) -> R<u32
     if rd(c, self_.wrapping_add(BANK_STATE)) != 1 {
         return Ok(0);
     }
-    let cmp = gcall(c, STRCMP, [name, self_.wrapping_add(BANK_NAME)])?;
+    let cmp = ssx3_game_libc::mem::call_strcmp(c, name, self_.wrapping_add(BANK_NAME))?;
     Ok(if cmp != 0 { 0 } else { 1 })
 }
 
 /// `void SndBank_Release(SndBank* bank)` (0x28b878).
 pub fn snd_bank_release(c: &mut Cpu, bank: u32) -> R<()> {
-    gcall(c, SND_BANK_UNLOAD, [bank])?;
+    ssx3_game_fe::menu_audio_lifetime_support::call_unload_bank_adapter(c, bank)?;
     crate::asyncsys::call_snd_bank_unload_linked(c, bank)?;
     let kind = rd(c, bank.wrapping_add(BANK_KIND));
     wr(c, bank.wrapping_add(BANK_STATE), 2);
@@ -335,7 +327,7 @@ pub fn snd_bank_man_init_load_request(
     gcall(c, func, [obj.wrapping_add(delta), obj, pending, name])?;
     wr(c, req.wrapping_add(4), bank);
     wr(c, req.wrapping_add(0), if pending == 0 { 1 } else { 0 });
-    gcall(c, STRCPY, [req.wrapping_add(0x20), name])?;
+    ssx3_game_libc::mem::call_strcpy(c, req.wrapping_add(0x20), name)?;
     Ok(())
 }
 
@@ -475,7 +467,7 @@ pub fn ssx_audio_system_update_music_tier(c: &mut Cpu, self_: u32, tier: u32) ->
         0x67
     };
     if target != tag {
-        gcall(c, SSX_AUDIO_SYSTEM_PLAY_MUSIC, [self_, 0, 0, cat, 0])?;
+        crate::bankmanager_4::call_ssx_audio_system_play_music(c, self_, 0, 0, cat, 0)?;
     }
     Ok(())
 }
@@ -547,7 +539,7 @@ pub fn ssx_audio_system_restart_peak_music(c: &mut Cpu, self_: u32) -> R<()> {
     });
     crate::bankmanager_5::call_ssx_audio_system_reset_music_state(c, self_)?;
     with_audio(c, self_, |a| a.first_time_on_peak = 0);
-    gcall(c, SSX_AUDIO_SYSTEM_SELECT_RANDOM_SONG, [self_])?;
+    crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, self_)?;
     let player = music_stream_sys(c, self_);
     let timer = c.ld(TIMER_CONST);
     let base = vbase(c, player);
@@ -622,7 +614,7 @@ pub fn ssx_audio_system_on_replay_end(c: &mut Cpu, self_: u32) -> R<()> {
 /// `void SSXAudioSystem_OnMusicPostEvent(self, int event)` (0x28f328).
 pub fn ssx_audio_system_on_music_post_event(c: &mut Cpu, self_: u32, event: u64) -> R<()> {
     let player = self_.wrapping_add(AUDIO_PLAYER);
-    gcall(c, MUSIC_PLAYER_POST_EVENT, [player, event as u32])?;
+    ssx3_game_fe::audio_update_support::call_post_event_adapter(c, player, event as u32)?;
     let tag = crate::bankmonitor_3::call_music_player_get_song_tag(c, player)?;
     if tag != 0xffff_ffff {
         return Ok(());
@@ -699,7 +691,7 @@ pub fn ssx_audio_system_on_event_select_exit(c: &mut Cpu, self_: u32, resume: u3
     if resume == 0 {
         return Ok(());
     }
-    let group5 = gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP5, [self_])?;
+    let group5 = crate::bankmanager_2::call_ssx_audio_system_is_track_group5(c, self_)?;
     if group5 == 0 {
         return Ok(());
     }
@@ -717,7 +709,7 @@ pub fn ssx_audio_system_unload_loading_screen_bank(c: &mut Cpu, self_: u32) -> R
     gcall(c, SSX_AUDIO_SYSTEM_STOP_LOADING_SCREEN_LOOP, [self_])?;
     let player = music_stream_sys(c, self_);
     let bank_man = vbase(c, player);
-    gcall(c, SND_BANK_MAN_UNLOAD_BANK, [bank_man, 0])?;
+    ssx3_game_fe::menu_audio_control_support::call_unload_bank_adapter(c, bank_man, 0)?;
     Ok(())
 }
 
@@ -1043,7 +1035,7 @@ pub fn call_snd_bank_set_memory(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_snd_bank_set_memory)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -1082,7 +1074,7 @@ pub fn call_snd_bank_link(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_snd_bank_link)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1111,7 +1103,7 @@ pub fn call_snd_bank_unlink(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base:
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_snd_bank_unlink)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1144,7 +1136,7 @@ pub fn call_snd_bank_man_free_bank_memory(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_snd_bank_man_free_bank_memory)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1179,7 +1171,7 @@ pub fn call_ssx_audio_system_is_game_music_enabled(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ssx_audio_system_is_game_music_enabled)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1212,7 +1204,7 @@ pub fn call_ssx_audio_system_restart_peak_music(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ssx_audio_system_restart_peak_music)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -1229,6 +1221,340 @@ pub fn call_ssx_audio_system_restart_peak_music(
         let ra = c.g[RA][0];
         let self_ = x0;
         if ssx_audio_system_restart_peak_music(c, self_).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SndBank_FreeMemory called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snd_bank_free_memory(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028b650;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snd_bank_free_memory)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let bank = x0;
+        if snd_bank_free_memory(c, bank).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SndBank_LoadFromMemory called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snd_bank_load_from_memory(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028b788;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snd_bank_load_from_memory)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (bank, ptr, len) = (x0, x1, x2);
+        if snd_bank_load_from_memory(c, bank, ptr, len).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SndBank_IsLoadedWithName called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snd_bank_is_loaded_with_name(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028b830;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snd_bank_is_loaded_with_name)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (self_, name) = (x0, x1);
+        if let Ok(v) = snd_bank_is_loaded_with_name(c, self_, name) {
+            c.g[RA][0] = ra;
+            abi::set_ret(c, v);
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SndBankMan_LoadBankAsync called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snd_bank_man_load_bank_async(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028bd10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snd_bank_man_load_bank_async)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (self_, bank, name, id) = (x0, x1, x2, x3);
+        if snd_bank_man_load_bank_async(c, self_, bank, name, id).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SndBankMan_UnloadMemoryBank called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_snd_bank_man_unload_memory_bank(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028be90;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_snd_bank_man_unload_memory_bank)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (self_, bank) = (x0, x1);
+        if snd_bank_man_unload_memory_bank(c, self_, bank).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_UpdateMusicTier called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_update_music_tier(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028d5a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_update_music_tier)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (self_, tier) = (x0, x1);
+        if ssx_audio_system_update_music_tier(c, self_, tier).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_ConfirmMusicTrigger called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_confirm_music_trigger(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028d740;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_confirm_music_trigger)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (self_, req, owner) = (x0, x1, x2);
+        if ssx_audio_system_confirm_music_trigger(c, self_, req, owner).is_ok() {
+            c.g[RA][0] = ra;
+            abi::ret(c);
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_SetMusicState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_set_music_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028def0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_set_music_state)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let self_ = x0;
+        let state = ssx3_ee_rt::cpu::sx(x1);
+        let v = ssx_audio_system_set_music_state(c, self_, state);
+        abi::set_ret(c, v);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_EndScriptMusic called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_end_script_music(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028e888;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_end_script_music)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let self_ = x0;
+        if ssx_audio_system_end_script_music(c, self_).is_ok() {
             c.g[RA][0] = ra;
             abi::ret(c);
         }

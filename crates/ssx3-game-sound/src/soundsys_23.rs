@@ -45,12 +45,7 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SSX_AUDIO_IS_TRACKED_SOUND_PLAYING: u32 = 0x0029_5028;
-const MEMSET: u32 = 0x0041_6210;
-const SSX_AUDIO_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
 const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const SSX_AUDIO_GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
-const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 const SSX_AUDIO_TRACK_SOUND: u32 = 0x0029_5628;
 
 const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
@@ -58,20 +53,11 @@ const SSX_AUDIO_STOP_WIPEOUT_LOOP: u32 = 0x0029_6e20;
 const SSX_AUDIO_STOP_WIPEOUT_LOOP2: u32 = 0x0029_7438;
 const SSX_AUDIO_STOP_BOOST_SOUND: u32 = 0x0029_92d8;
 const SSX_AUDIO_FIND_RIDER: u32 = 0x0028_5d98;
-const SSX_AUDIO_RESET_MUSIC_FADE_IN: u32 = 0x0028_f108;
 
-const STRCMP: u32 = 0x0041_65a8;
-const SND_BANK_UNLOAD: u32 = 0x0028_bce8;
-const STRCPY: u32 = 0x0041_66f4;
 #[cfg(test)]
 const SPRINTF: u32 = 0x0041_7828;
-const SND_BANK_LOAD_ASYNC: u32 = 0x0028_bd10;
 
-const MUSIC_PLAYER_GET_SONG_TAG: u32 = 0x002b_49e0;
 const MUSIC_PLAYER_FADE_OUT: u32 = 0x002b_3d48;
-const SSX_AUDIO_SELECT_RANDOM_SONG: u32 = 0x0028_d488;
-const SSX_AUDIO_PLAY_MUSIC: u32 = 0x0028_cf98;
-const MUSIC_PLAYER_PAUSE: u32 = 0x002b_3a70;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -203,7 +189,7 @@ fn push_voice_entry(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
         .wrapping_add(cur.wrapping_shl(3))
         .wrapping_add(SUB_SLOTS);
     // The slot is a play-option callback (a named field): lent to the memset.
-    let _ = c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
+    let _ = c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
 
     queue_store(c, mgr, queue, SUB_60, 2, 0, 0);
     queue_store(c, mgr, queue, SUB_64, 2, 0, 0);
@@ -251,12 +237,12 @@ fn store_gain(c: &mut Cpu, holder: u32, gain: u32) {
 pub fn ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
     let (human, local) = read_rider(c, rider, |x| (x.is_human, x.is_local));
     if human != 0 && local != 0 {
-        let _ = gcall(c, SSX_AUDIO_IS_TRACKED_SOUND_PLAYING, [self_, 6, 0])?;
+        let _ = crate::soundsys_9::call_ssx_audio_system_is_tracked_sound_playing(c, self_, 6, 0)?;
         if c.g[V0][0] == 0 {
             push_voice_entry(c, self_, 0x36)?;
 
             let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-            let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
+            let gain = crate::audio_update::call_get_channel_gain_ptr(c, self_, 5, 0)?;
             c.f[12] = RADIUS_100;
             c.f[13] = MINUS_ONE;
             store_gain(c, holder, gain);
@@ -270,7 +256,8 @@ pub fn ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, self_: u32, ride
             )?;
 
             let holder_l = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-            let listener = gcall(c, SSX_AUDIO_GET_RIDER_LISTENER_INDEX, [self_, rider])?;
+            let listener =
+                crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, self_, rider)?;
             let root_l = vbase(c, holder_l);
             let cur_l = mgr_word(c, root_l, MGR_CUR);
             let listener_table = mgr_word(c, root_l, MGR_LISTENER);
@@ -290,7 +277,7 @@ pub fn ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, self_: u32, ride
                 rider.wrapping_add(RIDER_SOURCE),
             );
 
-            let handle = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
+            let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, self_)?;
             let holder_t = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
             let root_t = vbase(c, holder_t);
             let duration = mgr_word(c, root_t, MGR_DURATION);
@@ -320,9 +307,9 @@ pub fn ssx_audio_system_on_rider_reset(c: &mut Cpu, self_: u32, rider: u64) -> R
             push_voice_entry(c, self_, 0x7b)?;
 
             let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-            let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
+            let gain = crate::audio_update::call_get_channel_gain_ptr(c, self_, 5, 0)?;
             store_gain(c, holder, gain);
-            let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
+            let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, self_)?;
         }
     }
 
@@ -334,7 +321,8 @@ pub fn ssx_audio_system_on_rider_reset(c: &mut Cpu, self_: u32, rider: u64) -> R
     let _ = gcall(c, SSX_AUDIO_FIND_RIDER, [self_, 0xffff_ffff])?;
     let found = c.g[V0][0];
     if rider == found {
-        let _ = gcall(c, SSX_AUDIO_RESET_MUSIC_FADE_IN, [self_, rider_low])?;
+        let _ =
+            crate::bankmanager_4::call_ssx_audio_system_reset_music_fade_in(c, self_, rider_low)?;
     }
     Ok(())
 }
@@ -363,7 +351,7 @@ const TRIGGER_BANK: u32 = 3;
 /// [`ssx_audio_system_load_trigger_bank`] on a value: the record is always
 /// [`TRIGGER_BANK`], so typed callers pass no record word.
 pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
-    let _ = gcall(c, STRCMP, [name, sys.wrapping_add(SELF_BANK_NAME)])?;
+    let _ = ssx3_game_libc::mem::call_strcmp(c, name, sys.wrapping_add(SELF_BANK_NAME))?;
     let cmp = c.g[V0][0];
 
     if cmp != 0 {
@@ -379,7 +367,9 @@ pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
                 c.sb(sys.wrapping_add(SELF_BANK_NAME), first as u64);
                 let root2 = vbase(c, holder);
                 let rec2 = TRIGGER_BANK;
-                let _ = gcall(c, SND_BANK_UNLOAD, [root2, rec2])?;
+                let _ = ssx3_game_fe::menu_audio_control_support::call_unload_bank_adapter(
+                    c, root2, rec2,
+                )?;
             } else if status == 2 {
                 return Ok(0xffff_ffff);
             }
@@ -399,7 +389,7 @@ pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
         return Ok(0xffff_ffff);
     }
 
-    let _ = gcall(c, STRCPY, [sys.wrapping_add(SELF_BANK_NAME), name])?;
+    let _ = ssx3_game_libc::mem::call_strcpy(c, sys.wrapping_add(SELF_BANK_NAME), name)?;
     let path = sprintf_guest_format(
         c,
         PATH_FORMAT,
@@ -420,7 +410,8 @@ pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
         let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
         let root = vbase(c, holder);
         let rec_word = TRIGGER_BANK;
-        let _ = gcall(c, SND_BANK_LOAD_ASYNC, [root, rec_word, buf, 0x100])?;
+        let _ =
+            crate::bankmanager::call_snd_bank_man_load_bank_async(c, root, rec_word, buf, 0x100)?;
         Ok(())
     })?;
     Ok(0xffff_ffff)
@@ -452,13 +443,13 @@ pub fn ssx_audio_on_start_light(c: &mut Cpu, self_: u32, mode: u64) -> R<()> {
     push_voice_entry(c, self_, 0x4e)?;
 
     let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, self_, 5, 0)?;
     store_gain(c, holder, gain);
-    let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
+    let _ = crate::soundsys_15::call_audio_play_pushed_sound(c, self_)?;
 
     let music = self_.wrapping_add(SELF_HOLDER);
     if mode == 3 {
-        let _ = gcall(c, MUSIC_PLAYER_GET_SONG_TAG, [music])?;
+        let _ = crate::bankmonitor_3::call_music_player_get_song_tag(c, music)?;
         let tag = c.g[V0][0];
         let known = tag == 201 || tag == 1 || tag == 2 || tag == 3;
         if known && read_audio(c, self_, |a| a.race_music_on) != 0 {
@@ -471,7 +462,7 @@ pub fn ssx_audio_on_start_light(c: &mut Cpu, self_: u32, mode: u64) -> R<()> {
         return Ok(());
     }
 
-    let _ = gcall(c, MUSIC_PLAYER_GET_SONG_TAG, [music])?;
+    let _ = crate::bankmonitor_3::call_music_player_get_song_tag(c, music)?;
     let tag = c.g[V0][0];
     let active = read_audio(c, self_, |a| a.music_song_playing);
     let known = tag == 201 || tag == 1 || tag == 2 || tag == 3;
@@ -482,9 +473,9 @@ pub fn ssx_audio_on_start_light(c: &mut Cpu, self_: u32, mode: u64) -> R<()> {
         return Ok(());
     }
 
-    let _ = gcall(c, SSX_AUDIO_SELECT_RANDOM_SONG, [self_])?;
-    let _ = gcall(c, SSX_AUDIO_PLAY_MUSIC, [self_, 0, 0, 0xffff_ffff, 0])?;
-    let _ = gcall(c, MUSIC_PLAYER_PAUSE, [music])?;
+    let _ = crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, self_)?;
+    let _ = crate::bankmanager_4::call_ssx_audio_system_play_music(c, self_, 0, 0, 0xffff_ffff, 0)?;
+    let _ = ssx3_game_fe::menu_audio_support::call_pause_music_adapter(c, music)?;
     Ok(())
 }
 

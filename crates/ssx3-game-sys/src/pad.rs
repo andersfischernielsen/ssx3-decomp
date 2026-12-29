@@ -96,7 +96,6 @@ const RPC_SET_WARNING_LEVEL: u32 = 20;
 
 // Guest functions called (by address).
 const PRINTF: u32 = 0x0042_5c60;
-const MEMSET: u32 = 0x0041_6210;
 const CALL_RPC: u32 = 0x0042_6d18;
 const GET_DMA_BUFFER: u32 = 0x003f_f9a8;
 
@@ -224,7 +223,7 @@ pub fn sce_pad_port_open(c: &mut Cpu, port: u32, slot: u32, buf: u32) -> R<u32> 
         wr8(c, frame + DMA_STATE, 5);
         wr8(c, frame + DMA_REQ, 2);
         wr8(c, frame + DMA_F67, 0);
-        gcall(c, MEMSET, [frame, 0xff, 0x20])?;
+        ssx3_game_libc::mem::call_memset(c, frame, 0xff, 0x20)?;
         wr(c, frame + FRAME_LEN, 0);
     }
     wr(c, RPC_BUF, 1);
@@ -639,7 +638,7 @@ pub fn call_set_req_state(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_set_req_state)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -672,7 +671,7 @@ pub fn call_get_button_mask(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_get_button_mask)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -705,7 +704,7 @@ pub fn call_set_button_info(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_set_button_info)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }

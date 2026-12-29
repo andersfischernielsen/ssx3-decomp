@@ -55,15 +55,10 @@ type V4 = [VuF32; 4];
 const MATH_SIN_COS: u32 = 0x0031_be50;
 /// `RiderSpinSub_GetSpinFactor(sub)` (answers a float in `f0`).
 const SPIN_GET_SPIN_FACTOR: u32 = 0x0013_5180;
-/// `Rider_UpdateVisibility(rider)`, `Rider_PrepareLighting(rider)`, `Rider_RenderModel(rider)`,
-/// `Rider_RenderShadow(rider)` and `Rider_RenderAttachedFX(rider)`.
-const RIDER_UPDATE_VISIBILITY: u32 = 0x0012_2278;
 const RIDER_PREPARE_LIGHTING: u32 = 0x0012_25c0;
 const RIDER_RENDER_MODEL: u32 = 0x0012_2448;
 const RIDER_RENDER_SHADOW: u32 = 0x0012_25f0;
 const RIDER_RENDER_ATTACHED_FX: u32 = 0x0012_2638;
-/// `cBoardTrailFX_RenderBatch(ptrs, count)`.
-const BOARD_TRAIL_RENDER_BATCH: u32 = 0x002e_a538;
 /// The FX renderers called with `owner + offset` for every rider (`cPlayerPulseFX_Render`,
 /// `RiderBase_RenderCheatCode`, `cBoardWakeFX_Render`, `cAirStreamerFX_Render`,
 /// `cSpeedBoostStreamerFX_Render`, `RiderBase_RenderPowerUpTrail`), in call order.
@@ -520,7 +515,7 @@ pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
     let mut active = vec![0u32; n];
     let mut owners = vec![0u32; n];
     for i in 0..n {
-        active[i] = gcall(c, RIDER_UPDATE_VISIBILITY, [riders[i]])?;
+        active[i] = crate::rider_11::call_rider_update_visibility(c, riders[i])?;
         owners[i] = read_rider(c, riders[i], |x| x.rider_handler);
     }
     for addr in [
@@ -547,7 +542,7 @@ pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
             };
             wr32(c, ptrs + 4 * i as u32, p);
         }
-        gcall(c, BOARD_TRAIL_RENDER_BATCH, [ptrs, n as u32])
+        ssx3_game_visualfx::boardtrailfx_5::call_cboard_trail_fx_render_batch(c, ptrs, n as u32)
     })?;
 
     // The FX renderers.

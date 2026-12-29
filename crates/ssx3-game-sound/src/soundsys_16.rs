@@ -42,11 +42,7 @@ const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const AUDIO_SYSTEM_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const AUDIO_SYSTEM_GET_SURFACE_BANK: u32 = 0x0029_17b8;
-const MEMSET: u32 = 0x0041_6210;
-const AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const AUDIO_SYSTEM_GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
 const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -170,7 +166,7 @@ fn push_entry(c: &mut Cpu, sys: u32, surface: u32, sample: u32) -> R<()> {
     let slot = queue
         .wrapping_add(memset_count.wrapping_mul(8))
         .wrapping_add(0x40);
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
 
     // Entry parameters: volume 100, pan pair 90/50, 127 and flag 1.
     table_set(c, monitor, |a| a.opts_ptr, 4, 0, 0);
@@ -244,7 +240,7 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
 
     // gain[count] = GetChannelGainPtr(sys, 6, 0); the root pointer is captured before the call.
     let root_before_gain = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 6, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, sys, 6, 0)?;
     let mon_gain = vbase(c, root_before_gain);
     let count_gain = bm(c, mon_gain, |a| a.opts_inst as u32);
     let table_gain = bm(c, mon_gain, |a| a.opts_vol_control);
@@ -274,7 +270,8 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     // listener[count] = GetRiderListenerIndex(sys, rider); the root pointer is captured
     // before the call and its monitor read after it.
     let root_before_listener = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let listener = gcall(c, AUDIO_SYSTEM_GET_RIDER_LISTENER_INDEX, [sys, rider])?;
+    let listener =
+        crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, sys, rider)?;
     let mon_listener = vbase(c, root_before_listener);
     let count_listener = bm(c, mon_listener, |a| a.opts_inst as u32);
     let table_listener = bm(c, mon_listener, |a| a.opts_viewport);
@@ -313,7 +310,7 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
         let table_view = bm(c, mon_view, |a| a.opts_two_player_side);
         wr32(c, table_view.wrapping_add(count_view.wrapping_mul(4)), view);
     }
-    gcall(c, AUDIO_PLAY_PUSHED_SOUND, [sys])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     Ok(())
 }
 
@@ -324,7 +321,7 @@ fn start_remote_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
 
     // gain[count] = GetChannelGainPtr(sys, 6, 0); the root pointer is captured before the call.
     let root_before_gain = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 6, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, sys, 6, 0)?;
     let mon_gain = vbase(c, root_before_gain);
     c.f[12] = RADIUS_100;
     c.f[13] = VANISH_MINUS_1;
@@ -365,7 +362,7 @@ fn start_remote_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     let mon_radius = vbase(c, root_radius);
     let queue_radius = mon_radius.wrapping_add(PUSH_QUEUE);
     gcall(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, [queue_radius])?;
-    gcall(c, AUDIO_PLAY_PUSHED_SOUND, [sys])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     Ok(())
 }
 

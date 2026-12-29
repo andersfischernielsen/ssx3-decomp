@@ -37,8 +37,6 @@ const NO_ARGS: [u32; 0] = [];
 
 /// `__builtin_delete(void *ptr)` (0x0031_7e50).
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `EACore_StaticInitDestroy(int init, int priority)` (0x0032_0550).
-const EACORE_STATIC_INIT_DESTROY: u32 = 0x0032_0550;
 /// `__getreent(void)` (0x0041_5fb8).
 const __GETREENT: u32 = 0x0041_5fb8;
 /// `__throw(void)` (0x0041_0f48).
@@ -144,7 +142,7 @@ fn a_eacore_global_dtor(c: &mut Cpu) {
 
 /// `void EACore_GlobalCtors()` (0x00320b28): run `EACore_StaticInitDestroy(1, 0xffff)`.
 pub fn eacore_global_ctors(c: &mut Cpu) -> R<()> {
-    gcall(c, EACORE_STATIC_INIT_DESTROY, [1, 0xffff])?;
+    ssx3_game_bx::cubicspline_8::call_eacore_static_init_destroy(c, 1, 0xffff)?;
     Ok(())
 }
 
@@ -156,7 +154,7 @@ fn a_eacore_global_ctors(c: &mut Cpu) {
 
 /// `void EACore_GlobalDtors()` (0x00320b48): run `EACore_StaticInitDestroy(0, 0xffff)`.
 pub fn eacore_global_dtors(c: &mut Cpu) -> R<()> {
-    gcall(c, EACORE_STATIC_INIT_DESTROY, [0, 0xffff])?;
+    ssx3_game_bx::cubicspline_8::call_eacore_static_init_destroy(c, 0, 0xffff)?;
     Ok(())
 }
 

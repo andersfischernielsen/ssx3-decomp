@@ -64,10 +64,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `Rider_Translate(rider, &vec)`, `Rider_BuildWorldMatrix(rider)`,
-/// `Rider_HandleImpact(rider, &impact, material, x)` (the old body leaves the first lane of a
-/// vector in `a3`).
-const RIDER_TRANSLATE: u32 = 0x0010_6538;
 const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 const RIDER_HANDLE_IMPACT: u32 = 0x0010_5d98;
 /// `SinCos(&sin, &cos)` with the angle in `f12`.
@@ -309,7 +305,7 @@ fn handle_impact(
 fn translate(c: &mut Cpu, rider: u32, push: V4) -> R<()> {
     lend(c, 0x10, |c, at| {
         wrq(c, at, push);
-        gcall(c, RIDER_TRANSLATE, [rider, at])
+        crate::rider_motion::call_translate(c, rider, at)
     })?;
     Ok(())
 }
@@ -747,7 +743,7 @@ pub fn call_rider_railslide_state_compute_rail_frame(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_railslide_state_compute_rail_frame)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }

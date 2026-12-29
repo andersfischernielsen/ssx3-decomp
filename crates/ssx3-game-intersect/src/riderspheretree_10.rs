@@ -523,7 +523,7 @@ pub fn call_sphere_tree_sort_child_order(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_sphere_tree_sort_child_order)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -556,7 +556,7 @@ pub fn call_vec3_neg_dot(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_vec3_neg_dot)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -591,7 +591,7 @@ pub fn call_closest_point_on_segment(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_closest_point_on_segment)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }

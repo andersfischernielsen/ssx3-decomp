@@ -56,11 +56,8 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `EA_MemFree(ptr)`.
 const EA_MEM_FREE: u32 = 0x0031_7e98;
-/// `EA_MemAllocNamed(size, tag, align)`.
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `EA_MemCopy(dst, src, bytes)`.
-const EA_MEM_COPY: u32 = 0x003e_6574;
 /// `EA_MemSet(dst, value, bytes)`.
+#[cfg(test)]
 const EA_MEM_SET: u32 = 0x003e_6448;
 /// `memset(dst, value, bytes)`: `newParseNode`'s clear, now a typed one (tests only).
 #[cfg(test)]
@@ -71,15 +68,6 @@ const VSPRINTF: u32 = 0x0041_86c8;
 const EA_FILE_LOAD_GET_SIZE_EX: u32 = 0x003e_1a10;
 /// `cInputMapParser::compileStatement(parser, src, out, room, 5)`: the words written.
 const COMPILE_IDENTIFIER: u32 = 0x0032_45a8;
-/// `cInputMapParser::cInputMapParser(parser, file, length)` and `parseFile(parser)`.
-const PARSER_CTOR: u32 = 0x0032_1428;
-const PARSE_ALL: u32 = 0x0032_3098;
-/// `cInputMap::createParser(map, file, length)`.
-const CREATE_PARSER: u32 = 0x0032_0db0;
-/// `cInputMapParser::readToken(parser)`.
-const NEXT_TOKEN: u32 = 0x0032_1af0;
-/// `cInputMapParser::freeParseNode(parser, node)` (recursive).
-const FREE_NODE: u32 = 0x0032_1638;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -283,7 +271,7 @@ pub fn init(c: &mut Cpu, this: u32, count: u32) -> R<()> {
     let m = map(c, this);
     m.offsets = offsets;
     let bytes = m.count.wrapping_shl(2);
-    gcall(c, EA_MEM_SET, [offsets, 0xffff_ffff, bytes])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, offsets, 0xffff_ffff, bytes)?;
     adopt_map_offsets(c, offsets);
     let m = map(c, this);
     m.used = 0;
@@ -314,7 +302,7 @@ pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
     let bytes = m.used.wrapping_shl(2);
     c.sync_object(m.code);
     c.peek_span(m.code, bytes, |c| {
-        gcall(c, EA_MEM_COPY, [copy, m.code, bytes])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, copy, m.code, bytes)
     })?;
     adopt_opcodes(c, copy);
     if m.code != 0 {
@@ -417,7 +405,7 @@ pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
             let bytes = m.cap.wrapping_shl(2);
             c.sync_object(m.code);
             c.peek_span(m.code, bytes, |c| {
-                gcall(c, EA_MEM_COPY, [buf, m.code, bytes])
+                ssx3_game_libc::mem::call_ea_mem_copy(c, buf, m.code, bytes)
             })?;
             adopt_opcodes(c, buf);
             gcall(c, EA_MEM_FREE, [m.code])?;
@@ -463,11 +451,12 @@ pub fn free(c: &mut Cpu, this: u32) -> R<()> {
 /// whole parse it runs work on the typed parser; `purgeMapFile`'s delete writes them back and
 /// drops them.
 pub fn create_parser(c: &mut Cpu, this: u32, file: u32, length: u32) -> R<()> {
-    let parser = gcall(c, EA_MEM_ALLOC_NAMED, [PARSER_SIZE, TAG_PARSER, 0x100])?;
+    let parser =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, PARSER_SIZE, TAG_PARSER, 0x100, 0)?;
     if parser != 0 {
         adopt_parser(c, parser);
     }
-    let parser = gcall(c, PARSER_CTOR, [parser, file, length])?;
+    let parser = call_parser_ctor(c, parser, file, length)?;
     map(c, this).parser = parser;
     Ok(())
 }
@@ -481,7 +470,7 @@ pub fn parse_file(c: &mut Cpu, this: u32, path: u32) -> R<()> {
         let buffer = gcall(c, EA_FILE_LOAD_GET_SIZE_EX, [path, size_at, 0x100])?;
         Ok((buffer, rd32(c, size_at)))
     })?;
-    gcall(c, CREATE_PARSER, [this, buffer, size])?;
+    call_create_parser(c, this, buffer, size)?;
     if buffer != 0 {
         gcall(c, EA_MEM_FREE, [buffer])?;
     }
@@ -606,7 +595,7 @@ pub fn parser_ctor(c: &mut Cpu, this: u32, file: u32, length: u32) -> R<u32> {
             };
         }
     });
-    gcall(c, PARSE_ALL, [this])?;
+    crate::inputparse::call_parse_all(c, this)?;
     Ok(this)
 }
 
@@ -616,10 +605,10 @@ pub fn skip_statement(c: &mut Cpu, this: u32) -> R<()> {
     let token = |c: &mut Cpu| read_parser(c, this, |p| p.current_token);
     let mut current = token(c);
     while current != TOKEN_SEMICOLON && current != TOKEN_EOF {
-        gcall(c, NEXT_TOKEN, [this])?;
+        crate::inputparse::call_next_token(c, this)?;
         current = token(c);
     }
-    gcall(c, NEXT_TOKEN, [this])?;
+    crate::inputparse::call_next_token(c, this)?;
     Ok(())
 }
 
@@ -636,7 +625,7 @@ pub fn free_node(c: &mut Cpu, this: u32, at: u32) -> R<()> {
     for k in 0..children {
         let n = node(c, at);
         let child = [n.a, n.b, n.c][k as usize];
-        gcall(c, FREE_NODE, [this, child])?;
+        call_free_node(c, this, child)?;
     }
     let head = read_parser(c, this, |p| p.free_parse_nodes);
     with_node(c, at, |n| n.a = head);
@@ -843,6 +832,266 @@ fn a_free_node(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// InputMap_CreateParser called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_create_parser(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00320db0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_create_parser)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = create_parser(c, x0, x1, x2);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputMap_EvalFloat called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_eval_float(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00320fa8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_eval_float)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = eval_float(c, x0, x1, x2);
+        done_f(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputPad_Update called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_pad_update(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00321298;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_pad_update)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = pad_update(c, x0, x1, x2);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputParser_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_parser_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00321428;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_parser_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = parser_ctor(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputParser_SkipStatement called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_skip_statement(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00321590;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_skip_statement)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = skip_statement(c, x0);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputParser_AllocNode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_alloc_node(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003215f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_alloc_node)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = alloc_node(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputParser_FreeNode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_free_node(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00321638;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_free_node)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = free_node(c, x0, x1);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputParser_LookupButton called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lookup_button(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003216e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_lookup_button)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lookup_button(c, x0, x1);
+        done(c, ra, r.map(|v| v as u32));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0032_0ca0, a_init, "InputMap_Init"),
     (0x0032_0f10, a_finalize_opcodes, "InputMap_FinalizeOpcodes"),

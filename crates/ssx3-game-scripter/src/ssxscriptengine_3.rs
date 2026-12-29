@@ -28,6 +28,9 @@
 //! argument lanes of their callees, `v0` of the void functions), and `LoadBankAsync`'s second
 //! test of the slot's async file after the count (nothing runs in between that could clear it).
 
+/// `ASYNCFILE_loadat(name, mem, mem_size)`: start a load into a buffer; the async file.
+#[cfg(test)]
+const ASYNC_FILE_LOAD_INTO: u32 = 0x003d_f748;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -46,13 +49,13 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ASYNCFILE_loadat(name, mem, mem_size)`: start a load into a buffer; the async file.
-const ASYNC_FILE_LOAD_INTO: u32 = 0x003d_f748;
 /// `ASYNCFILE_load(name, flags, mem_size)`: start a plain async load; the async file.
 const ASYNC_FILE_LOAD: u32 = 0x003d_f690;
 /// `ASYNCFILE_cancel(file)`.
+#[cfg(test)]
 const ASYNC_FILE_CANCEL: u32 = 0x003d_faf0;
 /// `ASYNCFILE_release(file, &data, &size)`: takes the finished load's buffer and size.
+#[cfg(test)]
 const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
 /// `tSSXScriptBankInfo_Clear(slot)`.
 #[cfg(test)]
@@ -70,8 +73,10 @@ const SPRINTF: u32 = 0x0041_7828;
 const POLL_ASYNC_LOADS: u32 = 0x0027_8918;
 /// `SSXAudioSystem_GetInstance()` / `SSXAudioSystem_EndScriptMusic(audio)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+#[cfg(test)]
 const AUDIO_END_SCRIPT_MUSIC: u32 = 0x0028_e888;
 /// `WorldPainter_SetScriptSurfaceMode(mode)`.
+#[cfg(test)]
 const SET_SCRIPT_SURFACE_MODE: u32 = 0x002e_f368;
 /// `ScriptBinding_ctor(self)` / `ScriptObj_ctor(self, slots)` / `ScriptObj_Deactivate(self)`.
 #[cfg(test)]
@@ -83,6 +88,7 @@ const SCRIPT_OBJ_DEACTIVATE: u32 = 0x0028_3440;
 #[cfg(test)]
 const DUMMY_READ_FIELDS: u32 = 0x0027_cbb0;
 /// `InSeq_ChannelGetTrack(channel, index)`: the track object.
+#[cfg(test)]
 const CHANNEL_GET_TRACK: u32 = 0x0027_42c8;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -166,7 +172,7 @@ fn track_value(c: &mut Cpu, track: u32) -> R<u32> {
 /// `out[i] = *track_i->value()` for the first `count` tracks of the sequencer channel `chan`.
 fn read_track_words(c: &mut Cpu, chan: u32, out: u32, count: u32) -> R<()> {
     for i in 0..count {
-        let track = gcall(c, CHANNEL_GET_TRACK, [chan, i])?;
+        let track = ssx3_game_replay::replaycache::call_in_seq_channel_get_track(c, chan, i)?;
         let word = track_value(c, track)?;
         wr32(c, out.wrapping_add(4 * i), word);
     }
@@ -193,7 +199,10 @@ pub fn script_engine_load_bank_async(
     let slot = bank_slot_at(this, bank);
     with_bank_slot(c, slot, |s| s.data_identifier = key as i32);
     let (file, dynamic) = if mem != 0 {
-        (gcall(c, ASYNC_FILE_LOAD_INTO, [name, mem, mem_size])?, 0)
+        (
+            ssx3_game_fe::feasyncfile_3::call_async_file_load_into_a(c, name, mem, mem_size)?,
+            0,
+        )
     } else {
         (gcall(c, ASYNC_FILE_LOAD, [name, flags, mem_size])?, 1)
     };
@@ -233,9 +242,9 @@ pub fn script_engine_unload_bank(c: &mut Cpu, this: u32, index: u32) -> R<()> {
 /// Cancel the async load `file` of `slot`, release its result (read the slot again after the
 /// cancel, as the old bodies do) and count it out.
 fn release_async(c: &mut Cpu, this: u32, slot: u32, file: u32) -> R<()> {
-    gcall(c, ASYNC_FILE_CANCEL, [file])?;
+    ssx3_game_fe::feasyncfile_3::call_async_file_cancel_a(c, file)?;
     let file = read_bank_slot(c, slot, |s| s.async_handle);
-    gcall(c, ASYNC_FILE_GET_RESULT, [file, 0, 0])?;
+    ssx3_game_sys::ea_stream_file::call_get_result(c, file, 0, 0)?;
     pending_down(c, this);
     Ok(())
 }
@@ -305,7 +314,7 @@ pub fn script_engine_on_bank_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> 
     lend(c, BANK_SCRATCH, |c, buf| -> R<()> {
         let out_data = buf.wrapping_add(BANK_OUT_DATA);
         let out_size = buf.wrapping_add(BANK_OUT_SIZE);
-        gcall(c, ASYNC_FILE_GET_RESULT, [file, out_data, out_size])?;
+        ssx3_game_sys::ea_stream_file::call_get_result(c, file, out_data, out_size)?;
         let (data, size) = (rd32(c, out_data), rd32(c, out_size));
         pending_down(c, this);
         if size == 0 {
@@ -332,7 +341,7 @@ pub fn script_engine_on_bank_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> 
 pub fn script_engine_on_filter_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> {
     let (data, size) = lend(c, OUT_WORDS, |c, buf| -> R<(u32, u32)> {
         with_script_engine(c, this, |e| e.filter_table_async_handle = 0);
-        gcall(c, ASYNC_FILE_GET_RESULT, [file, buf, buf.wrapping_add(4)])?;
+        ssx3_game_sys::ea_stream_file::call_get_result(c, file, buf, buf.wrapping_add(4))?;
         Ok((rd32(c, buf), rd32(c, buf.wrapping_add(4))))
     })?;
     pending_down(c, this);
@@ -407,8 +416,8 @@ pub fn script_engine_exit_script_mode(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-    gcall(c, AUDIO_END_SCRIPT_MUSIC, [audio])?;
-    gcall(c, SET_SCRIPT_SURFACE_MODE, [0])?;
+    ssx3_game_sound::bankmanager::call_ssx_audio_system_end_script_music(c, audio)?;
+    ssx3_game_visualfx::renderstateman::call_world_painter_set_script_surface_mode(c, 0)?;
     Ok(())
 }
 
@@ -481,10 +490,10 @@ pub fn script_cam_read_algorithmic_fields(c: &mut Cpu, this: u32, out: u32) -> R
 /// first track's value method points at, `out[1]` what its end method returns (both tracks are
 /// `GetTrack(self, 0)`).
 pub fn script_view_read_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
-    let track = gcall(c, CHANNEL_GET_TRACK, [this, 0])?;
+    let track = ssx3_game_replay::replaycache::call_in_seq_channel_get_track(c, this, 0)?;
     let word = track_value(c, track)?;
     wr32(c, out, word);
-    let track = gcall(c, CHANNEL_GET_TRACK, [this, 0])?;
+    let track = ssx3_game_replay::replaycache::call_in_seq_channel_get_track(c, this, 0)?;
     let end = track_call(c, track, SLOT_END)?;
     wr32(c, out.wrapping_add(4), end);
     Ok(())
@@ -652,7 +661,7 @@ pub fn call_on_bank_loaded(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_on_bank_loaded)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -685,7 +694,7 @@ pub fn call_on_filter_loaded(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_on_filter_loaded)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -701,6 +710,68 @@ pub fn call_on_filter_loaded(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = script_engine_on_filter_loaded(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptEngine_ExitScriptMode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_exit_script_mode(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027bf90;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_exit_script_mode)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_exit_script_mode(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptView_ReadFields called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_view_read_fields(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027c8e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_view_read_fields)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_view_read_fields(c, x0, x1);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

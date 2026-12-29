@@ -22,8 +22,6 @@ type R<T> = Result<T, Unwound>;
 
 const TAG_FIELD_FIND: u32 = 0x003e_b6d8;
 const LIBC_MEMCMP: u32 = 0x0041_5fc8;
-const LIBC_MEMCPY: u32 = 0x0041_605c;
-const LIBC_STRLEN: u32 = 0x0041_6810;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -322,7 +320,7 @@ pub fn tag_field_set_raw(c: &mut Cpu, record: u32, len: u32, temp: u32) -> R<u32
         ssx3_game_sys::string::call_memmove(c, s4, a1, a2)?;
     }
     // 0x3eb510
-    gcall(c, LIBC_MEMCPY, [s4, temp, term_len])?;
+    ssx3_game_lib::memory::call_memcpy_a(c, s4, temp, term_len)?;
     let at = sx(s4.wrapping_add(term_len)) as u32;
     if c.lbu(at) != 0 {
         let divider_byte = c.lbu(divider_ptr(c));
@@ -644,7 +642,7 @@ pub fn tag_field_rename(c: &mut Cpu, record: u32, len: u32, name: u32, value: u3
         }
     }
     // 0x3eba58: strlen(value) and the length delta.
-    let _ = gcall(c, LIBC_STRLEN, [value])?;
+    let _ = ssx3_game_lib::memory::call_strlen_a(c, value)?;
     let value_len = c.g[V0][0] as u32;
     let old_len = s0.wrapping_sub(s1);
     let delta = value_len.wrapping_sub(old_len) as i32;
@@ -1265,7 +1263,7 @@ pub fn call_tag_field_find(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_tag_field_find)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -1302,7 +1300,7 @@ pub fn call_tag_field_set_number(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_tag_field_set_number)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -1367,7 +1365,7 @@ pub fn call_tag_field_set_flags(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_tag_field_set_flags)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -1418,7 +1416,7 @@ pub fn call_tag_field_set_address(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_tag_field_set_address)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }

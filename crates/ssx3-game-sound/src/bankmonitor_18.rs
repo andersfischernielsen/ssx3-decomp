@@ -23,7 +23,7 @@
 //! `deliver_event_here`); no kernel services are used.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -36,15 +36,11 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const PATH_SELECT_PLAYER: u32 = 0x003d_5450;
 const PATH_FIND_MAP: u32 = 0x003d_4bb0;
-const PATH_REMOVE_EVENT: u32 = 0x003d_1ba8;
 const PATH_DEBUG_PRINTF: u32 = 0x003d_1658;
 const PATH_TRACK_FADE_VOLUME: u32 = 0x003d_6318;
 const PATH_TRACK_SET_AUX_SEND_FADE: u32 = 0x003d_6360;
-const PATH_PLAT_STOP_TRACK_SOUND: u32 = 0x002a_f838;
 const PATH_PLAT_GET_TRACK_VOLUME: u32 = 0x002a_f428;
-const PATH_PLAT_SET_VOLUME: u32 = 0x002a_f6c0;
 const EXIT: u32 = 0x0041_1310;
 const FPTODP: u32 = 0x0041_3af8;
 const DPADD: u32 = 0x0041_1f18;
@@ -130,7 +126,7 @@ fn path_ready(c: &mut Cpu) -> R<bool> {
     if rd32(c, PATH_SELECTED_ID) != 0 {
         return Ok(false);
     }
-    Ok(gcall(c, PATH_SELECT_PLAYER, [u32::MAX])? != 0)
+    Ok(crate::path_events::call_select_map(c, u32::MAX)? != 0)
 }
 
 /// Does the player's class/group mask hit the whole 64-bit `mask` in both nibbles?
@@ -155,7 +151,7 @@ pub fn path_stop_all_tracks(c: &mut Cpu, mask: u64) -> R<()> {
         if !player_mask_hits(c, base, mask) {
             continue;
         }
-        if gcall(c, PATH_SELECT_PLAYER, [i])? == 0 {
+        if crate::path_events::call_select_map(c, i)? == 0 {
             continue;
         }
         for j in 0..24u32 {
@@ -168,7 +164,7 @@ pub fn path_stop_all_tracks(c: &mut Cpu, mask: u64) -> R<()> {
             );
             if voice != 0 {
                 let handle = read_track(c, voice, |t| t.handle);
-                gcall(c, PATH_PLAT_STOP_TRACK_SOUND, [handle])?;
+                crate::bankmonitor_16::call_path_plat_stop_track_sound(c, handle)?;
                 with_track(c, voice, |t| t.node = -1);
             }
             if j + 1 < 24 && event_due(c) {
@@ -221,7 +217,7 @@ pub fn path_flush_events(c: &mut Cpu, mask: u64) -> R<()> {
         if !player_mask_hits(c, base, mask) {
             continue;
         }
-        if gcall(c, PATH_SELECT_PLAYER, [i & 0xff])? == 0 {
+        if crate::path_events::call_select_map(c, i & 0xff)? == 0 {
             continue;
         }
         for j in 0..16u32 {
@@ -233,7 +229,7 @@ pub fn path_flush_events(c: &mut Cpu, mask: u64) -> R<()> {
                     .wrapping_add(j.wrapping_mul(4)),
             );
             if event != 0 {
-                gcall(c, PATH_REMOVE_EVENT, [j, 2])?;
+                crate::bankmonitor_10::call_path_remove_event(c, j, 2)?;
             }
             if j + 1 < 16 && event_due(c) {
                 deliver_event_here(c, 0x003d_1a10);
@@ -261,7 +257,7 @@ pub fn path_get_max_branch_ratio(c: &mut Cpu, path_id: u64, scale: u64) -> R<u32
     if rd32(c, PATH_SELECTED_ID) != 0 {
         return Ok(0xffff_ffee);
     }
-    if gcall(c, PATH_SELECT_PLAYER, [u32::MAX])? == 0 {
+    if crate::path_events::call_select_map(c, u32::MAX)? == 0 {
         return Ok(0xffff_ffee);
     }
     let mask_arg = path_id & 0xffff_ffff_ff00_0000u64;
@@ -370,7 +366,7 @@ pub fn path_fade_volume(c: &mut Cpu, mask: u64, target_vol: u64, fade_ms: u64) -
         if !player_mask_hits(c, base, mask) {
             continue;
         }
-        if gcall(c, PATH_SELECT_PLAYER, [i])? == 0 {
+        if crate::path_events::call_select_map(c, i)? == 0 {
             continue;
         }
         for j in 0..24u32 {
@@ -413,7 +409,7 @@ pub fn path_fade_aux_send(c: &mut Cpu, mask: u64, send_target: u64, b: u64) -> R
         if !player_mask_hits(c, base, mask) {
             continue;
         }
-        if gcall(c, PATH_SELECT_PLAYER, [i])? == 0 {
+        if crate::path_events::call_select_map(c, i)? == 0 {
             continue;
         }
         for j in 0..24u32 {
@@ -475,12 +471,16 @@ pub fn path_update_fade_stops(c: &mut Cpu, mask: u32) -> R<()> {
                         if read_track(c, voice, |t| t.level[2]) != 0 {
                             if node_vol >= 0 {
                                 let h = read_track(c, voice, |t| t.handle);
-                                gcall(c, PATH_PLAT_SET_VOLUME, [h, node_vol as u32])?;
+                                crate::bankmonitor_3::call_path_plat_set_volume(
+                                    c,
+                                    h,
+                                    node_vol as u32,
+                                )?;
                             }
                             with_track(c, voice, |t| t.level[2] = 0xff);
                         } else {
                             let h = read_track(c, voice, |t| t.handle);
-                            gcall(c, PATH_PLAT_STOP_TRACK_SOUND, [h])?;
+                            crate::bankmonitor_16::call_path_plat_stop_track_sound(c, h)?;
                             with_track(c, voice, |t| {
                                 t.node = -1;
                                 t.level[2] = 0xff;
@@ -490,7 +490,7 @@ pub fn path_update_fade_stops(c: &mut Cpu, mask: u32) -> R<()> {
                 } else {
                     if node_vol >= 0 {
                         let h = read_track(c, voice, |t| t.handle);
-                        gcall(c, PATH_PLAT_SET_VOLUME, [h, node_vol as u32])?;
+                        crate::bankmonitor_3::call_path_plat_set_volume(c, h, node_vol as u32)?;
                     }
                     with_track(c, voice, |t| t.level[2] = 0xff);
                 }
@@ -534,7 +534,7 @@ pub fn path_track_update_volume_fade(c: &mut Cpu, voice: u32) -> R<()> {
 
     if FpuF32::ONE.le(elapsed) {
         let (handle, node_vol) = read_track(c, voice, |t| (t.handle, t.scale as i32 as u32));
-        gcall(c, PATH_PLAT_SET_VOLUME, [handle, node_vol])?;
+        crate::bankmonitor_3::call_path_plat_set_volume(c, handle, node_vol)?;
         with_track(c, voice, |t| {
             t.scale = -1;
             t.level = [0xff; 3];
@@ -571,7 +571,7 @@ pub fn path_track_update_volume_fade(c: &mut Cpu, voice: u32) -> R<()> {
         let sum = low_f + product;
         let value = sum.to_i32();
         let handle = read_track(c, voice, |t| t.handle);
-        gcall(c, PATH_PLAT_SET_VOLUME, [handle, value as u32])?;
+        crate::bankmonitor_3::call_path_plat_set_volume(c, handle, value as u32)?;
     }
     Ok(())
 }
@@ -651,6 +651,38 @@ fn a_path_track_update_volume_fade(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// PATH_TrackUpdateVolumeFade called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_path_track_update_volume_fade(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003d5a98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_path_track_update_volume_fade)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = path_track_update_volume_fade(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003d_1470, a_path_stop_all_tracks, "PATH_StopAllTracks"),
     (0x003d_1608, a_path_fatal_exit, "PATH_FatalExit"),

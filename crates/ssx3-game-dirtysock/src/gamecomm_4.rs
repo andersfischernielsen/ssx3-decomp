@@ -33,18 +33,12 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const BUDDYMAN_CREATE: u32 = 0x0026_0f80;
-const BUDDY_MAN_IS_CONNECTED: u32 = 0x0026_1460;
-const BUDDY_MAN_RECONNECT: u32 = 0x0026_13c8;
-const LOBBY_MAN_DISCONNECT: u32 = 0x0025_b800;
 const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
 const C_GAME_COMM_SET_STATE: u32 = 0x0025_7038;
-const C_GAME_COMM_SEND_QUIT: u32 = 0x0025_8bc8;
-const C_GAME_COMM_ON_RACE_END: u32 = 0x0025_8a48;
 const C_GAME_COMM_SEND_PACKET: u32 = 0x0025_7e98;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_COPY_PROFILE: u32 = 0x0014_e9c0;
 const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-const STRLEN: u32 = 0x0041_6810;
 const UI_STATE_MGR_FIND_STATE: u32 = 0x0039_f9d8;
 
 // --- Guest data, tables and offsets. -----------------------------------------------------------
@@ -166,12 +160,12 @@ pub fn c_game_comm_on_race_start(c: &mut Cpu, this: u32) -> R<()> {
             gcall(c, BUDDYMAN_CREATE, [this])?;
         }
         let buddy = rd32(c, gp_off(c, GP_BUDDY_MAN));
-        gcall(c, BUDDY_MAN_IS_CONNECTED, [buddy])?;
+        crate::tagsunk_3::call_buddy_man_is_connected(c, buddy)?;
         let connected = c.g[V0][0] != 0;
         let v0 = rd32(c, gp_off(c, GP_BUDDY_MAN));
         if !connected {
             let buddy = rd32(c, gp_off(c, GP_BUDDY_MAN));
-            gcall(c, BUDDY_MAN_RECONNECT, [buddy])?;
+            crate::tagsunk_3::call_buddy_man_reconnect(c, buddy)?;
         }
         let v0 = if connected {
             v0
@@ -180,7 +174,7 @@ pub fn c_game_comm_on_race_start(c: &mut Cpu, this: u32) -> R<()> {
         };
         if v0 == 0 {
             let lobby = rd32(c, gp_below(c, GP_LOBBY_MAN));
-            gcall(c, LOBBY_MAN_DISCONNECT, [lobby])?;
+            crate::tagsunk::call_lobby_man_disconnect(c, lobby)?;
         }
         let buddy = rd32(c, gp_off(c, GP_BUDDY_MAN));
         if buddy != 0 {
@@ -242,12 +236,12 @@ pub fn c_game_comm_quit_race(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, BUDDYMAN_CREATE, [this])?;
     }
     let buddy = rd32(c, gp_off(c, GP_BUDDY_MAN));
-    gcall(c, BUDDY_MAN_IS_CONNECTED, [buddy])?;
+    crate::tagsunk_3::call_buddy_man_is_connected(c, buddy)?;
     let connected = c.g[V0][0] != 0;
     let v0 = rd32(c, gp_off(c, GP_BUDDY_MAN));
     if !connected {
         let buddy = rd32(c, gp_off(c, GP_BUDDY_MAN));
-        gcall(c, BUDDY_MAN_RECONNECT, [buddy])?;
+        crate::tagsunk_3::call_buddy_man_reconnect(c, buddy)?;
     }
     let v0 = if connected {
         v0
@@ -256,14 +250,14 @@ pub fn c_game_comm_quit_race(c: &mut Cpu, this: u32) -> R<()> {
     };
     if v0 == 0 {
         let lobby = rd32(c, gp_below(c, GP_LOBBY_MAN));
-        gcall(c, LOBBY_MAN_DISCONNECT, [lobby])?;
+        crate::tagsunk::call_lobby_man_disconnect(c, lobby)?;
     }
     let buddy = rd32(c, gp_off(c, GP_BUDDY_MAN));
     if buddy != 0 {
         gcall(c, BUDDY_MAN_SET_PRESENCE, [buddy, 1, 0, 0, 0, 0])?;
     }
-    gcall(c, C_GAME_COMM_SEND_QUIT, [this])?;
-    gcall(c, C_GAME_COMM_ON_RACE_END, [this])?;
+    call_c_game_comm_send_quit(c, this)?;
+    call_c_game_comm_on_race_end(c, this)?;
     let app = rd32(c, gp_below(c, GP_APP));
     let be = rd32(c, app.wrapping_add(APP_BE));
     let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [be, 7])?;
@@ -288,7 +282,7 @@ pub fn c_game_comm_send_quit(c: &mut Cpu, this: u32) -> R<()> {
     if rd32(c, this.wrapping_add(C_ERROR)) == 0 {
         lend(c, 0x20, |c, record| {
             c.sb(record, 5);
-            gcall(c, C_GAME_COMM_SEND_PACKET, [this, 3, record, 0xc])
+            crate::gamecomm_3::call_c_game_comm_send_packet(c, this, 3, record, 0xc)
         })?;
     }
     Ok(())
@@ -308,7 +302,7 @@ pub fn c_game_comm_send_resync(c: &mut Cpu, this: u32) -> R<()> {
         );
         lend(c, 0x20, |c, record| {
             c.sb(record, 2);
-            gcall(c, C_GAME_COMM_SEND_PACKET, [this, 3, record, 0xc])
+            crate::gamecomm_3::call_c_game_comm_send_packet(c, this, 3, record, 0xc)
         })?;
     }
     Ok(())
@@ -320,7 +314,7 @@ pub fn c_game_comm_send_resync(c: &mut Cpu, this: u32) -> R<()> {
 /// disconnected, send a type-1 packet carrying `text` with length `strlen(text) + 1`.
 pub fn c_game_comm_send_string(c: &mut Cpu, this: u32, text: u32) -> R<()> {
     if rd32(c, this.wrapping_add(C_ERROR)) == 0 && rd32(c, this) != 0 {
-        let len = gcall(c, STRLEN, [text])?;
+        let len = ssx3_game_lib::memory::call_strlen_a(c, text)?;
         gcall(
             c,
             C_GAME_COMM_SEND_PACKET,
@@ -372,7 +366,7 @@ pub fn c_game_comm_send_sync_check(c: &mut Cpu, this: u32, frame: u32, value: u3
             c.sw(record.wrapping_add(4), frame as u64);
             c.sw(record.wrapping_add(8), value as u64);
             c.sb(record, 4);
-            gcall(c, C_GAME_COMM_SEND_PACKET, [this, 3, record, 0xc])
+            crate::gamecomm_3::call_c_game_comm_send_packet(c, this, 3, record, 0xc)
         })?;
         wr32(c, this.wrapping_add(C_CHECKSUM_SENT), 1);
         rd32(c, this.wrapping_add(C_AI_TICK))
@@ -630,6 +624,201 @@ fn a_c_game_comm_send_sync_check(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cGameComm_OnRaceStart called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_game_comm_on_race_start(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00258988;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_game_comm_on_race_start)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_game_comm_on_race_start(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cGameComm_OnRaceEnd called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_game_comm_on_race_end(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00258a48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_game_comm_on_race_end)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_game_comm_on_race_end(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cGameComm_QuitRace called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_game_comm_quit_race(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00258ae0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_game_comm_quit_race)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_game_comm_quit_race(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cGameComm_SendQuit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_game_comm_send_quit(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00258bc8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_game_comm_send_quit)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_game_comm_send_quit(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cGameComm_UpdateWaitPopup called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_game_comm_update_wait_popup(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00258cb0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_game_comm_update_wait_popup)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_game_comm_update_wait_popup(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cGameComm_SendSyncCheck called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_game_comm_send_sync_check(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00258f20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_c_game_comm_send_sync_check)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_game_comm_send_sync_check(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0025_8988,

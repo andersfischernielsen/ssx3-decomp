@@ -43,8 +43,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const ANIM_GET_LAYER_SEQUENCE: u32 = 0x0031_1b20;
-const ANIM_IS_LAYER_FINISHED: u32 = 0x0031_2ae8;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Math_Atan(x in f12)`: the angle in `f0`.
 const MATH_ATAN: u32 = 0x0031_c228;
@@ -259,7 +257,7 @@ fn start_phase(c: &mut Cpu, this: u32, anim: u32, phase: u32) -> R<()> {
     play_anim(c, this, anim)?;
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
-    let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [model, 2])?;
+    let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, model, 2)?;
     with_sequence(c, seq, |q| q.time_scale = FpuF32::ONE.to_f32());
     with_uber_grind_control(c, this, |u| u.grind_state = phase as i32);
     Ok(())
@@ -269,7 +267,10 @@ fn start_phase(c: &mut Cpu, this: u32, anim: u32, phase: u32) -> R<()> {
 fn layer_finished(c: &mut Cpu, this: u32) -> R<bool> {
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
-    Ok(gcall(c, ANIM_IS_LAYER_FINISHED, [model, 2])? != 0)
+    Ok(
+        ssx3_game_animation::anim_pose::call_anim_controller_is_layer_anim_finished(c, model, 2)?
+            != 0,
+    )
 }
 
 /// Phase 0: aim the pose at zero and, once the entry animation is finished, start the holding
@@ -355,7 +356,7 @@ fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
     if entry == 0x15 && !layer_finished(c, this)? {
         let rider = rd32(c, this + UBER_RIDER);
         let model = model_of(c, rider);
-        let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [model, 2])?;
+        let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, model, 2)?;
         let flags = seq + SEQ_FLAGS;
         if c.peek_at(&[flags], |c| {
             crate::handplantcontrol_6::call_flags64_test(c, flags, 0)
@@ -374,7 +375,7 @@ fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
             [handler + RAILSLIDE_CONTROL, 0],
         )?;
         let rider = rd32(c, this + UBER_RIDER);
-        gcall(c, RIDER_SET_SUB_STATE, [rider, 7])?;
+        crate::rider_main_state::call_rider_set_sub_state(c, rider, 7)?;
     } else {
         let rider = rd32(c, this + UBER_RIDER);
         gcall(c, RIDER_RESET_GRIND_ORIENTATION, [rider, 0])?;
@@ -543,7 +544,7 @@ pub fn call_rider_spin_sub_get_spin_hud_blend(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_spin_sub_get_spin_hud_blend)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

@@ -164,8 +164,6 @@ mod game {
         pub(super) table: Table,
         /// Per function: `None` without a slot, else the port in it (0: none yet).
         slots: Box<[Option<AtomicUsize>]>,
-        /// Per slot: the first port put in it (the installed one; 0: none yet).
-        own: Box<[AtomicUsize]>,
     }
 
     pub(super) fn game() -> &'static Game {
@@ -187,39 +185,24 @@ mod game {
                 });
                 slots.push(slot.then(|| AtomicUsize::new(0)));
             }
-            let own = slots.iter().map(|_| AtomicUsize::new(0)).collect();
             Game {
                 table: Table::new(Box::leak(entries.into_boxed_slice())),
                 slots: slots.into_boxed_slice(),
-                own,
             }
         })
     }
 
     impl Game {
         /// The slot of the function that starts at `addr`.
-        fn slot(&self, addr: u32) -> Option<&AtomicUsize> {
-            self.cells(addr).map(|(s, _)| s)
-        }
-
-        /// The slot of the function that starts at `addr` and its first port.
-        pub(super) fn cells(&self, addr: u32) -> Option<(&AtomicUsize, &AtomicUsize)> {
+        pub(super) fn slot(&self, addr: u32) -> Option<&AtomicUsize> {
             let i = self.table.index(addr)?;
             (self.table.funcs[i].start == addr).then_some(())?;
-            Some((self.slots[i].as_ref()?, &self.own[i]))
+            self.slots[i].as_ref()
         }
 
         pub(super) fn set(&self, addr: u32, port: GuestFn) -> bool {
-            self.cells(addr)
-                .map(|(s, own)| {
-                    let _ = own.compare_exchange(
-                        0,
-                        port as usize,
-                        Ordering::Relaxed,
-                        Ordering::Relaxed,
-                    );
-                    s.store(port as usize, Ordering::Relaxed)
-                })
+            self.slot(addr)
+                .map(|s| s.store(port as usize, Ordering::Relaxed))
                 .is_some()
         }
 
@@ -267,17 +250,18 @@ pub fn game_functions() -> &'static [FnEntry] {
 #[derive(Clone, Copy)]
 pub struct PortSlot {
     slot: &'static AtomicUsize,
-    own: &'static AtomicUsize,
     start: u32,
 }
 
 impl PortSlot {
-    /// The slot holds something other than the first port put in it, the registered function
-    /// table is not the game's (a fixture's own table), or direct calls are off (`SSX3_DIRECT=0`:
-    /// every direct caller goes through the slot, to compare or bisect).
+    /// The slot holds something other than `mine`, the adapter the direct caller would run (a
+    /// fake, a plugin, or another copy of the same crate: a crate's own tests link the library
+    /// copy that installed the slots beside the test build), the registered function table is not
+    /// the game's (a fixture's own table), or direct calls are off (`SSX3_DIRECT=0`: every direct
+    /// caller goes through the slot, to compare or bisect).
     #[inline]
-    pub fn rehooked(self) -> bool {
-        self.slot.load(Ordering::Relaxed) != self.own.load(Ordering::Relaxed)
+    pub fn rehooked(self, mine: GuestFn) -> bool {
+        self.slot.load(Ordering::Relaxed) != mine as usize
             || !GAME_TABLE.load(Ordering::Relaxed)
             || !direct_calls(self.start)
     }
@@ -306,11 +290,9 @@ fn direct_calls(start: u32) -> bool {
 
 /// [`PortSlot`] of the function that starts at `addr`, if it has a slot.
 pub fn port_slot(addr: u32) -> Option<PortSlot> {
-    game::game().cells(addr).map(|(slot, own)| PortSlot {
-        slot,
-        own,
-        start: addr,
-    })
+    game::game()
+        .slot(addr)
+        .map(|slot| PortSlot { slot, start: addr })
 }
 
 /// Put `port` in the slot of the game function at `addr`. False when no function with a slot

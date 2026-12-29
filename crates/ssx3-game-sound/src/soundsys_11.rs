@@ -46,19 +46,14 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_GET_TRACK_INFO: u32 = 0x0014_4bc0;
 const IS_RACE_TYPE4: u32 = 0x002a_4290;
-const GET_GAME_MODULE: u32 = 0x0028_b1c8;
-const GET_RACE_MAN: u32 = 0x0028_b1d8;
 const FIND_RIDER: u32 = 0x0028_5d98;
-const IS_TRACKED_PLAYING: u32 = 0x0029_5028;
 const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const GET_CHANNEL_GAIN: u32 = 0x0028_7968;
 const PLAY_PUSHED: u32 = 0x0029_06b8;
 const TRACK_SOUND: u32 = 0x0029_5628;
-const RIDER_SAY_207D: u32 = 0x002a_0560;
 const SET_RADIUS_VANISH: u32 = 0x002a_9988;
 const IS_CLOSER_SECOND_VIEW: u32 = 0x0028_8940;
 const MEMSET: u32 = 0x0041_6210;
@@ -275,14 +270,14 @@ pub fn ssx_audio_system_on_race_position_change(
     limit: u64,
     position: u64,
 ) -> R<()> {
-    let be = gcall(c, BE_GET_INSTANCE, [])?;
+    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     gcall(c, BE_GET_INTERFACE, [be, 0])?;
 
     if c.bus.read8(AUDIO_RACE_TYPE_CHECK) != 0 && gcall(c, IS_RACE_TYPE4, [sys])? == 0 {
         return Ok(());
     }
-    let module = gcall(c, GET_GAME_MODULE, [])?;
-    if c.read_object::<GameModule, _>(module as u32, |g| g.current_state_id) != 4 {
+    let module = crate::audio_update::call_get_game_module(c)?;
+    if c.read_object::<GameModule, _>(module, |g| g.current_state_id) != 4 {
         return Ok(());
     }
 
@@ -295,10 +290,10 @@ pub fn ssx_audio_system_on_race_position_change(
         }
     }
 
-    let race_man = gcall(c, GET_RACE_MAN, [])?;
-    let count_a = c.read_object::<Ai, _>(race_man as u32, |a| a.players_allocated) as u32;
-    let race_man = gcall(c, GET_RACE_MAN, [])?;
-    let count_b = c.read_object::<Ai, _>(race_man as u32, |a| a.computers_allocated) as u32;
+    let race_man = crate::audio_update::call_get_race_man(c)?;
+    let count_a = c.read_object::<Ai, _>(race_man, |a| a.players_allocated) as u32;
+    let race_man = crate::audio_update::call_get_race_man(c)?;
+    let count_b = c.read_object::<Ai, _>(race_man, |a| a.computers_allocated) as u32;
     let total = sx(count_a.wrapping_add(count_b)) as i64;
     if total < 2 {
         return Ok(());
@@ -306,7 +301,7 @@ pub fn ssx_audio_system_on_race_position_change(
 
     let ahead = (position as i64) < (limit as i64);
     if position == 0
-        && gcall(c, IS_TRACKED_PLAYING, [sys, 1, 0])? == 0
+        && crate::soundsys_9::call_ssx_audio_system_is_tracked_sound_playing(c, sys, 1, 0)? == 0
         && gcall(c, IS_REPLAY_PLAYING, [sys])? == 0
     {
         let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
@@ -325,10 +320,20 @@ pub fn ssx_audio_system_on_race_position_change(
 
     if ahead {
         if passed != 0 {
-            gcall(c, RIDER_SAY_207D, [sys, rider as u32, passed as u32])?;
+            crate::soundsys_13::call_ssx_audio_system_rider_say_207d(
+                c,
+                sys,
+                rider as u32,
+                passed as u32,
+            )?;
         }
     } else if passer != 0 {
-        gcall(c, RIDER_SAY_207D, [sys, passer as u32, rider as u32])?;
+        crate::soundsys_13::call_ssx_audio_system_rider_say_207d(
+            c,
+            sys,
+            passer as u32,
+            rider as u32,
+        )?;
     }
     Ok(())
 }
@@ -341,7 +346,7 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
         return Ok(());
     }
     if sound == 0x66 {
-        let be = gcall(c, BE_GET_INSTANCE, [])?;
+        let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
         let iface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
         let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
         if rd(c, track) == 0 {
@@ -351,7 +356,7 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
     if read_audio(c, sys, |a| a.loading_loop_handle) >= 0 {
         return Ok(());
     }
-    if gcall(c, IS_TRACKED_PLAYING, [sys, obj, 0])? != 0 {
+    if crate::soundsys_9::call_ssx_audio_system_is_tracked_sound_playing(c, sys, obj, 0)? != 0 {
         return Ok(());
     }
 

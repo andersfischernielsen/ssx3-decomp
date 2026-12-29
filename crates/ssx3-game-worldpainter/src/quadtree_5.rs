@@ -18,7 +18,7 @@
 //! `f13`, are set to the tuned tail's constants before the copy calls. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -29,8 +29,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions, data and constants. ------------------------------------------------------
 
-/// `EA_MemCopy` (0x003e6574), still called through the function table.
-const EA_MEM_COPY: u32 = 0x003e_6574;
 /// The row loop's back-edge head (`l_2c2fa0`).
 const LOOP_HEAD: u32 = 0x002c_2fa0;
 /// `SurfPropCache` row stride and curve offset.
@@ -901,7 +899,7 @@ pub fn surf_prop_cache_init_defaults(c: &mut Cpu, this: u32) -> R<()> {
         let dst = this.wrapping_add(CURVE + ROW_SIZE * row);
         // `EA_MemCopy` writes the row's curve through `dst`.
         let _ = c.lend_span(dst, CURVE_BYTES, |c| {
-            gcall(c, EA_MEM_COPY, [dst, src, CURVE_BYTES])
+            ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, CURVE_BYTES)
         })?;
     }
     Ok(())

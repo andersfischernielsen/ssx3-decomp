@@ -55,6 +55,26 @@ def signatures():
     return out
 
 
+WRAPPER = re.compile(r"\bpub fn call_\w+\(\s*c: &mut Cpu\b")
+
+
+def wrapper_spans(src):
+    """The spans of the `call_*` wrappers already in `src`."""
+    out = []
+    for m in WRAPPER.finditer(src):
+        i = src.find("{", src.find("->", m.end()))
+        depth = 0
+        for j in range(i, len(src)):
+            if src[j] == "{":
+                depth += 1
+            elif src[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    out.append((m.start(), j + 1))
+                    break
+    return out
+
+
 def adapter_body(src, name, macros):
     """`fn_body` of an adapter, written out or built by a macro call (`tools/rust_macros.py`)."""
     return fn_body(src, name) or fn_body(expand(src, macros), name)
@@ -134,7 +154,7 @@ def split_args(text, i):
     return None, None
 
 
-def wrapper(name, title, at, ints, body, base):
+def wrapper(name, title, at, ints, body, base, adapter):
     pre = "crate" if base else "ssx3_game_base"
     params = "".join(f", x{i}: u32" for i, k in enumerate(ints) if k != "-")
     lanes = ", ".join(
@@ -163,7 +183,7 @@ def wrapper(name, title, at, ints, body, base):
 pub fn {name}(c: &mut Cpu{params}) -> Result<u32, {pre}::call::Unwound> {{
     const AT: u32 = {at:#010x};
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT.get_or_init(|| {pre}::ports::slot(AT)).rehooked() {{
+    if SLOT.get_or_init(|| {pre}::ports::slot(AT)).rehooked({adapter}) {{
         return {pre}::call::gcall(c, AT, [{fallback}]);
     }}
     let _call = {pre}::ports::Direct::enter(AT, [{lanes}]);
@@ -212,8 +232,9 @@ def main():
         if only and crate not in only:
             continue
         s = src[p]
-        tests = test_spans(s)
-        consts = {k: int(v.replace("_", ""), 16) for k, v in CONST.findall(s)}
+        # Test modules and the wrappers written before (their slot fallback is a `gcall` too).
+        tests = test_spans(s) + wrapper_spans(s)
+        consts = {k: int(v.replace("_", ""), 16) for k, v in CONST.findall(s) if k != "AT"}
         my_deps = deps(crate)
         for m in GCALL.finditer(s):
             if in_spans(m.start(), tests):
@@ -280,7 +301,7 @@ def main():
                 if re.search(r"\bfn " + names[start] + r"\b", out):
                     continue
                 body = adapter_body(out, adapter, macros[Path(p).relative_to(ROOT).parts[1]])
-                adds.append(wrapper(names[start], title, start, sig[start], body[1], base))
+                adds.append(wrapper(names[start], title, start, sig[start], body[1], base, adapter))
             at = TABLE.search(out).start()
             out = out[:at] + "".join(adds).lstrip("\n") + "\n" + out[at:]
         Path(p).write_text(out)

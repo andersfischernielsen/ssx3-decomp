@@ -37,8 +37,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `PS2GraphicsMan_UpdateViewMatrices(self)` (0x0037_d968).
-const UPDATE_VIEW_MATRICES: u32 = 0x0037_d968;
 /// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x0038_f460).
 const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
 /// `SprStream_EndBlockAligned(stream, end, 4)` (0x0038_f668).
@@ -273,7 +271,7 @@ pub fn ps2_graphics_man_draw_emitter(c: &mut Cpu, gm: u32, emitter: u32) -> R<u3
     let valid = rd32(c, gm.wrapping_add(GM_MATRICES_VALID));
     wr32(c, gm.wrapping_add(GM_CURSOR), next);
     if valid == 0 {
-        gcall(c, UPDATE_VIEW_MATRICES, [gm])?;
+        crate::particle_4::call_ps2_graphics_man_update_view_matrices(c, gm)?;
     }
 
     let ring = rd32(c, gm.wrapping_add(GM_RING));
@@ -320,7 +318,7 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
     let wc = rd32(c, top.wrapping_add(RS_W3)) & 0xc000_0000;
     wr32(c, top.wrapping_add(RS_W3), wc);
     if c.lw(gm.wrapping_add(GM_MATRICES_VALID)) == 0 {
-        gcall(c, UPDATE_VIEW_MATRICES, [gm])?;
+        crate::particle_4::call_ps2_graphics_man_update_view_matrices(c, gm)?;
     }
 
     // 'b_380844: step and batch count.

@@ -41,6 +41,12 @@
 //! `DataInstanceMan_AddBigEntries`, which are lent guest memory, `scratch::lend`), and the scratch
 //! values the old bodies left in registers (`v0` of the void functions, `v1`, `s*`).
 
+#[cfg(test)]
+const QUEUE_CTOR: u32 = 0x0028_3c30;
+#[cfg(test)]
+const QUEUE_CLEAR: u32 = 0x0028_3c20;
+#[cfg(test)]
+const LIST_PREPARE: u32 = 0x0027_6270;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
@@ -63,8 +69,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-const QUEUE_CTOR: u32 = 0x0028_3c30;
-const QUEUE_CLEAR: u32 = 0x0028_3c20;
 const QUEUE_IS_FULL: u32 = 0x0028_3c58;
 const QUEUE_PUSH: u32 = 0x0028_3c80;
 const QUEUE_COUNT: u32 = 0x0028_3d28;
@@ -77,8 +81,10 @@ const ENGINE_IS_PROCESS_FINISHED: u32 = 0x0028_2838;
 const MOVIE_START: u32 = 0x0028_39a8;
 const MOVIE_GET_ID: u32 = 0x0028_3bb8;
 const LIST_START_TRANSITION: u32 = 0x0027_7980;
+#[cfg(test)]
 const LIST_TRY_ADVANCE: u32 = 0x0027_7800;
 const LIST_NEXT_ENTRY: u32 = 0x0027_7838;
+#[cfg(test)]
 const LIST_SET_PAUSED: u32 = 0x0027_7c08;
 const LIST_START: u32 = 0x0027_6388;
 const LIST_PREPARE_ENTRY: u32 = 0x0027_7450;
@@ -86,6 +92,7 @@ const LIST_CHECK_NEXT_READY: u32 = 0x0027_76e0;
 const LIST_POLL_LOADING: u32 = 0x0027_7778;
 const LIST_IS_MOVIE_ENTRY: u32 = 0x0027_7dd8;
 const LIST_IS_PLAYING_SCRIPT: u32 = 0x0027_71c8;
+#[cfg(test)]
 const LIST_STOP: u32 = 0x0027_6868;
 const SCRIPT_DATA_GET_INFO: u32 = 0x0027_c070;
 const IN_SEQ_REMAINING_STEPS: u32 = 0x0027_4d08;
@@ -178,6 +185,7 @@ const MESSAGE_TARGET: u32 = 0x004a_34a8;
 const QUEUE_IS_EMPTY: u32 = 0x0028_3da0;
 const QUEUE_POP: u32 = 0x0028_3dc0;
 const ENGINE_KILL_PROCESS: u32 = 0x0028_2540;
+#[cfg(test)]
 const LIST_GET_MOVIE_INFO: u32 = 0x0027_7de8;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const MOVIE_STOP: u32 = 0x0028_3818;
@@ -219,7 +227,9 @@ const OBJECT_DTOR: u32 = 0x0028_3228;
 const INSTANCE_DTOR: u32 = 0x0027_58c0;
 const MOVIE_DTOR: u32 = 0x0028_37c8;
 const SCRIPT_DB_DTOR: u32 = 0x0028_1ed8;
+#[cfg(test)]
 const UNLOAD_MASTER: u32 = 0x0027_8308;
+#[cfg(test)]
 const LIST_POP_ENTRIES: u32 = 0x0027_7598;
 
 // --- List 2: guest data. -------------------------------------------------------------------------
@@ -477,8 +487,8 @@ pub fn data_instance_man_alloc_info(c: &mut Cpu, this: u32) -> u32 {
 /// no pending entry (-1), the cut-scene handler flag set, everything else 0; `this`.
 pub fn script_list_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
-    gcall(c, QUEUE_CTOR, [queue])?;
-    gcall(c, QUEUE_CLEAR, [queue])?;
+    crate::videngine::call_queue_ctor(c, queue)?;
+    crate::videngine::call_queue_clear(c, queue)?;
     wr32(c, this + NL_NEXT_PENDING, 0xffff_ffff);
     wr32(c, this + NL_IS_CUT_SCENE_HANDLER, 1);
     for off in NL_CLEARED {
@@ -491,7 +501,7 @@ pub fn script_list_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// (`ScriptList_Stop(this, 1)`), the engine word cleared, the object deleted when bit 0 of
 /// `flags` is set (`a1` is still 1 for the delete).
 pub fn script_list_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, LIST_STOP, [this, 1])?;
+    call_script_list_stop(c, this, 1, 0, 0)?;
     wr32(c, this + NL_ENGINE, 0);
     if flags & 1 != 0 {
         gcall(c, OPERATOR_DELETE, [this, 1])?;
@@ -529,10 +539,10 @@ pub fn script_list_add(c: &mut Cpu, this: u32, category: u32, control: u32) -> R
         let pending = gcall(c, LIST_PREPARE_ENTRY, [this, count.wrapping_sub(1), 0])?;
         wr32(c, this + NL_NEXT_PENDING, pending);
         if rd32(c, this + NL_STATE) == STATE_PLAYING {
-            let head = gcall(c, QUEUE_AT, [queue, 0, 0])?;
+            let head = crate::videngine::call_queue_at(c, queue, 0)?;
             let handle = rd32(c, head + ENTRY_HANDLE);
             let engine = rd32(c, this + NL_ENGINE);
-            let proc = gcall(c, ENGINE_GET_PROCESS_IN_SEQ, [engine, handle])?;
+            let proc = crate::bxscriptengine::call_get_process_in_seq(c, engine, handle)?;
             if play_state(c, proc) == PROC_ENDING {
                 gcall(c, LIST_CHECK_NEXT_READY, [this, handle, 0])?;
             }
@@ -547,9 +557,9 @@ pub fn script_list_get_entry_type(c: &mut Cpu, this: u32, i: u32) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
     let count = gcall(c, QUEUE_COUNT, [queue, i])? as i32;
     if (i as i32) < count {
-        let entry = gcall(c, QUEUE_AT, [queue, i])?;
+        let entry = crate::videngine::call_queue_at(c, queue, i)?;
         if (rd32(c, entry) as i32) < SCRIPT_CATEGORY_NUM {
-            let entry = gcall(c, QUEUE_AT, [queue, i])?;
+            let entry = crate::videngine::call_queue_at(c, queue, i)?;
             return Ok(rd32(c, entry));
         }
     }
@@ -563,7 +573,7 @@ pub fn script_list_get_state(c: &mut Cpu, this: u32) -> R<u32> {
     if state != STATE_LOADING {
         return Ok(state);
     }
-    gcall(c, LIST_POLL_LOADING, [this])?;
+    call_script_list_poll_loading(c, this, 0, 0)?;
     Ok(rd32(c, this + NL_STATE))
 }
 
@@ -588,7 +598,7 @@ pub fn script_list_update(c: &mut Cpu, this: u32) -> R<()> {
     let mut a1 = 0u32;
     let state = rd32(c, this + NL_STATE);
     if state == STATE_LOADING {
-        gcall(c, LIST_POLL_LOADING, [this])?;
+        call_script_list_poll_loading(c, this, 0, 0)?;
         return Ok(());
     }
     if state == STATE_READY {
@@ -606,14 +616,14 @@ pub fn script_list_update(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if rd32(c, this + NL_IN_TRANSITION) != 0 {
-        let item = gcall(c, QUEUE_AT, [queue, 0])?;
+        let item = crate::videngine::call_queue_at(c, queue, 0)?;
         a1 = 0;
         let app = rd32(c, SSX_APP);
         let game = rd32(c, app + APP_GAME);
-        let manager = gcall(c, GET_TRANSITION_MAN, [game, 0])?;
+        let manager = ssx3_game_main::gameload::call_game_module_get_transition_man(c, game, 0)?;
         if countdown60(c, this + NL_WAIT_FRAMES) == Some(0) {
             if rd32(c, this + NL_START_TRANSITION) == 0 {
-                gcall(c, LIST_TRY_ADVANCE, [this, a1])?;
+                call_script_list_try_advance(c, this, a1, 0, 0)?;
                 return Ok(());
             }
             let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, item])?;
@@ -624,7 +634,7 @@ pub fn script_list_update(c: &mut Cpu, this: u32) -> R<()> {
             } else {
                 let handle = rd32(c, item + ENTRY_HANDLE);
                 a1 = handle;
-                gcall(c, ENGINE_RESUME_PROCESS, [engine, handle])?;
+                crate::bxscriptengine::call_resume_process(c, engine, handle)?;
             }
         }
         if rd32(c, manager + TM_PLAYING) == 0 && rd32(c, this + NL_WAIT_FRAMES) == 0 {
@@ -636,19 +646,19 @@ pub fn script_list_update(c: &mut Cpu, this: u32) -> R<()> {
         // Paused: move on once the pending entry is ready (a movie when it has a handle, a
         // script when its process is in state 2).
         let pending = rd32(c, this + NL_NEXT_PENDING);
-        let entry = gcall(c, QUEUE_AT, [queue, pending])?;
+        let entry = crate::videngine::call_queue_at(c, queue, pending)?;
         let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry])?;
         let ready = if movie != 0 {
             (rd32(c, entry + ENTRY_HANDLE) as i32) >= 0
         } else {
             let pending = rd32(c, this + NL_NEXT_PENDING);
-            let entry = gcall(c, QUEUE_AT, [queue, pending])?;
+            let entry = crate::videngine::call_queue_at(c, queue, pending)?;
             let handle = rd32(c, entry + ENTRY_HANDLE);
             let engine = rd32(c, this + NL_ENGINE);
-            gcall(c, ENGINE_GET_PROCESS_STATE, [engine, handle])? == 2
+            crate::bxscriptengine::call_get_process_state(c, engine, handle)? == 2
         };
         if ready {
-            gcall(c, LIST_SET_PAUSED, [this, 0, 1])?;
+            call_script_list_set_paused(c, this, 0, 1, 0)?;
             gcall(c, LIST_NEXT_ENTRY, [this, 0, 1])?;
         }
         return Ok(());
@@ -658,18 +668,19 @@ pub fn script_list_update(c: &mut Cpu, this: u32) -> R<()> {
         if rd32(c, this + NL_IN_TRANSITION) != 0 {
             let app = rd32(c, SSX_APP);
             let game = rd32(c, app + APP_GAME);
-            let manager = gcall(c, GET_TRANSITION_MAN, [game, 0])?;
-            gcall(c, TRANSITION_STOP, [manager])?;
+            let manager =
+                ssx3_game_main::gameload::call_game_module_get_transition_man(c, game, 0)?;
+            ssx3_game_visualfx::angerfx_2::call_transition_stop(c, manager)?;
             a1 = 0;
             wr32(c, this + NL_START_TRANSITION, 0);
             wr32(c, this + NL_IN_TRANSITION, 0);
             wr32(c, this + NL_WAIT_FRAMES, 0);
         }
-        gcall(c, LIST_TRY_ADVANCE, [this, a1])?;
+        call_script_list_try_advance(c, this, a1, 0, 0)?;
         return Ok(());
     }
     // The head: advance once its script finished or its movie has an id.
-    let item = gcall(c, QUEUE_AT, [queue, 0])?;
+    let item = crate::videngine::call_queue_at(c, queue, 0)?;
     let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, item])?;
     a1 = item;
     let engine = rd32(c, this + NL_ENGINE);
@@ -682,17 +693,17 @@ pub fn script_list_update(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         let handle = rd32(c, item + ENTRY_HANDLE);
         a1 = handle;
-        if gcall(c, ENGINE_GET_PROCESS_STATE, [engine, handle])? == 2 {
+        if crate::bxscriptengine::call_get_process_state(c, engine, handle)? == 2 {
             advance = true;
         } else {
             let handle = rd32(c, item + ENTRY_HANDLE);
-            if gcall(c, ENGINE_IS_PROCESS_FINISHED, [engine, handle])? != 0 {
+            if crate::bxscriptengine::call_is_process_finished(c, engine, handle)? != 0 {
                 advance = true;
             }
         }
     }
     if advance {
-        gcall(c, LIST_TRY_ADVANCE, [this, a1])?;
+        call_script_list_try_advance(c, this, a1, 0, 0)?;
     }
     Ok(())
 }
@@ -705,7 +716,7 @@ pub fn script_list_can_skip(c: &mut Cpu, this: u32) -> R<u32> {
     if rd32(c, this + NL_STATE) != STATE_PLAYING {
         return Ok(0);
     }
-    let head = gcall(c, QUEUE_AT, [this.wrapping_add(NL_QUEUE), 0])?;
+    let head = crate::videngine::call_queue_at(c, this.wrapping_add(NL_QUEUE), 0)?;
     if rd32(c, head + ENTRY_CONTROL) & 1 == 0 {
         return Ok(0);
     }
@@ -718,7 +729,7 @@ pub fn script_list_is_current_skippable(c: &mut Cpu, this: u32) -> R<u32> {
     if rd32(c, this + NL_STATE) != STATE_PLAYING {
         return Ok(1);
     }
-    let head = gcall(c, QUEUE_AT, [this.wrapping_add(NL_QUEUE), 0])?;
+    let head = crate::videngine::call_queue_at(c, this.wrapping_add(NL_QUEUE), 0)?;
     let control = rd32(c, head + ENTRY_CONTROL) as i32;
     Ok(((control >> 2) & 1) as u32)
 }
@@ -730,13 +741,13 @@ pub fn scriptlist_is_playing_script(c: &mut Cpu, this: u32, proc: u32) -> R<u32>
     if rd32(c, this + NL_STATE) != STATE_PLAYING {
         return Ok(0);
     }
-    let head = gcall(c, QUEUE_AT, [this.wrapping_add(NL_QUEUE), 0])?;
+    let head = crate::videngine::call_queue_at(c, this.wrapping_add(NL_QUEUE), 0)?;
     if gcall(c, LIST_IS_MOVIE_ENTRY, [this, head])? != 0 {
         return Ok(0);
     }
     let handle = rd32(c, head + ENTRY_HANDLE);
     let engine = rd32(c, ENGINE_GLOBAL);
-    let running = gcall(c, ENGINE_GET_PROCESS_IN_SEQ, [engine, handle])?;
+    let running = crate::bxscriptengine::call_get_process_in_seq(c, engine, handle)?;
     Ok((running == proc) as u32)
 }
 
@@ -882,7 +893,7 @@ pub fn script_list_check_next_ready(c: &mut Cpu, this: u32, a2: u32, a3: u32) ->
         gcall(c, ENGINE_GET_PROCESS_STATE, [engine, handle, a2, a3])? == 1
     };
     if loading {
-        gcall(c, LIST_SET_PAUSED, [this, 1, 1, a3])?;
+        call_script_list_set_paused(c, this, 1, 1, a3)?;
     }
     Ok(())
 }
@@ -1155,7 +1166,7 @@ pub fn script_list_prepare_entry(c: &mut Cpu, this: u32, start: u32, skip: u32, 
                 if read_vid_engine(c, vid, |v| v.player) != 0 {
                     return Ok(i as u32);
                 }
-                let info = gcall(c, LIST_GET_MOVIE_INFO, [this, entry, a2, a3])?;
+                let info = call_script_list_get_movie_info(c, this, entry, a2, a3)?;
                 let name = rd32(c, info);
                 let engine = rd(c, this, NL_ENGINE);
                 let opened = gcall(
@@ -1233,7 +1244,7 @@ pub fn script_list_pop_entries(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32)
                     let engine = rd(c, this, NL_ENGINE);
                     let vid = engine.wrapping_add(ENGINE_MOVIE);
                     if read_vid_engine(c, vid, |v| v.is_playing) != 0 {
-                        let record = gcall(c, LIST_GET_MOVIE_INFO, [this, buf, a2, a3])?;
+                        let record = call_script_list_get_movie_info(c, this, buf, a2, a3)?;
                         let engine = rd(c, this, NL_ENGINE);
                         let last = gcall(
                             c,
@@ -1407,13 +1418,13 @@ pub fn script_list_add_choice(
 pub fn script_list_stop(c: &mut Cpu, this: u32, reset: u32, a2: u32, a3: u32) -> R<()> {
     let (mut a1, mut a2, mut a3) = (reset, a2, a3);
     if rd(c, this, NL_PAUSED_ON_LOADING) != 0 {
-        gcall(c, LIST_SET_PAUSED, [this, 0, 1, a3])?;
+        call_script_list_set_paused(c, this, 0, 1, a3)?;
         a1 = 0;
         a2 = 1;
     }
     if rd(c, this, NL_NUM_PAUSE) != 0 {
         wr(c, this, NL_NUM_PAUSE, 1);
-        gcall(c, LIST_SET_PAUSED, [this, 0, 0, a3])?;
+        call_script_list_set_paused(c, this, 0, 0, a3)?;
         a1 = 0;
         a2 = 0;
     }
@@ -1436,7 +1447,7 @@ pub fn script_list_stop(c: &mut Cpu, this: u32, reset: u32, a2: u32, a3: u32) ->
             a2 = 0;
         }
     }
-    gcall(c, LIST_POP_ENTRIES, [this, 5, a2, a3])?;
+    call_script_list_pop_entries(c, this, 5, a2, a3)?;
     wr(c, this, NL_PLAY_ON_READY, 0);
     wr(c, this, NL_NEXT_PENDING, 0xffff_ffff);
     wr(c, this, NL_STATE, 0);
@@ -1474,10 +1485,10 @@ pub fn script_list_prepare(c: &mut Cpu, this: u32, play_on_ready: u32, a2: u32, 
     }
     let index = gcall(c, LIST_PREPARE_ENTRY, [this, 0, 0, a3])?;
     if (index as i32) < 0 {
-        gcall(c, LIST_STOP, [this, 1, 0, a3])?;
+        call_script_list_stop(c, this, 1, 0, a3)?;
         return Ok(rd(c, this, NL_STATE));
     }
-    gcall(c, LIST_POP_ENTRIES, [this, index, 0, a3])?;
+    call_script_list_pop_entries(c, this, index, 0, a3)?;
     let item = gcall(c, QUEUE_AT, [queue, 0, 0, a3])?;
     let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, item, 0, a3])?;
     let new_state = if movie != 0 {
@@ -1549,7 +1560,7 @@ pub fn script_list_skip_current(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<(
         wr(c, this, NL_NEXT_PENDING, new_pending);
     }
     if (new_pending as i32) >= 0 {
-        gcall(c, LIST_TRY_ADVANCE, [this, a1, 1, a3])?;
+        call_script_list_try_advance(c, this, a1, 1, a3)?;
     }
     Ok(())
 }
@@ -1568,7 +1579,7 @@ pub fn script_list_next_entry(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()>
     let queue = this.wrapping_add(NL_QUEUE);
     if (pending as i32) > 0 {
         wr(c, this, NL_DO_SKIP, 0);
-        gcall(c, LIST_POP_ENTRIES, [this, pending, a2, a3])?;
+        call_script_list_pop_entries(c, this, pending, a2, a3)?;
         wr(c, this, NL_SKIP_POS, 0);
         wr(c, this, NL_NEXT_PENDING, 0xffff_ffff);
         let item = gcall(c, QUEUE_AT, [queue, 0, a2, a3])?;
@@ -1607,7 +1618,7 @@ pub fn script_list_next_entry(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()>
         return Ok(());
     }
     let was_on = rd(c, this, NL_IN_TRANSITION);
-    gcall(c, LIST_STOP, [this, 0, a2, a3])?;
+    call_script_list_stop(c, this, 0, a2, a3)?;
     if rd(c, this, NL_IS_CUT_SCENE_HANDLER) == 0 {
         return Ok(());
     }
@@ -1863,7 +1874,7 @@ pub fn script_engine_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr(c, this, 0x2a8, 0x0048_21b8);
     let (a2, a3) = (0x0048_21b8u32, header);
     if header != 0 {
-        gcall(c, UNLOAD_MASTER, [this, flags, a2, a3])?;
+        call_script_engine_unload_master(c, this, flags, a2, a3)?;
     }
     wr32(c, GAME_GP_ADDR + 0x3c0, 0);
     gcall(
@@ -1911,7 +1922,6 @@ pub fn script_engine_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 // bodies leave them set for, so each function here takes (and tracks) the ones it passes on.
 // `t0` / `t1` are never touched by `gcall`, so they reach the callees as they came in.
 
-const LIST_PREPARE: u32 = 0x0027_6270;
 const PROCESS_SCRIPT_ID: u32 = 0x0028_27f8;
 const MOVIE_SET_PAUSED: u32 = 0x0028_3b78;
 const CUTSCENE_SET_PAUSED: u32 = 0x002e_a8b8;
@@ -2043,7 +2053,7 @@ pub fn script_list_take_from(c: &mut Cpu, this: u32, from: u32, a2: u32, a3: u32
         while gcall(c, QUEUE_POP, [from_queue, buf, a2, a3])? != 0 {
             gcall(c, QUEUE_PUSH, [queue, buf, a2, a3])?;
         }
-        gcall(c, LIST_STOP, [from, 1, a2, a3])?;
+        call_script_list_stop(c, from, 1, a2, a3)?;
         if rd(c, this, NL_STATE) == 0 {
             return Ok(1);
         }
@@ -2059,7 +2069,7 @@ pub fn script_list_take_from(c: &mut Cpu, this: u32, from: u32, a2: u32, a3: u32
 /// `void tNISList_Pause(tNISList*, int on)` (0x2766b0, `ScriptList_SetPausedNested`):
 /// `ScriptList_SetPaused(this, on, 0)`, the nested (counted) kind.
 pub fn script_list_set_paused_nested(c: &mut Cpu, this: u32, on: u32, a3: u32) -> R<()> {
-    gcall(c, LIST_SET_PAUSED, [this, on, 0, a3])?;
+    call_script_list_set_paused(c, this, on, 0, a3)?;
     Ok(())
 }
 
@@ -2210,7 +2220,7 @@ pub fn script_list_start_transition(c: &mut Cpu, this: u32, a2: u32, a3: u32) ->
 /// a float); a running transition is stopped first; a duration above 0 starts the transition
 /// (a screen grab for the captured kind, else a transition out) and clears the wait.
 fn start_transition_movie(c: &mut Cpu, this: u32, entry: u32, a2: u32, a3: u32) -> R<()> {
-    let info = gcall(c, LIST_GET_MOVIE_INFO, [this, entry, a2, a3])?;
+    let info = call_script_list_get_movie_info(c, this, entry, a2, a3)?;
     let g = game(c);
     let tm = gcall(c, GET_TRANSITION_MAN, [g, 0, a2, a3])?;
     if rd(c, tm, TM_PLAYING) != 0 {
@@ -2425,16 +2435,16 @@ pub fn script_list_skip_2(c: &mut Cpu, this: u32, delta: u32, force: u32, a3: u3
     if rd(c, this, NL_STATE) != STATE_PLAYING {
         wr(c, this, NL_SKIP_POS, 0);
         if (target as i32) >= (count as i32) {
-            gcall(c, LIST_STOP, [this, 1, force, a3])?;
+            call_script_list_stop(c, this, 1, force, a3)?;
             return Ok(rd(c, this, NL_STATE));
         }
-        gcall(c, LIST_POP_ENTRIES, [this, target, force, a3])?;
+        call_script_list_pop_entries(c, this, target, force, a3)?;
         let was = rd(c, this, NL_STATE);
         wr(c, this, NL_NEXT_PENDING, 0xffff_ffff);
         wr(c, this, NL_STATE, 0);
         if was != 0 {
             let mode = rd(c, this, NL_PLAY_ON_READY);
-            gcall(c, LIST_PREPARE, [this, mode, force, a3])?;
+            call_script_list_prepare(c, this, mode, force, a3)?;
         }
         return Ok(rd(c, this, NL_STATE));
     }
@@ -2459,7 +2469,7 @@ pub fn script_list_skip_2(c: &mut Cpu, this: u32, delta: u32, force: u32, a3: u3
         wr(c, entry, ENTRY_HANDLE, 0xffff_ffff);
         wr(c, this, NL_NEXT_PENDING, 0xffff_ffff);
         if rd(c, this, NL_PAUSED_ON_LOADING) != 0 {
-            gcall(c, LIST_SET_PAUSED, [this, 0, 1, a3])?;
+            call_script_list_set_paused(c, this, 0, 1, a3)?;
         }
         let next = gcall(c, LIST_PREPARE_ENTRY, [this, target, 0, a3])?;
         wr(c, this, NL_NEXT_PENDING, next);
@@ -2478,9 +2488,9 @@ pub fn script_list_skip_2(c: &mut Cpu, this: u32, delta: u32, force: u32, a3: u3
         rd(c, this, NL_NEXT_PENDING)
     };
     if (next as i32) < 0 {
-        gcall(c, LIST_STOP, [this, 1, a2, a3])?;
+        call_script_list_stop(c, this, 1, a2, a3)?;
     } else {
-        gcall(c, LIST_TRY_ADVANCE, [this, a1, a2, a3])?;
+        call_script_list_try_advance(c, this, a1, a2, a3)?;
     }
     Ok(rd(c, this, NL_STATE))
 }
@@ -2880,7 +2890,7 @@ pub fn call_script_list_get_play_status(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_script_list_get_play_status)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, 0, x2, x3]);
     }
@@ -2913,7 +2923,7 @@ pub fn call_script_list_can_skip(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_script_list_can_skip)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2945,7 +2955,7 @@ pub fn call_script_bank_slot_clear(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_script_bank_slot_clear)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2979,7 +2989,7 @@ pub fn call_script_engine_ctor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_script_engine_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -3016,7 +3026,7 @@ pub fn call_script_engine_load_master(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_script_engine_load_master)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, 0, x2, x3]);
     }
@@ -3033,6 +3043,412 @@ pub fn call_script_engine_load_master(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = script_engine_load_master(c, x0, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptList_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_list_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00275d10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_list_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_list_ctor(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptList_TakeFrom called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_list_take_from(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00276198;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_list_take_from)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_list_take_from(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptList_Prepare called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_list_prepare(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00276270;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_list_prepare)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_list_prepare(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptList_Skip called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_list_skip_2(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002766d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_list_skip_2)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_list_skip_2(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptList_Stop called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_list_stop(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00276868;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_list_stop)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_list_stop(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptList_PopEntries called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_list_pop_entries(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00277598;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_list_pop_entries)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_list_pop_entries(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptList_PollLoading called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_list_poll_loading(
+    c: &mut Cpu,
+    x0: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00277778;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_list_poll_loading)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, 0, x2, x3]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, x2 as u64, x3 as u64, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_list_poll_loading(c, x0, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptList_TryAdvance called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_list_try_advance(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00277800;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_list_try_advance)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_list_try_advance(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptList_SetPaused called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_list_set_paused(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00277c08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_list_set_paused)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_list_set_paused(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptList_GetMovieInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_list_get_movie_info(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00277de8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_list_get_movie_info)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_list_get_movie_info(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptEngine_UnloadMaster called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_script_engine_unload_master(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00278308;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_script_engine_unload_master)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_unload_master(c, x0, x1, x2, x3);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

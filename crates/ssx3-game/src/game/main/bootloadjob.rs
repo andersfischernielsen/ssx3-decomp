@@ -289,7 +289,7 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
     gcall(c, 0x0028_7520, [audio, v, 0, 0])?; // ApplySpeechVolume
     let audio = gcall(c, BX_AUDIO, [0; 4])?;
     let v = ((c.lw(opt) as u32 as i32) >> 17) as u32 & 0x1;
-    gcall(c, 0x0028_7558, [audio, v, 0, 0])?; // SetDJSpeech
+    ssx3_game_fe::music_list_support::call_channel_adapter(c, audio, v)?; // SetDJSpeech
     let audio = gcall(c, BX_AUDIO, [0; 4])?;
     let v = (c.lh(opt + 2) as u32) & 0x1;
     gcall(c, 0x0028_75d0, [audio, v, 0, 0])?; // SetArcadeSFX

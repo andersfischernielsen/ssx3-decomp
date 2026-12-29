@@ -293,20 +293,20 @@ fn a_set_base_score(c: &mut Cpu) {
 /// (80 bytes at +0xa8, cursor +0xf8), the current trick, the combo, the smoothed speed, the
 /// combo clock (-1.0) and the effect cache (8 bytes at +0x1b8, stale flag +0x1c0).
 pub fn reset(c: &mut Cpu, m: u32) -> R<()> {
-    gcall(c, RESET_STATS, [m])?;
+    crate::ai::call_rider_metrix_reset_stats(c, m)?;
     call_clear_hud_messages(c, m)?;
     c.lend_span(m + RM_TRICK_HISTORY, 0x50, |c| {
-        gcall(c, EA_MEMSET, [m + RM_TRICK_HISTORY, 0, 0x50])
+        ssx3_game_libc::mem::call_ea_mem_set(c, m + RM_TRICK_HISTORY, 0, 0x50)
     })?;
     with_metrix(c, m, |x| x.trick_history_ptr = 0);
-    gcall(c, RESET_TRICK, [m])?;
+    crate::rider_motion::call_reset_trick(c, m)?;
     crate::ridermetrix_5::call_reset_combo(c, m)?;
     with_metrix(c, m, |x| {
         x.cur_avg_speed_cps = 0.0;
         x.combo_reset_delay = FpuF32(0xbf80_0000).to_f32();
     });
     c.lend_span(m + RM_ACTIVE_FX_CACHE, 8, |c| {
-        gcall(c, EA_MEMSET, [m + RM_ACTIVE_FX_CACHE, 0, 8])
+        ssx3_game_libc::mem::call_ea_mem_set(c, m + RM_ACTIVE_FX_CACHE, 0, 8)
     })?;
     with_metrix(c, m, |x| x.is_active_fx_list_cache_invalid = 1);
     Ok(())
@@ -645,7 +645,7 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
 
     // The HUD: the trick HUD, then every message slot (the bank and the count are read each
     // round).
-    gcall(c, UPDATE_TRICK_HUD, [m])?;
+    crate::ridermetrix_2::call_update_trick_hud(c, m)?;
     let (hud, hud_n) = read_metrix(c, m, |x| (x.hu_dfx, x.num_hu_dfx));
     if hud != 0 && hud_n > 0 {
         let mut i: i32 = 0;
@@ -664,7 +664,7 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
 
     // The effect cache is stale; the power goes to the audio system.
     c.lend_span(m + RM_ACTIVE_FX_CACHE, 8, |c| {
-        gcall(c, MEMSET, [m + RM_ACTIVE_FX_CACHE, 0, 8])
+        ssx3_game_libc::mem::call_memset(c, m + RM_ACTIVE_FX_CACHE, 0, 8)
     })?;
     with_metrix(c, m, |x| x.is_active_fx_list_cache_invalid = 1);
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
@@ -688,7 +688,7 @@ pub fn call_clear_hud_messages(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_ba
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_clear_hud_messages)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -716,7 +716,7 @@ pub fn call_clear_peak_a4(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::c
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_clear_peak_a4)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -744,7 +744,7 @@ pub fn call_get_trick_points(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_get_trick_points)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -776,7 +776,7 @@ pub fn call_get_rounded_trick_points(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_get_rounded_trick_points)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -809,7 +809,7 @@ pub fn call_find_hud_slot(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_find_hud_slot)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -826,6 +826,67 @@ pub fn call_find_hud_slot(
         let v = find_hud_slot(c, x0, x1 as i32);
         set_ret(c, v as u32);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_SetBaseScore called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_base_score(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00117520;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_base_score)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        set_base_score(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderMetrix_Reset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_reset(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00117540;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_reset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = reset(c, x0);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

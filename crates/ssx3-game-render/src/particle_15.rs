@@ -22,6 +22,9 @@
 //! ignore them (`PS2GraphicsMan_SnapshotTextureTable`, `PS2GraphicsMan_v109`,
 //! `mEmitter_AllocData`'s dead branches). Kernel services: none.
 
+/// `EA_MemCopy(dst, src, n)` (0x003e6574).
+#[cfg(test)]
+const EA_MEM_COPY: u32 = 0x003e_6574;
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -37,8 +40,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `EA_MemCopy(dst, src, n)` (0x003e6574).
-const EA_MEM_COPY: u32 = 0x003e_6574;
 /// `TexMan_LockTexture(texMan, a1, a2, a3)` (0x00367cd0).
 const TEX_MAN_LOCK_TEXTURE: u32 = 0x0036_7cd0;
 /// `Renderer_SetDisplayMode(gfx, ...)` (0x0037bd98).
@@ -46,8 +47,10 @@ const RENDERER_SET_DISPLAY_MODE: u32 = 0x0037_bd98;
 /// `strncmp(a, b, n)` (0x00416b18).
 const STRNCMP: u32 = 0x0041_6b18;
 /// `PS2GraphicsMan_GetTextureByName(gfx, name)` (0x003696c8).
+#[cfg(test)]
 const GET_TEXTURE_BY_NAME: u32 = 0x0036_96c8;
 /// `PS2GraphicsMan_AllocBlendedMatrixHistory(gfx, blend)` (0x003698e0).
+#[cfg(test)]
 const ALLOC_BLENDED_MATRIX_HISTORY: u32 = 0x0036_98e0;
 /// `PS2GraphicsMan_MatchBlendedMatrix(a, b, 0, 0, 0)` (0x00369a78).
 const MATCH_BLENDED_MATRIX: u32 = 0x0036_9a78;
@@ -281,7 +284,7 @@ pub fn ps2_graphics_man_set_dither_matrix(c: &mut Cpu, this: u32, matrix: u32) -
 pub fn ps2_graphics_man_snapshot_texture_table(c: &mut Cpu, this: u32) -> R<()> {
     let dst = this.wrapping_add(GM_TEX_USED);
     let src = this.wrapping_add(GM_TEX_TABLE);
-    gcall(c, EA_MEM_COPY, [dst, src, TEX_TABLE_BYTES])?;
+    ssx3_game_libc::mem::call_ea_mem_copy(c, dst, src, TEX_TABLE_BYTES)?;
     Ok(())
 }
 
@@ -469,7 +472,8 @@ pub fn ps2_graphics_man_v109(
                     env = sx(digit.wrapping_sub(0x30));
                 }
             }
-            let tex_id = gcall(c, GET_TEXTURE_BY_NAME, [gm, name])?;
+            let tex_id =
+                crate::ps2graphicsman_2::call_ps2_graphics_man_get_texture_by_name(c, gm, name)?;
             let mat_now = mats.wrapping_add(mat_off);
             c.sh(mat_now.wrapping_add(REL_MAT_ENV), env);
             c.sw(mat_now.wrapping_add(REL_MAT_TEX), tex_id as u64);
@@ -553,7 +557,7 @@ pub fn ps2_graphics_man_v109(
                     }
                 }
             }
-            gcall(c, ALLOC_BLENDED_MATRIX_HISTORY, [gm, blend])?;
+            crate::graphicsman_4::call_ps2_graphics_man_alloc_blended_matrix_history(c, gm, blend)?;
             let mut j2: u64 = 0;
             let mut cursor: u32 = known;
             let mut slot: u32 = known;

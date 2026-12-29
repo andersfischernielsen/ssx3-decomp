@@ -54,8 +54,11 @@ const AVALANCHE_FREE_HISTORIES: u32 = 0x002d_9a80;
 const AVALANCHE_EXPORT_HISTORY_FILES: u32 = 0x002d_8258;
 const AVALANCHE_LOAD_HISTORY_FILE: u32 = 0x002d_87d0;
 const DYNAMIC_EMITTER_SETUP: u32 = 0x0037_0dc8;
+#[cfg(test)]
 const WEATHER_COLOUR_R: u32 = 0x002e_e7c8;
+#[cfg(test)]
 const WEATHER_COLOUR_G: u32 = 0x002e_e810;
+#[cfg(test)]
 const WEATHER_COLOUR_B: u32 = 0x002e_e858;
 const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -540,11 +543,11 @@ fn avalanche_start_init_node(c: &mut Cpu, slot: u32, avnode: u32, act: u32) -> R
         c.f[12] = 0x4000_0000;
         let _ = gcall(c, DYNAMIC_EMITTER_SETUP, [emitter, avnode])?;
         with_colour_emitter(c, emitter, |k| k.is_avalanche = 1);
-        let _ = gcall(c, WEATHER_COLOUR_R, [0u32])?;
+        let _ = crate::view_colours::call_weather68(c, 0u32)?;
         let r = c.f[0];
-        let _ = gcall(c, WEATHER_COLOUR_G, [0u32])?;
+        let _ = crate::view_colours::call_weather70(c, 0u32)?;
         let g = c.f[0];
-        let _ = gcall(c, WEATHER_COLOUR_B, [0u32])?;
+        let _ = crate::view_colours::call_weather78(c, 0u32)?;
         let b = c.f[0];
         // The old body stored the three lanes as one u128, so the fourth lane is zero bits.
         let colour = [f32::from_bits(r), f32::from_bits(g), f32::from_bits(b), 0.0];
@@ -1075,6 +1078,39 @@ fn a_avalanche_load_state(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Avalanche_GetProximityInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_avalanche_get_proximity_info(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002da1c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_avalanche_get_proximity_info)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let out = avalanche_get_proximity_info(c, x0, x1);
+        c.g[V0][0] = sx(out);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002d_a1c0,

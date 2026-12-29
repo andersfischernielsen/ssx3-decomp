@@ -62,18 +62,12 @@ const PLAY_ANIM: u32 = 0x0031_28e8;
 const LAUNCH_INTO_AIR: u32 = 0x0011_4298;
 /// `Rider_StartWipeout(rider, 0x168, 0, material)` (the record in `t0`).
 const START_WIPEOUT: u32 = 0x0010_eb30;
-/// `Rider_CheckResetPath(rider, 0, 1)`.
-const CHECK_RESET_PATH: u32 = 0x0011_6120;
 /// `Rider_UpdateBounds(rider, flag)`.
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
-const SET_MAIN_STATE: u32 = 0x0011_fe78;
 /// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
 const PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
 /// `RiderGroundState_CollideWalls(state)` (the old body leaves `a1 = rider`).
 const GROUND_COLLIDE_WALLS: u32 = 0x0013_f488;
-/// `Rider_Translate(rider, &vec)`, `Rider_DeflectAlongWall(rider, &contact)`,
-/// `Rider_BuildWorldMatrix(rider)`, `Rider_HandleImpact(rider, &impact, material)`.
-const RIDER_TRANSLATE: u32 = 0x0010_6538;
 const RIDER_DEFLECT_ALONG_WALL: u32 = 0x0010_65b0;
 const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 const RIDER_HANDLE_IMPACT: u32 = 0x0010_5d98;
@@ -381,7 +375,7 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
         } else if reset_surface(c, table, index)
             || (read_rider(c, rider, |x| x.surface_flags) & 2) != 0
         {
-            gcall(c, CHECK_RESET_PATH, [rider, 0, 1])?;
+            crate::race_state::call_rider_check_reset_path(c, rider, 0, 1)?;
         }
     }
 
@@ -398,7 +392,7 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     if read_ground_motion(c, this, |g| g.force_natural_air) != 0 {
         let main = crate::rider_accessors::call_get_main_state(c, rider)?;
         if main == 0 {
-            gcall(c, SET_MAIN_STATE, [rider, 1])?;
+            crate::rider_main_state::call_rider_set_main_state(c, rider, 1)?;
             let audio = rd32(c, GP_BASE.wrapping_add(GP_AUDIO));
             gcall(c, PLAY_TAKEOFF_SOUND, [audio, rider])?;
         }
@@ -543,7 +537,7 @@ fn collide_walls_hit(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let out = vscale(out, vu(depth));
     lend(c, 0x10, |c, push| {
         wrq(c, push, out);
-        gcall(c, RIDER_TRANSLATE, [rider, push])
+        crate::rider_motion::call_translate(c, rider, push)
     })?;
 
     // rel = rider->vel - contact.velocity; into = -normal . rel
@@ -781,7 +775,7 @@ pub fn call_obj_ptr_array_merge_sort(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_obj_ptr_array_merge_sort)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }

@@ -39,16 +39,9 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// The rail slide's checks and setters, in call order: `(rider, bit, 0)`, `(self, in)`,
-/// `(rider, bit, bit)`, `(self, id)`, `(rider, bit, bit)`, `(rider, f12 = pad scalar)`,
-/// `(rider, f12 = 0, f13 = 0)`, `(rider)`, `(rider)`.
-const RIDER_FN_116120: u32 = 0x0011_6120;
-const RAIL_FN_132770: u32 = 0x0013_2770;
 const RIDER_FN_1162C8: u32 = 0x0011_62c8;
-const RAIL_FN_132620: u32 = 0x0013_2620;
 const RIDER_FN_113F38: u32 = 0x0011_3f38;
 const RIDER_FN_113F88: u32 = 0x0011_3f88;
-const ANIM_GET_OBJECT: u32 = 0x0031_1b20;
 const RIDER_FN_1161D0: u32 = 0x0011_61d0;
 const RAIL_TURN: u32 = 0x0013_2060;
 const ANIM_PLAY: u32 = 0x0031_28e8;
@@ -369,10 +362,13 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
 pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
     let word = rd32(c, input);
     let rider = vbase(c, this + RAIL_RIDER);
-    if gcall(c, RIDER_FN_116120, [rider, bit(word, 12), 0])? != 0 {
+    if crate::race_state::call_rider_check_reset_path(c, rider, bit(word, 12), 0)? != 0 {
         return Ok(());
     }
-    if c.lend_at(&[this], |c| gcall(c, RAIL_FN_132770, [this, input]))? != 0 {
+    if c.lend_at(&[this], |c| {
+        crate::ai_14::call_rider_railslide_sub_check_airborne(c, this, input)
+    })? != 0
+    {
         return Ok(());
     }
     let word = rd32(c, input);
@@ -381,7 +377,10 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
     }
     let word = rd32(c, input);
     let id = (((word << 7) as i32) >> 24) as u32;
-    if c.lend_at(&[this], |c| gcall(c, RAIL_FN_132620, [this, id]))? != 0 {
+    if c.lend_at(&[this], |c| {
+        crate::ai_3::call_rider_railslide_sub_set_rail(c, this, id)
+    })? != 0
+    {
         return Ok(());
     }
     let word = rd32(c, input);
@@ -401,7 +400,7 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
     if state == STATE_BALANCE {
         // The balance state: the step is done when the animation's flag says so.
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        let object = gcall(c, ANIM_GET_OBJECT, [anim, 2])?;
+        let object = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, 2)?;
         if crate::handplantcontrol_6::call_flags64_test(c, object.wrapping_add(0xb0), 0)? == 0 {
             return Ok(());
         }

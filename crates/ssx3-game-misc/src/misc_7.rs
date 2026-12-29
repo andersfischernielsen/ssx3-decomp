@@ -50,17 +50,11 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions called by address. --------------------------------------------------------
 
-/// `EA_MemCopy` (0x003e_6574).
-const MEM_COPY: u32 = 0x003e_6574;
 /// `CrowdMan2d_BindInstanceFrame` (0x0022_9820), `CrowdMan2d_Add` (0x0022_9788),
 /// `CrowdMan2d_Remove` (0x0022_97d8).
 const CROWD_BIND: u32 = 0x0022_9820;
 const CROWD_ADD: u32 = 0x0022_9788;
 const CROWD_REMOVE: u32 = 0x0022_97d8;
-const WOF_ALLOC_NAMED: u32 = 0x0031_7d70;
-const WOF_OBJECT_CTOR: u32 = 0x0035_6db0;
-/// `ModObj_AddUVScrollModifier` (0x0035_5b90).
-const WSUV_ADD_MODIFIER: u32 = 0x0035_5b90;
 const RGO_ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
 const RGO_ROTATE_ROOTS: u32 = 0x0031_1b48;
 const RGO_PLAY: u32 = 0x0031_28e8;
@@ -255,7 +249,7 @@ pub fn wscript_fn_crowd2d_control(
     // (the block words come from the defaults source).
     lend(c, 0x14, |c, buf| -> R<()> {
         c.sw(buf, 0xffff_ffff);
-        gcall(c, MEM_COPY, [buf, CROWD_DEFAULTS, 0x14])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, buf, CROWD_DEFAULTS, 0x14)?;
         Ok(())
     })?;
     let mut block = [0u32; CROWD_BLOCK_WORDS];
@@ -433,7 +427,7 @@ pub fn world_obj_factory_object(
     }
     lend(c, 0x10, |c, block| -> R<()> {
         c.sw(block, 0xffff_ffff);
-        gcall(c, MEM_COPY, [block, WOF_DEFAULTS, 0x10])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, block, WOF_DEFAULTS, 0x10)?;
         Ok(())
     })?;
     let mut block = [0u32; WOF_BLOCK_WORDS];
@@ -471,10 +465,16 @@ pub fn world_obj_factory_object(
             true
         };
         if create {
-            let alloc = gcall(c, WOF_ALLOC_NAMED, [0x2c, WOF_ALLOC_TAG, 0x2000_0000, 0])?;
+            let alloc = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+                c,
+                0x2c,
+                WOF_ALLOC_TAG,
+                0x2000_0000,
+                0,
+            )?;
             let solid = block[1];
             let force_visible = (block[2] != 0) as u32;
-            gcall(c, WOF_OBJECT_CTOR, [alloc, 1, obj, solid, force_visible])?;
+            ssx3_game_object::movenode_3::call_object_ctor(c, alloc, 1, obj, solid, force_visible)?;
         }
     }
     copy_script_result(c, result_full as u32);
@@ -516,7 +516,7 @@ pub fn wscript_fn_add_uv_scroll_modifier(
     }
     lend(c, 0x34, |c, block| -> R<()> {
         c.sw(block, 0xffff_ffff);
-        gcall(c, MEM_COPY, [block, WSUV_DEFAULTS, 0x34])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, block, WSUV_DEFAULTS, 0x34)?;
         Ok(())
     })?;
     let mut block = [0u32; WSUV_BLOCK_WORDS];
@@ -549,7 +549,7 @@ pub fn wscript_fn_add_uv_scroll_modifier(
                 for (i, w) in block.iter().enumerate() {
                     c.sw(buf.wrapping_add(4 * i as u32), *w as u64);
                 }
-                gcall(c, WSUV_ADD_MODIFIER, [inst, buf])?;
+                ssx3_game_object::movenode_3::call_mod_obj_add_uv_scroll_modifier(c, inst, buf)?;
                 Ok(())
             })?;
         }
@@ -741,7 +741,7 @@ pub fn call_stream_file_classify_chunk(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_stream_file_classify_chunk)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

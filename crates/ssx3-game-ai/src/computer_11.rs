@@ -51,8 +51,6 @@ type V4 = [VuF32; 4];
 const ADD_BOOST: u32 = 0x0010_e098;
 /// `Rider_AwardBonusBoost(rider, int bonus)` (0x10e8b8).
 const AWARD_BONUS_BOOST: u32 = 0x0010_e8b8;
-/// `Rider_CheckResetPath(rider, int, int reason)` (0x116120).
-const CHECK_RESET_PATH: u32 = 0x0011_6120;
 /// `float ComputerActorRider_GetPathClassWeight(self, int, int, int)` (0x10d870): `f0` out.
 const CLASS_WEIGHT: u32 = 0x0010_d870;
 /// `Path_GetClosestPoint(path, const Vec4 *pos, Vec4 *out, float *distance, int /*t0*/)`
@@ -197,7 +195,7 @@ pub fn rider_dispatch_event_table(c: &mut Cpu, this: u32, kind: u64, amount: Fpu
             gcall(c, ADD_BOOST, [this, BOOST_KIND, this])?;
         }
         5 => {
-            gcall(c, CHECK_RESET_PATH, [this, 0, RESET_REASON])?;
+            crate::race_state::call_rider_check_reset_path(c, this, 0, RESET_REASON)?;
         }
         6 => {
             gcall(c, AWARD_BONUS_BOOST, [this, amount.to_i32() as u32, this])?;

@@ -22,7 +22,7 @@
 //! out of `TYPED`.
 
 use crate::abi::{arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -59,7 +59,6 @@ fn ai_rider(c: &mut Cpu, ai: u32, being: u32) -> u32 {
 
 // --- Guest functions and data still reached by address. ----------------------------------------
 
-const MEM_COPY: u32 = 0x003e_6574;
 const LUNO_REGISTER_AS_INT: u32 = 0x0022_6610;
 const GET_BE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -224,7 +223,7 @@ pub fn wscript_fn_crowd3d_control(c: &mut Cpu, out_full: u64, count: u64, params
     let mut block = [0u32; 4];
     read_words(c, CROWD_BLOCK, &mut block[..3]);
     lend(c, 0x10, |c, dst| {
-        gcall(c, MEM_COPY, [dst, CROWD_BLOCK, 0xc])
+        ssx3_game_libc::mem::call_ea_mem_copy(c, dst, CROWD_BLOCK, 0xc)
     })?;
     fill_args(c, &mut block, count, params as u32, CROWD_KINDS, CROWD_HEAD);
     let id = block[0];
@@ -377,7 +376,9 @@ fn pending_request(
     }
     let mut block = [0u32; 4];
     read_words(c, cfg.block, &mut block[..3]);
-    lend(c, 0x10, |c, dst| gcall(c, MEM_COPY, [dst, cfg.block, 0xc]))?;
+    lend(c, 0x10, |c, dst| {
+        ssx3_game_libc::mem::call_ea_mem_copy(c, dst, cfg.block, 0xc)
+    })?;
     fill_args(c, &mut block, count, params as u32, cfg.kinds, cfg.head);
     let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
     call_full(
@@ -446,7 +447,9 @@ pub fn wscript_fn_set_hud_height_target(
     }
     let mut block = [0u32; 4];
     read_words(c, block_addr, &mut block[..2]);
-    lend(c, 0x10, |c, dst| gcall(c, MEM_COPY, [dst, block_addr, 8]))?;
+    lend(c, 0x10, |c, dst| {
+        ssx3_game_libc::mem::call_ea_mem_copy(c, dst, block_addr, 8)
+    })?;
     fill_args(c, &mut block, count, params as u32, HUD_KINDS, HUD_HEAD);
     let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
     let (being, inst) = read_wscript_man(c, manager, |m| (m.being as u32, m.inst));
@@ -489,7 +492,9 @@ pub fn wscript_fn_game_mode_handler_v07(
     }
     let mut block = [0u32; 4];
     read_words(c, block_addr, &mut block[..2]);
-    lend(c, 0x10, |c, dst| gcall(c, MEM_COPY, [dst, block_addr, 8]))?;
+    lend(c, 0x10, |c, dst| {
+        ssx3_game_libc::mem::call_ea_mem_copy(c, dst, block_addr, 8)
+    })?;
     fill_args(c, &mut block, count, params as u32, V07_KINDS, V07_HEAD);
     let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
     let app = rd32(c, gp.wrapping_sub(GP_APP));

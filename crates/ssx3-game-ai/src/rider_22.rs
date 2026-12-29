@@ -55,57 +55,21 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocTagged(size, name, align, flags)`.
-const ALLOC_TAGGED: u32 = 0x0031_7d70;
-/// `AirPredictor_ctor(this)` (answers `this`).
-const AIR_PREDICTOR_CTOR: u32 = 0x0011_3138;
 /// The model constructor (`this`, answers `this`) and the attach call `(emitterOwner, model)`.
 const MODEL_CTOR: u32 = 0x0030_d4b8;
-const ATTACH_MODEL: u32 = 0x002f_19f0;
-/// `Rider_GetEquippedBolts(rider, out)` (the count), `Rider_AddBoltNamesToLoadList(rider, bolts,
-/// n)`, `Rider_AddBoltFilesToLoadList(rider, bolts, n)`, `Rider_LoadBoltModels(rider, name)`.
-const GET_EQUIPPED_BOLTS: u32 = 0x0011_bbe8;
-const ADD_BOLT_NAMES: u32 = 0x0011_bd60;
 const ADD_BOLT_FILES: u32 = 0x0011_be88;
-const LOAD_BOLT_MODELS: u32 = 0x0011_c138;
 /// `RiderModel_SetPartCount(model, n, 1)`, `RiderModel_AddModelRef(model, name)`,
 /// `RiderModel_Setup(model, 0)`, `BoaderShadow_dtor(shadow)`, `__builtin_delete(p)`.
 const MODEL_SET_COUNT: u32 = 0x0030_d840;
-const MODEL_ADD_REF: u32 = 0x0030_db70;
 const MODEL_SETUP: u32 = 0x0030_dbd0;
-const SHADOW_DTOR: u32 = 0x0037_5990;
 const DELETE: u32 = 0x0031_7e50;
-/// `AsyncFile_IsDone(handle)`, `AsyncFile_Take(handle, &name, &size)`, `AsyncFile_Load(entry,
-/// 0x100)` (the handle).
-const FILE_IS_DONE: u32 = 0x003d_f980;
-const FILE_TAKE: u32 = 0x003d_f9d8;
-const FILE_LOAD: u32 = 0x003d_f690;
 /// `EAC_GetUnpackedSize(name)`, `MEM_AllocNamed128(entry, size, 0x100)`, `RefPack_Unpack(name,
 /// dst)`, `MEM_Free(p)`.
 const UNPACKED_SIZE: u32 = 0x003b_4818;
 const ALLOC_128: u32 = 0x0025_2fa0;
 const UNPACK: u32 = 0x003b_47f8;
-const MEM_FREE: u32 = 0x0025_23a8;
-/// `RiderModel_HidePart(model, part, -1)`, `RiderModel_LockPart(model, part)`,
-/// `RiderModel_IsPartVisible(model, id, 0)`, `RiderModel_ApplyPose(model, matrix)`.
-const HIDE_PART: u32 = 0x0030_ea80;
-const LOCK_PART: u32 = 0x0030_eca0;
-const IS_PART_VISIBLE: u32 = 0x0030_ebc0;
-const APPLY_POSE: u32 = 0x0031_0200;
-/// `RiderModel_FindNode(model, flag, name)` (index), `RiderModel_FindBone(model, flag, name)` (a
-/// 64-bit mask in `v0`).
-const FIND_NODE: u32 = 0x0031_0c48;
 const FIND_BONE: u32 = 0x0031_0ce8;
-/// `AnimController_ctor(this)`, `RiderAnim_SetRider(anim, rider)`, `AnimController_Reset(this)`,
-/// `AnimController_PlayAnim(this, id, 0)` (`f12` = blend), `AnimController_EvaluatePose(this, 0)`.
-const ANIM_CTOR: u32 = 0x0031_18d0;
-const ANIM_SET_RIDER: u32 = 0x0010_4d38;
-const ANIM_RESET: u32 = 0x0031_1a50;
 const PLAY_ANIM: u32 = 0x0031_28e8;
-const EVAL_POSE: u32 = 0x0031_2598;
-/// The back end: `BE_GetCharId(aiIndex)`, `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib,
-/// id)`, `BE_GetRiderScale(iface, aiIndex)` (float in `f0`).
-const BE_CHAR_ID: u32 = 0x0014_a080;
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_GET_SCALE: u32 = 0x0014_efa8;
@@ -121,12 +85,7 @@ const UPDATE_BOUNDS: u32 = 0x0011_e150;
 #[cfg(test)]
 const GATHER_ALL: u32 = 0x0033_2db8;
 const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
-/// The physics object: its constructor and `RiderSphereTree_Init(obj, bones, n, indices, weights,
-/// first, scale /*f12*/)`.
-const PHYS_CTOR: u32 = 0x0032_9910;
 const PHYS_INIT: u32 = 0x0032_99c8;
-/// `Rider_Reset(rider)`.
-const RIDER_RESET: u32 = 0x0011_d390;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -422,16 +381,16 @@ pub fn rider_load_step(c: &mut Cpu, rider: u32) -> R<()> {
 
 /// State 0: allocate the air predictor and the model, attach it; state 1.
 fn load_alloc(c: &mut Cpu, rider: u32) -> R<()> {
-    let mem = gcall(c, ALLOC_TAGGED, [0xb0, NAME_PREDICTOR, 0, 0])?;
-    let predictor = gcall(c, AIR_PREDICTOR_CTOR, [mem])?;
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0xb0, NAME_PREDICTOR, 0, 0)?;
+    let predictor = crate::computer_4::call_air_predictor_ctor(c, mem)?;
     with_rider(c, rider, |x| x.air_predictor = predictor);
     // The predictor is a typed object from here on.
     c.object::<AirPredictor>(predictor);
-    let mem = gcall(c, ALLOC_TAGGED, [0x160, NAME_MODEL, 0, 0])?;
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x160, NAME_MODEL, 0, 0)?;
     let skel = gcall(c, MODEL_CTOR, [mem])?;
     let owner = read_rider(c, rider, |x| x.attached_emitter_fx);
     with_rider(c, rider, |x| x.anim_model = skel);
-    gcall(c, ATTACH_MODEL, [owner, skel])?;
+    ssx3_game_visualfx::attachedemitterfx::call_attached_emitter_fx_set_model(c, owner, skel)?;
     with_rider(c, rider, |x| x.load_step = 1);
     Ok(())
 }
@@ -440,14 +399,15 @@ fn load_alloc(c: &mut Cpu, rider: u32) -> R<()> {
 fn load_queue(c: &mut Cpu, rider: u32) -> R<()> {
     // The bolt list (at most 52 entries), lent.
     lend(c, 0xd0, |c, bolts| {
-        let n = gcall(c, GET_EQUIPPED_BOLTS, [rider, bolts])?;
+        let n = crate::rider_21::call_rider_get_equipped_bolts(c, rider, bolts)?;
         let skel = read_rider(c, rider, |x| x.anim_model);
         gcall(c, MODEL_SET_COUNT, [skel, n.wrapping_add(1), 1])?;
-        let list = gcall(c, ALLOC_TAGGED, [LIST_SIZE, NAME_LIST, 0x100, 0])?;
+        let list =
+            ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, LIST_SIZE, NAME_LIST, 0x100, 0)?;
         with_rider(c, rider, |x| x.load_list = list);
         wr32(c, list.wrapping_add(LIST_COUNT_A), 0);
         wr32(c, list.wrapping_add(LIST_COUNT_B), 0);
-        gcall(c, ADD_BOLT_NAMES, [rider, bolts, n])?;
+        crate::rider_24::call_rider_add_bolt_names_to_load_list(c, rider, bolts, n)?;
         gcall(c, ADD_BOLT_FILES, [rider, bolts, n])?;
         with_rider(c, rider, |x| x.load_step = 2);
         Ok(())
@@ -475,14 +435,19 @@ fn load_poll(c: &mut Cpu, rider: u32) -> R<()> {
                 let handle = rd32(c, e.wrapping_add(ENT_HANDLE));
                 if (handle as i32) < 0 {
                     // Released: nothing to do.
-                } else if gcall(c, FILE_IS_DONE, [handle])? != 0 {
+                } else if ssx3_game_sys::ea_stream_file::call_is_done(c, handle)? != 0 {
                     let handle = rd32(c, e.wrapping_add(ENT_HANDLE));
-                    gcall(c, FILE_TAKE, [handle, e.wrapping_add(ENT_NAME), size_buf])?;
+                    ssx3_game_sys::ea_stream_file::call_get_result(
+                        c,
+                        handle,
+                        e.wrapping_add(ENT_NAME),
+                        size_buf,
+                    )?;
                     wr32(c, e.wrapping_add(ENT_HANDLE), u32::MAX);
                     let first_group = rd32(c, list.wrapping_add(LIST_COUNT_A)) as i32;
                     if i < first_group {
                         let name = rd32(c, e.wrapping_add(ENT_NAME));
-                        gcall(c, LOAD_BOLT_MODELS, [rider, name])?;
+                        crate::rider_21::call_rider_load_bolt_models(c, rider, name)?;
                     } else {
                         let name = rd32(c, e.wrapping_add(ENT_NAME));
                         let size = gcall(c, UNPACKED_SIZE, [name])? as i32;
@@ -491,7 +456,7 @@ fn load_poll(c: &mut Cpu, rider: u32) -> R<()> {
                             let name = rd32(c, e.wrapping_add(ENT_NAME));
                             gcall(c, UNPACK, [name, mem])?;
                             let name = rd32(c, e.wrapping_add(ENT_NAME));
-                            gcall(c, MEM_FREE, [name])?;
+                            ssx3_game_mem::block_alloc::call_free(c, name)?;
                             wr32(c, e.wrapping_add(ENT_NAME), mem);
                         }
                     }
@@ -510,7 +475,7 @@ fn load_poll(c: &mut Cpu, rider: u32) -> R<()> {
                 loop {
                     let handle = rd32(c, e.wrapping_add(ENT_HANDLE));
                     if (handle as i32) < 0 && rd32(c, e.wrapping_add(ENT_NAME)) == 0 {
-                        let h = gcall(c, FILE_LOAD, [e, 0x100])?;
+                        let h = ssx3_game_fe::feasyncfile_3::call_async_file_load_a(c, e, 0x100)?;
                         pending += 1;
                         wr32(c, e.wrapping_add(ENT_HANDLE), h);
                     }
@@ -555,7 +520,7 @@ fn load_register_names(c: &mut Cpu, rider: u32) -> R<()> {
         loop {
             at = at.wrapping_add(ENT_SIZE);
             n = n.wrapping_sub(1);
-            gcall(c, MODEL_ADD_REF, [skel, name])?;
+            ssx3_game_animation::animmodel::call_add_model_ref(c, skel, name)?;
             if n == 0 {
                 break;
             }
@@ -569,7 +534,7 @@ fn load_register_names(c: &mut Cpu, rider: u32) -> R<()> {
 /// State 5: free the shadow and compile the model; state 4.
 fn load_compile(c: &mut Cpu, rider: u32) -> R<()> {
     let shadow = read_rider(c, rider, |x| x.shadow);
-    gcall(c, SHADOW_DTOR, [shadow])?;
+    ssx3_game_render::particle_3::call_boader_shadow_alloc_texture(c, shadow)?;
     let skel = read_rider(c, rider, |x| x.anim_model);
     gcall(c, MODEL_SETUP, [skel, 0])?;
     with_rider(c, rider, |x| x.load_step = 4);
@@ -586,7 +551,7 @@ fn load_free_list(c: &mut Cpu, rider: u32) -> R<()> {
             loop {
                 n = n.wrapping_sub(1);
                 at = at.wrapping_add(ENT_SIZE);
-                gcall(c, MEM_FREE, [name])?;
+                ssx3_game_mem::block_alloc::call_free(c, name)?;
                 if n == 0 {
                     break;
                 }
@@ -603,7 +568,7 @@ fn load_free_list(c: &mut Cpu, rider: u32) -> R<()> {
 /// Whether any of the parts answers visible (the calls stop at the first that does).
 fn any_part(c: &mut Cpu, skel: u32, parts: &[u32]) -> R<bool> {
     for &p in parts {
-        if gcall(c, IS_PART_VISIBLE, [skel, p, 0])? != 0 {
+        if ssx3_game_animation::animmodel::call_is_part_visible(c, skel, p, 0)? != 0 {
             return Ok(true);
         }
     }
@@ -614,26 +579,26 @@ fn any_part(c: &mut Cpu, skel: u32, parts: &[u32]) -> R<bool> {
 fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
     let skel = read_rider(c, rider, |x| x.anim_model);
     for part in [5u32, 6, 8, 9, 0xb] {
-        gcall(c, HIDE_PART, [skel, part, u32::MAX])?;
+        ssx3_game_animation::animmodel::call_hide_part(c, skel, part, u32::MAX)?;
     }
     for part in [0u32, 1] {
-        gcall(c, LOCK_PART, [skel, part])?;
+        ssx3_game_animation::animmodel::call_lock_part(c, skel, part)?;
     }
 
     // The animation player.
-    let anim = gcall(c, ALLOC_TAGGED, [0x70, NAME_ANIM, 0, 0])?;
-    gcall(c, ANIM_CTOR, [anim])?;
+    let anim = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x70, NAME_ANIM, 0, 0)?;
+    ssx3_game_animation::rideranimbase::call_anim_controller_ctor(c, anim)?;
     with_rider(c, rider, |x| x.rider_anim = anim);
     wr32(c, anim.wrapping_add(ANIM_VTABLE), ANIM_VTABLE_DATA);
     with_anim(c, anim, |a| {
         a.rider = 0;
         a.fe_rider = 0;
     });
-    gcall(c, ANIM_SET_RIDER, [anim, rider])?;
+    ssx3_game_animation::rideranim::call_set_rider(c, anim, rider)?;
 
     // The node and bone lookups.
     for (flag, name, dest) in NODE_LOOKUPS {
-        let v = gcall(c, FIND_NODE, [skel, flag, name])?;
+        let v = ssx3_game_animation::animmodel::call_find_bone(c, skel, flag, name)?;
         match dest {
             Node::Field(set) => with_rider(c, rider, |x| set(x, v as i32)),
             Node::Raw(offset) => wr32(c, rider.wrapping_add(offset), v),
@@ -651,7 +616,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
 
     // The character's mask.
     let ai = read_rider(c, rider, |x| x.ai_index) as u32;
-    let char_id = gcall(c, BE_CHAR_ID, [ai])?;
+    let char_id = ssx3_game_be::player_slots::call_rider_character(c, ai)?;
     let mask = CHAR_MASKS
         .get(char_id as usize)
         .copied()
@@ -686,7 +651,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
     c.f[12] = MINUS_ONE;
     let anim = read_rider(c, rider, |x| x.rider_anim);
     gcall(c, PLAY_ANIM, [anim, 5, 0])?;
-    gcall(c, EVAL_POSE, [anim, 0])?;
+    ssx3_game_animation::anim_pose::call_anim_controller_evaluate_pose(c, anim, 0)?;
 
     // The pose matrix (lent, 0x40 bytes) handed to both pose applications.
     lend(c, 0x40, |c, mat| {
@@ -698,7 +663,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         wrq(c, mat.wrapping_add(0x20), q0);
         wrq(c, mat.wrapping_add(0x30), q1);
         release_bones(c, skel);
-        gcall(c, APPLY_POSE, [skel, mat])?;
+        ssx3_game_animation::skeleton::call_apply_pose(c, skel, mat)?;
 
         // The bone-relative transforms from three bones' translation and rotation.
         let i_e8 = read_rider(c, rider, |x| x.right_leg.foot_skel_index) as u32;
@@ -749,7 +714,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         // Reset the animation player, root at the origin, rotated by the half angle about the
         // root axis.
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        gcall(c, ANIM_RESET, [anim])?;
+        ssx3_game_animation::anim_layers::call_anim_reset(c, anim)?;
         let origin = rdq(c, ORIGIN);
         let anim = read_rider(c, rider, |x| x.rider_anim);
         with_anim(c, anim, |a| {
@@ -771,9 +736,9 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         let anim = read_rider(c, rider, |x| x.rider_anim);
         with_anim(c, anim, |a| a.is_flipped = 1);
         gcall(c, PLAY_ANIM, [anim, 5, 0])?;
-        gcall(c, EVAL_POSE, [anim, 0])?;
+        ssx3_game_animation::anim_pose::call_anim_controller_evaluate_pose(c, anim, 0)?;
         release_bones(c, skel);
-        gcall(c, APPLY_POSE, [skel, mat])?;
+        ssx3_game_animation::skeleton::call_apply_pose(c, skel, mat)?;
         Ok(())
     })?;
 
@@ -809,12 +774,12 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
     lend(c, 0x60, |c, buf| {
         let (indices, weights) = (buf, buf.wrapping_add(0x30));
         for (k, name) in PHYS_NAMES.into_iter().enumerate() {
-            let v = gcall(c, FIND_NODE, [skel, 0, name])?;
+            let v = ssx3_game_animation::animmodel::call_find_bone(c, skel, 0, name)?;
             wr32(c, indices.wrapping_add(4 * k as u32), v);
             wr32(c, weights.wrapping_add(4 * k as u32), PHYS_WEIGHTS[k]);
         }
-        let mem = gcall(c, ALLOC_TAGGED, [0x2b0, NAME_PHYS, 0, 0])?;
-        let phys = gcall(c, PHYS_CTOR, [mem])?;
+        let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x2b0, NAME_PHYS, 0, 0)?;
+        let phys = ssx3_game_intersect::sphere_tree::call_rider_sphere_tree_ctor(c, mem)?;
         with_rider(c, rider, |x| x.sphere_tree = phys);
         // The sphere tree is a typed object from here on.
         c.object::<RiderSphereTree>(phys);
@@ -830,7 +795,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         Ok(())
     })?;
     with_rider(c, rider, |x| x.load_step = 7);
-    gcall(c, RIDER_RESET, [rider])?;
+    crate::rider_23::call_rider_reset(c, rider)?;
     Ok(())
 }
 
@@ -843,6 +808,37 @@ fn a_rider_load_step(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_LoadStep called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_load_step(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011c298;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_load_step)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if rider_load_step(c, x0).is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0011_c298, a_rider_load_step, "Rider_LoadStep")];
 
 #[cfg(test)]

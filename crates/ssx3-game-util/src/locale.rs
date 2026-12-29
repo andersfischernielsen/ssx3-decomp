@@ -20,6 +20,9 @@
 //! the scratch values the old bodies left in registers. `FELocale_UnloadAllTables` does not
 //! return `self`; it is a `void` function whose old body left a comparison result in `v0`.
 
+/// `cFEState::onGainFocus(int)` (0x186518, `cFEState_OnActivate`), called by address.
+#[cfg(test)]
+const FE_STATE_ON_ACTIVATE: u32 = 0x0018_6518;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -45,18 +48,24 @@ const LOCALE_FILE_LOAD: u32 = 0x002c_6e98;
 /// `GetHashValue32(str)`.
 const STR_HASH: u32 = 0x0031_7670;
 /// `operator new(size, tag, 0, 0)`.
+#[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7d70;
 /// `operator delete(ptr)`.
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 /// `cFELocale::deleteFile(self, index)` (`FELocale_UnloadTable`).
+#[cfg(test)]
 const FE_LOCALE_UNLOAD_TABLE: u32 = 0x0019_5a50;
 /// `cFELocale::deleteAllFiles(self)`.
+#[cfg(test)]
 const FE_LOCALE_UNLOAD_ALL: u32 = 0x0019_5948;
 /// `cFELocale::addFile(self, index)` (`FELocale_LoadTable`).
+#[cfg(test)]
 const FE_LOCALE_LOAD_TABLE: u32 = 0x0019_59a8;
 /// `cFELocale::loadFE(self)`.
+#[cfg(test)]
 const FE_LOCALE_LOAD_FE: u32 = 0x0019_5be0;
 /// `cFELocale::loadOV(self)`.
+#[cfg(test)]
 const FE_LOCALE_LOAD_OV: u32 = 0x0019_5de0;
 /// `cUILocaleInterface` flag setter (`FELocale_SetFlag27(this, flag)`).
 const LOCALE_SET_FLAG: u32 = 0x001e_1090;
@@ -259,7 +268,7 @@ fn host_string(c: &mut Cpu, key: u32) -> R<Option<u32>> {
         return Ok(Some(at));
     }
     let bytes = 2 * units.len() as u32;
-    let at = gcall(c, OPERATOR_NEW_NAMED, [bytes, LOCALE_FILE_TAG, 0, 0])?;
+    let at = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, bytes, LOCALE_FILE_TAG, 0, 0)?;
     if at == 0 {
         return Ok(None);
     }
@@ -332,7 +341,7 @@ pub fn unload_table(c: &mut Cpu, this: u32, index: u32) -> R<()> {
 /// `void cFELocale::deleteAllFiles()` (0x195948, `FELocale_UnloadAllTables`): delete the 20 files.
 pub fn unload_all_tables(c: &mut Cpu, this: u32) -> R<()> {
     for i in 0..FILE_SLOTS {
-        gcall(c, FE_LOCALE_UNLOAD_TABLE, [this, i])?;
+        call_unload_table(c, this, i)?;
     }
     Ok(())
 }
@@ -342,7 +351,7 @@ pub fn unload_all_tables(c: &mut Cpu, this: u32) -> R<()> {
 pub fn unload_game_tables(c: &mut Cpu, this: u32) -> R<()> {
     if !locale_test(c, this) {
         for i in 0xc..=0xf {
-            gcall(c, FE_LOCALE_UNLOAD_TABLE, [this, i])?;
+            call_unload_table(c, this, i)?;
         }
     }
     Ok(())
@@ -353,7 +362,7 @@ pub fn unload_game_tables(c: &mut Cpu, this: u32) -> R<()> {
 pub fn unload_fe_tables(c: &mut Cpu, this: u32) -> R<()> {
     if !locale_test(c, this) {
         for i in [4, 5, 6, 7, 0x10, 0x11, 0x12, 0x13] {
-            gcall(c, FE_LOCALE_UNLOAD_TABLE, [this, i])?;
+            call_unload_table(c, this, i)?;
         }
     }
     Ok(())
@@ -363,7 +372,7 @@ pub fn unload_fe_tables(c: &mut Cpu, this: u32) -> R<()> {
 /// the current language (-1, which loads nothing, for any other value).
 pub fn load_common_table(c: &mut Cpu, this: u32) -> R<()> {
     let lang = rd8(c, this + LOC_LANGUAGE);
-    gcall(c, FE_LOCALE_LOAD_TABLE, [this, slot_of(lang, 0)])?;
+    call_load_table(c, this, slot_of(lang, 0))?;
     Ok(())
 }
 
@@ -379,7 +388,8 @@ pub fn load_table(c: &mut Cpu, this: u32, lang: u32) -> R<()> {
     if rd32(c, slot) != 0 {
         return Ok(());
     }
-    let file = gcall(c, OPERATOR_NEW_NAMED, [FILE_SIZE, LOCALE_FILE_TAG, 0, 0])?;
+    let file =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, FILE_SIZE, LOCALE_FILE_TAG, 0, 0)?;
     wr32(c, slot, file);
     let name = rd32(c, LOCALE_FILENAMES + 4 * i as u32);
     let language = rd8(c, LOCALE_FILE_LANGUAGES + i as u32) as i32 as u32;
@@ -396,7 +406,7 @@ pub fn load_fe_tables(c: &mut Cpu, this: u32) -> R<()> {
     wr8(c, this + LOC_MODULE, MODULE_FRONT_END);
     for base in [4, 8, 0x10] {
         let lang = rd8(c, this + LOC_LANGUAGE);
-        gcall(c, FE_LOCALE_LOAD_TABLE, [this, slot_of(lang, base)])?;
+        call_load_table(c, this, slot_of(lang, base))?;
     }
     Ok(())
 }
@@ -406,7 +416,7 @@ pub fn load_fe_tables(c: &mut Cpu, this: u32) -> R<()> {
 pub fn load_game_tables(c: &mut Cpu, this: u32) -> R<()> {
     wr8(c, this + LOC_MODULE, MODULE_IN_GAME);
     let lang = rd8(c, this + LOC_LANGUAGE);
-    gcall(c, FE_LOCALE_LOAD_TABLE, [this, slot_of(lang, 0xc)])?;
+    call_load_table(c, this, slot_of(lang, 0xc))?;
     Ok(())
 }
 
@@ -423,12 +433,12 @@ pub fn set_language(c: &mut Cpu, this: u32, lang: u32) -> R<()> {
     if test {
         return Ok(());
     }
-    gcall(c, FE_LOCALE_UNLOAD_ALL, [this])?;
-    gcall(c, FE_LOCALE_LOAD_TABLE, [this, slot_of(lang, 0)])?;
+    call_unload_all_tables(c, this)?;
+    call_load_table(c, this, slot_of(lang, 0))?;
     if rd8(c, this + LOC_MODULE) as u8 == MODULE_FRONT_END {
-        gcall(c, FE_LOCALE_LOAD_FE, [this])?;
+        call_load_fe_tables(c, this)?;
     } else {
-        gcall(c, FE_LOCALE_LOAD_OV, [this])?;
+        call_load_game_tables(c, this)?;
     }
     Ok(())
 }
@@ -653,8 +663,6 @@ pub fn audio_options_transition_in(c: &mut Cpu, this: u32, first: u32) -> R<u32>
 
 // --- List n6-util-locale-2. ---------------------------------------------------------------------
 
-/// `cFEState::onGainFocus(int)` (0x186518, `cFEState_OnActivate`), called by address.
-const FE_STATE_ON_ACTIVATE: u32 = 0x0018_6518;
 /// `cUIState::cUIState` variant 2 (`UIState_ctor_2`, 0x39e318).
 const UI_STATE_CTOR_2: u32 = 0x0039_e318;
 /// The argument the option objects' `+0x58` method gets (a static at `0x4c66d8`).
@@ -695,7 +703,7 @@ pub fn audio_options_on_gain_focus(c: &mut Cpu, this: u32, prev: u32) -> R<()> {
             ao_call(c, this, AO_EDIT_REQUEST, VT_SLOT_30, 0)?;
         }
     }
-    gcall(c, FE_STATE_ON_ACTIVATE, [this, prev])?;
+    call_fe_state_on_activate(c, this, prev)?;
     Ok(())
 }
 
@@ -815,6 +823,221 @@ fn a_fe_locale_v04_cc58(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cFEState_OnActivate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_fe_state_on_activate(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00186518;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_fe_state_on_activate)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = fe_state_on_activate(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// FELocale_UnloadAllTables called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_unload_all_tables(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00195948;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_unload_all_tables)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = unload_all_tables(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// FELocale_LoadTable called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_load_table(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001959a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_load_table)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = load_table(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// FELocale_UnloadTable called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_unload_table(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00195a50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_unload_table)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = unload_table(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// FELocale_LoadFETables called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_load_fe_tables(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00195be0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_load_fe_tables)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = load_fe_tables(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// FELocale_UnloadFETables called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_unload_fe_tables(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00195d50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_unload_fe_tables)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = unload_fe_tables(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// FELocale_LoadGameTables called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_load_game_tables(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00195de0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_load_game_tables)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = load_game_tables(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_6518, a_fe_state_on_activate, "cFEState_OnActivate"),
     (0x0019_59a8, a_load_table, "FELocale_LoadTable"),

@@ -35,15 +35,11 @@ const SET_FADE_MODE: u32 = 0x0028_7f00;
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const GET_RACE_MAN: u32 = 0x0028_b1d8;
-const RIDER_GET_CHARACTER: u32 = 0x0012_3128;
 const REWARD_ENABLED_SONGS: u32 = 0x0015_8750;
 const REWARD_AUDIO_SETTING: u32 = 0x0015_8700;
-const SET_MUSIC_MODE: u32 = 0x0028_bf78;
-const SELECT_RANDOM_SONG: u32 = 0x0028_d488;
 const PLAY_MUSIC: u32 = 0x0028_cf98;
 const WORLD_PAINTER_QUERY_CREATE: u32 = 0x002c_0a58;
 const NEW_PLAYER_FLAG_CLEAR: u32 = 0x0014_5d38;
-const STOP_TRICK_METER_SOUND: u32 = 0x0029_b3c0;
 const STOP_WIPEOUT_LOOP: u32 = 0x0029_6e20;
 const STOP_WIPEOUT_LOOP2: u32 = 0x0029_7438;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
@@ -174,10 +170,10 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
     let reward = gcall(c, BE_GET_INTERFACE, [instance, 0xd])?;
     let race_man = gcall(c, GET_RACE_MAN, NO_ARGS)?;
     let rider = c.read_object::<Ai, _>(race_man, |a| a.riders[0]);
-    let character = gcall(c, RIDER_GET_CHARACTER, [rider])?;
+    let character = ssx3_game_ai::rider_16::call_rider_get_character(c, rider)?;
     let playlist = gcall(c, REWARD_ENABLED_SONGS, [reward, 0, character])?;
     let audio_setting = gcall(c, REWARD_AUDIO_SETTING, [reward, 0, character])?;
-    gcall(c, SET_MUSIC_MODE, [this, audio_setting])?;
+    ssx3_game_fe::music_list_support::call_mode_adapter(c, this, audio_setting)?;
     crate::bankmanager_3::call_ssx_audio_system_set_request_playlist(c, this, playlist)?;
 
     let song = read_audio(c, this, |a| a.music_song_playing) as u32;
@@ -195,12 +191,12 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
     if !already_playing {
         // `b_2868dc`: select a random song, read the audio state byte, then either the
         // default tag 0 ("no music") or the main theme tag 0x24.
-        gcall(c, SELECT_RANDOM_SONG, [this])?;
+        crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, this)?;
         let instance2 = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
         gcall(c, BE_GET_INTERFACE, [instance2, 0])?;
         let state = c.lb(GAME_AUDIO_STATE);
         if state == 0 {
-            gcall(c, PLAY_MUSIC, [this, 0, 0, 0xffff_ffff, 0])?;
+            crate::bankmanager_4::call_ssx_audio_system_play_music(c, this, 0, 0, 0xffff_ffff, 0)?;
             play_main = false;
         }
     }
@@ -319,7 +315,7 @@ fn ai_rider(c: &mut Cpu, ai: u32, idx: u32) -> R<u32> {
 /// reset the monitor fade fields and stop its handle when the fade count is positive.
 pub fn ssx_audio_system_reset_race_sounds(c: &mut Cpu, this: u32) -> R<()> {
     crate::soundsys_21::call_ssx_audio_clear_rider_air_flags(c, this)?;
-    gcall(c, STOP_TRICK_METER_SOUND, [this, 0])?;
+    crate::rider_events::call_stop_trick_meter_sound(c, this, 0)?;
     c.f[13] = 0x3f80_0000;
     c.f[12] = 0x3f00_0000;
     gcall(c, SET_FADE_MODE, [this, 3])?;

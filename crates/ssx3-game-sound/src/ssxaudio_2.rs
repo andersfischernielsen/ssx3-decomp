@@ -42,7 +42,6 @@ const SSX_AUDIO_SYSTEM_GET_VIEW_COUNT: u32 = 0x0028_b1f8;
 const SSX_AUDIO_EMPTY_CROWD_HANDLER: u32 = 0x0028_9680;
 const SSX_AUDIO_SYSTEM_SET_FADE_GAIN: u32 = 0x0028_7a10;
 const SSX_AUDIO_SYSTEM_SET_GAIN_TARGET: u32 = 0x0028_87a8;
-const SSX_AUDIO_SYSTEM_GET_PRESET_GAIN: u32 = 0x0028_8370;
 const SSX_AUDIO_BINDINGS_OFF: u32 = 0x0029_bcf8;
 const SSX_AUDIO_BINDINGS_ON: u32 = 0x0029_b968;
 const SSX_AUDIO_UNDO_BINDINGS: u32 = 0x0029_c088;
@@ -51,11 +50,7 @@ const MEM_MAN_FREE: u32 = 0x0031_7e98;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const BXFILE_SIZE: u32 = 0x0031_7f98;
 const FILE_LOADAT: u32 = 0x003e_1b68;
-const STRCASECMP: u32 = 0x0041_aa88;
-const INI_PARSER_EXPECT: u32 = 0x002a_7ef0;
-const INI_PARSER_READ_QUOTED_STRING: u32 = 0x002a_7cf0;
 const STRCPY: u32 = 0x0041_66f4;
-const ASYNCSYS_DEINIT: u32 = 0x0028_a230;
 
 const STR_EQ: u32 = 0x004a_3740;
 const C_ASYNC_SYS_VTBL: u32 = 0x0048_3b10;
@@ -453,7 +448,7 @@ fn a_sndloadqueue_ctor(c: &mut Cpu) {
 /// `+0x1a0`, `+0x190` when non-null) and deletes the object when `flags & 1`.
 pub fn snd_load_queue_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     wr32(c, this.wrapping_add(ASYNC_VTABLE), C_ASYNC_SYS_VTBL);
-    gcall(c, ASYNCSYS_DEINIT, [this])?;
+    crate::asyncsys_2::call_snd_load_queue_flush(c, this)?;
     let (p0, p1, p2, p3) = read_audio_base(c, this, ASYNC_SYS, |a| {
         (
             a.async_main_mem_flags.array,
@@ -539,15 +534,15 @@ fn a_ini_parser_ctor(c: &mut Cpu) {
 /// read. The returns are tested as whole 64-bit registers.
 pub fn ini_parser_get_string(c: &mut Cpu, this: u32, name: u32, out: u32) -> R<u32> {
     let temp = this.wrapping_add(FILE_TEMP_STR);
-    gcall(c, STRCASECMP, [temp, name])?;
+    ssx3_game_seg::seg_316fb8_4::call_strcasecmp(c, temp, name)?;
     if c.g[V0][0] != 0 {
         return Ok(0);
     }
-    gcall(c, INI_PARSER_EXPECT, [this, STR_EQ])?;
+    crate::soundsys_22::call_ini_parser_expect(c, this, STR_EQ)?;
     if c.g[V0][0] != 0 {
         return Ok(0);
     }
-    gcall(c, INI_PARSER_READ_QUOTED_STRING, [this])?;
+    crate::soundsys_7::call_ini_parser_read_quoted_string(c, this)?;
     let value = c.g[V0][0];
     if value == 0 {
         return Ok(0);
@@ -615,7 +610,7 @@ pub fn ssx_audio_system_set_mix_preset(c: &mut Cpu, this: u32, id: u64) -> R<()>
     let mut gains = [FpuF32::ZERO; 9];
     for (i, &ch) in PRESET_CHANNELS.iter().enumerate() {
         let field = mix_word(c, this, preset, i as u32);
-        gcall(c, SSX_AUDIO_SYSTEM_GET_PRESET_GAIN, [this, ch, field])?;
+        crate::ssxaudio::call_ssx_audio_system_get_preset_gain(c, this, ch, field)?;
         gains[i] = FpuF32(c.f[0]);
     }
     let fade = mix_time(c, this, preset);
@@ -758,7 +753,7 @@ pub fn call_snd_load_queue_dtor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_snd_load_queue_dtor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -778,6 +773,65 @@ pub fn call_snd_load_queue_dtor(
         let ra = c.g[RA][0];
         let r = snd_load_queue_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
         done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_GetListenerCount called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_listener_count(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00288ce8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_get_listener_count)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_get_listener_count(c, x0);
+        done_v0_64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SndLoadQueue_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sndloadqueue_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028a058;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sndloadqueue_ctor)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sndloadqueue_ctor(c, ssx3_ee_rt::cpu::sx(x0));
+        done_v0_64(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

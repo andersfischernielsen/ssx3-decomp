@@ -146,9 +146,6 @@ fn call_full3(c: &mut Cpu, f: u32, a0: u32, a1: u32, a2: u32) -> R<u64> {
 
 // --- CameraTrigger_ReadSpline (0x171d58). ------------------------------------------------------
 
-/// `cCTSpline*` allocation (`operator new`, `0x00317d70`), the zero/scale constants and the
-/// `get_t3Vector` / `get_float` stream readers.
-const SPLINE_ALLOC: u32 = 0x0031_7d70;
 const SPLINE_TAG: u32 = 0x0045_c170; // 0x460000 - 0x3e90
 const SPLINE_VTABLE: u32 = 0x0045_c3f0; // 0x460000 - 0x3c10
 const ZERO_VECTOR: u32 = 0x004f_f0d8; // 0x500000 - 0xf28
@@ -184,7 +181,7 @@ fn spline_accessor_full(c: &mut Cpu, obj: u32, slot_off: u32) -> R<u64> {
 /// 0x45c3f0, four zero points), store it in `*out`, then read position, scale, heading, pitch,
 /// roll and the four points through the object's accessors and return the bytes read sum.
 pub fn camera_trigger_read_spline(c: &mut Cpu, reader: u32, out: u32) -> R<u32> {
-    let obj = gcall(c, SPLINE_ALLOC, [0x58, SPLINE_TAG, 0, 0])?;
+    let obj = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x58, SPLINE_TAG, 0, 0)?;
 
     // Constructor: vtable first, zero position, zero angles, scale 1 (stored through the old
     // stack words), vtable again, then the four zero points.

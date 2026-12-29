@@ -58,14 +58,7 @@ const SPCH_MAKE_ID: u32 = 0x003d_8008;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
 
 const EA_MEM_FREE: u32 = 0x0031_7e98;
-const SNDMIDI_SHUTDOWN: u32 = 0x003b_9880;
-const MIDI_BANKS_BASE_DTOR: u32 = 0x0028_fea0;
-const SND_BANK_MAN_DTOR: u32 = 0x0028_bb10;
-const SOUND_MANAGER_REF_DTOR: u32 = 0x002a_dee8;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
-
-const MIDI_BANKS_PUSH_PLAY_PARAMS: u32 = 0x002a_8450;
-const MIDI_BANKS_PLAY: u32 = 0x002a_86b8;
 
 const FREE_SPU_BLOCK: u32 = 0x002a_92f8;
 
@@ -520,14 +513,14 @@ pub fn midi_banks_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             gcall(c, EA_MEM_FREE, [banks])?;
         }
         wr32(c, gp(c, GP_MIDI_SYS), 0);
-        gcall(c, SNDMIDI_SHUTDOWN, [])?;
-        gcall(c, MIDI_BANKS_BASE_DTOR, [this, 0])?;
+        ssx3_game_sys::snd_util::call_midi_shutdown(c)?;
+        crate::soundsys::call_midi_banks_base_dtor(c, this, 0)?;
         if flags & 2 != 0 {
             let owner = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
-            gcall(c, SND_BANK_MAN_DTOR, [owner, 0])?;
+            crate::bankmanager_5::call_snd_bank_man_dtor(c, owner, 0)?;
             let owner2 = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
             let sub = vbase(c, owner2.wrapping_add(MB_OWNER_MONITOR));
-            gcall(c, SOUND_MANAGER_REF_DTOR, [sub, 0])?;
+            crate::streamsys::call_sound_manager_ref_dtor(c, sub, 0)?;
         }
         if flags & 1 != 0 {
             gcall(c, BUILTIN_DELETE, [this])?;
@@ -546,7 +539,7 @@ pub fn midibanks_play_timer_callback(c: &mut Cpu, obj: u32) -> R<u32> {
     let mgr = rd32(c, gp(c, GP_MIDI_SYS));
     let a1 = obj_word(c, obj, OBC_PARAM_A);
     let a2 = obj_word(c, obj, OBC_PARAM_B);
-    gcall(c, MIDI_BANKS_PUSH_PLAY_PARAMS, [mgr, a1, a2])?;
+    crate::soundsys_8::call_midi_banks_push_play_params(c, mgr, a1, a2)?;
 
     let mgr2 = rd32(c, gp(c, GP_MIDI_SYS));
     let v_obj18 = obj_word(c, obj, OBC_PTR);
@@ -600,7 +593,7 @@ pub fn midibanks_play_timer_callback(c: &mut Cpu, obj: u32) -> R<u32> {
     }
     c.sb(params_addr, volume as u64);
     let mgr4 = rd32(c, gp(c, GP_MIDI_SYS));
-    gcall(c, MIDI_BANKS_PLAY, [mgr4])?;
+    crate::soundsys_35::call_midi_banks_play(c, mgr4)?;
     Ok(1)
 }
 

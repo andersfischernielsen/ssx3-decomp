@@ -57,12 +57,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `AI_UpdateRaceTimeLimit(ai)`, `AI_UpdateRaceState(ai)`, `AI_UpdateRiderRelations(ai)`.
-const AI_UPDATE_RACE_TIME_LIMIT: u32 = 0x0012_bb20;
-const AI_UPDATE_RACE_STATE: u32 = 0x0011_3c20;
-const AI_UPDATE_RIDER_RELATIONS: u32 = 0x0010_f560;
-/// `Rider_UpdateFocusBox(rider)`, `Rider_RefreshPose(rider)`.
-const RIDER_UPDATE_FOCUS_BOX: u32 = 0x0012_0e30;
 const RIDER_REFRESH_POSE: u32 = 0x0012_0ed8;
 /// The stages every rider goes through, in order: `Rider_BeginFrame`, `_ProcessControlInput`,
 /// `_UpdateImpacts`, `_UpdateSlewedParams`, `_UpdateMainState`, `_UpdateAnimation`,
@@ -100,23 +94,15 @@ const MODEL_STAGES: [(u32, u32); 11] = [
 const RIDER_UPDATE_ATTACHED_FX: u32 = 0x0012_0e88;
 /// `FocusMan_Update(focusman)`, `DangerMan_Update(dangerman)`.
 const FOCUS_MAN_UPDATE: u32 = 0x0010_1b60;
-const DANGER_MAN_UPDATE: u32 = 0x0010_13a8;
 
 /// `Camera_AddShake(camera, 4, amount in f12, 0.0 in f13)`.
 const CAMERA_ADD_SHAKE: u32 = 0x0015_e360;
-/// `RiderWipeoutSub_UpdateAnimSpeed(self)` (answers `f0`), `_StartGetUp(self)`,
-/// `_PlayEndAnimA(self)`, `_SwitchToAnimSetA(self)`, `_SwitchToAnimSetB(self)`.
-const WIPEOUT_UPDATE_ANIM_SPEED: u32 = 0x0012_e528;
 const WIPEOUT_START_GET_UP: u32 = 0x0012_e010;
-const WIPEOUT_PLAY_END_ANIM_A: u32 = 0x0012_df48;
-const WIPEOUT_SWITCH_TO_ANIM_SET_A: u32 = 0x0012_dd98;
 const WIPEOUT_SWITCH_TO_ANIM_SET_B: u32 = 0x0012_dcb0;
 /// `AnimController_IsLayerAnimFinished(model, layer)`, `AnimController_GetLayerAnimEntry(model,
 /// layer)`.
 const ANIM_LAYER_FINISHED: u32 = 0x0031_2ae8;
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
-/// `Rider_CheckResetPath(rider, 0, 3)`, `Rider_AddWipeoutRecoveryBoost(rider, fast)`.
-const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 const RIDER_ADD_WIPEOUT_RECOVERY_BOOST: u32 = 0x0010_f280;
 /// `SSXAudioSystem_GetInstance()`, `PlayGrunt(audio, rider, 1, 0)`, `StopWipeoutLoop(audio,
 /// rider)`, `StopWipeoutLoop2(audio, rider)`.
@@ -235,9 +221,9 @@ fn rider_of(c: &mut Cpu, rec: u32) -> u32 {
 /// flag bit 0) or runs every rider stage and every model sub-system for all of them, stage by
 /// stage; then updates the focus and danger managers and counts the frame.
 pub fn ai_update(c: &mut Cpu, ai: u32) -> R<()> {
-    gcall(c, AI_UPDATE_RACE_TIME_LIMIT, [ai])?;
-    gcall(c, AI_UPDATE_RACE_STATE, [ai])?;
-    gcall(c, AI_UPDATE_RIDER_RELATIONS, [ai])?;
+    crate::ai_8::call_ai_update_race_time_limit(c, ai)?;
+    crate::race_state::call_ai_update_race_state(c, ai)?;
+    crate::computer_5::call_ai_update_rider_relations(c, ai)?;
 
     let mut riders = [0u32; 16];
     let mut n = 0usize;
@@ -256,11 +242,11 @@ pub fn ai_update(c: &mut Cpu, ai: u32) -> R<()> {
         riders[0] = player;
         if solo {
             n = 1;
-            gcall(c, RIDER_UPDATE_FOCUS_BOX, [mission_rider])?;
+            crate::rider_accessors::call_update_focus_box(c, mission_rider)?;
         } else {
             riders[1] = mission_rider;
             n = 2;
-            gcall(c, RIDER_UPDATE_FOCUS_BOX, [player])?;
+            crate::rider_accessors::call_update_focus_box(c, player)?;
         }
     } else {
         let mut collect = |c: &mut Cpu, list: RiderList, count: i32| {
@@ -312,7 +298,7 @@ pub fn ai_update(c: &mut Cpu, ai: u32) -> R<()> {
     let focus = c.read_object::<Ai, _>(ai, |a| a.focus_man);
     gcall(c, FOCUS_MAN_UPDATE, [focus])?;
     let danger = c.read_object::<Ai, _>(ai, |a| a.danger_man);
-    gcall(c, DANGER_MAN_UPDATE, [danger])?;
+    crate::dangerman::call_danger_man_update(c, danger)?;
     let a = c.object::<Ai>(ai);
     a.tick = a.tick.wrapping_add(1);
     Ok(())
@@ -388,7 +374,7 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, rider: u32, speed: FpuF32) -> R<
         if surface == 0x12 || is_ai == 1 {
             // On surface 0x12 or as an AI: reset (fast) or get up (slow).
             if fast {
-                gcall(c, RIDER_CHECK_RESET_PATH, [rider, 0, 3])?;
+                crate::race_state::call_rider_check_reset_path(c, rider, 0, 3)?;
                 gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, 1])?;
                 return Ok(true);
             }
@@ -405,7 +391,7 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, rider: u32, speed: FpuF32) -> R<
             let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
             gcall(c, AUDIO_PLAY_GRUNT, [audio, rider, 1, 0])?;
         }
-        gcall(c, WIPEOUT_PLAY_END_ANIM_A, [this])?;
+        crate::ai_3::call_rider_wipeout_sub_play_end_anim_a(c, this)?;
         set_state(c, this, 3);
         return Ok(true);
     }
@@ -419,7 +405,7 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, rider: u32, speed: FpuF32) -> R<
         return Ok(true);
     }
     if layer_finished(c, rider)? {
-        gcall(c, WIPEOUT_SWITCH_TO_ANIM_SET_A, [this])?;
+        crate::ai_3::call_rider_wipeout_sub_switch_to_anim_set_a(c, this)?;
     }
     Ok(false)
 }
@@ -461,7 +447,7 @@ pub fn rider_wipeout_sub_update_phase2(c: &mut Cpu, this: u32) -> R<()> {
     }
 
     // rider->SetAnimSpeed(UpdateAnimSpeed() / 2) (vtable slot 0x90)
-    gcall(c, WIPEOUT_UPDATE_ANIM_SPEED, [this])?;
+    crate::ai_10::call_rider_wipeout_sub_update_anim_speed(c, this)?;
     let rate = FpuF32(c.f[0]);
     c.f[12] = (rate * HALF).0;
     gvcall(c, rider, R_VTABLE, SLOT_ANIM_SPEED, &[rider])?;

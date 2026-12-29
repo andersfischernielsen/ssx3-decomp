@@ -50,14 +50,10 @@ type R<T> = Result<T, Unwound>;
 const FIND_HASH: u32 = 0x0031_4e88;
 /// `StrHash(string)`.
 const STR_HASH: u32 = 0x0031_7670;
-/// `operator new(size, tag, flags, align)`.
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `operator delete` (`__builtin_delete`).
 const DELETE: u32 = 0x0031_7e50;
 /// `EAC_Unpack(source, dest)`.
 const EAC_UNPACK: u32 = 0x003b_47f8;
-/// `EA_MemCopy(dest, source, size)`.
-const EA_MEM_COPY: u32 = 0x003e_6574;
 /// `sprintf(buf, format, ...)`.
 const SPRINTF: u32 = 0x0041_7828;
 
@@ -278,10 +274,10 @@ pub fn mdf_file_create_model(c: &mut Cpu, this: u32, index: i32) -> R<u32> {
         gcall(c, SPRINTF, [name, MODEL_NAME_FORMAT, record])?;
         let record = rd32(c, this + MDF_MODELS).wrapping_add(offset);
         let size = rd32(c, record + MODEL_EXTRA_SIZE).wrapping_add(MODEL_SIZE);
-        gcall(c, OPERATOR_NEW_NAMED, [size, name, MODEL_ALLOC_FLAGS, 0])
+        ssx3_game_mem::allocate::call_operator_new_named_a(c, size, name, MODEL_ALLOC_FLAGS, 0)
     })?;
     let record = rd32(c, this + MDF_MODELS).wrapping_add(offset);
-    gcall(c, EA_MEM_COPY, [model, record, MODEL_SIZE])?;
+    ssx3_game_libc::mem::call_ea_mem_copy(c, model, record, MODEL_SIZE)?;
     let record = rd32(c, this + MDF_MODELS).wrapping_add(offset);
     if rd32(c, record + MODEL_EXTRA_SIZE) != 0 {
         let packed = rd32(c, this + MDF_SECOND).wrapping_add(rd32(c, record + MODEL_EXTRA_OFFSET));
@@ -376,7 +372,7 @@ pub fn call_create_model(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_create_model)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -405,7 +401,7 @@ pub fn call_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwo
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ctor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -434,7 +430,7 @@ pub fn call_build_name_index(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_build_name_index)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -469,7 +465,7 @@ pub fn call_set_handle(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_set_handle)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -488,6 +484,74 @@ pub fn call_set_handle(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = game_anim_map_set_handle(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// GameAnimMap_RegisterBank called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_register_bank(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00314f30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_register_bank)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = game_anim_map_register_bank(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// GameAnimMap_UnregisterBank called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_unregister_bank(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00314fe8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_unregister_bank)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = game_anim_map_unregister_bank(c, x0, x1);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

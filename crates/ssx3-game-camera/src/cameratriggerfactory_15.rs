@@ -343,7 +343,7 @@ pub fn call_camera_ellipse_bound_obj_read(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_camera_ellipse_bound_obj_read)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -376,7 +376,7 @@ pub fn call_camera_box_bound_obj_read_2(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_camera_box_bound_obj_read_2)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -409,7 +409,7 @@ pub fn call_camera_line_bound_obj_read(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_camera_line_bound_obj_read)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -442,7 +442,7 @@ pub fn call_camera_consts_static_init_9798(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_camera_consts_static_init_9798)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

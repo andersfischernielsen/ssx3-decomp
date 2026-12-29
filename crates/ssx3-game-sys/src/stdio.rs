@@ -58,9 +58,6 @@ const SFLAGS: u32 = 0x0042_0180;
 const SFP: u32 = 0x0042_0010;
 const FSEEK: u32 = 0x0041_7008;
 const MBTOWC_R: u32 = 0x0041_8958;
-const STRLEN: u32 = 0x0041_6810;
-const STRCMP: u32 = 0x0041_65a8;
-const MEMCPY: u32 = 0x0041_605c;
 const VFPRINTF_R: u32 = 0x0041_b728;
 const VFIPRINTF_R: u32 = 0x0041_ca70;
 const BUFFERED_WRITE: u32 = 0x0041_c938;
@@ -468,11 +465,11 @@ fn mbtowc_with(c: &mut Cpu, reent: u32, s: u32, n: u32, out: &mut dyn MbSink) ->
     if name == 0 {
         return Ok(single_byte(c, out, s));
     }
-    if gcall(c, STRLEN, [name])? < 2 {
+    if ssx3_game_lib::memory::call_strlen_a(c, name)? < 2 {
         return Ok(single_byte(c, out, s));
     }
     let name = lw(c, reent + REENT_LOCALE);
-    if gcall(c, STRCMP, [name, LOCALE_SJIS])? == 0 {
+    if ssx3_game_libc::mem::call_strcmp(c, name, LOCALE_SJIS)? == 0 {
         // Shift-JIS: lead 0x81..0x9f or 0xe0..0xef, trail 0x40..0x7e or 0x80..0xfc.
         if s == 0 {
             return Ok(0);
@@ -491,7 +488,7 @@ fn mbtowc_with(c: &mut Cpu, reent: u32, s: u32, n: u32, out: &mut dyn MbSink) ->
         return Ok(minus1);
     }
     let name = lw(c, reent + REENT_LOCALE);
-    if gcall(c, STRCMP, [name, LOCALE_EUCJP])? == 0 {
+    if ssx3_game_libc::mem::call_strcmp(c, name, LOCALE_EUCJP)? == 0 {
         // EUC-JP: lead and trail both 0xa1..0xfe.
         if s == 0 {
             return Ok(0);
@@ -507,7 +504,7 @@ fn mbtowc_with(c: &mut Cpu, reent: u32, s: u32, n: u32, out: &mut dyn MbSink) ->
         return Ok(two_bytes(c, out, s));
     }
     let name = lw(c, reent + REENT_LOCALE);
-    if gcall(c, STRCMP, [name, LOCALE_JIS])? != 0 {
+    if ssx3_game_libc::mem::call_strcmp(c, name, LOCALE_JIS)? != 0 {
         return Ok(single_byte(c, out, s));
     }
     // ISO-2022-JP: a table-driven state machine over escape sequences.
@@ -783,14 +780,14 @@ fn emit(c: &mut Cpu, fp: u32, src: u32, n: u32, inline: bool) -> R<()> {
                     sb(c, ptr.wrapping_add(i), b);
                 }
             } else {
-                gcall(c, MEMCPY, [ptr, src, n])?;
+                ssx3_game_lib::memory::call_memcpy_a(c, ptr, src, n)?;
             }
             let p = lw(c, fp + FP_P);
             let w = lw(c, fp + FP_W);
             sw(c, fp + FP_P, p.wrapping_add(n));
             sw(c, fp + FP_W, w.wrapping_sub(n));
         } else {
-            gcall(c, MEMCPY, [ptr, src, room])?;
+            ssx3_game_lib::memory::call_memcpy_a(c, ptr, src, room)?;
             let p = lw(c, fp + FP_P);
             let w = lw(c, fp + FP_W);
             sw(c, fp + FP_W, 0);
@@ -1058,7 +1055,7 @@ fn vfiprintf_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) ->
                         s4 = NULL_STR;
                     }
                     let len = if prec < 0 {
-                        gcall(c, STRLEN, [s4])?
+                        ssx3_game_lib::memory::call_strlen_a(c, s4)?
                     } else {
                         let found = crate::string::call_memchr(c, s4, 0, prec as u32)?;
                         if found == 0 {
@@ -1240,7 +1237,6 @@ const SREFILL: u32 = 0x0041_7648;
 const LFLUSH: u32 = 0x0041_7628;
 const SVFSCANF: u32 = 0x0041_7ab8;
 const EOFREAD: u32 = 0x0041_78a8;
-const STRCPY: u32 = 0x0041_66f4;
 const SSEEK: u32 = 0x0041_7a30;
 
 // `FILE` fields (newlib `struct __sFILE`) and reent fields not named above.
@@ -1358,7 +1354,7 @@ pub fn sscanf(c: &mut Cpu, s: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]) -> R
         sh(c, f + FP_FLAGS, 0x4);
         sw(c, f + FP_P, s);
         sw(c, f + FP_BF_BASE, s);
-        let len = gcall(c, STRLEN, [s])?;
+        let len = ssx3_game_lib::memory::call_strlen_a(c, s)?;
         let reent = lw(c, REENT_PTR);
         sw(c, f + FP_BF_SIZE, len);
         sw(c, f + FP_DATA, reent);
@@ -1584,7 +1580,7 @@ pub fn vfprintf_insert_thousands_sep(
         let b = lbu(c, p);
         room -= 10;
         sb(c, at, b);
-        gcall(c, MEMCPY, [dst, at, room])?;
+        ssx3_game_lib::memory::call_memcpy_a(c, dst, at, room)?;
         sw(c, added, room);
         Ok(dst)
     })
@@ -1735,16 +1731,16 @@ pub fn setlocale_r(c: &mut Cpu, reent: u32, category: u32, locale: u32) -> R<u32
         return Ok(if category == 2 { LOCALE_CUR } else { LOCALE_C });
     }
     if category != 2 {
-        if gcall(c, STRCMP, [locale, LOCALE_C])? != 0
-            && gcall(c, STRCMP, [locale, LOCALE_EMPTY])? != 0
+        if ssx3_game_libc::mem::call_strcmp(c, locale, LOCALE_C)? != 0
+            && ssx3_game_libc::mem::call_strcmp(c, locale, LOCALE_EMPTY)? != 0
         {
             return Ok(0);
         }
         if category != 0 {
             sw(c, reent + REENT_LOCALE, locale);
         } else {
-            gcall(c, STRCPY, [LOCALE_PREV, LOCALE_CUR])?;
-            gcall(c, STRCPY, [LOCALE_CUR, locale])?;
+            ssx3_game_libc::mem::call_strcpy(c, LOCALE_PREV, LOCALE_CUR)?;
+            ssx3_game_libc::mem::call_strcpy(c, LOCALE_CUR, locale)?;
             sw(c, MB_LEN, 1);
             sw(c, reent + REENT_LOCALE, locale);
         }
@@ -1759,7 +1755,7 @@ pub fn setlocale_r(c: &mut Cpu, reent: u32, category: u32, locale: u32) -> R<u32
         ];
         let mut known = false;
         for name in names {
-            if gcall(c, STRCMP, [locale, name])? == 0 {
+            if ssx3_game_libc::mem::call_strcmp(c, locale, name)? == 0 {
                 known = true;
                 break;
             }
@@ -1767,11 +1763,11 @@ pub fn setlocale_r(c: &mut Cpu, reent: u32, category: u32, locale: u32) -> R<u32
         if !known {
             return Ok(0);
         }
-        gcall(c, STRCPY, [LOCALE_PREV, LOCALE_CUR])?;
-        gcall(c, STRCPY, [LOCALE_CUR, locale])?;
-        let mb = if gcall(c, STRCMP, [locale, LOCALE_A])? == 0 {
+        ssx3_game_libc::mem::call_strcpy(c, LOCALE_PREV, LOCALE_CUR)?;
+        ssx3_game_libc::mem::call_strcpy(c, LOCALE_CUR, locale)?;
+        let mb = if ssx3_game_libc::mem::call_strcmp(c, locale, LOCALE_A)? == 0 {
             8
-        } else if gcall(c, STRLEN, [locale])? < 2 {
+        } else if ssx3_game_lib::memory::call_strlen_a(c, locale)? < 2 {
             1
         } else {
             2
@@ -2211,7 +2207,6 @@ const REENT_ERRNO_SLOT: u32 = 0;
 const STD: u32 = 0x0041_ff40;
 const SFMOREGLUE: u32 = 0x0041_ff98;
 const FREAD_BCOPY: u32 = 0x0042_0228;
-const MEMSET: u32 = 0x0041_6210;
 const GETREENT: u32 = 0x0041_5fb8;
 const TTY_INIT: u32 = 0x0042_5260;
 /// The word `_write`/`_read` set once the tty channel is open.
@@ -2311,7 +2306,7 @@ pub fn sfmoreglue(c: &mut Cpu, reent: u32, n: u32) -> R<u32> {
     sw(c, glue, 0);
     let files = glue.wrapping_add(0xc);
     sw(c, glue + 8, files);
-    gcall(c, MEMSET, [files, 0, size])?;
+    ssx3_game_libc::mem::call_memset(c, files, 0, size)?;
     Ok(glue)
 }
 
@@ -2613,14 +2608,14 @@ fn femit(c: &mut Cpu, fp: u32, src: u32, n: u32, inline: bool) -> R<()> {
                     sb(c, ptr.wrapping_add(i), b);
                 }
             } else {
-                gcall(c, MEMCPY, [ptr, src, n])?;
+                ssx3_game_lib::memory::call_memcpy_a(c, ptr, src, n)?;
             }
             let p = lw(c, fp + FP_P);
             let w = lw(c, fp + FP_W);
             sw(c, fp + FP_P, p.wrapping_add(n));
             sw(c, fp + FP_W, w.wrapping_sub(n));
         } else {
-            gcall(c, MEMCPY, [ptr, src, room])?;
+            ssx3_game_lib::memory::call_memcpy_a(c, ptr, src, room)?;
             let p = lw(c, fp + FP_P);
             let w = lw(c, fp + FP_W);
             sw(c, fp + FP_W, 0);
@@ -2723,7 +2718,7 @@ fn float_conversion(
             sx(base + SIGN),
         ],
     )? as u32;
-    let len = gcall(c, STRLEN, [s])?;
+    let len = ssx3_game_lib::memory::call_strlen_a(c, s)?;
     sw(c, base + LEN, len);
     if flags & GROUP != 0 {
         return gcall(
@@ -2937,7 +2932,7 @@ fn vfprintf_r_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) -
                         s4 = FNULL_STR;
                     }
                     let len = if prec < 0 {
-                        gcall(c, STRLEN, [s4])?
+                        ssx3_game_lib::memory::call_strlen_a(c, s4)?
                     } else {
                         let found = crate::string::call_memchr(c, s4, 0, prec as u32)?;
                         if found == 0 {
@@ -3450,7 +3445,7 @@ pub fn call_fwalk(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_fwalk)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -3484,7 +3479,7 @@ pub fn call_vsprintf(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_vsprintf)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -3520,7 +3515,7 @@ pub fn call_strtoul_r(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_strtoul_r)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -3557,7 +3552,7 @@ pub fn call_vfprintf_dispatch(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_vfprintf_dispatch)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -3593,7 +3588,7 @@ pub fn call_strtol_r(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_strtol_r)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -3630,7 +3625,7 @@ pub fn call_fstat_r(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_fstat_r)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -3666,7 +3661,7 @@ pub fn call_fread(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_fread)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
     }
@@ -3698,7 +3693,7 @@ pub fn call_ungetc(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base:
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ungetc)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

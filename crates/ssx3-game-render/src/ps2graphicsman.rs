@@ -961,7 +961,7 @@ pub fn call_tex_man_unlock_vram(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_tex_man_unlock_vram)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -994,7 +994,7 @@ pub fn call_ps2_graphics_man_set_shape_banks(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ps2_graphics_man_set_shape_banks)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -1026,7 +1026,7 @@ pub fn call_ps2_graphics_man_free_blended_matrix_history(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_ps2_graphics_man_free_blended_matrix_history)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

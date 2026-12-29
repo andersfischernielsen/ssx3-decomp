@@ -21,7 +21,7 @@
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -34,7 +34,6 @@ type R<T> = Result<T, Unwound>;
 
 const BE_INIT_CHAR_PROFILE: u32 = 0x0015_1600;
 const BE_RESET_CHAR_RIVALRIES: u32 = 0x0015_19e0;
-const MEM_COPY: u32 = 0x003e_6574;
 
 // --- Guest data, constants and field offsets. --------------------------------------------------
 
@@ -183,7 +182,7 @@ pub fn be_backup_character(c: &mut Cpu, self_addr: u32, rider: u32) -> R<()> {
     let slot = slot_addr(c, D_004A125C);
     c.sb(slot, rider as u64);
     let record = self_addr.wrapping_add(rider.wrapping_mul(RIDER_STRIDE));
-    let _ = gcall(c, MEM_COPY, [D_004C4090, record, RIDER_STRIDE])?;
+    let _ = ssx3_game_libc::mem::call_ea_mem_copy(c, D_004C4090, record, RIDER_STRIDE)?;
     Ok(())
 }
 
@@ -193,7 +192,7 @@ pub fn be_restore_character(c: &mut Cpu, self_addr: u32) -> R<()> {
     let slot = slot_addr(c, D_004A125C);
     let index = c.lb(slot) as i32;
     let record = self_addr.wrapping_add((index as u32).wrapping_mul(RIDER_STRIDE));
-    let _ = gcall(c, MEM_COPY, [record, D_004C4090, RIDER_STRIDE])?;
+    let _ = ssx3_game_libc::mem::call_ea_mem_copy(c, record, D_004C4090, RIDER_STRIDE)?;
     Ok(())
 }
 
@@ -212,7 +211,7 @@ pub fn be_copy_profile_characters(c: &mut Cpu, dst: u32, src: u32) -> R<()> {
         let record = dst.wrapping_add(offset);
         let map = c.lw(record.wrapping_add(RIDER_INDEX)) as u32;
         let src_record = src.wrapping_add(offset);
-        let _ = gcall(c, MEM_COPY, [record, src_record, RIDER_STRIDE])?;
+        let _ = ssx3_game_libc::mem::call_ea_mem_copy(c, record, src_record, RIDER_STRIDE)?;
         let at = slot_addr(c, D_004A11E8);
         let count = c.lw(at) as i64;
         c.sw(record.wrapping_add(RIDER_INDEX), map as u64);

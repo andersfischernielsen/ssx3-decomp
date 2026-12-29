@@ -60,9 +60,6 @@ const AS_INT: u32 = 0x0022_6610;
 const AS_FLOAT: u32 = 0x0022_6618;
 /// `LunoVMRegister_AsId(value)`.
 const AS_ID: u32 = 0x0022_6620;
-/// `EA_MemAllocNamed(size, name, flags, 0)` and `operator_new_named` (the array form).
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const NEW_NAMED: u32 = 0x0031_7e30;
 /// `__builtin_delete(p)` and `EA_MemFree(p)`.
 const OP_DELETE: u32 = 0x0031_7e50;
 const MEM_FREE: u32 = 0x0031_7e98;
@@ -416,7 +413,8 @@ pub fn table_assign(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
 /// behind a count word) whose nodes are cleared and given their vtable word; `modulus = n - 1`
 /// and `refcount = 1`.
 pub fn table_alloc(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
-    let table = gcall(c, MEM_ALLOC_NAMED, [0x14, NAME_TABLE, FLAGS_A, 0])?;
+    let table =
+        ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x14, NAME_TABLE, FLAGS_A, 0)?;
     wr32(c, this, table);
     {
         let t = table_mut(c, table);
@@ -425,7 +423,8 @@ pub fn table_alloc(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
         t.modulus = 0;
     }
     let size = (n << 5) | 0x10;
-    let block = gcall(c, NEW_NAMED, [size, NAME_NODES, FLAGS_A, 0])?;
+    let block =
+        ssx3_game_mem::allocate::call_operator_new_named_a(c, size, NAME_NODES, FLAGS_A, 0)?;
     wr32(c, block, n);
     let nodes = block.wrapping_add(0x10);
     let mut node = nodes;
@@ -484,7 +483,8 @@ pub fn table_set(c: &mut Cpu, this: u32, key: u32, val: u32) -> R<()> {
         cur = rd32(c, cur.wrapping_add(ND_NEXT));
     }
     if rd32(c, val.wrapping_add(V_TYPE)) != T_NIL {
-        let node = gcall(c, MEM_ALLOC_NAMED, [0x20, NAME_NODE, FLAGS_2, 0])?;
+        let node =
+            ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x20, NAME_NODE, FLAGS_2, 0)?;
         wr32(c, node.wrapping_add(ND_VALUE_TYPE), 0);
         wr32(c, node.wrapping_add(ND_VALUE), 0);
         wr32(c, node.wrapping_add(ND_VTABLE), NODE_VTABLE);
@@ -688,7 +688,7 @@ pub fn vm_call(c: &mut Cpu, out: u32, state: u32, table: u32, ctx: u32) -> R<()>
     let record = script.wrapping_add(code_off);
     let n = rd32(c, record.wrapping_add(8));
     let size = n.wrapping_mul(V_SIZE).wrapping_add(0x10);
-    let block = gcall(c, NEW_NAMED, [size, NAME_CALL, FLAGS_2, 0])?;
+    let block = ssx3_game_mem::allocate::call_operator_new_named_a(c, size, NAME_CALL, FLAGS_2, 0)?;
     let regs = block.wrapping_add(0x10);
     wr32(c, block, n);
     let mut v = regs;
@@ -1032,7 +1032,13 @@ fn exec_op(c: &mut Cpu, st: &Exec, depth: &mut u32, pc: &mut i32, word: u32) -> 
             assign_value(c, d, found)?;
         }
         25 => {
-            let p = gcall(c, MEM_ALLOC_NAMED, [4, NAME_NEW_TABLE, FLAGS_2, 0])?;
+            let p = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+                c,
+                4,
+                NAME_NEW_TABLE,
+                FLAGS_2,
+                0,
+            )?;
             let t = gcall(c, TABLE_CTOR, [p, 0x20])?;
             let d = reg(c, st.vm, a);
             release(c, d)?;
@@ -1204,7 +1210,8 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
     if n_args > 0 {
         let n = n_args as u32;
         let size = (n << 4).wrapping_add(0x10);
-        let block = gcall(c, NEW_NAMED, [size, NAME_ARGS, FLAGS_A, 0])?;
+        let block =
+            ssx3_game_mem::allocate::call_operator_new_named_a(c, size, NAME_ARGS, FLAGS_A, 0)?;
         wr32(c, block, n);
         args = block.wrapping_add(0x10);
         let mut a = args;
@@ -1641,7 +1648,8 @@ fn alloc_nodes(c: &mut Cpu, table: u32) -> R<()> {
     let modulus = table_at(c, table).modulus;
     let count = modulus.wrapping_add(1);
     let size = (count << 5) | 0x10;
-    let block = gcall(c, NEW_NAMED, [size, NAME_NODES, FLAGS_A, 0])?;
+    let block =
+        ssx3_game_mem::allocate::call_operator_new_named_a(c, size, NAME_NODES, FLAGS_A, 0)?;
     wr32(c, block, count);
     let nodes = block.wrapping_add(0x10);
     let mut node = nodes;
@@ -1766,7 +1774,7 @@ pub fn vm_call_with_arg(
     let record = script.wrapping_add(code_off);
     let n = rd32(c, record.wrapping_add(8));
     let size = n.wrapping_mul(V_SIZE).wrapping_add(0x10);
-    let block = gcall(c, NEW_NAMED, [size, NAME_CALL, FLAGS_2, 0])?;
+    let block = ssx3_game_mem::allocate::call_operator_new_named_a(c, size, NAME_CALL, FLAGS_2, 0)?;
     let regs = block.wrapping_add(0x10);
     wr32(c, block, n);
     let mut v = regs;
@@ -1988,7 +1996,7 @@ pub fn call_pass_through_2224a8(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_pass_through)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2022,7 +2030,7 @@ pub fn call_vm_execute(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_vm_execute)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2057,7 +2065,7 @@ pub fn call_register_write_ptr(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_register_write_ptr)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2092,7 +2100,7 @@ pub fn call_register_read_ptr(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_register_read_ptr)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2126,7 +2134,7 @@ pub fn call_luno_table_dtor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_luno_table_dtor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2155,7 +2163,7 @@ pub fn call_table_free_data(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base:
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_table_free_data)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2188,7 +2196,7 @@ pub fn call_table_find(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_table_find)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2222,7 +2230,7 @@ pub fn call_table_set(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_table_set)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2257,7 +2265,7 @@ pub fn call_table_write(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_table_write)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2292,7 +2300,7 @@ pub fn call_table_read(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_table_read)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2326,7 +2334,7 @@ pub fn call_register_dtor(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_register_dtor)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2360,7 +2368,7 @@ pub fn call_register_write(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_register_write)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2395,7 +2403,7 @@ pub fn call_register_read(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_register_read)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2429,7 +2437,7 @@ pub fn call_static_init_destroy(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_static_init_destroy)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }
@@ -2463,7 +2471,7 @@ pub fn call_register_set_raw(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_register_set_raw)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2495,7 +2503,7 @@ pub fn call_pass_through_226610(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_pass_through)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2527,7 +2535,7 @@ pub fn call_pass_through_226618(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_pass_through)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2559,7 +2567,7 @@ pub fn call_pass_through_226620(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_pass_through)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }
@@ -2593,7 +2601,7 @@ pub fn call_register_add(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_register_add)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }
@@ -2611,6 +2619,73 @@ pub fn call_register_add(
         let ra = c.g[RA][0];
         let r = register_add(c, x0, x1, x2);
         done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// LunoVM_Call called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vm_call(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002224b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_vm_call)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vm_call(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cLunoTable_Clear called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_table_clear(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00224f68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_table_clear)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = table_clear(c, x0);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

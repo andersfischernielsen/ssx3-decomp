@@ -20,7 +20,7 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::worldview::{
     set_streamer_section_priority, set_streamer_section_state, streamer_section_state,
 };
@@ -40,7 +40,6 @@ const RELOCATE_MESH_DMA_PARTS: u32 = 0x003a_bf50;
 const RELOCATE_MESH_DMA_PART: u32 = 0x003a_bfc0;
 const PATCH_DMA_CHAIN: u32 = 0x003a_c048;
 const CHECK_NODE_BOX: u32 = 0x003a_9bb8;
-const EA_MEM_SET: u32 = 0x003e_6448;
 
 // --- DMA chain layouts and constants. ---------------------------------------------------------
 
@@ -597,7 +596,7 @@ pub fn c_ps2_chunk_resolve_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     }
     let state = RESOLVER_STATE_BASE;
     c.object::<ChunkResolve>(this).state = state;
-    let _ = gcall(c, EA_MEM_SET, [state, 0, RESOLVER_STATE_SIZE])?;
+    let _ = ssx3_game_libc::mem::call_ea_mem_set(c, state, 0, RESOLVER_STATE_SIZE)?;
     c.sw(state.wrapping_add(RESOLVER_STATE_LAST), u32::MAX as u64);
     c.sw(state.wrapping_add(RESOLVER_STATE_FC), u32::MAX as u64);
     c.sw(state, 0);

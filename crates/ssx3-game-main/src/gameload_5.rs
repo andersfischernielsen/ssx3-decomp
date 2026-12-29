@@ -50,74 +50,25 @@ type R<T> = Result<T, Unwound>;
 const WSCRIPT_MAN_CREATE_LOCAL_TABLE: u32 = 0x0030_8b58;
 
 // GameModule_Enter.
-const FELOCALE_UNLOAD_TABLES: u32 = 0x0019_5d50;
-const LOAD_INDICATOR_INIT: u32 = 0x001f_30d8;
 const SCRIPT_ENGINE_CLEAR_SKIP_DELAY: u32 = 0x0027_8710;
-const GRAPHICS_MAN_SNAPSHOT_TEXTURES: u32 = 0x0036_9ff8;
-const WORLD_ON_GAME_ENTER: u32 = 0x003a_67e0;
-const WORLD_TRIGGER_MAN_RESET: u32 = 0x002b_68d0;
 const SSX_AUDIO_ENTER_GAME: u32 = 0x0028_67e8;
 
 // GameModule_LoadWorld.
-const BE_GET_BE: u32 = 0x0014_dc80;
 const BE_RACE_RECORD: u32 = 0x0014_4bc0;
-const BIG_FILE_OPEN: u32 = 0x0031_6978;
-const WORLD_LOAD: u32 = 0x003a_6ae0;
-const MEM_ALLOC: u32 = 0x0031_7d70;
-const SKY_BOX_CTOR: u32 = 0x0035_3ac0;
-const SECTION_MAN_CTOR: u32 = 0x0022_cce8;
 const SURF_PROP_CACHE_INIT_DEFAULTS: u32 = 0x002c_2f18;
-const WORLD_SOUND_CTOR: u32 = 0x002b_6aa0;
-const NASH_CREATE_FWD_DIFF: u32 = 0x0033_4800;
-const SECTION_MAN_LOAD_SECTION: u32 = 0x0022_d088;
 const SECTION_MAN_IS_LOADED: u32 = 0x0022_d278;
 const SECTION_MAN_UPDATE: u32 = 0x0022_d8d8;
-const WORLD_UPDATE: u32 = 0x003a_6928;
-const EA_THREAD_YIELD: u32 = 0x003e_5398;
 const CAMERA_TRIGGER_MAN_EMPTY_HOOK: u32 = 0x0016_ca10;
-const FOG_PARTICLE_MAN_CTOR: u32 = 0x002d_bf80;
-const LENS_FX_MAN_CONSTRUCT: u32 = 0x002e_c3e0;
-const VIEW_QUERIES_CREATE: u32 = 0x002e_d048;
 
 // GameModule_Unload.
 const BELIBRARY_SET_PHASE: u32 = 0x0014_de68;
 const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-const INPUT_SYNC_DTOR: u32 = 0x0023_70a0;
-const OCCLUSION_MAN_DTOR: u32 = 0x0024_2518;
-const CAMERA_TRIGGER_MAN_UNLOAD: u32 = 0x0016_c9b0;
-const FE_ASYNC_MAN_FREE_ALL: u32 = 0x001a_3c50;
 const SCRIPT_ENGINE_STOP_ALL: u32 = 0x0027_8a98;
-const UI_ENGINE_DTOR: u32 = 0x0039_7b70;
-const CUTSCENE_TRANSITION_MAN_FORCE_OFF: u32 = 0x002e_a820;
 const SURF_PROP_CACHE_PURGE: u32 = 0x002c_3fa0;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const PATH_DATA_FREE: u32 = 0x0026_af00;
-const NASH_DESTROY_FWD_DIFF: u32 = 0x0033_4850;
-const MENU_SYS_DTOR: u32 = 0x002c_c048;
 const PROCESS_LIST_MERGE_PENDING: u32 = 0x0035_4c98;
-const PROCESS_LIST_SHUTDOWN: u32 = 0x0035_4b38;
-const CROWD_MAN_2D_DTOR: u32 = 0x0022_9278;
-const CROWD_MAN_3D_DTOR: u32 = 0x0034_3b28;
-const MULTI_PARTICLE_MAN_DTOR: u32 = 0x0035_7a00;
-const PLAYBACK_MAN_DTOR: u32 = 0x0026_c588;
-const INSTANCES_MAN_DTOR: u32 = 0x0035_1120;
-const CAMERA_TRIGGER_MAN_PURGE: u32 = 0x0016_cbe0;
-const WORLD_PAINTER_FREE_VIEW_QUERIES: u32 = 0x002e_cfa0;
-const GAME_VIEW_MAN_DTOR: u32 = 0x0022_e730;
-const REPLAY_DTOR: u32 = 0x0026_f088;
-const SECTION_MAN_DTOR: u32 = 0x0022_cd18;
-const FX_LOADER_DTOR: u32 = 0x002d_bee0;
-const WORLD_LIGHT_MAN_DTOR: u32 = 0x002f_5230;
-const WORLD_DTOR: u32 = 0x003a_6740;
-const BIG_FILE_DTOR: u32 = 0x0031_68e8;
-const FONT_DTOR: u32 = 0x0039_16c0;
-const GRAPHICS_MAN_FREE_TEXTURES: u32 = 0x0036_a020;
-const IRRADIANCE_FREE: u32 = 0x0038_adb0;
-const WORLD_SOUND_DTOR: u32 = 0x002b_6ae0;
 const SSX_AUDIO_EXIT_GAME: u32 = 0x0028_6a80;
-const SSX_AUDIO_UNLOAD_WORLD_BANKS: u32 = 0x0028_6c00;
 const SCRIPT_ENGINE_SHUTDOWN: u32 = 0x0027_8590;
-const DEFERRED_DELETE_FLUSH_ALL: u32 = 0x0036_a290;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
 
@@ -451,11 +402,11 @@ pub fn game_module_create_section_script_table(c: &mut Cpu, section_id: u64) -> 
 pub fn game_module_enter(c: &mut Cpu, this: u32) -> R<u64> {
     let app = lw(c, gp_minus(c, GP_APP));
     let locale = lw(c, app.wrapping_add(APP_FELOCALE));
-    gcall(c, FELOCALE_UNLOAD_TABLES, [locale])?;
+    ssx3_game_util::locale::call_unload_fe_tables(c, locale)?;
 
     let load_indicator = c.read_object::<GameModule, _>(this, |g| g.load_indicator);
     wr32(c, gp_minus(c, GP_ENTER_CLEAR), 0);
-    gcall(c, LOAD_INDICATOR_INIT, [load_indicator])?;
+    ssx3_game_fe::festates_7::call_load_indicator_init_a(c, load_indicator)?;
 
     let script_engine = lw(c, gp_minus(c, GP_SCRIPT_ENGINE));
     gcall(c, SCRIPT_ENGINE_CLEAR_SKIP_DELAY, [script_engine])?;
@@ -475,11 +426,11 @@ pub fn game_module_enter(c: &mut Cpu, this: u32) -> R<u64> {
     gcall(c, target, [camera.wrapping_add(delta)])?;
 
     let graphics = lw(c, gp_minus(c, GP_RENDERER));
-    gcall(c, GRAPHICS_MAN_SNAPSHOT_TEXTURES, [graphics])?;
+    ssx3_game_fe::menu_asset_support::call_snapshot_texture_table_a(c, graphics)?;
     let world = c.read_object::<GameModule, _>(this, |g| g.world);
-    gcall(c, WORLD_ON_GAME_ENTER, [world])?;
+    ssx3_game_world::world::call_world_on_game_enter(c, world, 0, 0, 0)?;
     let trigger_man = lw(c, gp_at(c, GP_WORLD_TRIGGER_MAN));
-    gcall(c, WORLD_TRIGGER_MAN_RESET, [trigger_man])?;
+    ssx3_game_sound::worldtriggermanager_6::call_world_trigger_manager_reset(c, trigger_man)?;
     let audio = lw(c, gp_at(c, GP_SSX_AUDIO));
     gcall(c, SSX_AUDIO_ENTER_GAME, [audio])?;
 
@@ -557,25 +508,25 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
         gcall(c, target, [iface.wrapping_add(delta)])?;
     }
 
-    gcall(c, CAMERA_TRIGGER_MAN_UNLOAD, [CAMERA_TRIGGER_MAN])?;
+    ssx3_game_camera::cameratriggerman::call_camera_trigger_man_unload(c, CAMERA_TRIGGER_MAN)?;
     renderer_call(c, RENDERER_SLOT_98, &[])?;
     let app = lw(c, gp_minus(c, GP_APP));
     let async_man = lw(c, app.wrapping_add(APP_FE_ASYNC_MAN));
-    gcall(c, FE_ASYNC_MAN_FREE_ALL, [async_man])?;
+    ssx3_game_fe::feasyncfile_3::call_fe_async_manager_free_all_a(c, async_man)?;
     let script_engine = lw(c, gp_minus(c, GP_SCRIPT_ENGINE));
     gcall(c, SCRIPT_ENGINE_STOP_ALL, [script_engine])?;
 
     let ui = c.read_object::<GameModule, _>(this, |g| g.ui_engine);
     if ui != 0 {
-        gcall(c, UI_ENGINE_DTOR, [ui, 3])?;
+        ssx3_game_fe::module_boundaries::call_ui_engine_dtor_a(c, ui, 3)?;
     }
     let input_sync = c.read_object::<GameModule, _>(this, |g| g.input_sync);
     if input_sync != 0 {
-        gcall(c, INPUT_SYNC_DTOR, [input_sync, 3])?;
+        crate::gamestate_5::call_input_sync_dtor(c, input_sync, 3)?;
     }
 
     let cutscene = c.read_object::<GameModule, _>(this, |g| g.cut_scene_transition_man);
-    gcall(c, CUTSCENE_TRANSITION_MAN_FORCE_OFF, [cutscene])?;
+    ssx3_game_fe::ui_runtime_support::call_force_off_a(c, cutscene)?;
     let surf_props = c.read_object::<GameModule, _>(this, |g| g.surf_prop_cache);
     gcall(c, SURF_PROP_CACHE_PURGE, [surf_props])?;
     let surf_props = c.read_object::<GameModule, _>(this, |g| g.surf_prop_cache);
@@ -596,16 +547,16 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
         typed_vcall(c, lens, vt, 1, &[3])?;
     }
 
-    gcall(c, PATH_DATA_FREE, [PATH_DATA])?;
+    ssx3_game_bx::bxstringctor_3::call_path_data_free(c, PATH_DATA)?;
     let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
-    gcall(c, NASH_DESTROY_FWD_DIFF, [nash])?;
+    ssx3_game_intersect::worldsphtree_2::call_nash_destroy_fwd_diff_cache(c, nash)?;
     let menu = c.read_object::<GameModule, _>(this, |g| g.menu_sys);
     if menu != 0 {
-        gcall(c, MENU_SYS_DTOR, [menu, 3])?;
+        ssx3_game_util::menu::call_sys_dtor(c, menu, 3)?;
     }
 
     gcall(c, PROCESS_LIST_MERGE_PENDING, [process_list, 1])?;
-    gcall(c, PROCESS_LIST_SHUTDOWN, [process_list])?;
+    ssx3_game_object::bucketman::call_process_list_shutdown(c, process_list)?;
 
     let script_man = c.read_object::<GameModule, _>(this, |g| g.wscript_man);
     if script_man != 0 {
@@ -613,30 +564,33 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
     }
     let crowd_2d = c.read_object::<GameModule, _>(this, |g| g.crowd_man_2d);
     if crowd_2d != 0 {
-        gcall(c, CROWD_MAN_2D_DTOR, [crowd_2d, 3])?;
+        crate::ssxapp::call_crowd_man2d_dtor(c, crowd_2d, 3)?;
     }
     let crowd_3d = c.read_object::<GameModule, _>(this, |g| g.crowd_man_3d);
     if crowd_3d != 0 {
-        gcall(c, CROWD_MAN_3D_DTOR, [crowd_3d, 3])?;
+        ssx3_game_object::debouncenode::call_crowd_man3d_dtor(c, crowd_3d, 3)?;
     }
     let multi_particle = c.read_object::<GameModule, _>(this, |g| g.multi_particle_man);
     if multi_particle != 0 {
-        gcall(c, MULTI_PARTICLE_MAN_DTOR, [multi_particle, 3])?;
+        ssx3_game_object::movenode_2::call_multi_particle_man_dtor(c, multi_particle, 3)?;
     }
     let playback = c.read_object::<GameModule, _>(this, |g| g.playback_man);
     if playback != 0 {
-        gcall(c, PLAYBACK_MAN_DTOR, [playback, 3])?;
+        ssx3_game_replay::playbackman::call_dtor(c, playback, 3)?;
     }
     let instances = c.read_object::<GameModule, _>(this, |g| g.instance_man);
     if instances != 0 {
-        gcall(c, INSTANCES_MAN_DTOR, [instances, 3])?;
+        ssx3_game_wscript::wscriptcompile::call_instances_man_dtor(c, instances, 3)?;
     }
 
-    gcall(c, CAMERA_TRIGGER_MAN_PURGE, [CAMERA_TRIGGER_MAN])?;
-    gcall(c, WORLD_PAINTER_FREE_VIEW_QUERIES, [])?;
+    ssx3_game_camera::cameratriggerman_4::call_camera_trigger_man_remove_all_triggers(
+        c,
+        CAMERA_TRIGGER_MAN,
+    )?;
+    ssx3_game_visualfx::lensfx::call_world_painter_free_view_queries(c)?;
     let view_man = c.read_object::<GameModule, _>(this, |g| g.view_man);
     if view_man != 0 {
-        gcall(c, GAME_VIEW_MAN_DTOR, [view_man, 3])?;
+        crate::gamerender::call_game_view_man_dtor(c, view_man, 3)?;
     }
     let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
     if ai != 0 {
@@ -644,7 +598,7 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
     }
     let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
     if replay != 0 {
-        gcall(c, REPLAY_DTOR, [replay, 3])?;
+        ssx3_game_replay::frameptr::call_dtor(c, replay, 3)?;
     }
     let stream_pause = c.read_object::<GameModule, _>(this, |g| g.stream_pause);
     if stream_pause != 0 {
@@ -653,34 +607,34 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
 
     let section_man = c.read_object::<GameModule, _>(this, |g| g.section_man);
     if section_man != 0 {
-        gcall(c, SECTION_MAN_DTOR, [section_man, 3])?;
+        crate::game::call_section_man_dtor(c, section_man, 3)?;
     }
     let fx_loader = c.read_object::<GameModule, _>(this, |g| g.fx_loader);
     if fx_loader != 0 {
-        gcall(c, FX_LOADER_DTOR, [fx_loader, 3])?;
+        ssx3_game_fe::module_boundaries::call_fx_loader_dtor_a(c, fx_loader, 3)?;
     }
     let lights = c.read_object::<GameModule, _>(this, |g| g.world_light_man);
     if lights != 0 {
-        gcall(c, WORLD_LIGHT_MAN_DTOR, [lights, 3])?;
+        ssx3_game_visualfx::worldlightman_11::call_world_light_man_dtor(c, lights, 3)?;
     }
     let world = c.read_object::<GameModule, _>(this, |g| g.world);
     if world != 0 {
-        gcall(c, WORLD_DTOR, [world, 3])?;
+        ssx3_game_world::world::call_world_dtor(c, world, 3)?;
     }
     let occlusion = c.read_object::<GameModule, _>(this, |g| g.occlusion_man);
     if occlusion != 0 {
-        gcall(c, OCCLUSION_MAN_DTOR, [occlusion, 3])?;
+        ssx3_game_movie::movieplayer::call_occlusion_man_dtor(c, occlusion, 3)?;
     }
     let big_file = c.read_object::<GameModule, _>(this, |g| g.track_big_file);
     if big_file != 0 {
-        gcall(c, BIG_FILE_DTOR, [big_file, 3])?;
+        ssx3_game_bx::bigfile::call_big_file_dtor(c, big_file, 3)?;
     }
 
     let load_indicator = c.read_object::<GameModule, _>(this, |g| g.load_indicator);
     gcall(c, BUILTIN_DELETE, [load_indicator])?;
     let font = c.read_object::<GameModule, _>(this, |g| g.debug_font);
     if font != 0 {
-        gcall(c, FONT_DTOR, [font, 3])?;
+        ssx3_game_render::lightman::call_font_dtor(c, font, 3)?;
     }
     let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
     if nash != 0 {
@@ -708,25 +662,28 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
     let menu_font = c.read_object::<GameModule, _>(this, |g| g.box_texture_id) as u32;
     renderer_call(c, RENDERER_SLOT_190, &[menu_font])?;
     let graphics = lw(c, gp_minus(c, GP_RENDERER));
-    gcall(c, GRAPHICS_MAN_FREE_TEXTURES, [graphics])?;
-    gcall(c, IRRADIANCE_FREE, [IRRADIANCE_DATABASE])?;
+    ssx3_game_fe::module_boundaries::call_graphics_man_free_all_textures_a(c, graphics)?;
+    ssx3_game_fe::menu_lifetime_control_support::call_irradiance_free_adapter(
+        c,
+        IRRADIANCE_DATABASE,
+    )?;
 
     let app = lw(c, gp_minus(c, GP_APP));
     wr32(c, app.wrapping_add(APP_GAME), 0);
     let sound = c.read_object::<GameModule, _>(this, |g| g.world_sound);
     if sound != 0 {
-        gcall(c, WORLD_SOUND_DTOR, [sound, 3])?;
+        ssx3_game_sound::worldtriggermanager::call_c_world_sound_dtor(c, sound, 3)?;
     }
 
     let trigger_man = lw(c, gp_at(c, GP_WORLD_TRIGGER_MAN));
-    gcall(c, WORLD_TRIGGER_MAN_RESET, [trigger_man])?;
+    ssx3_game_sound::worldtriggermanager_6::call_world_trigger_manager_reset(c, trigger_man)?;
     let audio = lw(c, gp_at(c, GP_SSX_AUDIO));
     gcall(c, SSX_AUDIO_EXIT_GAME, [audio])?;
     let audio = lw(c, gp_at(c, GP_SSX_AUDIO));
-    gcall(c, SSX_AUDIO_UNLOAD_WORLD_BANKS, [audio])?;
+    ssx3_game_sound::ssxaudio::call_ssx_audio_system_unload_world_banks(c, audio)?;
     let script_engine = lw(c, gp_minus(c, GP_SCRIPT_ENGINE));
     gcall(c, SCRIPT_ENGINE_SHUTDOWN, [script_engine])?;
-    gcall(c, DEFERRED_DELETE_FLUSH_ALL, [])?;
+    ssx3_game_render::graphicsman_4::call_deferred_delete_flush_all(c)?;
 
     let timer = c.lw(gp_at(c, GP_TIMER_BLOCK));
     wr32(c, gp_minus(c, GP_PAUSE_DEPTH), 0);
@@ -771,7 +728,7 @@ const SECTION_WAIT_HEAD: u32 = 0x0022_f978;
 
 /// `operator new(size, tag, 0, 0)` (`cMemMan_alloc`).
 fn alloc(c: &mut Cpu, size: u32, tag: u32) -> R<u32> {
-    gcall(c, MEM_ALLOC, [size, tag, 0, 0])
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, size, tag, 0, 0)
 }
 
 /// `target = "data/worlds/" + cBXString(record(iface) + offset)`: the location-name temporary and
@@ -796,7 +753,7 @@ fn assign_world_path(c: &mut Cpu, iface: u32, offset: u32, target: u32) -> R<u32
 /// manager (+0x18, 0x3010 bytes), the lens effects (+0x1c) and the view queries. The old body's
 /// `v0` is the last `cBXString_dtor` call's (nothing reads it).
 pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
-    let be = gcall(c, BE_GET_BE, [])?;
+    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let iface = gcall(c, BELIBRARY_GET_INTERFACE, [be, 0])?;
     let mut name = lw(c, gp_at(c, GP_EMPTY_STRING));
     let flag = lw(c, gp_minus(c, GP_LOCATION_FLAG));
@@ -810,18 +767,18 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     // Mount `<name>.big`.
     let path = bx::bx_string_op_plus_str_cstr_value(c, name, sx(STR_BIG_EXT))?;
     let big_file = c.read_object::<GameModule, _>(this, |g| g.track_big_file);
-    gcall(c, BIG_FILE_OPEN, [big_file, path, 0])?;
+    ssx3_game_bx::bigfile::call_big_file_mount(c, big_file, path, 0)?;
     bx::bx_string_dtor_value(c, path)?;
 
     // The world, sky box, section manager, surface-property cache, world sound, forward-diff.
     let world = c.read_object::<GameModule, _>(this, |g| g.world);
     let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
-    gcall(c, WORLD_LOAD, [world, name, nash])?;
+    ssx3_game_world::world::call_world_load(c, world, name, nash)?;
     let sky = alloc(c, 0x18, STR_SKY_BOX)?;
-    let sky = gcall(c, SKY_BOX_CTOR, [sky])?;
+    let sky = ssx3_game_object::modifierblock::call_sky_box_ctor(c, sky)?;
     c.object::<GameModule>(this).sky_box = sky;
     let section_man = alloc(c, 0x1d4, TAG_SECTION_MAN)?;
-    let section_man = gcall(c, SECTION_MAN_CTOR, [section_man, this])?;
+    let section_man = crate::game::call_section_man_ctor(c, section_man, this)?;
     c.object::<GameModule>(this).section_man = section_man;
     let surf_props = alloc(c, 0xd10, TAG_SURF_PROPS)?;
     c.object::<GameModule>(this).surf_prop_cache = surf_props;
@@ -830,10 +787,11 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     c.object::<SurfPropCache>(surf_props);
     gcall(c, SURF_PROP_CACHE_INIT_DEFAULTS, [surf_props])?;
     let world_sound = alloc(c, 0x250, TAG_WORLD_SOUND)?;
-    let world_sound = gcall(c, WORLD_SOUND_CTOR, [world_sound, 0])?;
+    let world_sound =
+        ssx3_game_sound::worldtriggermanager::call_c_world_sound_ctor(c, world_sound)?;
     c.object::<GameModule>(this).world_sound = world_sound;
     let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
-    gcall(c, NASH_CREATE_FWD_DIFF, [nash])?;
+    ssx3_game_intersect::worldsphtree_2::call_nash_create_fwd_diff_cache(c, nash)?;
 
     // `dir` = "data/worlds/<location>" again (the section loads from it); the world is flagged
     // as loading while it is.
@@ -847,7 +805,7 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     let record = gcall(c, BE_RACE_RECORD, [iface])?;
     let section_id = lw(c, record);
     let section_man = c.read_object::<GameModule, _>(this, |g| g.section_man);
-    gcall(c, SECTION_MAN_LOAD_SECTION, [section_man, section_id, 0])?;
+    crate::game_2::call_section_man_load_event(c, section_man, section_id, 0)?;
     let section_man = c.read_object::<GameModule, _>(this, |g| g.section_man);
     wr32(c, section_man.wrapping_add(SECTION_MAN_FLAG_1A4), 1);
     let mut round = 0u32;
@@ -864,8 +822,8 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
         let section_man = c.read_object::<GameModule, _>(this, |g| g.section_man);
         gcall(c, SECTION_MAN_UPDATE, [section_man])?;
         let world = c.read_object::<GameModule, _>(this, |g| g.world);
-        gcall(c, WORLD_UPDATE, [world])?;
-        gcall(c, EA_THREAD_YIELD, [0])?;
+        ssx3_game_world::world_update::call_update_world(c, world)?;
+        ssx3_game_sys::eafile::call_adapt_thread_yield(c, 0)?;
         let stuck = "GameModule_LoadWorld: the first section never loaded";
         if !wait_round(c, &mut round, SECTION_WAIT_HEAD, stuck) {
             return Err(Unwound);
@@ -890,12 +848,12 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     let fog = alloc(c, 0x3010, TAG_FOG)?;
     c.object::<FogParticleMan>(fog);
     adopt_fog_sort_keys(c);
-    gcall(c, FOG_PARTICLE_MAN_CTOR, [fog])?;
+    ssx3_game_visualfx::worldlightman::call_c_ps2_fog_particle_man_base_ctor(c, fog)?;
     c.object::<FogParticleMan>(fog).vptr = FOG_VTABLE;
     c.object::<GameModule>(this).fog_man = fog;
-    let lens = gcall(c, LENS_FX_MAN_CONSTRUCT, [])?;
+    let lens = ssx3_game_visualfx::lensfx_3::call_lens_fx_create(c)?;
     c.object::<GameModule>(this).lens_fx_man = lens;
-    gcall(c, VIEW_QUERIES_CREATE, [])?;
+    ssx3_game_visualfx::lensfx_3::call_world_painter_create_view_queries(c)?;
     bx::bx_string_dtor_value(c, dir)?;
     bx::bx_string_dtor_value(c, name)?;
     Ok(())
@@ -949,6 +907,38 @@ fn a_game_module_cancel_overlay_state(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// GameModule_LoadWorld called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_game_module_load_world(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0022f6b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_game_module_load_world)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = game_module_load_world(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0023_0430,

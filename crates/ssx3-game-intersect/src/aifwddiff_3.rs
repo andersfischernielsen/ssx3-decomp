@@ -63,14 +63,10 @@ type V4 = [VuF32; 4];
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `operator_new_named(size, name, flags, 0)`.
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-/// `EA_MemSet(dst, byte, len)`.
-const EA_MEM_SET: u32 = 0x003e_6448;
 /// `EA_MemCopy(dst, src, len)`.
 const EA_MEM_COPY: u32 = 0x003e_6574;
 /// `AIFwdDiffCacheEntry` constructor `(entry)`.
 const CACHE_ENTRY_CTOR: u32 = 0x0034_0970;
-/// `SphereTreeCache_GetMasks(block)`: the pointer to the block's child masks.
-const SPHERE_TREE_GET_MASKS: u32 = 0x0032_df28;
 /// `SphereTree_CollideSphereNode(tree, node, origin, 0)` with `t0 = 0`, `t1`, `t2` the caller's
 /// two words and `f12` the radius; non-zero when the node hits.
 const SPHERE_TREE_COLLIDE_NODE: u32 = 0x0032_cdb0;
@@ -264,7 +260,7 @@ fn clear_lists(c: &mut Cpu, node: u32) {
 /// The child words, by `EA_MemSet` in a lent window of the cell.
 fn clear_children(c: &mut Cpu, node: u32) -> R<()> {
     c.lend_span(node, NODE_CHILDREN_BYTES, |c| {
-        gcall(c, EA_MEM_SET, [node, 0, NODE_CHILDREN_BYTES])
+        ssx3_game_libc::mem::call_ea_mem_set(c, node, 0, NODE_CHILDREN_BYTES)
     })?;
     Ok(())
 }
@@ -352,7 +348,7 @@ fn chunk_resolve_parse_header(c: &mut Cpu, this_reg: u64, buf_reg: u64, ctx: u32
     // The two size words are lent to the copies (they fill them) and read once after them.
     let (len0, len1) = lend(c, 0x10, |c, at| -> R<_> {
         call_raw(c, EA_MEM_COPY, [sx(at), buf_reg, 4, 0])?;
-        gcall(c, EA_MEM_COPY, [at.wrapping_add(4), buf.wrapping_add(4), 4])?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, at.wrapping_add(4), buf.wrapping_add(4), 4)?;
         Ok((rd32(c, at), rd32(c, at.wrapping_add(4))))
     })?;
     for (dst, src, len) in HEADER_COPIES {
@@ -463,7 +459,7 @@ fn cache_init(c: &mut Cpu, this: u32, n_reg: u64) -> R<()> {
 fn refresh_masks(c: &mut Cpu, this: u32) -> R<()> {
     let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
     if rd32(c, blk.wrapping_add(BLK_FLAG)) != 0 {
-        let masks = gcall(c, SPHERE_TREE_GET_MASKS, [blk])?;
+        let masks = crate::riderspheretree_9::call_sphere_tree_cache_get_masks(c, blk)?;
         let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
         wr32(c, blk.wrapping_add(BLK_MASKS), masks);
     }

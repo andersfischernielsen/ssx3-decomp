@@ -28,8 +28,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `MD5_Transform` (`0x0031c350`).
-const MD5_TRANSFORM: u32 = 0x0031_c350;
 /// `memcpy` (`0x0041_605c`).
 const MEMCPY: u32 = 0x0041_605c;
 /// `md5_finish_pad` (`0x0048daf8`), the 64-byte padding block.
@@ -99,13 +97,13 @@ pub fn md5_update(c: &mut Cpu, ctx: u32, data: u32, nbytes: i32) -> R<()> {
         }
         left = nbytes.wrapping_sub(copy as i32);
         ptr = data.wrapping_add(copy);
-        gcall(c, MD5_TRANSFORM, [ctx, buf])?;
+        crate::md5_2::call_md5_transform(c, ctx, buf)?;
         c.g[V0][0] = (left < MD5_BLOCK) as u64;
         if left < MD5_BLOCK {
             if left == 0 {
                 return Ok(());
             }
-            gcall(c, MEMCPY, [buf, ptr, left as u32])?;
+            ssx3_game_lib::memory::call_memcpy_a(c, buf, ptr, left as u32)?;
             return Ok(());
         }
     } else {
@@ -113,19 +111,19 @@ pub fn md5_update(c: &mut Cpu, ctx: u32, data: u32, nbytes: i32) -> R<()> {
         ptr = data;
         c.g[V0][0] = (left < MD5_BLOCK) as u64;
         if left < MD5_BLOCK {
-            gcall(c, MEMCPY, [buf, ptr, left as u32])?;
+            ssx3_game_lib::memory::call_memcpy_a(c, buf, ptr, left as u32)?;
             return Ok(());
         }
     }
 
     while left >= MD5_BLOCK {
-        gcall(c, MD5_TRANSFORM, [ctx, ptr])?;
+        crate::md5_2::call_md5_transform(c, ctx, ptr)?;
         left = left.wrapping_sub(MD5_BLOCK);
         ptr = ptr.wrapping_add(MD5_BLOCK as u32);
         c.g[V0][0] = (left < MD5_BLOCK) as u64;
     }
     if left != 0 {
-        gcall(c, MEMCPY, [buf, ptr, left as u32])?;
+        ssx3_game_lib::memory::call_memcpy_a(c, buf, ptr, left as u32)?;
     }
     Ok(())
 }
@@ -198,7 +196,7 @@ pub fn call_md5_update(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_md5_update)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
     }

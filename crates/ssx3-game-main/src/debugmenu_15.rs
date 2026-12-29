@@ -35,9 +35,6 @@ type R<T> = Result<T, Unwound>;
 
 const PAGE_CTOR: u32 = 0x002c_aa58;
 const PAGE_ADD_ITEM: u32 = 0x002c_bcc8;
-const LABEL_ITEM_CTOR: u32 = 0x002c_d2a0;
-const SPACER_ITEM_CTOR: u32 = 0x002c_d350;
-const INT_ITEM_CTOR: u32 = 0x002c_d8f8;
 const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
 
 // --- Guest data and constants. -----------------------------------------------------------------
@@ -167,7 +164,7 @@ fn item_at(me: u32, off: u32) -> u32 {
 /// `cIntMenuItem(item, index, &gp[var], min, max, name)`.
 fn int_item(c: &mut Cpu, item: u32, index: u32, var: u32, min: u32, max: u32, name: u32) -> R<()> {
     let var = (c.g[GP][0] as u32).wrapping_add(var);
-    gcall(c, INT_ITEM_CTOR, [item, index, var, min, max, name])?;
+    ssx3_game_util::menu::call_int_item_ctor_3(c, item, index, var, min, max, name)?;
     Ok(())
 }
 
@@ -220,8 +217,8 @@ pub fn detail_system_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(DETAIL_VTABLE), DETAIL_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, DETAIL_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, DETAIL_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(c, enable, 0, DETAIL_VAR_ENABLE, 0, 1, DETAIL_NAME_ENABLE)?;
     float_item(
@@ -347,8 +344,8 @@ pub fn shell_renderer_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(SHELL_VTABLE), SHELL_VTABLE_VALUE as u64);
-    gcall(c, LABEL_ITEM_CTOR, [title, SHELL_TITLE_TEXT])?;
-    gcall(c, SPACER_ITEM_CTOR, [space, SPACER_HEIGHT])?;
+    ssx3_game_util::menu::call_label_item_ctor(c, title, SHELL_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, space, SPACER_HEIGHT)?;
 
     int_item(c, enable, 0, SHELL_VAR_ENABLE, 0, 1, SHELL_NAME_ENABLE)?;
     int_item(

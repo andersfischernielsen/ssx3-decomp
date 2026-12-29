@@ -49,7 +49,6 @@ type R<T> = Result<T, Unwound>;
 
 const LOBBY_HASH_MEMORY_RANGES: u32 = 0x003e_fd30;
 const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
-const EA_MEM_ALLOC: u32 = 0x0031_7d70;
 const LOBBY_MAN_QUERY_OWN_STATS: u32 = 0x0025_cfe0;
 const LOBBY_MAN_REQUEST_NEWS: u32 = 0x0025_e0c8;
 
@@ -124,7 +123,7 @@ const STATS_PING: u32 = 0xc8;
 /// Allocate `size` bytes tagged `tag` through the game's named allocator (`gcall` arguments
 /// `(size, tag, 0x20000000, 0)`).
 fn alloc_named(c: &mut Cpu, size: u32, tag: u32) -> R<u32> {
-    gcall(c, EA_MEM_ALLOC, [size, tag, ALLOC_FLAGS, 0])
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, size, tag, ALLOC_FLAGS, 0)
 }
 
 /// Store the event pointer into the 12-byte list node (`{next, prev, event}`) when the computed
@@ -473,7 +472,7 @@ pub fn call_lobby_man_select_persona(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_lobby_man_select_persona)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
     }

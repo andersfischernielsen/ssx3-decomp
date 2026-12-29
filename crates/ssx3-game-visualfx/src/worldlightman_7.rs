@@ -232,7 +232,7 @@ pub fn call_attached_emitter_type_data_free_part1(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_attached_emitter_type_data_free_part1)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }
@@ -262,7 +262,7 @@ pub fn call_attached_emitter_type_data_free_part2(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_attached_emitter_type_data_free_part2)
     {
         return ssx3_game_base::call::gcall(c, AT, []);
     }

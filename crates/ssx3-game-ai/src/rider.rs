@@ -40,14 +40,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `float Rider_GetStartPoseAngle(Rider*)` (`f0`).
-const GET_START_POSE_ANGLE: u32 = 0x0011_5b08;
 /// `Rider_Place(Rider*, Vec4* pos, Vec4* dir, int type)`, the snap radius in `f12`.
 const PLACE: u32 = 0x0011_d660;
-/// `PathData_FindMarker(table, type, id)` (`cPathSys_getStartpoint`).
-const FIND_MARKER: u32 = 0x0026_b5e0;
 /// `int OverlapList_FindNearestRail(list, bone, Contact* out, int mask)`, the reach in `f12`:
 /// called through its value core (the board bone by value); the tests drop the old body's call.
 #[cfg(test)]
@@ -56,8 +50,6 @@ const OVERLAP_LIST_FIND_NEAREST_RAIL: u32 = 0x0033_4680;
 const FIND_RAIL: u32 = 0x0010_8a48;
 /// `int Rider_IsOnGround(Rider*)`.
 const IS_ON_GROUND: u32 = 0x0012_31a8;
-/// `void Rider_Translate(Rider*, Vec4* by)`.
-const TRANSLATE: u32 = 0x0010_6538;
 /// `void Rider_DeflectAlongWall(Rider*, Contact*, int mesh)`.
 const DEFLECT_ALONG_WALL: u32 = 0x0010_65b0;
 /// `void Rider_BuildWorldMatrix(Rider*)`.
@@ -285,7 +277,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// The marker is not checked for null (as before: a null marker reads the words at 8..0x1c).
 pub fn rider_place_at_start(c: &mut Cpu, this: u32) -> R<()> {
     let id = read_rider(c, this, |x| x.ai_index as u32);
-    let marker = gcall(c, FIND_MARKER, [MARKER_TABLE, MARKER_TYPE, id])?;
+    let marker = ssx3_game_path::pathsys::call_find_marker(c, MARKER_TABLE, MARKER_TYPE, id)?;
     let dir = [
         VuF32(rd32(c, marker.wrapping_add(MARKER_DIR))),
         VuF32(rd32(c, marker.wrapping_add(MARKER_DIR + 4))),
@@ -298,7 +290,7 @@ pub fn rider_place_at_start(c: &mut Cpu, this: u32) -> R<()> {
         VuF32(rd32(c, marker.wrapping_add(MARKER_POS + 8))),
         VuF32::ONE,
     ];
-    gcall(c, GET_START_POSE_ANGLE, [this])?;
+    crate::rider_24::call_rider_get_start_pose_angle(c, this)?;
     let angle = VuF32(c.f[0]);
     let pos = vadd(pos, vscale(dir, angle));
     let snap = lit(c, LIT_START_SNAP);
@@ -338,7 +330,7 @@ fn a_rider_place_at_start(c: &mut Cpu) {
 /// push-out, the rider is deflected along the wall (when its main state is 0) and the impact is
 /// handled. Returns whether the rider was pushed off.
 pub fn rider_handle_wall_rail_contact(c: &mut Cpu, r: u32) -> R<u32> {
-    let state = gcall(c, GET_MAIN_STATE, [r])?;
+    let state = crate::rider_accessors::call_get_main_state(c, r)?;
     if state == STATE_GRINDING {
         return Ok(0);
     }
@@ -494,7 +486,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, contact: u32) -> R<u32> {
         let shift = vscale(push, vu(FIFTY - inside));
         lend(c, 0x10, |c, at| {
             wrq(c, at, shift);
-            gcall(c, TRANSLATE, [r, at])
+            crate::rider_motion::call_translate(c, r, at)
         })?;
     }
 
@@ -524,7 +516,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, contact: u32) -> R<u32> {
 
     // Not grinding: deflect along the wall (with the push-out direction as the normal) and
     // rebuild the matrix.
-    let state = gcall(c, GET_MAIN_STATE, [r])?;
+    let state = crate::rider_accessors::call_get_main_state(c, r)?;
     if state == 0 {
         let mesh = rd32(c, contact + CONTACT_MESH);
         wrq(c, contact + CONTACT_NORMAL, push);
@@ -562,7 +554,7 @@ pub fn call_rider_handle_wall_rail_contact(
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
     if SLOT
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked()
+        .rehooked(a_rider_handle_wall_rail_contact)
     {
         return ssx3_game_base::call::gcall(c, AT, [x0]);
     }

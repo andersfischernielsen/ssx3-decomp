@@ -44,8 +44,6 @@ type V4 = [VuF32; 4];
 const MATH_COS: u32 = 0x0031_c040;
 /// `float Math_Sin(float x /* f12 */)`.
 const MATH_SIN: u32 = 0x0031_bf60;
-/// `void Replay_OnRiderLaunch(Replay*, int rider_id, void* metrix_record)`.
-const REPLAY_ON_RIDER_LAUNCH: u32 = 0x0027_07e0;
 /// `void WScriptMan_PostJumpEvent(WScriptMan*)`.
 const POST_JUMP_EVENT: u32 = 0x0030_9848;
 /// `void RiderMetrix_InterruptTrick(Metrix*, int stance_changed, int steered)`.
@@ -424,7 +422,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let record = metrix.wrapping_add(METRIX_RECORD);
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    gcall(c, REPLAY_ON_RIDER_LAUNCH, [replay, rider_id, record])?;
+    ssx3_game_replay::replaycache::call_on_rider_launch(c, replay, rider_id, record)?;
     // `a1`/`a2` still hold the replay call's id and record (the callee reads only `a0`).
     let wscript_slot = gp(c).wrapping_add(GP_WSCRIPT);
     let wscript = rd32(c, wscript_slot);

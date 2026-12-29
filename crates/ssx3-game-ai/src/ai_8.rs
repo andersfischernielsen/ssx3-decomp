@@ -52,13 +52,7 @@ type R<T> = Result<T, Unwound>;
 /// `BELibrary_GetInstance()` and `BELibrary_GetInterface(library, id)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `AI_GetSyncChecksum(ai)`, `AI_AllPlayersFinished(ai)` and `Rider_OnFinishRace(rider)`.
-const AI_GET_SYNC_CHECKSUM: u32 = 0x0012_b420;
 const AI_ALL_PLAYERS_FINISHED: u32 = 0x0012_a250;
-const RIDER_ON_FINISH_RACE: u32 = 0x0012_5108;
-/// `Replay_StopRecording(replay)` and `cGameComm_SendSyncCheck(comm, tick, checksum)`.
-const REPLAY_STOP_RECORDING: u32 = 0x0026_fa50;
-const GAME_COMM_SEND_SYNC_CHECK: u32 = 0x0025_8f20;
 
 /// `Rider_GetTrickSkillFactor(rider)` (answers a float in `f0`).
 const RIDER_GET_TRICK_SKILL_FACTOR: u32 = 0x0012_0038;
@@ -183,7 +177,7 @@ fn force_finish_all(c: &mut Cpu, this: u32) -> R<()> {
         let time = FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time));
         if !FpuF32(0).le(time) {
             with_rider(c, rider, |r| r.did_not_finish = 1);
-            gcall(c, RIDER_ON_FINISH_RACE, [rider])?;
+            crate::rider_28::call_rider_on_finish_race(c, rider)?;
         }
         let count = list_count(c, this, RiderList::Players);
         i = i.wrapping_add(1);
@@ -284,7 +278,7 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
     let timer = c.read_object::<Ai, _>(this, |a| a.tick);
     let mut checksum = 0u32;
     if timer % SYNC_PERIOD == 0 {
-        checksum = gcall(c, AI_GET_SYNC_CHECKSUM, [this])?;
+        checksum = crate::ai_2::call_ai_get_sync_checksum(c, this)?;
     }
     let state = c.read_object::<Ai, _>(this, |a| a.state as u32);
     if state != 5 {
@@ -315,7 +309,7 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let session = rd32(c, world + WORLD_SESSION);
         let replay = c.read_object::<GameModule, _>(session, |g| g.replay);
-        gcall(c, REPLAY_STOP_RECORDING, [replay])?;
+        ssx3_game_replay::snapshot_control::call_stop_recording(c, replay)?;
         c.object::<Ai>(this).end_of_race_timer = -1;
     }
     // Send the sync check every second unless the replay is busy (states 1-9).
@@ -330,7 +324,7 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let comm = rd32(c, gp.wrapping_sub(GP_GAME_COMM));
-    gcall(c, GAME_COMM_SEND_SYNC_CHECK, [comm, timer, checksum])?;
+    ssx3_game_dirtysock::gamecomm_4::call_c_game_comm_send_sync_check(c, comm, timer, checksum)?;
     Ok(())
 }
 
@@ -705,6 +699,39 @@ fn a_rider_spin_sub_update_trick(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AI_UpdateRaceTimeLimit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_update_race_time_limit(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0012bb20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_update_race_time_limit)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let this = x0;
+        let r = ai_update_race_time_limit(c, this);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_bb20,
