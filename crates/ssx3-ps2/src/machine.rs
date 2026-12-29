@@ -204,8 +204,7 @@ fn drop_charges(c: &mut Cpu) -> bool {
     }
     sched.stalled = Time::ZERO;
     let pc = c.pc;
-    let msg = "a loop waits for time that never passes (wait through ssx3_game_base::waits; \
-               generated code needs SSX3_CHARGES=1)";
+    let msg = "a loop waits for time that never passes (wait through ssx3_game_base::waits)";
     assert!(m!(c).kernel.halted.is_none(), "{msg} at {pc:#010x}");
     fatal(c, pc, msg);
     true
@@ -438,21 +437,8 @@ pub fn boot(c: &mut Cpu, elf: &[u8], argv0: &str) -> Result<u32, String> {
     kernel::start_main_thread(c, entry, 1, argv);
     m!(c).sched.next_vblank = frame_time();
     c.next_event = 0;
-    if !charges_are_time() {
-        c.start_clock();
-    }
+    c.start_clock();
     Ok(entry)
-}
-
-/// Charges are not time, unless generated code runs the game (`SSX3_CHARGES=1`, which needs
-/// `ee-reference`): it waits by charging.
-fn charges_are_time() -> bool {
-    let asked = ssx3_core::config::var("SSX3_CHARGES").is_some_and(|v| v != "0");
-    if asked && !cfg!(feature = "ee-reference") {
-        eprintln!("[machine] SSX3_CHARGES needs a build with ee-reference: ignored");
-        return false;
-    }
-    asked
 }
 
 /// A computed jump (`jr`) left the current function's labels: either a jump
@@ -534,7 +520,7 @@ mod tests {
         assert_eq!(m!(&mut c).sched.frames, 1);
     }
 
-    /// `SSX3_CHARGES=1`, and every unit test of a function.
+    /// Every unit test of a function.
     #[test]
     fn charges_are_time_without_a_clock() {
         let mut c = machine(None);

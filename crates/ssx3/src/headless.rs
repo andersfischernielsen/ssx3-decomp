@@ -542,9 +542,6 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     }
     eprintln!("halted: {:?}", ssx3_ps2::m!(c).kernel.halted);
     eprint!("{}", ssx3_engine::dump(c));
-    for l in ssx3_game::shadow::report() {
-        eprintln!("[shadow] {l}");
-    }
     let mmio = ssx3_ps2::platform::mmio_profile();
     if !mmio.is_empty() {
         eprintln!(
