@@ -892,8 +892,12 @@ mod tests {
     }
 
     /// Run `f` on a fresh machine after `setup`; the machine, the log and the fixture's `sp`.
+    /// An old body runs as generated code (`difftest::run_generated`): its libkernel stub calls
+    /// run their old bodies, whose syscalls reach [`my_syscall`], instead of the stubs' halting
+    /// ports (the kernel has no threads or semaphores).
     fn run(
         f: fn(&mut Cpu),
+        generated: bool,
         setup: &dyn Fn(&mut Cpu, u32),
         seed: u32,
     ) -> (Box<Cpu>, Vec<[u64; 7]>, u32) {
@@ -907,7 +911,11 @@ mod tests {
                 kick_sema,
             })
         });
-        f(&mut c);
+        if generated {
+            difftest::run_generated(&mut c, f);
+        } else {
+            f(&mut c);
+        }
         let log = LOG.with(|l| l.borrow_mut().take()).expect("log");
         (c, log.calls, sp)
     }
@@ -924,9 +932,32 @@ mod tests {
         setup: &dyn Fn(&mut Cpu, u32),
     ) {
         let mut total = 0;
+        if difftest::vectors::replay() {
+            // The typed side alone (no oracle): its calls in order with their arguments and the
+            // RAM it leaves (outside the stack window and `skip`), against the recorded outcome.
+            use difftest::vectors::{Digest, check_outcome, value_or_stack};
+            for seed in 0..difftest::seed_count(seeds) {
+                let (b, log_b, sp) = run(typed, false, setup, seed);
+                let stack = sp.wrapping_sub(0x1000)..sp;
+                let mut skips = vec![stack.clone()];
+                skips.extend(skip.iter().cloned());
+                let mut digest = Digest::default();
+                digest.ram(&b, &skips);
+                digest.u64(log_b.len() as u64);
+                for call in &log_b {
+                    for &v in call {
+                        digest.u64(value_or_stack(v, &stack));
+                    }
+                }
+                check_outcome(seed, &digest);
+                total += log_b.len();
+            }
+            assert!(total >= min_calls, "calls compared: {total}");
+            return;
+        }
         for seed in 0..difftest::seed_count(seeds) {
-            let (a, log_a, sp) = run(old, setup, seed);
-            let (b, log_b, _) = run(typed, setup, seed);
+            let (a, log_a, sp) = run(old, true, setup, seed);
+            let (b, log_b, _) = run(typed, false, setup, seed);
             total += log_a.len();
             assert_eq!(
                 log_a.len(),
@@ -1121,6 +1152,7 @@ mod tests {
                 assert_eq!(w.events, [(70_000, 0x0037_5be8)]);
                 assert_eq!((w.halts.len(), w.end.0), (0, 70_000));
             },
+            false,
             &|c, seed| {
                 let mut r = machine(c, seed, 0x4731_0001);
                 manager(c, &mut r);

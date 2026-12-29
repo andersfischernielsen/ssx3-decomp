@@ -1006,6 +1006,8 @@ mod tests {
     thread_local! {
         /// The fixture range as the unwinding fake left it.
         static AT_UNWIND: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+        /// The curve the last curve call was given (`a0`), as the run's side laid it out.
+        static LAST_CURVE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     }
 
     fn snapshot(c: &mut Cpu) -> Vec<u32> {
@@ -1071,6 +1073,9 @@ mod tests {
         }
         let (a0, a1) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
         let (a2, a3) = (c.g[A2][0] as u32, c.g[A3][0] as u32);
+        if fake.kind == CURVE {
+            LAST_CURVE.with(|l| l.set(a0));
+        }
         match fake.effect {
             Effect::Nothing => {}
             Effect::ResetInstance => {
@@ -1158,6 +1163,11 @@ mod tests {
         } else if fake.kind == CURVE && c.bus.read32(REAL_CURVES) == 2 {
             return fall_back(c, prev, generated);
         } else if fake.kind == CURVE && c.bus.read32(REAL_CURVES) != 0 {
+            // Without the oracle (replay, record) the evaluator's port stands in for its
+            // generated body.
+            if vectors::replay() {
+                return fall_back(c, prev, generated);
+            }
             return generated(c);
         }
         for (i, r) in [AT, V1, A0, A1, A2, A3, T0, T1, T2, T3]
@@ -1451,6 +1461,7 @@ mod tests {
         elf_image(c);
         c.pc = entry;
         arm(c);
+        LAST_CURVE.with(|l| l.set(0));
         put32(c, FAKE_N, 0);
         put32(c, UNWIND_AT, u32::MAX);
         put32(c, MUT_AT, u32::MAX);
@@ -1632,8 +1643,20 @@ mod tests {
 
     /// Whole `v0` and `pc` into `RESULT`. Not `sp`: after an unwind the originals leave their
     /// frames open, the typed side has none or has given back what it lent.
+    ///
+    /// The generated evaluator can leave a pointer into the curve it was given in `v0` (a key of
+    /// a lent copy, in the frames below the fixture's `sp`): each side lays out its stack as it
+    /// likes, so such a `v0` counts as its offset into that curve, and any other one into those
+    /// frames as one token.
     fn finish(c: &mut Cpu) {
         let (v0, pc) = (c.g[V0][0], c.pc);
+        let curve = LAST_CURVE.with(|l| l.get());
+        let into_curve = (v0 as u32).wrapping_sub(curve);
+        let v0 = if STACK.contains(&curve) && into_curve < CURVE_SIZE {
+            ((v0 & !0xffff_ffff) ^ 0x5ac0_0000_0000_0000) | u64::from(into_curve)
+        } else {
+            vectors::value_or_stack(v0, &STACK)
+        };
         put64(c, RESULT, v0);
         put32(c, RESULT + 8, pc);
     }

@@ -206,7 +206,8 @@ mod tests {
     }
 
     /// `SNDENC_InstallDts`, which the game's mode 3 calls and the typed side leaves out: its
-    /// calls are not compared, and the hook words it sets are put back.
+    /// calls are not compared, and the hook words it sets are put back (into the typed hooks the
+    /// install adopts).
     const INSTALL_DTS: u32 = 0x003b_c930;
     const ENCODER_HOOKS: std::ops::Range<u32> = 0x0050_c840..0x0050_c84c;
 
@@ -220,8 +221,9 @@ mod tests {
         }
         let hooks: Vec<u32> = ENCODER_HOOKS.step_by(4).map(|a| c.bus.read32(a)).collect();
         f_002a8d90__generated(c);
+        // The install's port adopts the hooks as a typed object: put them back there.
         for (a, w) in ENCODER_HOOKS.step_by(4).zip(hooks) {
-            c.bus.write32(a, w);
+            crate::difftest::store32(c, a, w);
         }
     }
 

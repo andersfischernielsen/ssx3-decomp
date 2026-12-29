@@ -792,8 +792,59 @@ mod tests {
         }
     }
 
+    thread_local! {
+        /// Set while the generated twin runs: its own number-field helpers run as it called them.
+        static OLD_CHAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// `UStr_FormatNumberField` (0x3dc148) and `UStr_FormatFloat` (0x3dc068) for the old
+    /// `UStr_vsprintf`: only it called them, and their installed ports halt (the typed entries
+    /// format with the engine). While the twin runs they are its own helpers again; otherwise the
+    /// slot's port.
+    macro_rules! old_helpers {
+        ($(($fake:ident, $slot:path, $generated:path)),* $(,)?) => {
+            $(
+                fn $fake(c: &mut Cpu) {
+                    if !OLD_CHAIN.with(|g| g.get()) {
+                        return fakes::fall_back(c, fakes::prev_cell($fake), $generated);
+                    }
+                    $generated(c)
+                }
+            )*
+            fn hook_old_helpers() {
+                $(
+                    fakes::hook(std::ptr::addr_of_mut!($slot), $fake, fakes::prev_cell($fake));
+                )*
+            }
+        };
+    }
+
+    old_helpers! {
+        (old_number_field, ssx3_ee::s14::OVERRIDE_003DC148, ssx3_ee::s14::f_003dc148__generated),
+        (old_format_float, ssx3_ee::s14::OVERRIDE_003DC068, ssx3_ee::s14::f_003dc068__generated),
+    }
+
     /// The generated twin, as the trampoline runs it. Returns `v0`.
     fn run_old(c: &mut Cpu, case: &Case) -> u64 {
+        hook_old_helpers();
+        OLD_CHAIN.with(|g| g.set(true));
+        let v0 = run_old_chain(c, case);
+        OLD_CHAIN.with(|g| g.set(false));
+        v0
+    }
+
+    /// The digit strings the old `UStr_vsprintf` widens into its frame (`UStr_FromAscii`) before
+    /// it reads the format (`ssx3_printf::wide`'s `LOWER` / `UPPER`). On the synthetic image's hash
+    /// words the copy runs on past its 0x30-byte slot and over the saved destination pointer.
+    /// Only the old side reads them: the typed machine gets them after its run, so the RAM
+    /// comparison sees the same image words and the typed outcome is unchanged.
+    fn digit_strings(c: &mut Cpu) {
+        difftest::put_c_str(c, 0x0049_5bc0, "0123456789abcdef");
+        difftest::put_c_str(c, 0x0049_5bd8, "0123456789ABCDEF");
+    }
+
+    fn run_old_chain(c: &mut Cpu, case: &Case) -> u64 {
+        digit_strings(c);
         let (entry, twin) = case.kind.twin();
         let words = case.words();
         c.g[A0][0] = DEST as u64;
@@ -875,15 +926,31 @@ mod tests {
             "{}\nhalt vs engine fault {fault:?}",
             describe(case, seed)
         );
-        if halted {
+        let new_units = if halted {
             FAULTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            None
+        } else {
+            let units = written(&mut b, DEST, sx(new_v0));
+            if units.len() > MAX_UNITS_COMPARED {
+                LARGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                None
+            } else {
+                Some(units)
+            }
+        };
+        if difftest::vectors::replay() {
+            // The typed side alone (no oracle): the RAM it leaves, its `v0` and whether it
+            // halted, against the recorded outcome.
+            let mut digest = difftest::vectors::Digest::default();
+            digest.ram(&b, &skips());
+            digest.u64(new_v0 as u64);
+            digest.u64(halted as u64);
+            difftest::vectors::check_outcome(seed, &digest);
             return;
         }
-        let new_units = written(&mut b, DEST, sx(new_v0));
-        if new_units.len() > MAX_UNITS_COMPARED {
-            LARGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(new_units) = new_units else {
             return;
-        }
+        };
         let mut a = world(case, seed);
         let v0 = run_old(&mut a, case);
         let old_units = written(&mut a, DEST, v0);
@@ -898,6 +965,7 @@ mod tests {
             describe(case, seed),
             new_v0
         );
+        digit_strings(&mut b);
         let diff = ram_diff_skipping(&a, &b, &skips());
         assert!(diff.is_empty(), "{}\nram: {diff:#?}", describe(case, seed));
     }

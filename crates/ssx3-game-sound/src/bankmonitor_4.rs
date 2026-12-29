@@ -2203,6 +2203,11 @@ mod value_tests {
 
     fn play_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         audio_fakes::texts(c);
+        // The speech's path format and folder (the synthetic image has hash bytes there, whose
+        // conversions run the old frame's buffer over its saved `ra`), as `speechsys.cpp` has
+        // them.
+        crate::difftest::put_c_str(c, STR_PATH_FORMAT, "%s%s%s.dat");
+        crate::difftest::put_c_str(c, STR_DATA_DIR, "data/");
         fill(c, r, OBJECT, 0x900 / 4);
         fill(c, r, OTHER, 0x800 / 4);
         c.bus.write32(GAME_GP + 0x6c4, SYSTEMS[0]);

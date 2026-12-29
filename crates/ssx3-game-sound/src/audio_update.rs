@@ -2133,6 +2133,10 @@ mod tests {
         put32(c, SYS + SYS_AUDIO, AUDIO);
         let manager = r.next_u32();
         put32(c, AUDIO, manager);
+        // The game's method pointer (the synthetic image has hash words there): no delta, not
+        // virtual (index -1), `Audio_OnDelayedSound`.
+        put32(c, BEEP_METHOD, 0xffff_0000);
+        put32(c, BEEP_METHOD + 4, 0x0029_0018);
         // The gain call may change the sound manager (read before it) and the method pointer
         // (read after it).
         if r.next_u32() % 2 == 0 {
@@ -2156,6 +2160,10 @@ mod tests {
         );
         const SEEDS: u32 = 768;
         compare(p, SEEDS, &countdown_fix);
+        // What runs the old body outside the harness is live only (a replay has none).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let last = |c: &mut Cpu| c.bus.read32(SYS + SYS_COUNTDOWN_SECOND);
         let beeped = |c: &mut Cpu, second: u32| calls(c).len() == 5 && last(c) == second;
         // The game's method pointer: no delta, not virtual, `Audio_OnDelayedSound`.

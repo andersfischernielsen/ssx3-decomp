@@ -761,10 +761,18 @@ mod tests {
     fn wait_frame_matches() {
         fn typed(c: &mut Cpu) {
             let this = abi::arg(c, 0);
+            let ra = c.g[RA][0] as u32;
             c.state::<ExecSync>().frame = 3;
+            let returned = std::rc::Rc::new(Cell::new(false));
+            let done = returned.clone();
             run_job(c, move |mut cx| async move {
-                let _ = wait_frame(&mut cx, this).await;
+                done.set(wait_frame(&mut cx, this).await.is_ok());
             });
+            // Back to the caller, as the old body returns (an unwound call leaves `pc` where
+            // the unwind put it).
+            if returned.get() {
+                c.pc = ra;
+            }
         }
         // The old body is dispatcher-shaped: it must be entered at its own address.
         matches_with(

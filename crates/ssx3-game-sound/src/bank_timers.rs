@@ -737,6 +737,10 @@ mod tests {
                     }
                     if c.bus.read32(REAL_BODY) == $target {
                         journal(c, $target, $lanes);
+                        // Without the oracle (replay, record) the port stands in for it.
+                        if crate::difftest::vectors::replay() {
+                            return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                        }
                         return ssx3_ee::$shard::$generated(c);
                     }
                     fake_call(c, $target, $lanes, $effect);
@@ -890,6 +894,10 @@ mod tests {
         labels: &dyn Fn(&mut Cpu, u32) -> Vec<&'static str>,
         want: &[&'static str],
     ) {
+        // It runs the old body outside the harness: live only (a replay has none).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let mut seen = BTreeSet::new();
         for seed in 0..seeds {
             let mut c = crate::difftest::fresh();
@@ -913,6 +921,10 @@ mod tests {
         fix: &Fix,
         at: &[u32],
     ) {
+        // It compares with the old body outside the harness and keeps no outcomes: live only.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         for &n in at {
             let mut reached = 0;
             for seed in (0..seeds).step_by(7) {
@@ -1410,6 +1422,11 @@ mod tests {
         };
         put32(c, REAL_BODY, real);
         put32(c, LANES, 0b1_1111);
+        // The callback constant itself (the synthetic image has hash words there): a plain
+        // function (index -1) with one of the game's deltas.
+        let delta: u16 = if real == SPEECH_TIMER { 0 } else { 280 };
+        put32(c, at, 0xffff_0000 | delta as u32);
+        put32(c, at + 4, real);
         let words = [c.bus.read32(at), c.bus.read32(at + 4)];
         assert_eq!(words[1], real);
         for (at, v) in [
@@ -1543,6 +1560,17 @@ mod tests {
         let table = d.of(&[VT_SYSTEM, VT_SYSTEM_BASE, VT_MONITOR, TABLE]);
         put32(c, GAME_GP + GP_MONITOR, MONITOR);
         put32(c, OTHER_GP + GP_MONITOR, MONITOR_B);
+        // The game's three tick slots (the synthetic image has hash words there): the audio
+        // system's `SSXAudioSystem_UpdateTimers` through its two bases, the monitor's own
+        // `BankMonitor_Tick`.
+        for (vtable, delta, func) in [
+            (VT_SYSTEM, -28272i16, 0x002a_b8e8),
+            (VT_SYSTEM_BASE, -22792, 0x002a_b8e8),
+            (VT_MONITOR, 0, BANK_MONITOR_TICK),
+        ] {
+            put32(c, vtable + SLOT_TICK, delta as u16 as u32);
+            put32(c, vtable + SLOT_TICK + 4, func);
+        }
         for monitor in [MONITOR, MONITOR_B] {
             put32(c, monitor + MONITOR_VTABLE, table);
         }
