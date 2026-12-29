@@ -23,6 +23,12 @@
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! saved registers, the scratch values the old bodies left in registers.
 
+/// `EA_MemFree(ptr)`.
+#[cfg(test)]
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+/// `__builtin_delete(ptr)`.
+#[cfg(test)]
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `operator new(size, tag, flags, 0)` (`operator_new_named`).
 #[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
@@ -67,10 +73,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemFree(ptr)`.
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-/// `__builtin_delete(ptr)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `SSXAudioSystem_GetInstance()`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SndBankMan_LoadBankFromMemory(banks, number, data, a3)`.
@@ -182,10 +184,10 @@ pub fn script_sound_bank_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     gcall(c, REMOVE_ALL, [this, flags])?;
     let entries = read_bank_manager(c, this, |m| m.bank_info);
     if entries != 0 {
-        gcall(c, EA_MEM_FREE, [entries])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, entries)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -284,7 +286,7 @@ pub fn script_movie_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(MOVIE_VTABLE_FIELD), MOVIE_VTABLE);
     gcall(c, MOVIE_STOP, [this, flags])?;
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

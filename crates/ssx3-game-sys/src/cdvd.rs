@@ -146,6 +146,7 @@ const SYNC_ROUNDS: u32 = 0x400;
 // Guest functions called (all register-level or peers; by address).
 const PRINTF: u32 = 0x0042_5c60;
 const WRITEBACK: u32 = 0x0042_6358;
+#[cfg(test)]
 const INIT_RPC: u32 = 0x0042_6408;
 const BIND_RPC: u32 = 0x0042_6b48;
 const CALL_RPC: u32 = 0x0042_6d18;
@@ -454,7 +455,7 @@ pub fn ncmd_pre_check(c: &mut Cpu, cmd: u32) -> R<u32> {
     if call_cd_sync(c, 1)? != 0 {
         return Ok(0);
     }
-    gcall(c, INIT_RPC, [0])?;
+    crate::sif::call_sce_sif_init_rpc_a(c)?;
     if (rd(c, NCMD_BIND) as i32) >= 0 {
         return Ok(1);
     }
@@ -473,7 +474,7 @@ pub fn scmd_pre_check(c: &mut Cpu, cmd: u32) -> R<u32> {
     if call_cd_sync_s(c, 1)? != 0 {
         return Ok(0);
     }
-    gcall(c, INIT_RPC, [0])?;
+    crate::sif::call_sce_sif_init_rpc_a(c)?;
     if (rd(c, SCMD_BIND) as i32) >= 0 {
         return Ok(1);
     }
@@ -763,7 +764,7 @@ pub fn cd_layer_search_file(c: &mut Cpu, file: u32, name: u32, layer: u32) -> R<
     if call_cd_sync(c, 1)? != 0 {
         return Ok(0);
     }
-    gcall(c, INIT_RPC, [0])?;
+    crate::sif::call_sce_sif_init_rpc_a(c)?;
     if (rd(c, SEARCH_BIND) as i32) < 0 {
         bind_until_served(c, SEARCH_CLIENT, 0x8000_0597, |c, _| {
             say(c, 0x0049_7a08, 0, 0)
@@ -835,7 +836,7 @@ pub fn disk_ready_old(c: &mut Cpu, mode: u32) -> R<u32> {
     if call_cd_sync_s(c, 1)? != 0 {
         return Ok(not_ready(mode));
     }
-    gcall(c, INIT_RPC, [0])?;
+    crate::sif::call_sce_sif_init_rpc_a(c)?;
     if (rd(c, DISK_BIND) as i32) < 0 {
         bind_until_served(c, DISK_CLIENT, 0x8000_059a, |c, _| {
             say(c, 0x0049_7b60, 0, 0)
@@ -867,7 +868,7 @@ pub fn disk_ready_old(c: &mut Cpu, mode: u32) -> R<u32> {
 pub fn cd_disk_ready(c: &mut Cpu, mode: u32) -> R<u32> {
     say(c, 0x0049_7b98, 0, 0)?;
     call_sema_init(c)?;
-    gcall(c, INIT_RPC, [0])?;
+    crate::sif::call_sce_sif_init_rpc_a(c)?;
     if (rd(c, DISK_BIND) as i32) < 0 {
         let mut unanswered = 0u32;
         let mut tries = 0u32;
@@ -921,7 +922,7 @@ pub fn cd_init(c: &mut Cpu, mode: i64) -> R<u32> {
     if call_cd_sync_s(c, 1)? != 0 {
         return Ok(0);
     }
-    gcall(c, INIT_RPC, [0])?;
+    crate::sif::call_sce_sif_init_rpc_a(c)?;
     let count = rd(c, INIT_COUNT).wrapping_add(1);
     wr(c, SETUP_FLAG, 1);
     wr(c, INIT_THREAD_ID, MAIN_THREAD);

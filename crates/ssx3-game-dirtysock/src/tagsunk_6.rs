@@ -31,7 +31,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
 const STRCASECMP: u32 = 0x0041_aa88;
 const LOBBY_MAN_SEND_PRIVATE_MESSAGE: u32 = 0x0025_fb80;
 const VOIP_RPC_GET_STATUS_BIT0: u32 = 0x003f_6b80;
@@ -163,7 +162,7 @@ pub fn net_event_e2_clone(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn net_event102_tooy_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -193,7 +192,7 @@ pub fn net_event102_lock_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0xc), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -224,7 +223,7 @@ pub fn net_event102_down_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0xc), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -254,7 +253,7 @@ pub fn net_event_e3_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0x8), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -295,7 +294,7 @@ pub fn net_event_e5_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0x8), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -324,7 +323,7 @@ pub fn net_event_e5_clone(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn net_event_fb_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -353,7 +352,7 @@ pub fn net_event_fb_clone(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn net_event_fc_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -384,7 +383,7 @@ pub fn net_event_fc_clone(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn net_event10d_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

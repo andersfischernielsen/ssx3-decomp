@@ -50,8 +50,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `Rider_SnapToNearestAIPath(rider)`.
-const RIDER_SNAP_TO_NEAREST_AI_PATH: u32 = 0x0011_2d58;
 /// `Path_GetDirAtDistance(out, path, distance in f12)`.
 const PATH_GET_DIR_AT_DISTANCE: u32 = 0x0026_a8b8;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(be, kind)`.
@@ -64,8 +62,6 @@ const RIDER_ADD_BOOST: u32 = 0x0010_e098;
 const RESET_SUB_IS_LOCAL_PLAYER: u32 = 0x0012_f588;
 /// `GameModule_GetTransitionMan(section, camera)`, `cTransitionMan_Stop(man)`.
 const GET_TRANSITION_MAN: u32 = 0x0023_0698;
-/// `RiderMetrix_InterruptTrick(metrix, 0, 0)`.
-const METRIX_INTERRUPT_TRICK: u32 = 0x0011_9e38;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Rider_SetSubState(rider, state)`, `Rider_SetMainState(rider, state)`, `Rider_GetMainState(
 /// rider)`.
@@ -76,7 +72,6 @@ const RIDER_RESET_GRIND_ORIENTATION: u32 = 0x0011_5640;
 /// `SectionMan_FindLogicalSection(section)`, `PathData_Free(data)`, `PathData_SetBuffer(data,
 /// buffer)`, `Rider_InitTrackPaths(rider, 0)`.
 const SECTION_FIND_LOGICAL_SECTION: u32 = 0x0022_e0e0;
-const RIDER_INIT_TRACK_PATHS: u32 = 0x0011_2180;
 /// `Math_SinCos(&sin, &cos, angle in f12)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
 
@@ -173,7 +168,7 @@ fn copy_root_base(c: &mut Cpu, from: u32, anim: u32) {
 /// flags it), reset the motion, report to the metrix and boost by what it answers. `rider` is the
 /// sub-state's virtual base (`vbase` of `+8`, read once by the caller).
 fn put_rider_back(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    gcall(c, RIDER_SNAP_TO_NEAREST_AI_PATH, [rider])?;
+    crate::computer_13::call_rider_snap_to_nearest_ai_path(c, rider)?;
     // The path's direction vector: filled by the path, read by `Rider_Place` (lent).
     ssx3_game_base::scratch::lend(c, 0x10, |c, dir| -> R<u32> {
         let (path, distance) = read_rider(c, rider, |r| (r.ai_path, r.path_param.to_bits()));
@@ -231,7 +226,7 @@ pub fn rider_reset_sub_handle_input(c: &mut Cpu, this: u32) -> R<()> {
             ssx3_game_visualfx::angerfx_2::call_transition_stop(c, man)?;
         }
         let metrix = read_rider(c, rider, |r| r.metrix);
-        gcall(c, METRIX_INTERRUPT_TRICK, [metrix, 0, 0])?;
+        crate::ridermetrix_4::call_interrupt_trick(c, metrix, 0, 0)?;
         let anim = read_rider(c, rider, |r| r.rider_anim);
         let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, 2)?;
         with_sequence(c, seq, |s| s.time_scale = ONE.to_f32());
@@ -325,7 +320,7 @@ pub fn ai_set_track_paths_buffer(c: &mut Cpu, this: u32, a1: u32, mode: u32, dat
         let mut i = 0u32;
         loop {
             let rider = list_get(c, this, RiderList::Roster, i);
-            gcall(c, RIDER_INIT_TRACK_PATHS, [rider, 0])?;
+            crate::computer_13::call_rider_init_track_paths(c, rider, 0)?;
             i += 1;
             if (i as i32) >= list_count(c, this, RiderList::Roster) {
                 break;
@@ -583,6 +578,72 @@ pub fn call_rider_railslide_sub_check_airborne(
         let ra = c.g[RA][0];
         let r = rider_railslide_sub_check_airborne(c, x0, x1);
         done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderRailslideSub_RotateStance called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_railslide_sub_rotate_stance(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00132060;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_railslide_sub_rotate_stance)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_railslide_sub_rotate_stance(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderRailslideSub_PlayEnterAnim called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_railslide_sub_play_enter_anim(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001326c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_railslide_sub_play_enter_anim)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_railslide_sub_play_enter_anim(c, x0, x1);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

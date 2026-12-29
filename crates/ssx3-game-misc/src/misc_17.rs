@@ -52,7 +52,6 @@ const PAD_GET_MOD_VERSION: u32 = 0x0040_0740;
 const LIBPAD_INIT_RPC: u32 = 0x003f_f5e8;
 /// `scePrintf` (`0x00425c60`) and `libkernl_vprintf` (`0x00425638`).
 const SCE_PRINTF: u32 = 0x0042_5c60;
-const VPRINTF: u32 = 0x0042_5638;
 /// `__ieee754_fmodf` (`0x0040e300`), `isnanf` (`0x0040f9d0`), `__extendsfdf2` (`0x00413af8`),
 /// `matherr` (`0x0040f878`), `__getreent` (`0x00415fb8`), `__truncdfsf2` (`0x004127a8`).
 const IEEE754_FMODF: u32 = 0x0040_e300;
@@ -458,7 +457,7 @@ pub fn sce_printf(c: &mut Cpu, fmt: u32, varargs: [u64; 7]) -> R<u64> {
         for (i, v) in varargs.iter().enumerate() {
             c.sd(va.wrapping_add(8 * i as u32), *v);
         }
-        gcall(c, VPRINTF, [fmt, va])
+        ssx3_game_sys::kernel::call_libkernl_vprintf_a(c, fmt, va)
     })?;
     let result = c.g[V0][0];
     wr32(c, LIBM_PUTC_HOOK, old_hook);

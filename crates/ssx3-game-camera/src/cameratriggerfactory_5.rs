@@ -42,9 +42,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ChaseCameraAlgorithm_ctor(this)`, `_GatherRiderState(this, info)` (`f12`..`f19` tuning),
-/// `_ResetForRider(this, id)` (the id is 64 bits) and `_InitFromRider(this, f12, f13)`.
-const CHASE_CAMERA_ALGORITHM_CTOR: u32 = 0x0016_2318;
 const GATHER_RIDER_STATE: u32 = 0x0016_2568;
 const CHASE_CAMERA_RESET_FOR_RIDER: u32 = 0x0016_6c60;
 const CHASE_CAMERA_INIT_FROM_RIDER: u32 = 0x0016_6550;
@@ -62,9 +59,6 @@ const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const IS_STATION_TRACK_BY_INDEX: u32 = 0x0014_4cc0;
 /// `DebugMenu_DispatchItemOp(menu, index, op)`.
 const DEBUG_MENU_DISPATCH_ITEM_OP: u32 = 0x0017_a158;
-/// `EA_MemFree(ptr)` and `__builtin_delete(ptr)`.
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -269,7 +263,7 @@ fn algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
 /// camera base, set tag `0x43` and vtable `0x45cc50`, and copy the two direction quads to
 /// `+0x390` and `+0x3a0`. Returns `this`.
 pub fn superpipe_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32, a: u32, b: u32) -> R<u32> {
-    gcall(c, CHASE_CAMERA_ALGORITHM_CTOR, [this])?;
+    crate::cameratriggerfactory::call_chase_camera_algorithm_ctor(c, this)?;
     with_chase(c, this, |a| a.algorithm_type = SUPERPIPE_TAG as i32);
     wr32(c, this.wrapping_add(ALGO_VTABLE), SUPERPIPE_VTABLE);
     let qa = rdq(c, a);
@@ -643,11 +637,11 @@ pub fn debug_menu_free_backgrounds(c: &mut Cpu, this: u32, flags: u32) -> R<u32>
         }
         let ids = rd32(c, this.wrapping_add(BG_IDS));
         if ids != 0 {
-            gcall(c, EA_MEM_FREE, [ids])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, ids)?;
         }
     }
     if flags & 1 != 0 {
-        return gcall(c, BUILTIN_DELETE, [this]);
+        return ssx3_game_mem::delete::call_builtin_delete_a(c, this);
     }
     Ok(0)
 }

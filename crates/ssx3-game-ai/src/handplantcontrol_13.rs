@@ -17,7 +17,7 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -25,8 +25,6 @@ use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
-
-const DELETE: u32 = 0x0031_7e50;
 
 /// The base the vtables are addressed from (`lui 0x46`).
 const VT_BASE: u32 = 0x46_0000;
@@ -122,7 +120,7 @@ fn sub_dtor(c: &mut Cpu, this: u32, flags: u32, l: &Layout) -> R<()> {
         crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
-        gcall(c, DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -155,8 +153,6 @@ pub fn danger_man_release_danger(c: &mut Cpu, man: u32, source: u32) {
     c.sw(man.wrapping_add(MAN_ACTIVE), n.wrapping_sub(1) as u64);
 }
 
-/// `RiderTuning_StaticInit(mode, mask)`.
-const RIDER_TUNING_STATIC_INIT: u32 = 0x0013_fb20;
 /// `RiderAnim`'s vtable word (`0x458458`); the two rider links are typed fields.
 const ANIM_VTABLE: u32 = 0x58;
 const RIDER_ANIM_VTABLE: u32 = VT_BASE.wrapping_sub(0x7ba8);
@@ -175,7 +171,7 @@ pub fn rider_anim_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 
 /// `void RiderTuning_StaticInitThunk(void)` (0x1448b8): `RiderTuning_StaticInit(1, 0xffff)`.
 pub fn rider_tuning_static_init_thunk(c: &mut Cpu) -> R<()> {
-    gcall(c, RIDER_TUNING_STATIC_INIT, [1, 0xffff])?;
+    crate::handplantcontrol_10::call_rider_tuning_static_init(c, 1, 0xffff)?;
     Ok(())
 }
 

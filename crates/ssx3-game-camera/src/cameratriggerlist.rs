@@ -62,8 +62,10 @@ const READ_U32: u32 = 0x002d_2558;
 /// `operator_new__FUi(size, tag, flags, align)`.
 const OPERATOR_NEW: u32 = 0x0031_7e30;
 /// `__builtin_delete(ptr)` (`operator_delete`).
+#[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `EA_MemFree(ptr)`.
+#[cfg(test)]
 const MEM_FREE: u32 = 0x0031_7e98;
 /// `BXFILE_exists(name)` and the path size helper.
 #[cfg(test)]
@@ -149,7 +151,7 @@ fn free_trigger_part(c: &mut Cpu, this: u32, offset: u32, part_off: u32) -> R<()
     gcall(c, target, [part.wrapping_add(delta)])?;
     let trigger = trigger_at(c, this, offset);
     let part = rd32(c, trigger.wrapping_add(part_off));
-    gcall(c, BUILTIN_DELETE, [part])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, part)?;
     let trigger = trigger_at(c, this, offset);
     wr32(c, trigger.wrapping_add(part_off), 0);
     Ok(())
@@ -163,7 +165,7 @@ pub fn camera_trigger_man_destroy(c: &mut Cpu, this: u32) -> R<()> {
     call_camera_trigger_man_free_triggers(c, this)?;
     let triggers = rd32(c, this.wrapping_add(LIST_TRIGGERS));
     if triggers != 0 {
-        gcall(c, MEM_FREE, [triggers])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, triggers)?;
         wr32(c, this.wrapping_add(LIST_TRIGGERS), 0);
     }
     Ok(())
@@ -217,7 +219,7 @@ pub fn camera_trigger_man_load_file(c: &mut Cpu, this: u32, name: u32) -> R<u32>
     gcall(c, FILE_LOADPACKAT, [name, buf, size])?;
     if buf != 0 {
         let status = call_camera_trigger_man_parse(c, this, buf)?;
-        gcall(c, MEM_FREE, [buf])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buf)?;
         Ok(status)
     } else {
         Ok(2)
@@ -252,7 +254,7 @@ pub fn camera_trigger_man_free_triggers(c: &mut Cpu, this: u32) -> R<()> {
             let trigger = trigger_at(c, this, offset);
             let volume = rd32(c, trigger.wrapping_add(TRIGGER_VOLUME));
             if volume != 0 {
-                gcall(c, BUILTIN_DELETE, [volume])?;
+                ssx3_game_mem::delete::call_builtin_delete_a(c, volume)?;
                 let trigger = trigger_at(c, this, offset);
                 wr32(c, trigger.wrapping_add(TRIGGER_VOLUME), 0);
             }

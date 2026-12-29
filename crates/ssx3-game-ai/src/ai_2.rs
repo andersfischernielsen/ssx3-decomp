@@ -64,8 +64,6 @@ const RIDER_SET_SLEW0_TARGET: u32 = 0x0011_3e80;
 const RIDER_TURN_AROUND_IF_BACKWARD: u32 = 0x0011_4cc0;
 const RIDER_SET_TIMED_EVENT: u32 = 0x0010_e028;
 const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `Rider_AddWipeoutRecoveryBoost(rider, strong)`, `Rider_CheckResetPath(rider, a, b)`.
-const RIDER_ADD_WIPEOUT_RECOVERY_BOOST: u32 = 0x0010_f280;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -755,7 +753,7 @@ pub fn rider_wipeout_sub_update_phase4(c: &mut Cpu, this: u32) -> R<()> {
     let finished =
         ssx3_game_animation::anim_pose::call_anim_controller_is_layer_anim_finished(c, ctrl, 2)?;
     if finished != 0 || strong != 0 {
-        gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, strong])?;
+        crate::computer_8::call_rider_add_wipeout_recovery_boost(c, rider, strong)?;
         crate::race_state::call_rider_check_reset_path(c, rider, 0, 2)?;
     }
     Ok(())

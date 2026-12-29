@@ -89,7 +89,6 @@ macro_rules! lref_mut {
 // --- Guest functions still called by address. --------------------------------------------------
 
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const MEM_FREE: u32 = 0x0031_7e98;
 const QSORT: u32 = 0x0041_8ef8;
 #[cfg(test)]
 const MEM_SET: u32 = 0x003e_6448;
@@ -383,7 +382,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                 }
                 with_model(c, this, |m| m.max_parts = m.num_parts);
                 if old_parts != 0 {
-                    gcall(c, MEM_FREE, [old_parts])?;
+                    ssx3_game_mem::delete::call_ea_mem_free_a(c, old_parts)?;
                 }
             }
         }
@@ -852,7 +851,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
 
         // --- Free the temporary bone-offset table and allocate the inverse defaults. ---------
         if tbl != 0 {
-            gcall(c, MEM_FREE, [tbl])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, tbl)?;
         }
         let inv_size = size_matrices;
         let inv_default = gcall(

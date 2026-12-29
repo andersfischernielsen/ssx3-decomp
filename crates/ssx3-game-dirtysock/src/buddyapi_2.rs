@@ -40,7 +40,6 @@ type R<T> = Result<T, Unwound>;
 
 const BUDDY_API_SEND_PACKET: u32 = 0x003f_00d8;
 const BUDDY_API_SET_STATE: u32 = 0x003f_0610;
-const BUDDY_API_FLUSH_ROSTER: u32 = 0x003f_0be0;
 const LOBBY_LIST_REMOVE: u32 = 0x003e_e480;
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;
 const LOBBY_LIST_CREATE: u32 = 0x003e_e1e8;
@@ -525,7 +524,7 @@ pub fn buddy_api_disconnect(c: &mut Cpu, api: u32) -> R<()> {
     }
     crate::buddyapi::call_buddy_api_set_state(c, api, 0)?;
     wr32(c, api.wrapping_add(BUDDY_STATE_FN), 0);
-    gcall(c, BUDDY_API_FLUSH_ROSTER, [api])?;
+    call_buddy_api_flush_roster(c, api)?;
     Ok(())
 }
 
@@ -677,6 +676,43 @@ pub fn call_buddy_api_disconnect(
         if r.is_ok() {
             set_ret(c, 0);
         }
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyApi_FlushRoster called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_flush_roster(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f0be0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_buddy_api_flush_roster)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        if c.pc != FLUSH_ROSTER_ENTRY {
+            let pc = c.pc;
+            c.jump_out(pc, FLUSH_ROSTER_ENTRY, FLUSH_ROSTER_END);
+            return;
+        }
+        let ra = c.g[RA][0];
+        let r = buddy_api_flush_roster(c, x0);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

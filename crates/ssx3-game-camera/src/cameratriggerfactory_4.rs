@@ -46,10 +46,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `__builtin_delete(p)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `ChaseCameraAlgorithm_ctor(this)`.
-const CHASE_ALGORITHM_CTOR: u32 = 0x0016_2318;
 /// `ChaseCameraAlgorithm_ResetForRider(this, id)`, `..._InitFromRider(this)`.
 const CHASE_RESET_FOR_RIDER: u32 = 0x0016_6c60;
 const CHASE_INIT_FROM_RIDER: u32 = 0x0016_6550;
@@ -119,7 +115,7 @@ pub fn algorithmic_script_camera_algo_dtor(c: &mut Cpu, this: u32, flags: u32) -
         SCRIPT_RELATIVE_VTABLE,
     );
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -147,7 +143,7 @@ pub fn camera_point_bound_obj_clamp_point(c: &mut Cpu, v: u32, out: u32) {
 fn delete_array_member(c: &mut Cpu, this: u32) -> R<()> {
     let p = rd32(c, this.wrapping_add(8));
     if p != 0 {
-        gcall(c, BUILTIN_DELETE, [p])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, p)?;
     }
     Ok(())
 }
@@ -167,7 +163,7 @@ pub fn camera_trigger_array_45c1b8_v01(c: &mut Cpu, this: u32) -> R<()> {
 /// The common chase-camera constructor: base constructor, type tag at `+0xc`, class method table
 /// at `+0x10`; returns `this`.
 fn chase_algorithm_ctor(c: &mut Cpu, this: u32, tag: u32, vtable: u32) -> R<u32> {
-    gcall(c, CHASE_ALGORITHM_CTOR, [this])?;
+    crate::cameratriggerfactory::call_chase_camera_algorithm_ctor(c, this)?;
     with_chase(c, this, |a| a.algorithm_type = tag as i32);
     wr32(c, this.wrapping_add(ALGORITHM_VTABLE), vtable);
     Ok(this)
@@ -191,7 +187,7 @@ pub fn default_4_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `DirectionNeChaseCameraAlgorithm_ctor(this, n)` (0x1774c0): tag `n + 0x12`, vtable
 /// `D_0045CB28` and the orbit angle `(float)n * 0.7853982` at `+0x390`.
 pub fn direction_ne_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
-    gcall(c, CHASE_ALGORITHM_CTOR, [this])?;
+    crate::cameratriggerfactory::call_chase_camera_algorithm_ctor(c, this)?;
     let angle = FpuF32::from_i32(n as i32) * gp_float(c, -0x5f4c);
     with_chase(c, this, |a| a.algorithm_type = n.wrapping_add(0x12) as i32);
     wr32(c, this.wrapping_add(ALGORITHM_VTABLE), 0x0045_cb28);

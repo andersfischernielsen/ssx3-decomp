@@ -51,11 +51,9 @@ type R<T> = Result<T, Unwound>;
 
 const SSX_AUDIO_SYSTEM_GET_GAME_MODULE: u32 = 0x0028_b1c8;
 const SSX_AUDIO_SYSTEM_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const SSX_AUDIO_SYSTEM_PA_SAY_20C3: u32 = 0x002a_3400;
 const SPEECH_SYSTEM_CANCEL_PENDING_INSTANCE: u32 = 0x002b_1758;
 const MUSIC_PLAYER_GET_SELECTED_SONG_SED_VALUE: u32 = 0x002b_4908;
 const SSX_AUDIO_SYSTEM_SET_TRACKED_SOUND_EXPIRY: u32 = 0x0029_5950;
-const SSX_AUDIO_SYSTEM_ARCADE_SAY_2145: u32 = 0x002a_3eb8;
 const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const EA_FILE_UNMOUNT_BIG: u32 = 0x003d_edc0;
@@ -367,19 +365,19 @@ pub fn ssx_audio_system_play_multiplier_sfx(
     }
     let rider32 = rider as u32;
     if mult.eq_s(FpuF32(FLOAT_2)) {
-        let _ = gcall(c, SSX_AUDIO_SYSTEM_ARCADE_SAY_2145, [self_, rider32, 1])?;
+        let _ = crate::soundsys_25::call_ssx_audio_system_arcade_say_2145(c, self_, rider32, 1)?;
         return Ok(());
     }
     if mult.eq_s(FpuF32(FLOAT_3)) {
-        let _ = gcall(c, SSX_AUDIO_SYSTEM_ARCADE_SAY_2145, [self_, rider32, 2])?;
+        let _ = crate::soundsys_25::call_ssx_audio_system_arcade_say_2145(c, self_, rider32, 2)?;
         return Ok(());
     }
     if mult.eq_s(FpuF32(FLOAT_5)) {
-        let _ = gcall(c, SSX_AUDIO_SYSTEM_ARCADE_SAY_2145, [self_, rider32, 4])?;
+        let _ = crate::soundsys_25::call_ssx_audio_system_arcade_say_2145(c, self_, rider32, 4)?;
         return Ok(());
     }
     if mult.eq_s(FpuF32(FLOAT_10)) {
-        let _ = gcall(c, SSX_AUDIO_SYSTEM_ARCADE_SAY_2145, [self_, rider32, 8])?;
+        let _ = crate::soundsys_25::call_ssx_audio_system_arcade_say_2145(c, self_, rider32, 8)?;
     }
     Ok(())
 }
@@ -468,7 +466,7 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
         let world = gp_word(c, GP_WORLD);
         let manager = rd32(c, world.wrapping_add(WORLD_GAME_MODE));
         let run_groups = if read_game_mode_man(c, manager, |m| m.is_last_heat) != 0 {
-            let _ = gcall(c, SSX_AUDIO_SYSTEM_PA_SAY_20C3, [self_])?;
+            let _ = crate::soundsys_34::call_ssx_audio_system_pa_say_20c3(c, self_)?;
             let _ = gcall(
                 c,
                 SPEECH_SYSTEM_CANCEL_PENDING_INSTANCE,

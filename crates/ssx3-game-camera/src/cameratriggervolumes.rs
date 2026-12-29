@@ -16,11 +16,14 @@
 //! argument registers the old bodies leave for callees that do not read them. Kernel services:
 //! none.
 
+/// `__builtin_delete(ptr)` (`operator_delete`).
+#[cfg(test)]
+const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `ActiveCameraTriggerList_Clear(list)` (`cActiveTriggerList::purge`).
 #[cfg(test)]
 const ACTIVE_CAMERA_TRIGGER_LIST_CLEAR: u32 = 0x0016_c628;
 use crate::abi::{arg, arg64, ret, set_reg};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -28,9 +31,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `__builtin_delete(ptr)` (`operator_delete`).
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -59,7 +59,7 @@ pub fn active_camera_trigger_list_ctor(c: &mut Cpu, this: u64) -> u64 {
 pub fn active_camera_trigger_list_dtor(c: &mut Cpu, list: u32, flags: u32) -> R<()> {
     crate::triggeralgorithms::call_active_camera_trigger_list_clear(c, list)?;
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [list])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, list)?;
     }
     Ok(())
 }
@@ -70,7 +70,7 @@ pub fn active_camera_trigger_list_dtor(c: &mut Cpu, list: u32, flags: u32) -> R<
 /// `__builtin_delete` when `flags & 1` (no vtable store).
 pub fn camera_trigger_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

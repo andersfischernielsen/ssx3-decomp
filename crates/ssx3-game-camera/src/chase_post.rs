@@ -67,6 +67,7 @@ const SMOOTH_PITCH: u32 = 0x0016_62a0;
 #[cfg(test)]
 const CHECK_DISTANCE: u32 = 0x0016_6530;
 /// `ChaseCameraAlgorithm_BuildOutputView(this)`.
+#[cfg(test)]
 const BUILD_OUTPUT_VIEW: u32 = 0x0016_6f90;
 
 // --- The algorithm and its vtable. ---------------------------------------------------------------
@@ -163,7 +164,7 @@ pub fn chase_camera_algorithm_post_update(c: &mut Cpu, algorithm: u32) -> R<()> 
         gcall(c, SMOOTH_PITCH, [algorithm])?;
     }
     crate::camera::call_chase_camera_check_distance_reset_wrapper(c, algorithm)?;
-    gcall(c, BUILD_OUTPUT_VIEW, [algorithm])?;
+    crate::camera::call_chase_camera_build_output_view(c, algorithm)?;
     Ok(())
 }
 

@@ -111,6 +111,7 @@ const TRANSITION_ADVANCE_TIMER: u32 = 0x0028_2d30;
 #[cfg(test)]
 const SCRIPT_OBJ_DTOR: u32 = 0x0028_3228;
 /// `__builtin_delete(ptr)`.
+#[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `ScriptEngine_StaticInitDestroy(init, priority)`.
 #[cfg(test)]
@@ -551,7 +552,7 @@ fn script_obj_derived_dtor(
     wr32(c, this, vtbl);
     crate::bxscriptengine::call_script_obj_dtor(c, this.wrapping_add(0xc), 0)?;
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

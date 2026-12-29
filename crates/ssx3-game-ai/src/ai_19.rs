@@ -52,9 +52,6 @@ const BE_PLAYER_SET_CHARACTER: u32 = 0x0014_7338;
 const BE_PLAYER_SET_ALT_CHARACTER: u32 = 0x0014_73d0;
 /// `RiderModel_SetColorScale(model)` (the scale, 0.5, is in `f12` and `f13`).
 const RIDER_MODEL_SET_COLOR_SCALE: u32 = 0x0030_dba0;
-/// `Rider_InitTrackPaths(rider, 0)`, `Rider_SetSubState(rider, 0)`, `Rider_SetMainState(rider,
-/// 0)` and `Rider_Place(rider, &point, &direction, 5, f12 = 0.0)`.
-const RIDER_INIT_TRACK_PATHS: u32 = 0x0011_2180;
 const RIDER_PLACE: u32 = 0x0011_d660;
 const PATH_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
 
@@ -368,7 +365,7 @@ pub fn ai_load_track_paths(c: &mut Cpu, ai: u32, file: u32) -> R<()> {
     let mut rider = list_get(c, ai, RiderList::Roster, 0);
     let mut i = 0i32;
     loop {
-        gcall(c, RIDER_INIT_TRACK_PATHS, [rider, 0])?;
+        crate::computer_13::call_rider_init_track_paths(c, rider, 0)?;
         i += 1;
         if i >= list_count(c, ai, RiderList::Roster) {
             break;
@@ -560,6 +557,38 @@ pub fn call_ai_create_actor_riders(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = ai_create_actor_riders(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AI_CreateMissionRider called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_create_mission_rider(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00129c00;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ai_create_mission_rider)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ai_create_mission_rider(c, x0);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

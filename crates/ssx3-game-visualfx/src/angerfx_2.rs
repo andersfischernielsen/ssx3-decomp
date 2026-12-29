@@ -975,8 +975,6 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- cDynamicSprayFX_Update. ---------------------------------------------------------------------
 
-/// `cDynamicSprayFX_SetupEmitters(fx)` and `cDynamicSprayFX_FindBones(fx)`.
-const SPRAY_SETUP: u32 = 0x002d_f448;
 /// `int RiderBase_GetState(rider)` and `int RiderBase_GetSubState(rider)`.
 const RIDER_STATE: u32 = 0x0011_fe98;
 const RIDER_SUB_STATE: u32 = 0x0011_fee8;
@@ -1009,7 +1007,9 @@ const SPRAY_COLOURS: u32 = 0x0050_0000 - 0x5c68;
 /// changed, samples the snow colour under the board and runs every enabled emitter.
 pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     if read_dynamic_spray_fx(c, this, |x| x.mb_reinit_emitters) != 0 {
-        c.lend_span(this, SPRAY_LEN, |c| gcall(c, SPRAY_SETUP, [this]))?;
+        c.lend_span(this, SPRAY_LEN, |c| {
+            crate::boardwakefx_2::call_c_dynamic_spray_fx_setup_emitters(c, this)
+        })?;
     }
     if read_dynamic_spray_fx(c, this, |x| x.bone_indicies_valid) == 0 {
         c.lend_span(this, SPRAY_LEN, |c| {

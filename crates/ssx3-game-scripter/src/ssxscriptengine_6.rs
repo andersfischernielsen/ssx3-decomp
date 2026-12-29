@@ -159,6 +159,7 @@ const INSEQ_CHANNEL_SELECT_BLOCK: u32 = 0x0027_3a60;
 const ADD_SCRIPT_OBJ: u32 = 0x0027_cea8;
 #[cfg(test)]
 const VIEW_ADD_CAM: u32 = 0x0028_1190;
+#[cfg(test)]
 const VIEW_SET_TRANSITION: u32 = 0x0028_12e0;
 /// `ScriptEngine_GetScriptObj(engine, index)`, `ScriptObjCam_IsBoundToProcess(obj, process)`,
 /// `ScriptObjCam_HasBinding(obj, process)`, `ScriptEngine_IsObjBoundToProcess(engine, index,
@@ -1419,7 +1420,7 @@ pub fn script_engine_v02(c: &mut Cpu, this: u32, obj: u32) -> R<u32> {
             .wrapping_mul(VIEW_SIZE)
             .wrapping_add(E_VIEWS)
             .wrapping_add(this);
-        gcall(c, VIEW_SET_TRANSITION, [at, obj])?;
+        crate::ssxscriptengine_5::call_view_set_transition(c, at, obj)?;
     }
     Ok(index)
 }

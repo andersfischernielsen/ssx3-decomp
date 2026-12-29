@@ -63,7 +63,6 @@ const MANUAL_SCRIPT_CAMERA_ALGO_CTOR: u32 = 0x0016_94b8;
 const TARGET_SCRIPT_CAMERA_ALGO_CTOR: u32 = 0x0016_9cf8;
 const SUBJECT_SCRIPT_CAMERA_ALGO_CTOR: u32 = 0x0016_a458;
 const ALGORITHMIC_SCRIPT_CAMERA_ALGO_CTOR: u32 = 0x0016_ad38;
-const PUSH_ALGORITHM: u32 = 0x0016_9340;
 
 /// `ScriptCam_AlgorithmicGetHeader(cam)` / `ScriptCam_SubjectGetHeader(cam)` (the header with the
 /// near/far floats, blend, max step and subject/world-relative bytes).
@@ -345,7 +344,7 @@ pub fn script_cam_controller_start_script_camera(c: &mut Cpu, this: u32, cam: u3
     };
     crate::camera_fields::call_set_script_object(c, algo, cam)?;
     with_script_obj_camera(c, cam, |o| o.algorithm = algo);
-    gcall(c, PUSH_ALGORITHM, [this, algo, 1])?;
+    crate::scriptcontroller::call_script_cam_controller_push_algorithm(c, this, algo, 1)?;
     wr32(c, this.wrapping_add(CTRL_ACTIVE), 1);
     Ok(())
 }

@@ -67,7 +67,6 @@ const KIND_LED_MODE: u32 = 5;
 const KIND_CLEAR_RBUF: u32 = 6;
 
 // Guest functions that are still register-level.
-const SIF_INIT_RPC: u32 = 0x0042_6408;
 const SIF_BIND_RPC: u32 = 0x0042_6b48;
 const SIF_CALL_RPC: u32 = 0x0042_6d18;
 const SIF_CHECK_STAT_RPC: u32 = 0x0042_6f08;
@@ -167,7 +166,7 @@ fn bind_pause(c: &mut Cpu) {
 }
 
 fn init_body(c: &mut Cpu, buf: u32, count_out: u32) -> R<i32> {
-    gcall(c, SIF_INIT_RPC, [0])?;
+    crate::sif::call_sce_sif_init_rpc_a(c)?;
     let deadline = c.now().saturating_add(MAX_WAIT);
     loop {
         let r = gcall(c, SIF_BIND_RPC, [CLIENT, 0x8000_0211, 0])? as i32;

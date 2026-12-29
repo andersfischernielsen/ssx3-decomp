@@ -65,8 +65,6 @@ const GET_BE_INSTANCE: u32 = 0x0014_dc80;
 const GET_BE_INTERFACE: u32 = 0x0014_dd58;
 /// `BEBAGTInt_GetTrickField0(iface, kind, index)` (0x1500d8): the trick's animation.
 const BE_TRICK_FIELD0: u32 = 0x0015_00d8;
-/// `float RiderMetrix_GetRecoveryBoost(metrix)` (0x119bb0): `f0` out.
-const GET_RECOVERY_BOOST: u32 = 0x0011_9bb0;
 /// `Rider_AddBoost(rider, kind, float amount /*f12*/)` (0x10e098).
 const ADD_BOOST: u32 = 0x0010_e098;
 /// `int ComputerActorRider_FindJumpMarker(self, dist, o0 /*a2*/, o1 /*a3*/, o2 /*t0*/, o3 /*t1*/,
@@ -324,7 +322,7 @@ pub fn computer_actor_rider_pick_random_trick(c: &mut Cpu, this: u32, height: Fp
 /// `flag` is the caller's `a1`, passed on untouched to `GetRecoveryBoost`, which reads it.
 pub fn rider_add_wipeout_recovery_boost(c: &mut Cpu, rider: u32, flag: u32) -> R<()> {
     let metrix = read_rider(c, rider, |r| r.metrix);
-    gcall(c, GET_RECOVERY_BOOST, [metrix, flag])?;
+    crate::ridermetrix_5::call_get_recovery_boost(c, metrix, flag)?;
     c.f[12] = c.f[0];
     gcall(c, ADD_BOOST, [rider, 1])?;
     Ok(())
@@ -768,6 +766,39 @@ pub fn call_computer_actor_rider_ctor(
         let (in_charge, is_actor) = (ssx3_ee_rt::cpu::sx(x1) != 0, ssx3_ee_rt::cpu::sx(x2) != 0);
         let r = computer_actor_rider_ctor(c, x0, in_charge, is_actor);
         done_ret(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// Rider_AddWipeoutRecoveryBoost called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_add_wipeout_recovery_boost(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010f280;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_add_wipeout_recovery_boost)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_add_wipeout_recovery_boost(c, x0, x1);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

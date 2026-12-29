@@ -94,7 +94,7 @@ pub(crate) async fn ssx_load_net_modules(cx: &mut Ctx) -> Flow {
         let iop = c.lw(gp(c).wrapping_add(0xda4)) as u32;
         gcall(c, IOP_MSIFRPC, [iop, 0, 0, 0])?;
         load_module(c, data(0x5518), 1, 0, 0)?; // LIBNET.IRX
-        gcall(c, 0x0040_b130, [0, 0, 0, 0])?;
+        ssx3_game_sys::sif::call_sce_sif_minit_rpc_a(c, 0)?;
         load_module(c, data(0x5508), 1, 0, 0)?; // DRTYSCKF.IRX
         load_module(c, data(0x54f8), 0, 0x12, data(0x54e8))?; // LGAUD.IRX ("rpc=0")
         load_module(c, data(0x54d0), 0, 0, 0)?; // VOIPF.IRX
@@ -280,19 +280,19 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
 
     let audio = gcall(c, BX_AUDIO, [0; 4])?;
     let v = c.lw(opt) as u32 & 0xf;
-    gcall(c, 0x0028_7410, [audio, v, 0, 0])?; // ApplyMusicVolume
+    ssx3_game_sound::ssxaudio::call_ssx_audio_system_set_music_volume(c, audio, v)?; // ApplyMusicVolume
     let audio = gcall(c, BX_AUDIO, [0; 4])?;
     let v = (c.lw(opt) as u32 >> 8) & 0xf;
-    gcall(c, 0x0028_7488, [audio, v, 0, 0])?; // SetSFXVolume
+    ssx3_game_sound::ssxaudio::call_ssx_audio_system_set_sfx_volume(c, audio, v)?; // SetSFXVolume
     let audio = gcall(c, BX_AUDIO, [0; 4])?;
     let v = (c.lbu(opt) as u32) >> 4;
-    gcall(c, 0x0028_7520, [audio, v, 0, 0])?; // ApplySpeechVolume
+    ssx3_game_sound::ssxaudio::call_audio_set_speech_volume(c, audio, v)?; // ApplySpeechVolume
     let audio = gcall(c, BX_AUDIO, [0; 4])?;
     let v = ((c.lw(opt) as u32 as i32) >> 17) as u32 & 0x1;
     ssx3_game_fe::music_list_support::call_channel_adapter(c, audio, v)?; // SetDJSpeech
     let audio = gcall(c, BX_AUDIO, [0; 4])?;
     let v = (c.lh(opt + 2) as u32) & 0x1;
-    gcall(c, 0x0028_75d0, [audio, v, 0, 0])?; // SetArcadeSFX
+    ssx3_game_sound::ssxaudio::call_ssx_audio_system_set_sfx_sub_channels_enabled(c, audio, v)?; // SetArcadeSFX
 
     // WORLDTRIGGERMANAGER_Init, then the command-line track.
     gcall(c, 0x002b_4b08, [0; 4])?;

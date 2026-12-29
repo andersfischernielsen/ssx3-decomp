@@ -79,6 +79,7 @@ const PLAYER_PLAY: u32 = 0x0025_3860;
 #[cfg(test)]
 const PLAYER_RENDER: u32 = 0x0025_3890;
 /// `VidEnginePlayer_Update(player)`.
+#[cfg(test)]
 const PLAYER_UPDATE: u32 = 0x0025_3938;
 /// `VidEnginePlayer_Pause(player)`.
 #[cfg(test)]
@@ -268,7 +269,7 @@ pub fn script_movie_update(c: &mut Cpu, this: u32) -> R<()> {
     if player == 0 || playing == 0 || num_pause != 0 {
         return Ok(());
     }
-    gcall(c, PLAYER_UPDATE, [player])?;
+    ssx3_game_mem::memstd::call_vid_engine_player_update(c, player)?;
     with_vid_engine(c, this, |v| v.frame_updated = 1);
     Ok(())
 }

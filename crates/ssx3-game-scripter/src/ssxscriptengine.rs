@@ -88,6 +88,7 @@ const IS_CURRENT_SKIPPABLE: u32 = 0x0027_70c0;
 /// `ScriptList_GetState(list)`.
 const LIST_GET_STATE: u32 = 0x0027_6b98;
 /// `ScriptList_Start(list, a, b)`.
+#[cfg(test)]
 const LIST_START: u32 = 0x0027_6388;
 /// `WorldPainter_SetScriptSurfaceMode(mode)`.
 const SET_SCRIPT_SURFACE_MODE: u32 = 0x002e_f368;
@@ -497,7 +498,7 @@ pub fn script_engine_list_start(c: &mut Cpu, this: u32, index: u32, a: u32, b: u
     with_script_engine(c, this, |e| e.playing_nis_list = index as i32);
     gcall(c, SET_SCRIPT_SURFACE_MODE, [1, index, a, b])?;
     let list = list_at(c, this, index);
-    let result = gcall(c, LIST_START, [list, a, b, b])?;
+    let result = crate::datamanager::call_script_list_start(c, list, a, b, b)?;
     if result != LIST_PLAYING {
         with_script_engine(c, this, |e| e.playing_nis_list = ACTIVE_NONE);
         gcall(c, SET_SCRIPT_SURFACE_MODE, [0, a, b, b])?;

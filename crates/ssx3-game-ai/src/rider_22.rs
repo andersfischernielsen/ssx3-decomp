@@ -57,16 +57,13 @@ type V4 = [VuF32; 4];
 
 /// The model constructor (`this`, answers `this`) and the attach call `(emitterOwner, model)`.
 const MODEL_CTOR: u32 = 0x0030_d4b8;
-const ADD_BOLT_FILES: u32 = 0x0011_be88;
 /// `RiderModel_SetPartCount(model, n, 1)`, `RiderModel_AddModelRef(model, name)`,
 /// `RiderModel_Setup(model, 0)`, `BoaderShadow_dtor(shadow)`, `__builtin_delete(p)`.
 const MODEL_SET_COUNT: u32 = 0x0030_d840;
 const MODEL_SETUP: u32 = 0x0030_dbd0;
-const DELETE: u32 = 0x0031_7e50;
 /// `EAC_GetUnpackedSize(name)`, `MEM_AllocNamed128(entry, size, 0x100)`, `RefPack_Unpack(name,
 /// dst)`, `MEM_Free(p)`.
 const UNPACKED_SIZE: u32 = 0x003b_4818;
-const ALLOC_128: u32 = 0x0025_2fa0;
 const UNPACK: u32 = 0x003b_47f8;
 const FIND_BONE: u32 = 0x0031_0ce8;
 const PLAY_ANIM: u32 = 0x0031_28e8;
@@ -408,7 +405,7 @@ fn load_queue(c: &mut Cpu, rider: u32) -> R<()> {
         wr32(c, list.wrapping_add(LIST_COUNT_A), 0);
         wr32(c, list.wrapping_add(LIST_COUNT_B), 0);
         crate::rider_24::call_rider_add_bolt_names_to_load_list(c, rider, bolts, n)?;
-        gcall(c, ADD_BOLT_FILES, [rider, bolts, n])?;
+        crate::rider_24::call_rider_add_bolt_files_to_load_list(c, rider, bolts, n)?;
         with_rider(c, rider, |x| x.load_step = 2);
         Ok(())
     })
@@ -452,7 +449,12 @@ fn load_poll(c: &mut Cpu, rider: u32) -> R<()> {
                         let name = rd32(c, e.wrapping_add(ENT_NAME));
                         let size = gcall(c, UNPACKED_SIZE, [name])? as i32;
                         if size > 0 {
-                            let mem = gcall(c, ALLOC_128, [e, size as u32, 0x100])?;
+                            let mem = ssx3_game_mem::memstd::call_mem_alloc_named128(
+                                c,
+                                e,
+                                size as u32,
+                                0x100,
+                            )?;
                             let name = rd32(c, e.wrapping_add(ENT_NAME));
                             gcall(c, UNPACK, [name, mem])?;
                             let name = rd32(c, e.wrapping_add(ENT_NAME));
@@ -558,7 +560,7 @@ fn load_free_list(c: &mut Cpu, rider: u32) -> R<()> {
                 name = rd32(c, at);
             }
         }
-        gcall(c, DELETE, [list])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, list)?;
     }
     with_rider(c, rider, |x| x.load_list = 0);
     with_rider(c, rider, |x| x.load_step = 6);

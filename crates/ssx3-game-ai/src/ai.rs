@@ -41,8 +41,6 @@ const RIDER_MODEL_BUILD_BONE_MATRICES: u32 = 0x0031_03f0;
 /// `BELibrary_GetInstance()` / `BELibrary_GetInterface(instance, which)`.
 const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `operator delete(p)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `SectionMan_FindLogicalSection(section)` and `PathData_EmptyHook(path_data)`.
 const FIND_LOGICAL_SECTION: u32 = 0x0022_e0e0;
 const PATH_DATA_EMPTY_HOOK: u32 = 0x0026_ada0;
@@ -677,11 +675,11 @@ pub fn ai_dtor(c: &mut Cpu, ai: u32, flags: u32) -> R<()> {
     wr32(c, ai + AI_VTABLE_WORD, AI_VTABLE);
     call_ai_destroy_all_riders(c, ai)?;
     let focus = c.read_object::<Ai, _>(ai, |a| a.focus_man);
-    gcall(c, BUILTIN_DELETE, [focus])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, focus)?;
     let danger = c.read_object::<Ai, _>(ai, |a| a.danger_man);
-    gcall(c, BUILTIN_DELETE, [danger])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, danger)?;
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [ai])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, ai)?;
     }
     Ok(())
 }

@@ -35,8 +35,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `__builtin_delete(void *ptr)` (0x0031_7e50).
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `__getreent(void)` (0x0041_5fb8).
 const __GETREENT: u32 = 0x0041_5fb8;
 /// `__throw(void)` (0x0041_0f48).
@@ -127,7 +125,7 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 /// is set, delete the global through `__builtin_delete`.
 pub fn eacore_global_dtor(c: &mut Cpu, this: u32, free: u32) -> R<()> {
     if free & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

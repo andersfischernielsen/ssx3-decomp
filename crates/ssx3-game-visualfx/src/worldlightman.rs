@@ -43,12 +43,8 @@ type R<T> = Result<T, Unwound>;
 
 /// `operator new(size, type, flags, alignment)` at `0x0031_7d70`.
 const OPERATOR_NEW: u32 = 0x0031_7d70;
-/// `__builtin_delete(ptr)` at `0x0031_7e50`.
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
 /// `Avalanche_FreeHistories()` at `0x002d_9a80`.
 const AVALANCHE_FREE_HISTORIES: u32 = 0x002d_9a80;
-/// `EA_MemFree(ptr)` at `0x0031_7e98`.
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `WorldLightMan_LightContribution(self, point, light)` at `0x002f_5d30`.
 const LIGHT_CONTRIBUTION: u32 = 0x002f_5d30;
 
@@ -192,7 +188,7 @@ pub fn world_light_man_alloc_overlap_list(c: &mut Cpu, this: u32) -> R<()> {
 pub fn world_light_man_free_overlap_lists(c: &mut Cpu, this: u32) -> R<()> {
     for k in 0..NODES {
         let buf = read_overlap_node(c, node_addr(this, k), |n| n.overlap_list);
-        let _ = gcall(c, OPERATOR_DELETE, [buf])?;
+        let _ = ssx3_game_mem::delete::call_builtin_delete_a(c, buf)?;
     }
     Ok(())
 }
@@ -255,11 +251,11 @@ pub fn avalanche_destroy_all(c: &mut Cpu) -> R<()> {
             let list = head;
             while node != 0 {
                 let next = c.lw(node.wrapping_add(0xf4)) as u32;
-                let _ = gcall(c, OPERATOR_DELETE, [node])?;
+                let _ = ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
                 node = next;
             }
             head = c.lw(list.wrapping_add(8)) as u32;
-            let _ = gcall(c, OPERATOR_DELETE, [list])?;
+            let _ = ssx3_game_mem::delete::call_builtin_delete_a(c, list)?;
             if head != 0 {
                 node = c.lw(head.wrapping_add(4)) as u32;
             } else {
@@ -274,7 +270,7 @@ pub fn avalanche_destroy_all(c: &mut Cpu) -> R<()> {
     let ptr = c.lw(gp.wrapping_add(GP_AVALANCHE_PTR)) as u32;
     let flag = c.lw(gp.wrapping_add(GP_AVALANCHE_FLAG)) as u32;
     if ptr != 0 && flag != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [ptr])?;
+        let _ = ssx3_game_mem::delete::call_ea_mem_free_a(c, ptr)?;
         c.sw(gp.wrapping_add(GP_AVALANCHE_PTR), 0);
         c.sw(gp.wrapping_add(GP_AVALANCHE_FLAG), 0);
     }

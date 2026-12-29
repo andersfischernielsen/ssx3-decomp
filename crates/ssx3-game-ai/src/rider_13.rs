@@ -47,7 +47,6 @@ const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 /// tests drop the old body's call.
 #[cfg(test)]
 const PROBE_GROUND: u32 = 0x0012_42b0;
-const UPDATE_BOOST_TIMERS: u32 = 0x0012_00d0;
 const RECORD_CHEAT_CODE_INPUT: u32 = 0x002f_6ac8;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_START_BOOST_SOUND: u32 = 0x0029_8d90;
@@ -727,7 +726,7 @@ pub fn rider_update_impacts(c: &mut Cpu, r: u32) -> R<()> {
             }
         }
     }
-    gcall(c, UPDATE_BOOST_TIMERS, [r])?;
+    crate::rider_9::call_rider_update_boost_timers(c, r)?;
     crate::rider_10::call_rider_update_leg_ik_blend(c, r)?;
     Ok(())
 }

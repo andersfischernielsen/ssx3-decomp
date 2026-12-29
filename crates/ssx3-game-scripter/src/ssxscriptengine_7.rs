@@ -204,11 +204,13 @@ const FILE_SIZE: u32 = 0x0031_7f98;
 /// `ScriptBankSlot_Clear(slot)` / `DataInstanceMan_AddData(manager, name, data, size)`.
 #[cfg(test)]
 const CLEAR_SLOT: u32 = 0x0027_7f08;
+#[cfg(test)]
 const ADD_DATA: u32 = 0x0027_5920;
 /// `ScriptEngine_EvalChoiceParams(engine, flags)`, `Rand_NextMain()`, `free(ptr)`.
 const EVAL_CHOICE_PARAMS: u32 = 0x0027_bdb8;
 #[cfg(test)]
 const RAND_NEXT: u32 = 0x0031_77f0;
+#[cfg(test)]
 const MEM_FREE: u32 = 0x0031_7e98;
 /// The transition objects: `operator_new(size)`, the fade constructor, the wipe constructor
 /// `(obj, colour, dx, dy)` and the random wipe's `(obj, colour)`.
@@ -920,7 +922,7 @@ pub fn script_engine_choose_script(
         rd32(c, list.wrapping_add((r % candidates) << 2))
     };
     if list != 0 {
-        gcall(c, MEM_FREE, [list])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, list)?;
     }
     Ok(chosen)
 }
@@ -965,7 +967,7 @@ pub fn script_engine_load_bank_sync(
     }
     with_script_engine(c, this, |e| e.curr_attaching_bank_num = bank as i32);
     let manager = this.wrapping_add(ScriptEngine::DATA_MANAGER);
-    let handle = gcall(c, ADD_DATA, [manager, name, data, size])?;
+    let handle = crate::datamanager::call_data_instance_man_add_data(c, manager, name, data, size)?;
     with_bank_slot(c, slot, |s| {
         s.attach_handle = handle;
         s.dynamic_mem = (mem == 0) as i32;

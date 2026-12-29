@@ -45,8 +45,6 @@ const C_GAME_COMM_RECEIVE_PACKETS: u32 = 0x0025_7cd8;
 const C_GAME_COMM_FREE_PACKET: u32 = 0x0025_81b8;
 const C_GAME_COMM_ALLOC_PACKET: u32 = 0x0025_8188;
 const C_COMM_SYSTEM_CHANNEL_RECV: u32 = 0x0025_5dc0;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const C_GAME_COMM_SET_STATE: u32 = 0x0025_7038;
 const C_GAME_COMM_CHECK_CONNECTION: u32 = 0x0025_77c8;
 const C_GAME_COMM_FLUSH_SEND_QUEUE: u32 = 0x0025_7dc0;
 const C_GAME_COMM_PROCESS_CONTROL_PACKETS: u32 = 0x0025_7f98;
@@ -579,7 +577,7 @@ fn receive_packets(c: &mut Cpu, this: u32) -> R<()> {
             let _ = gcall(c, C_COMM_SYSTEM_CHANNEL_RECV, [conn, channel, fresh, 0xf0])?;
             if c.g[V0][0] == 0 {
                 let cached = rd32(c, this.wrapping_add(C_PACKET_CACHE));
-                gcall(c, BUILTIN_DELETE, [cached])?;
+                ssx3_game_mem::delete::call_builtin_delete_a(c, cached)?;
                 wr32(c, this.wrapping_add(C_PACKET_CACHE), 0);
                 return Ok(());
             }
@@ -694,7 +692,7 @@ fn update_ping(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn set_state(c: &mut Cpu, this: u32, state: u32) -> R<()> {
-    gcall(c, C_GAME_COMM_SET_STATE, [this, state])?;
+    crate::gamecomm::call_c_game_comm_set_state(c, this, state)?;
     Ok(())
 }
 

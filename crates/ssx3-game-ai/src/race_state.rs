@@ -53,8 +53,6 @@ type R<T> = Result<T, Unwound>;
 // Callees that are still register-level (or typed elsewhere and reached through the table).
 /// `AI_SelectRaceState(ai, new, old)`.
 const AI_SELECT_RACE_STATE: u32 = 0x0011_3b48;
-/// `RiderMetrix_ShowWrongWay(metrix)`.
-const SHOW_WRONG_WAY: u32 = 0x0011_a088;
 /// `SSXAudioSystem_GetInstance()` and `SSXAudioSystem_OnRiderReset(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_ON_RIDER_RESET: u32 = 0x0029_a220;
@@ -251,7 +249,7 @@ pub fn rider_check_reset_path(c: &mut Cpu, rider: u32, force: u32, reason: u32) 
     });
     if reason == 1 || reason == 4 {
         let metrix = read_rider(c, rider, |r| r.metrix);
-        gcall(c, SHOW_WRONG_WAY, [metrix])?;
+        crate::ridermetrix_7::call_show_wrong_way(c, metrix)?;
     }
     let owner = read_rider(c, rider, |r| r.rider_handler);
     with_reset_control(c, owner.wrapping_add(RESET_CONTROL), |x| {

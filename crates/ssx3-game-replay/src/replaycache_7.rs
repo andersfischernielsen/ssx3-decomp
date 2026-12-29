@@ -70,6 +70,7 @@ const INSEQ_GET_CHANNEL_COUNT: u32 = 0x0027_4c68;
 #[cfg(test)]
 const INSEQ_FIND_CHANNEL_DATA: u32 = 0x0027_4d90;
 /// `operator delete(p)`.
+#[cfg(test)]
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. --------------------------------------------------------------------------------
@@ -499,7 +500,7 @@ pub fn in_seq_block_get_size(c: &mut Cpu, block: u32) -> u32 {
 pub fn in_seq_instance_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     gcall(c, INSEQ_INSTANCE_RELEASE, [this, flags])?;
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

@@ -136,7 +136,6 @@ const SHM_INSERT_AT_KEY: u32 = 0x0032_8660;
 const SHM_MOVE: u32 = 0x0032_8808;
 /// `EA_MemAllocNamed(size, name, flags, 0)`, `__builtin_delete(ptr)`, `memset(p, 0, n)`.
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `Vu0_LoadRegsAndCall(regs, coeffs)`, `Vu0_ReadVI1(regs)` (`Vu0_CopyOutputMem(regs, out)` is
 /// read by value: `vu0_copy_output_value`).
 const VU0_LOAD_REGS_AND_CALL: u32 = 0x0039_1418;
@@ -507,7 +506,7 @@ pub(crate) fn spatial_hash_move_key(
         })?;
         let child = cell_word(c, node, old_slot);
         if node_is_empty(c, child) {
-            gcall(c, BUILTIN_DELETE, [child])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, child)?;
             set_cell_word(c, node, old_slot, 0);
         }
         let new_slot = child_offset(new_o);

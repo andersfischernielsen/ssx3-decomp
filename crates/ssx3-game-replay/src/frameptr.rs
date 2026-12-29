@@ -66,6 +66,7 @@ const REPLAY_APPLY_CAMERA: u32 = 0x0026_edd8;
 /// `operator new(size, tag, 0, 0)`.
 #[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+#[cfg(test)]
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `EA_MemCopy(dst, src, n)` (the stream write).
 #[cfg(test)]
@@ -207,7 +208,7 @@ pub fn replay_stream_set_buffer(c: &mut Cpu, this: u32, buf: u32, len: u32) -> u
 pub fn replay_stream_free_buffer(c: &mut Cpu, this: u32) -> R<()> {
     let buf = read_frame(c, this, |f| f.block);
     if buf != 0 {
-        gcall(c, EA_MEM_FREE, [buf])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buf)?;
     }
     with_frame(c, this, |f| {
         f.size = 0;
@@ -600,6 +601,7 @@ const REPLAY_RECORD_SNAPSHOT: u32 = 0x0026_d760;
 const REPLAY_ADD_SNAPSHOT: u32 = 0x0026_d740;
 #[cfg(test)]
 const REPLAY_RESTORE_SNAPSHOT: u32 = 0x0026_db88;
+#[cfg(test)]
 const REPLAY_FREE_SNAPSHOT: u32 = 0x0027_0238;
 #[cfg(test)]
 const REPLAY_PRUNE_SNAPSHOTS: u32 = 0x0027_0538;
@@ -609,6 +611,7 @@ const REPLAY_CANCEL_INSTANT_REPLAY: u32 = 0x0027_0628;
 const REPLAY_END_INSTANT_REPLAY: u32 = 0x0027_0670;
 #[cfg(test)]
 const REPLAY_CLEAR_ALL_HIGHLIGHTS: u32 = 0x0027_0e18;
+#[cfg(test)]
 const REPLAY_SEEK_TO_SNAPSHOT: u32 = 0x0027_02f8;
 #[cfg(test)]
 const REPLAY_SEEK_TO_END: u32 = 0x0027_0378;
@@ -628,6 +631,7 @@ const HUFF_DECODE: u32 = 0x002c_85a0;
 /// `EA_MemSet(dst, value, n)`.
 #[cfg(test)]
 const EA_MEM_SET: u32 = 0x003e_6448;
+#[cfg(test)]
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 /// `InputBinding_EvalBool(input, id)` and `InputBinding_EvalFloat(input, axis)`.
 const INPUT_EVAL_BOOL: u32 = 0x0032_0c48;
@@ -1063,7 +1067,7 @@ pub fn replay_process_command(c: &mut Cpu, this: u32) -> R<()> {
     let mut redraw = false;
     match read_replay(c, this, |r| r.cmd) {
         CMD_REWIND => {
-            gcall(c, REPLAY_SEEK_TO_SNAPSHOT, [this, 0])?;
+            crate::snapshot_control::call_seek_to_snapshot(c, this, 0)?;
             redraw = true;
             crate::replaycache_8::call_step_frame(c, this, 1)?;
             seeked_state(c, this)?;
@@ -1337,7 +1341,7 @@ pub fn replay_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         }
     }
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -1373,7 +1377,7 @@ pub fn replay_restore_resume_snapshot(c: &mut Cpu, this: u32) -> R<()> {
     if snapshot != 0 {
         crate::playbackman::call_restore_snapshot(c, this, snapshot)?;
         let snapshot = read_replay(c, this, |r| r.save_frame);
-        gcall(c, REPLAY_FREE_SNAPSHOT, [this, snapshot])?;
+        crate::snapshot_control::call_free_snapshot(c, this, snapshot)?;
         with_replay(c, this, |r| r.save_frame = 0);
     }
     Ok(())
@@ -1397,7 +1401,7 @@ pub fn replay_begin_playback(c: &mut Cpu, this: u32, frame: u32, instant: u32, a
         r.auto_replay = 0;
         r.instant_replay = instant;
     });
-    gcall(c, REPLAY_SEEK_TO_SNAPSHOT, [this, frame])?;
+    crate::snapshot_control::call_seek_to_snapshot(c, this, frame)?;
     crate::replaycache_8::call_step_frame(c, this, 1)?;
     if instant != 0 {
         call_enable_instant_replay_cameras(c, this)?;

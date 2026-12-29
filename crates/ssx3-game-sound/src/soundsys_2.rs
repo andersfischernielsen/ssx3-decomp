@@ -39,8 +39,6 @@ type R<T> = Result<T, Unwound>;
 const STOP_HANDLE: u32 = 0x002a_d5f0;
 const ADD_TIMER: u32 = 0x002a_dca0;
 const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const ARCADE_SAY: u32 = 0x002a_3de0;
-const PLAY_FE_SOUND: u32 = 0x0029_4f78;
 const STOP_WIPEOUT_LOOP: u32 = 0x0029_6e20;
 const STOP_WIPEOUT_LOOP2: u32 = 0x0029_7438;
 const RIDER_SAY_20B9: u32 = 0x002a_1400;
@@ -323,7 +321,7 @@ pub fn on_bonus_trick(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     let (human, local) = read_rider(c, rider, |x| (x.is_human != 0, x.is_local != 0));
     let local = human && local;
     if local {
-        gcall(c, ARCADE_SAY, [this, rider, 8])?;
+        crate::soundsys_34::call_ssx_audio_system_arcade_say_2133(c, this, rider, 8)?;
     }
     Ok(())
 }
@@ -367,7 +365,7 @@ pub fn on_mission_abort(c: &mut Cpu, this: u32, flag: u64) -> R<()> {
         return Ok(());
     }
     if flag == 0 {
-        gcall(c, PLAY_FE_SOUND, [this, 0xe])?;
+        crate::soundsys_26::call_ssx_audio_system_play_fe_sound(c, this, 0xe)?;
     }
     let race = crate::audio_update::call_get_race_man(c)?;
     let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
@@ -520,7 +518,7 @@ pub fn rider_say_20b9_callback(c: &mut Cpu, ctx: u32, arg: u32) -> R<u32> {
         (crate::audio_update::call_get_race_man(c)?, 0)
     };
     let rider = ai_table_word(c, race, slot);
-    gcall(c, RIDER_SAY_20B9, [ctx, rider])?;
+    crate::soundsys_33::call_ssxaudio_rider_say_20b9(c, ctx, rider)?;
     Ok(1)
 }
 
@@ -908,6 +906,67 @@ pub fn call_audio_is_arcade_speech_on(
         let ra = c.g[RA][0];
         let r = audio_is_arcade_speech_on(c, x0);
         done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_StopAllObjectLoops called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stop_all_object_loops(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002980b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stop_all_object_loops)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stop_all_object_loops(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_StopRiderLoops called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stop_rider_loops(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0029ed18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_stop_rider_loops)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = stop_rider_loops(c, x0);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

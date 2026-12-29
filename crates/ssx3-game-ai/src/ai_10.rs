@@ -70,8 +70,6 @@ const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
 /// `Rider_GetMainState(rider)`.
 const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `RiderMetrix_InterruptTrick(metrix, flag, 0)`.
-const METRIX_INTERRUPT_TRICK: u32 = 0x0011_9e38;
 /// `SSXAudioSystem_GetInstance()`, `PlayLandingSound(audio, rider)` (`f12` = 0.0),
 /// `StartWipeoutLoop(audio, sub)`, `StartWipeoutLoop2(audio, sub)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -92,8 +90,6 @@ const RIDER_SET_SLEW0_TARGET: u32 = 0x0011_3e80;
 const RIDER_SET_SLEW5_TARGET: u32 = 0x0011_3f38;
 const RIDER_SET_SLEW3_AND4_TARGETS: u32 = 0x0011_3f88;
 const RIDER_RESET_GRIND_ORIENTATION: u32 = 0x0011_5640;
-/// `RiderRailslideSub_PlayEnterAnim(owner + 0x2b0)`.
-const PLAY_LAND_ANIM: u32 = 0x0013_26c8;
 /// `Rider_TryAirReverse(rider)`.
 const RIDER_CAN_REVERSE_SPIN: u32 = 0x0011_4db8;
 
@@ -467,7 +463,7 @@ pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
             (x.is_goofy_stance as u32, x.is_riding_fakie as u32, x.metrix)
         });
         let changed = (trick_a ^ trick_b != 0) as u32;
-        gcall(c, METRIX_INTERRUPT_TRICK, [metrix, changed, 0])?;
+        crate::ridermetrix_4::call_interrupt_trick(c, metrix, changed, 0)?;
         let anim = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [anim, 0x11f, 0])?;
@@ -604,7 +600,9 @@ pub fn rider_bump_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     if gcall64(c, RIDER_GET_MAIN_STATE, &[rider])? == 4 {
         let owner = read_rider(c, rider, |x| x.rider_handler);
         let ctrl = owner.wrapping_add(RAILSLIDE_CONTROL);
-        c.lend_whole(&[ctrl], |c| gcall(c, PLAY_LAND_ANIM, [ctrl]))?;
+        c.lend_whole(&[ctrl], |c| {
+            crate::ai_14::call_rider_railslide_sub_play_enter_anim(c, ctrl, 0)
+        })?;
         crate::rider_main_state::call_rider_set_sub_state(c, rider, 7)?;
         return Ok(());
     }
@@ -818,6 +816,38 @@ pub fn call_rider_wipeout_sub_update_anim_speed(
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderSpinSub_TryReverse called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_spin_sub_try_reverse(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00135be0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_spin_sub_try_reverse)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_spin_sub_try_reverse(c, x0);
+        done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

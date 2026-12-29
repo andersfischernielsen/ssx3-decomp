@@ -45,14 +45,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ChaseCameraAlgorithm_ctor(this)`.
-const CHASE_ALGORITHM_CTOR: u32 = 0x0016_2318;
 /// `operator delete(p)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `CamController_SetAlgorithmEx(controller, algorithm, arg)`: switch to an algorithm.
-const SET_ALGORITHM: u32 = 0x0015_d050;
-/// `ChaseCameraAlgorithm_StaticInit(initialize, priority)`.
-const STATIC_INIT: u32 = 0x0016_73f8;
 /// `GameCamera_InitShakePresets()`.
 const INIT_SHAKE_PRESETS: u32 = 0x0015_e2a8;
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info, eight tuning floats in f12..f19)`.
@@ -333,7 +327,9 @@ pub fn camera_base_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// algorithm stored at `+0x24`, immediately.
 pub fn chase_cam_controller_restore_default_algorithm(c: &mut Cpu, this: u32) -> R<()> {
     let algorithm = rd32(c, this + CC_DEFAULT);
-    gcall(c, SET_ALGORITHM, [this, algorithm, 0])?;
+    crate::cameracontroller::call_chase_cam_controller_set_algorithm_immediate(
+        c, this, algorithm, 0,
+    )?;
     Ok(())
 }
 
@@ -349,7 +345,9 @@ pub fn chase_cam_controller_end_script_camera(c: &mut Cpu, this: u32) -> R<()> {
         ALGORITHM_FIXED
     };
     let argument = rd32(c, this + CC_ARGUMENT);
-    gcall(c, SET_ALGORITHM, [this, algorithm, argument])?;
+    crate::cameracontroller::call_chase_cam_controller_set_algorithm_immediate(
+        c, this, algorithm, argument,
+    )?;
     Ok(())
 }
 
@@ -418,7 +416,7 @@ pub fn chase_camera_algorithm_static_init(c: &mut Cpu, initialize: u32, priority
 /// `void ChaseCameraAlgorithm_GlobalCtors(void)` (0x168298): the one-time static set-up with
 /// `initialize = 1`, `priority = 0xffff`.
 pub fn chase_camera_algorithm_global_ctors(c: &mut Cpu) -> R<()> {
-    gcall(c, STATIC_INIT, [1, 0xffff])?;
+    call_chase_camera_algorithm_static_init(c, 1, 0xffff)?;
     Ok(())
 }
 
@@ -815,7 +813,7 @@ pub fn spline_camera_ctor(
     fov: FpuF32,
 ) -> R<u32> {
     let splines = [this + SC_SPLINE_X, this + SC_SPLINE_Y, this + SC_SPLINE_Z];
-    gcall(c, CHASE_ALGORITHM_CTOR, [this])?;
+    crate::cameratriggerfactory::call_chase_camera_algorithm_ctor(c, this)?;
     wr32(c, this + CA_VTABLE, VTABLE_BASE - 0x4698);
     for spline in splines {
         gcall(c, SPLINE_CTOR, [spline])?;
@@ -1014,6 +1012,39 @@ fn a_spline_camera_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ChaseCameraAlgorithm_StaticInit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_chase_camera_algorithm_static_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001673f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_chase_camera_algorithm_static_init)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = chase_camera_algorithm_static_init(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0016_07a0,

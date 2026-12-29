@@ -76,11 +76,6 @@ const WIPEOUT_STATE_ROOT_OVERRIDE: u32 = 0x0013_6d40;
 /// `Replay_OnRiderWipeout(replay, a, b, rider)` and `WScriptMan_PostWipeoutEvent(event)`.
 const REPLAY_ON_RIDER_WIPEOUT: u32 = 0x0027_08f0;
 const POST_WIPEOUT_EVENT: u32 = 0x0030_9990;
-/// `RiderPrewindSub_PlayDirectionalAnim(sub, anim)`.
-const PREWIND_PLAY_DIRECTIONAL_ANIM: u32 = 0x0012_ee30;
-/// `RiderSpinSub_GetSpinFactor(sub)` (answers `f0`), `_SetSpinDirection(sub)` (axes in
-/// `f12`/`f13`) and `_ApplyPoseRotation(sub, matrix)`.
-const SPIN_GET_SPIN_FACTOR: u32 = 0x0013_5180;
 const SPIN_SET_SPIN_DIRECTION: u32 = 0x0013_5b30;
 const SPIN_APPLY_POSE_ROTATION: u32 = 0x0013_4dd0;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, 3)` and
@@ -368,7 +363,7 @@ pub fn rider_prewind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         r.slewed[1].rate = rate.to_f32();
         r.slewed[1].target = 0.0;
     });
-    gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, PREWIND_ANIM_ARG])?;
+    crate::ai_9::call_rider_prewind_sub_play_directional_anim(c, this, PREWIND_ANIM_ARG)?;
     Ok(())
 }
 
@@ -484,7 +479,7 @@ pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         with_spin_control(c, this, |s| s.max_flip_ang_vel = v.to_f32());
         with_rider(c, rider, |r| r.flip_rate = v.to_f32());
     }
-    gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
+    crate::ai_9::call_rider_spin_sub_get_spin_factor(c, this)?;
     let factor = c.f[0];
     with_spin_control(c, this, |s| s.flip_axis_weight = f32::from_bits(factor));
     let (axis_a, axis_b) = read_rider(c, rider, |r| (fl(r.slewed[15].cur), fl(r.slewed[16].cur)));

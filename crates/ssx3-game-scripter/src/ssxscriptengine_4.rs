@@ -100,6 +100,7 @@ const BINDING_CLEAR_LISTENER: u32 = 0x0028_2f90;
 #[cfg(test)]
 const SCRIPT_OBJ_CTOR: u32 = 0x0028_3200;
 /// `__builtin_delete(ptr)`.
+#[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -300,7 +301,7 @@ pub fn script_engine_obj_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()>
     let gp = c.g[GP][0] as u32;
     wr32(c, gp.wrapping_add(GP_DATABASE), 0);
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

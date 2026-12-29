@@ -79,6 +79,7 @@ pub const PENDING: u32 = 0x0045_33c0;
 // Code this unit calls (register-level, or typed elsewhere).
 const SIF_CALL_RPC: u32 = 0x0042_6d18;
 const SIF_CHECK_STAT_RPC: u32 = 0x0042_6f08;
+#[cfg(test)]
 const SIF_INIT_RPC: u32 = 0x0042_6408;
 const SIF_BIND_RPC: u32 = 0x0042_6b48;
 const SIF_WRITEBACK_DCACHE: u32 = 0x0042_6358;
@@ -226,7 +227,7 @@ fn halt(c: &mut Cpu, pc: u32, why: &str) -> Unwound {
 /// A bind that fails, or leaves the server unbound, halts (the old code spun forever there).
 pub fn sce_mc_init(c: &mut Cpu) -> Result<i32, Unwound> {
     call_sce_mc_sync_a(c, 0, 0, 0)?;
-    gcall(c, SIF_INIT_RPC, [0])?;
+    crate::sif::call_sce_sif_init_rpc_a(c)?;
     if (gcall(c, SIF_BIND_RPC, [CLIENT, 0x8000_0400, 0])? as i32) < 0 {
         gcall(c, SCE_PRINTF, [STR_BIND_ERROR])?;
         return Err(halt(c, 0x0040_9a28, "libmc: bind error, nothing can retry"));

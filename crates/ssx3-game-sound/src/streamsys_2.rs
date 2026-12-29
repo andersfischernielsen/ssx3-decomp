@@ -44,8 +44,6 @@ const SND_AUTOVOL: u32 = 0x003b_8530;
 /// `SNDseqvol` / `SNDseqautovol` (MIDI sequences).
 const SND_SEQ_VOL: u32 = 0x003b_9e48;
 const SND_SEQ_AUTOVOL: u32 = 0x003b_9f38;
-/// `SNDBANK_play` / `SNDMIDI_play`.
-const SND_PLAY_PATCH: u32 = 0x003b_6820;
 const SNDSTRM_QUEUE: u32 = 0x003b_78d8;
 /// From a monitor instance's stream name to the end of its last field.
 const NAME_ROOM: u32 = 0xac;
@@ -310,7 +308,7 @@ fn bank_monitor_instance_play(c: &mut Cpu, inst: u32, st: u32) -> R<()> {
             let bank = c.read_object::<BankMonitorInstance, _>(inst, |i| i.bank);
             let patch = c.read_object::<BankMonitorInstance, _>(inst, |i| i.sample);
             let desc = descs.wrapping_add(d.wrapping_mul(PLAY_OPT_SIZE));
-            let handle = gcall(c, SND_PLAY_PATCH, [bank, patch, desc])?;
+            let handle = ssx3_game_sys::snd::call_play(c, bank, patch, desc)?;
             bank_play_finish(c, inst, st, handle)?;
         }
         _ => {}

@@ -25,6 +25,9 @@
 //! event checks stay at the old back edges), and stale incoming argument registers for callees
 //! that ignore them. Kernel services: none.
 
+/// `operator_delete(void*)` (0x0031_7e50).
+#[cfg(test)]
+const OPERATOR_DELETE: u32 = 0x0031_7e50;
 /// `LineStrip_Close(LineStripBuilder*)` (0x0038_4dc0).
 #[cfg(test)]
 const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
@@ -40,8 +43,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `operator_delete(void*)` (0x0031_7e50).
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
 /// `cPS2GridMesh_PackPosition(mesh, base, idx, pos)` (0x0038_5a38).
 #[cfg(test)]
 const PACK_POSITION: u32 = 0x0038_5a38;
@@ -251,7 +252,7 @@ pub fn line_strip_finish(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         wr32(c, where_p, new_cur);
     }
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

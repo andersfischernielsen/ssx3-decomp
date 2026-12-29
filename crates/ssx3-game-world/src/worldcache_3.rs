@@ -61,7 +61,6 @@ const WORLD_CACHE_LOAD: u32 = 0x003a_7fc0;
 const WORLD_CACHE_FREE_HULL_PAGE: u32 = 0x003a_8528;
 const WORLD_CACHE_STREAMER_RESET: u32 = 0x003a_9188;
 const WORLD_CACHE_STREAMER_IS_SECTION_UNLOADED: u32 = 0x003a_9890;
-const CMEM_MAN_FREE: u32 = 0x0031_7e98;
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const WORLD_MEMMAN_CTOR: u32 = 0x003a_7a20;
@@ -475,12 +474,12 @@ pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
         }
         let table2 = c.read_object::<SectionCache, _>(this, |s| s.section_tables);
         if table2 != 0 {
-            gcall(c, CMEM_MAN_FREE, [table2])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, table2)?;
         }
     }
     let hdr = c.read_object::<SectionCache, _>(this, |s| s.file);
     if hdr != 0 {
-        gcall(c, CMEM_MAN_FREE, [hdr])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, hdr)?;
     }
     let memman = c.read_object::<SectionCache, _>(this, |s| s.memory_manager);
     if memman != 0 {

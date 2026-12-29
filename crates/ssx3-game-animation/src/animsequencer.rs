@@ -48,6 +48,7 @@ const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `operator delete` (`__builtin_delete`).
 const DELETE: u32 = 0x0031_7e50;
 /// `EA_MemFree(ptr)`.
+#[cfg(test)]
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `AnimSequence_ctor(seq, type)`.
 const ANIM_SEQUENCE_CTOR: u32 = 0x0031_3508;
@@ -321,7 +322,7 @@ pub fn free_triggers(c: &mut Cpu, seq: u32) -> R<()> {
         let node = triggers_of(c, seq);
         let next = rd32(c, node + TRIG_NEXT);
         set_triggers(c, seq, next);
-        gcall(c, DELETE, [node])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
         if triggers_of(c, seq) == 0 {
             return Ok(());
         }
@@ -543,7 +544,7 @@ pub fn mdf_file_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 pub fn mdf_file_free(c: &mut Cpu, this: u32) -> R<()> {
     let buffer = rd32(c, this + MDF_BUFFER);
     if buffer != 0 {
-        gcall(c, EA_MEM_FREE, [buffer])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buffer)?;
     }
     wr32(c, this + MDF_SECOND, 0);
     wr32(c, this + MDF_BUFFER, 0);
@@ -612,7 +613,7 @@ pub fn list_clear(c: &mut Cpu, list: u32) -> R<()> {
         set_first(c, list, next);
         if node != 0 {
             call_free_triggers(c, node)?;
-            gcall(c, DELETE, [node])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
         }
         let count = count_of(c, list);
         let head = first(c, list);

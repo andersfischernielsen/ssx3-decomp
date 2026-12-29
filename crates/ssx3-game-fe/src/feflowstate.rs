@@ -12,6 +12,7 @@ const MENU_SELECTIONS: u32 = 4;
 
 const FREE_FLOW_STATE: u32 = 0x001a_06b0;
 const ALLOCATE: u32 = 0x0031_7e30;
+#[cfg(test)]
 const FREE: u32 = 0x0031_7e98;
 const MEMSET: u32 = 0x0041_6210;
 const ALLOCATION_NAME: u32 = 0x0046_0b80;
@@ -49,7 +50,7 @@ pub fn feflowstate_set_menu_selection(c: &mut Cpu, this: u32, index: i8, value: 
 pub fn fe_flow_state_free(c: &mut Cpu, this: u32) -> Flow {
     let selections = c.lw(this.wrapping_add(MENU_SELECTIONS)) as u32;
     if selections != 0 {
-        gcall(c, FREE, [selections])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, selections)?;
         c.sw(this.wrapping_add(MENU_SELECTIONS), 0);
     }
     c.sb(this.wrapping_add(NUM_STATES), 0);

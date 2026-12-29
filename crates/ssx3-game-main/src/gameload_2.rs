@@ -319,7 +319,7 @@ fn gmu_hold(c: &mut Cpu, m_full: u64) -> R<()> {
     if rd32(c, section_man.wrapping_add(0x1d0)) == 0 {
         call_full(c, 0x0023_0f40, [m_full, 0, 0, 0, 0, 0, 0, 0])?;
         let section_man = c.read_object::<GameModule, _>(m, |g| g.section_man);
-        gcall(c, 0x0022_d8d8, [section_man])?;
+        crate::game_2::call_section_man_update(c, section_man)?;
     }
     let was_held = c.read_object::<GameModule, _>(m, |g| g.stream_paused) as u32 != 0;
     if !was_held {
@@ -357,7 +357,7 @@ fn gmu_resume(c: &mut Cpu, m_full: u64) -> R<()> {
     let world_ref = c.read_object::<GameModule, _>(m, |g| g.world);
     ssx3_game_world::world_update::call_update_world(c, world_ref)?;
     let section_man = c.read_object::<GameModule, _>(m, |g| g.section_man);
-    gcall(c, 0x0022_d8d8, [section_man])?;
+    crate::game_2::call_section_man_update(c, section_man)?;
     Ok(())
 }
 
@@ -440,7 +440,7 @@ fn gmu_pending_overlay(c: &mut Cpu) -> R<()> {
     wr32(c, gp_off(c, GP_PENDING_OVERLAY), u32::MAX);
     wr32(c, gp_off(c, GP_STATE_DEPTH), depth);
     let screen = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
-    gcall(c, 0x0029_ed18, [screen])?;
+    ssx3_game_sound::soundsys_2::call_stop_rider_loops(c, screen)?;
     Ok(())
 }
 

@@ -75,8 +75,6 @@ const MAT4_TO_POS_QUAT: u32 = 0x0031_b748;
 const GATHER_RIDER_STATE: u32 = 0x0016_2568;
 /// `ChaseCameraAlgorithm_CheckDistanceReset(algorithm)`.
 const CHECK_DISTANCE: u32 = 0x0016_8150;
-/// `ChaseCameraAlgorithm_RotateByPitch(this, out)`: the look direction of pitch and heading.
-const ROTATE_BY_PITCH: u32 = 0x0016_68b8;
 /// `ChaseCameraAlgorithm_ResetForRider(this, id)` (`id` is 64 bits) and
 /// `ChaseCameraAlgorithm_InitFromRider(this, f12, f13)`.
 const ALGORITHM_RESET_FOR_RIDER: u32 = 0x0016_6c60;
@@ -625,7 +623,7 @@ pub fn manual_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
         a.heading = heading.0;
     });
     let dir = lend(c, 0x10, |c, out| -> R<V4> {
-        gcall(c, ROTATE_BY_PITCH, [this, out])?;
+        crate::camera::call_chase_camera_algorithm_rotate_by_pitch(c, this, out)?;
         Ok(rdq(c, out))
     })?;
     // The unit look direction, and the distance.

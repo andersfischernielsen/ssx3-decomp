@@ -46,7 +46,6 @@ type R<T> = Result<T, Unwound>;
 
 const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const SSX_AUDIO_ARCADE_SAY_2133: u32 = 0x002a_3de0;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -297,7 +296,7 @@ pub fn ssx_audio_system_on_trick_landed(
 
     let sum = sx((ubers as u32).wrapping_add(run_ubers));
     if (ubers as i64) < 4 && (sum as i64) >= 4 && (sum as i64) < 9 {
-        let _ = gcall(c, SSX_AUDIO_ARCADE_SAY_2133, [self_, rider, 1])?;
+        let _ = crate::soundsys_34::call_ssx_audio_system_arcade_say_2133(c, self_, rider, 1)?;
     }
     Ok(())
 }

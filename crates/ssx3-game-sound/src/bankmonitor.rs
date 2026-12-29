@@ -40,8 +40,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
 const BANK_MONITOR_INSTANCE_FADE: u32 = 0x002a_cb80;
 #[cfg(test)]
 const SND_LOCK: u32 = 0x003b_58a0;
@@ -189,13 +187,13 @@ pub fn ini_parser_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     if flags & 1 == 0 {
         return Ok(0);
     }
-    gcall(c, OPERATOR_DELETE, [this])
+    ssx3_game_mem::delete::call_builtin_delete_a(c, this)
 }
 
 /// Free the file buffer of a parser (`mBasePtr`) when there is one.
 fn free_ini_file(c: &mut Cpu, base: u32) -> R<()> {
     if base != 0 {
-        gcall(c, EA_MEM_FREE, [base])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, base)?;
     }
     Ok(())
 }
@@ -328,7 +326,7 @@ pub fn bank_monitor_timer_init(c: &mut Cpu, this: u32) -> u32 {
 /// `flags` is set.
 pub fn bank_monitor_timer_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

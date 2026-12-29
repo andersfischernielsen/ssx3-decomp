@@ -54,14 +54,6 @@ const BE_IS_GOOFY: u32 = 0x0014_ef70;
 const BE_FIRST_TIME_WC: u32 = 0x0014_5c38;
 /// `int* BENewRaceInterface_GetLocation(iface)`.
 const BE_GET_LOCATION: u32 = 0x0014_4bc0;
-/// `void Rider_InitTrackPaths(Rider*, int)` (`cRider_initPath`).
-const INIT_TRACK_PATHS: u32 = 0x0011_2180;
-/// `void Rider_PlaceAtStart(Rider*)` (`cRider::putAtDropOffBC`).
-const PLACE_AT_START: u32 = 0x0011_dd98;
-/// `void Rider_PlaceAtMarker(Rider*, int id, int type)` (`cRider::putAtStartpoint`).
-const PLACE_AT_MARKER: u32 = 0x0011_de60;
-/// `void RiderMetrix_InterruptTrick(Metrix*, int, int)` (`cRiderMetrix_evTakeoff`).
-const METRIX_INTERRUPT_TRICK: u32 = 0x0011_9e38;
 
 /// `float Math_Atan(float)`, `float Math_Asin(float)`, `void Math_SinCos(float* s, float* c,
 /// float angle)` (the angle in `f12`).
@@ -341,7 +333,7 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
     let ai = read_rider(c, rider, |r| r.ai_index) as u32;
     let goofy = gcall(c, BE_IS_GOOFY, [iface, ai])?;
     with_rider(c, rider, |r| r.is_goofy_stance = goofy as i32);
-    gcall(c, INIT_TRACK_PATHS, [rider, 1])?;
+    crate::computer_13::call_rider_init_track_paths(c, rider, 1)?;
     let race_iface = be_interface(c, 0)?;
     let player_iface = be_interface(c, 1)?;
     let ai = read_rider(c, rider, |r| r.ai_index) as u32;
@@ -355,11 +347,11 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
         let location = race_location(c, race_iface)?;
         if location == LOCATION_ABC1 {
             if race_byte(c, NR_GAME_MODE) as u8 == GAMEMODE_FREERIDE {
-                gcall(c, PLACE_AT_START, [rider])?;
+                crate::rider::call_rider_place_at_start(c, rider)?;
                 crate::rider_main_state::call_rider_set_main_state(c, rider, 1)?;
                 crate::rider_main_state::call_rider_set_sub_state(c, rider, 4)?;
                 let metrix = read_rider(c, rider, |r| r.metrix);
-                gcall(c, METRIX_INTERRUPT_TRICK, [metrix, 0, 0])?;
+                crate::ridermetrix_4::call_interrupt_trick(c, metrix, 0, 0)?;
                 dropped = true;
             } else {
                 free_ride_counts = false;
@@ -385,7 +377,7 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
             } else {
                 (1, 2)
             };
-            gcall(c, PLACE_AT_MARKER, [rider, id, kind])?;
+            crate::rider_5::call_rider_place_at_marker(c, rider, id, kind)?;
             crate::rider_5::call_rider_reset_motion(c, rider, 0)?;
         } else {
             crate::rider_main_state::call_rider_set_main_state(c, rider, 3)?;

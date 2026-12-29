@@ -24,11 +24,13 @@
 //! `UpdateViewMatrices` unwind path (left as the unwound callee left it). Kernel services: none.
 
 #[cfg(test)]
+const EA_MEM_FREE: u32 = 0x0031_7e98;
+#[cfg(test)]
 const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
 #[cfg(test)]
 const LINE_STRIP_ADD_VERTEX: u32 = 0x0038_4fd0;
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -40,7 +42,6 @@ type Mat4 = [V4; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 const UPDATE_VIEW_MATRICES: u32 = 0x0037_d968;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
@@ -124,7 +125,7 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 fn free_if(c: &mut Cpu, p: u64) -> R<()> {
     if p != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [p as u32])?;
+        let _ = ssx3_game_mem::delete::call_ea_mem_free_a(c, p as u32)?;
     }
     Ok(())
 }

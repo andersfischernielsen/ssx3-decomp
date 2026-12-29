@@ -40,8 +40,6 @@ type R<T> = Result<T, Unwound>;
 /// `ChaseCameraAlgorithm_dtor(this, flags)` (0x162458).
 const CHASE_CAMERA_ALGORITHM_DTOR: u32 = 0x0016_2458;
 
-/// `ChaseCameraAlgorithm_ctor(this)` (0x162318).
-const CHASE_CAMERA_ALGORITHM_CTOR: u32 = 0x0016_2318;
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info, f12..f19)` (0x162568).
 const GATHER_RIDER_STATE: u32 = 0x0016_2568;
 
@@ -286,7 +284,7 @@ pub fn superpipe_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
 /// than `1.0f`, else its fallback slot (`+0x20`); its `z` lane cleared, and normalised again
 /// (times `1 / length`), or the zero direction `D_004FF140` when it is `0.01f` or shorter.
 pub fn post_race_1_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    gcall(c, CHASE_CAMERA_ALGORITHM_CTOR, [this])?;
+    crate::cameratriggerfactory::call_chase_camera_algorithm_ctor(c, this)?;
     with_chase(c, this, |a| a.algorithm_type = POST_RACE_KIND as i32);
     wr32(
         c,

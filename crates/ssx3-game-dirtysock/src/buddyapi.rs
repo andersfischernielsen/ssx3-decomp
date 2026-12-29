@@ -51,7 +51,6 @@ const BUDDY_API_DEBUG_PRINTF: u32 = 0x003e_fed0;
 const BUDDY_API_DEBUG_PACKET: u32 = 0x003e_ff40;
 const PROTO_ARIES_SEND: u32 = 0x003f_5910;
 const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
-const BUDDY_API_FLUSH_ROSTER: u32 = 0x003f_0be0;
 #[cfg(test)]
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;
 
@@ -754,7 +753,7 @@ pub fn buddy_api_destroy(c: &mut Cpu, self_: u32) -> R<()> {
         wr32(c, self_, 0);
     }
     crate::buddyapi_2::call_buddy_api_disconnect(c, self_)?;
-    gcall(c, BUDDY_API_FLUSH_ROSTER, [self_])?;
+    crate::buddyapi_2::call_buddy_api_flush_roster(c, self_)?;
     let aries = rd32(c, self_.wrapping_add(BUDDY_ARIES));
     crate::buddyapi_5::call_proto_aries_destroy(c, aries)?;
     crate::lobbyutil_6::call_lobby_mem_free(c, self_)?;

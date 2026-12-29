@@ -35,7 +35,6 @@ type R<T> = Result<T, Unwound>;
 
 const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
-const MEM_MAN_FREE: u32 = 0x0031_7e98;
 const VRAM_HEAP_FREE_BLOCK: u32 = 0x0036_63d8;
 const VRAM_HEAP_FREE_UNLOCKED: u32 = 0x0036_6548;
 const VRAM_HEAP_ALLOC: u32 = 0x0036_6ce0;
@@ -175,7 +174,7 @@ pub fn tex_man_free_nb_tex_info(c: &mut Cpu, this: u32, id: u32) -> R<u64> {
     let off = id.wrapping_shl(2);
     let slot = this.wrapping_add(8).wrapping_add(off);
     let ptr = rd32(c, slot);
-    gcall(c, OPERATOR_DELETE, [ptr])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, ptr)?;
     let free_head = rd32(c, this.wrapping_add(TM_NB_FREE_HEAD));
     let new_head = this.wrapping_add(8).wrapping_add(off);
     wr32(c, slot, free_head);
@@ -212,7 +211,7 @@ pub fn tex_man_alloc_btex_info(c: &mut Cpu, this: u32, id: u32) -> R<u64> {
 pub fn tex_man_free_btex_info(c: &mut Cpu, this: u32, id: u32) -> R<u64> {
     let slot = this.wrapping_add(8).wrapping_add(id.wrapping_shl(2));
     let ptr = rd32(c, slot);
-    gcall(c, OPERATOR_DELETE, [ptr])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, ptr)?;
     wr32(c, slot, 0);
     let count = rd32(c, this.wrapping_add(TM_NUM_BTEX)).wrapping_sub(1);
     wr32(c, this.wrapping_add(TM_NUM_BTEX), count);
@@ -723,7 +722,7 @@ pub fn ps2_graphics_man_free_blended_matrix_history(c: &mut Cpu, this: u32) -> R
     if buffer == 0 {
         wr32(c, this.wrapping_add(GM_BLENDED_HISTORY_COUNT), 0);
     } else {
-        gcall(c, MEM_MAN_FREE, [buffer])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buffer)?;
         wr32(c, this.wrapping_add(GM_BLENDED_HISTORY_COUNT), 0);
     }
     wr32(c, this.wrapping_add(GM_BLENDED_HISTORY_PTR), 0);
@@ -766,11 +765,11 @@ pub fn tex_man_free_texture(c: &mut Cpu, this: u64, id: u64) -> R<u64> {
     if owned != 0 {
         let buf_a = rd32(c, tex.wrapping_add(TEX_BUF_A));
         if buf_a != 0 {
-            gcall(c, MEM_MAN_FREE, [buf_a])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, buf_a)?;
         }
         let buf_b = rd32(c, tex.wrapping_add(TEX_BUF_B));
         if buf_b != 0 {
-            gcall(c, MEM_MAN_FREE, [buf_b])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, buf_b)?;
         }
     }
     if (id as i64) < 1500 {

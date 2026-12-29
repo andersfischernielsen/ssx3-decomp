@@ -89,6 +89,7 @@ const MOVIE_STOP: u32 = 0x0028_3818;
 /// `ScriptList_dtor(list, 0)`.
 const LIST_DTOR: u32 = 0x0027_5d90;
 /// `EA_MemFree(ptr)`.
+#[cfg(test)]
 const MEM_FREE: u32 = 0x0031_7e98;
 /// `WorldPainter_SetScriptSurfaceMode(mode)`.
 #[cfg(test)]
@@ -110,6 +111,7 @@ const LIST_ADD_CHOICE: u32 = 0x0027_5ed0;
 #[cfg(test)]
 const LIST_PREPARE: u32 = 0x0027_6270;
 /// `ScriptList_Start(list, a, b)`.
+#[cfg(test)]
 const LIST_START: u32 = 0x0027_6388;
 /// `ScriptList_Stop(list, 1)`.
 #[cfg(test)]
@@ -457,7 +459,7 @@ pub fn script_engine_aux_list_prepare(
 /// `void ScriptEngine_AuxListStart(engine, index)` (0x279428): `ScriptList_Start(entry, 0, 0)`.
 pub fn script_engine_aux_list_start(c: &mut Cpu, this: u32, index: u32, a3: u32) -> R<u32> {
     let entry = list_entry(c, this, idle_lists, index);
-    gcall(c, LIST_START, [entry, 0, 0, a3])
+    crate::datamanager::call_script_list_start(c, entry, 0, 0, a3)
 }
 
 /// `void ScriptEngine_AuxListStop(engine, index)` (0x279458): `ScriptList_Stop(entry, 1)`.
@@ -611,7 +613,7 @@ fn purge_table(
         }
     }
     let head = read_script_engine(c, engine, field);
-    gcall(c, MEM_FREE, [head.wrapping_sub(ARRAY_HEADER)])?;
+    ssx3_game_mem::delete::call_ea_mem_free_a(c, head.wrapping_sub(ARRAY_HEADER))?;
     Ok(())
 }
 
@@ -670,7 +672,7 @@ pub fn script_engine_shutdown(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32)
     purge_table(c, this, nis_lists, a2, a3)?;
     let free = read_script_engine(c, this, |e| e.setup_info_heap);
     if free != 0 {
-        gcall(c, MEM_FREE, [free])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, free)?;
     }
     purge_table(c, this, idle_lists, a2, a3)?;
     ssx3_game_visualfx::renderstateman::call_world_painter_set_script_surface_mode(c, 0)?;

@@ -43,13 +43,9 @@ type R<T> = Result<T, Unwound>;
 
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 const CROWD_INSTANCE_REMOVE_SOURCE: u32 = 0x002a_62f0;
-const CROWD_INSTANCE_STOP_SOUND: u32 = 0x002a_6848;
 const CROWD_INSTANCE_STOP_ANTICIPATE: u32 = 0x002a_6808;
-const CROWD_STOP_ALL: u32 = 0x002a_7718;
-const CROWD_DESTROY_INSTANCE: u32 = 0x002a_4e38;
 const CROWD_INSTANCE_PLAY_TRICK: u32 = 0x002a_64a0;
 const CROWD_INSTANCE_PLAY_FALL: u32 = 0x002a_6648;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 
 const INI_READ_FLOAT: u32 = 0x002a_7e60;
 const INI_READ_INT: u32 = 0x002a_7ea8;
@@ -295,7 +291,7 @@ pub fn crowd_audio_instance_start_anticipate(c: &mut Cpu, instance: u32) -> i32 
 /// active sound when the state is 2, then clear the state.
 pub fn crowd_audio_instance_stop_anticipate(c: &mut Cpu, instance: u32) -> R<()> {
     if read_crowd(c, instance, |i| i.state) == 2 {
-        gcall(c, CROWD_INSTANCE_STOP_SOUND, [instance])?;
+        call_crowd_audio_instance_stop_sound(c, instance)?;
     }
     change_crowd(c, instance, |i| i.state = 0);
     Ok(())
@@ -327,7 +323,7 @@ pub fn crowd_audio_instance_stop_sound(c: &mut Cpu, instance: u32) -> R<()> {
 /// reverse order), clear `this + 0x14`, then clear and release the three 0x54-byte sample-list
 /// arrays for three progress groups.
 pub fn crowd_audio_unload(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, CROWD_STOP_ALL, [this])?;
+    crate::soundsys_26::call_crowd_audio_stop_all(c, this)?;
     let instances = crowd_instances(c, this);
     if instances != 0 {
         let count = rd32(c, instances.wrapping_sub(0x10));
@@ -335,7 +331,7 @@ pub fn crowd_audio_unload(c: &mut Cpu, this: u32) -> R<()> {
         if instances != end {
             let mut p = end.wrapping_sub(CROWD_VOICE_SIZE);
             loop {
-                gcall(c, CROWD_DESTROY_INSTANCE, [p, 0])?;
+                crate::soundsys_5::call_crowd_audio_destroy_instance(c, p, 0)?;
                 let base = crowd_instances(c, this);
                 let more = base != p;
                 p = p.wrapping_sub(CROWD_VOICE_SIZE);
@@ -345,7 +341,7 @@ pub fn crowd_audio_unload(c: &mut Cpu, this: u32) -> R<()> {
             }
         }
         let base = crowd_instances(c, this);
-        gcall(c, EA_MEM_FREE, [base.wrapping_sub(0x10)])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, base.wrapping_sub(0x10))?;
         with_audio_base(c, this, CROWD_SYS, |a| {
             a.crowd_instances = 0;
             a.crowd_num_instances = 0;
@@ -1530,6 +1526,38 @@ pub fn call_ini_parser_read_quoted_string(
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CrowdAudio_InstanceStopSound called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_crowd_audio_instance_stop_sound(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a6848;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_crowd_audio_instance_stop_sound)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = crowd_audio_instance_stop_sound(c, x0);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

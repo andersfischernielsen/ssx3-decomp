@@ -478,7 +478,7 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
                 let left = mf(c, m, |x| x.combo_reset_delay) - dt;
                 set_mf(c, m, |x| &mut x.combo_reset_delay, left);
                 if left.le(zero) {
-                    gcall(c, BANK_COMBO, [m])?;
+                    crate::ridermetrix_4::call_bank_combo(c, m)?;
                 }
             }
         }

@@ -61,7 +61,7 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::aifwddiff_2::spatial_hash_move_key;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::worldsphtree::box_corners;
@@ -94,8 +94,6 @@ const SPATIAL_HASH_REMOVE: u32 = 0x0032_84b8;
 const SPATIAL_HASH_MOVE: u32 = 0x0032_8808;
 /// `SpatialHash_Insert(root, type, node, key)`.
 pub(crate) const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
-/// `__builtin_delete(ptr)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -718,7 +716,7 @@ pub(crate) fn free_empty_table(c: &mut Cpu, hash: u32, octant: u32) -> R<()> {
     let o = octant as usize;
     let table = read_hash(c, hash, |h| h.roots[o].cell);
     if read_cell(c, table, NashCell::is_empty) {
-        gcall(c, BUILTIN_DELETE, [table])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, table)?;
         with_hash(c, hash, |h| h.roots[o].cell = 0);
     }
     Ok(())

@@ -30,12 +30,8 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const SSX_AUDIO_SYSTEM_SET_CHANNEL_VOLUME: u32 = 0x0028_7700;
-const SSX_AUDIO_SYSTEM_SET_SFX_SUB_CHANNELS_ENABLED: u32 = 0x0028_75d0;
 
-const SSX_AUDIO_UNLOAD_LOADING_SCREEN_BANK: u32 = 0x0028_f730;
 const FILESYS_DELBIGSYNC: u32 = 0x003d_edc0;
-const MEM_MAN_FREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 /// `SSXAudioSystem_HandleUserChunk` / callback address passed to `SNDSYS_removeuserdataclient`
 /// (`0x290000 - 0x69b0`).
@@ -119,7 +115,7 @@ pub fn ssx_audio_system_set_debug_mode(c: &mut Cpu, this: u32, mode: u64) -> R<(
         return Ok(());
     }
     let set_arcade = |c: &mut Cpu, on: u32| -> R<()> {
-        gcall(c, SSX_AUDIO_SYSTEM_SET_SFX_SUB_CHANNELS_ENABLED, [this, on])?;
+        crate::ssxaudio::call_ssx_audio_system_set_sfx_sub_channels_enabled(c, this, on)?;
         Ok(())
     };
     match mode as u32 {
@@ -286,7 +282,7 @@ pub fn ssx_audio_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             dtor_fixup_tables(c, this, frame);
         }
 
-        gcall(c, SSX_AUDIO_UNLOAD_LOADING_SCREEN_BANK, [this])?;
+        crate::bankmanager::call_ssx_audio_system_unload_loading_screen_bank(c, this)?;
         ssx3_game_sys::snd_util::call_remove_event_callback(c, USERDATA_CALLBACK)?;
         crate::bankmonitor_2::call_speechsystem_shutdown(c, this.wrapping_add(AUD_SPEECH_SUB))?;
         let big = read_audio(c, this, |a| a.language_big_file) as u32;
@@ -298,7 +294,7 @@ pub fn ssx_audio_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             read_audio(c, this, |a| a.play_history.array)
         };
         if history != 0 {
-            gcall(c, MEM_MAN_FREE, [history])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, history)?;
         }
         crate::streamsys_4::call_ssx_audio_system_base_dtor(c, this, 0)?;
 
@@ -314,7 +310,7 @@ pub fn ssx_audio_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             crate::streamsys::call_sound_manager_ref_dtor(c, monitor, 0)?;
         }
         if flags & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })

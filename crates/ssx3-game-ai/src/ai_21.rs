@@ -43,7 +43,6 @@ const RIDER_FN_1162C8: u32 = 0x0011_62c8;
 const RIDER_FN_113F38: u32 = 0x0011_3f38;
 const RIDER_FN_113F88: u32 = 0x0011_3f88;
 const RIDER_FN_1161D0: u32 = 0x0011_61d0;
-const RAIL_TURN: u32 = 0x0013_2060;
 const ANIM_PLAY: u32 = 0x0031_28e8;
 /// The wipeout: `Singleton_Get()` (0x28b180), `Singleton_Notify(obj, rider)` (0x2a1560) and
 /// `Rider_StartEffect(rider, id, 0, tag, &info)` (0x10eb30, the info pointer in `t0`).
@@ -414,7 +413,9 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         if x.eq_s(zero) {
             return Ok(());
         }
-        c.lend_at(&[this], |c| gcall(c, RAIL_TURN, [this, x.lt(zero) as u32]))?;
+        c.lend_at(&[this], |c| {
+            crate::ai_14::call_rider_railslide_sub_rotate_stance(c, this, x.lt(zero) as u32)
+        })?;
         return Ok(());
     }
 
@@ -434,7 +435,9 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
     if !v.eq_s(zero) {
         let rate = gp_word(c, GP_RAIL_RATE_A);
         set_steer(c, rider, 0, rate);
-        c.lend_at(&[this], |c| gcall(c, RAIL_TURN, [this, v.lt(zero) as u32]))?;
+        c.lend_at(&[this], |c| {
+            crate::ai_14::call_rider_railslide_sub_rotate_stance(c, this, v.lt(zero) as u32)
+        })?;
         return Ok(());
     }
     let anim = read_rider(c, rider, |r| r.rider_anim);

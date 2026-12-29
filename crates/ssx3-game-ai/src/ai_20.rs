@@ -65,8 +65,6 @@ const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 /// `Rider_AddBoost(rider, 1, f12)`.
 const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-const METRIX_SET_PRESS_SPIN: u32 = 0x0011_9ad8;
-const METRIX_FINISH_BOARD_PRESS: u32 = 0x0011_9a38;
 /// The rider checks of the input handling: `Rider_TryEnterFinishLine(rider)`,
 /// `Rider_CheckResetPath(rider, a, 0)`, `Rider_TryStartRailslide(rider)`,
 /// `Rider_TryEnterPrewind(rider, a, b)`.
@@ -79,10 +77,7 @@ const RIDER_SET_SLEW5: u32 = 0x0011_3f38;
 const RIDER_SET_SLEW0: u32 = 0x0011_3e80;
 /// The press sub-state's own functions, all `(self, input)`.
 const PRESS_HANDLE_AIRBORNE: u32 = 0x0012_fff8;
-const PRESS_UPDATE_START: u32 = 0x0013_0228;
-const PRESS_UPDATE_PRESS: u32 = 0x0013_03e0;
 const PRESS_UPDATE_PHASE2: u32 = 0x0013_04d0;
-const PRESS_UPDATE_END: u32 = 0x0013_04e0;
 const PRESS_CHECK_SWITCH: u32 = 0x0013_06b0;
 const PRESS_CHECK_JUMP: u32 = 0x0013_07b8;
 const PRESS_CHECK_SPIN: u32 = 0x0013_08d8;
@@ -430,16 +425,22 @@ pub fn rider_board_press_sub_handle_input(c: &mut Cpu, this: u32, input: u32) ->
     let state = press_state(c, this) as i32;
     match state {
         0 => {
-            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_START, [this, input]))?;
+            c.lend_at(&[this], |c| {
+                call_rider_board_press_sub_update_start(c, this, input)
+            })?;
         }
         1 => {
-            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_PRESS, [this, input]))?;
+            c.lend_at(&[this], |c| {
+                call_rider_board_press_sub_update_press(c, this, input)
+            })?;
         }
         2 => {
             c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_PHASE2, [this, input]))?;
         }
         3 => {
-            c.lend_at(&[this], |c| gcall(c, PRESS_UPDATE_END, [this, input]))?;
+            c.lend_at(&[this], |c| {
+                crate::ai_17::call_rider_board_press_sub_update_end(c, this, input)
+            })?;
         }
         _ => {}
     }
@@ -529,13 +530,13 @@ pub fn rider_board_press_sub_handle_airborne(c: &mut Cpu, this: u32) -> R<u32> {
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     let mode = read_rider(c, rider, |x| x.press_mode as u32);
     let metrix = read_rider(c, rider, |x| x.metrix);
-    gcall(c, METRIX_SET_PRESS_SPIN, [metrix, mode])?;
+    crate::ridermetrix_3::call_set_press_spin(c, metrix, mode)?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     let metrix = read_rider(c, rider, |x| x.metrix);
-    gcall(c, METRIX_FINISH_BOARD_PRESS, [metrix])?;
+    crate::ridermetrix_3::call_finish_board_press(c, metrix)?;
     let rider = vbase(c, this.wrapping_add(PRESS_RIDER));
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
@@ -730,6 +731,104 @@ fn a_rider_board_press_sub_handle_airborne(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderWipeoutSub_StartGetUp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_wipeout_sub_start_get_up(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0012e010;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_wipeout_sub_start_get_up)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_wipeout_sub_start_get_up(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBoardPressSub_UpdateStart called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_board_press_sub_update_start(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00130228;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_board_press_sub_update_start)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_board_press_sub_update_start(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBoardPressSub_UpdatePress called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_board_press_sub_update_press(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001303e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_rider_board_press_sub_update_press)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_board_press_sub_update_press(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_e010,

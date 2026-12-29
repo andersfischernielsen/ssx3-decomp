@@ -29,8 +29,6 @@ type R<T> = Result<T, Unwound>;
 const FILE_LOAD: u32 = 0x003e_18c8;
 /// `operator_new__FUi(size, tag, flags, 0)` (0x0031_7e30).
 const OPERATOR_NEW: u32 = 0x0031_7e30;
-/// `cMemMan_free(ptr)` (0x0031_7e98).
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
@@ -95,7 +93,7 @@ pub fn irradiance_load(c: &mut Cpu, db: u32) -> R<()> {
 
     let file_ptr = c.lw(db.wrapping_add(DB_FILE)) as u32;
     if file_ptr != 0 {
-        gcall(c, EA_MEM_FREE, [file_ptr])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, file_ptr)?;
     }
     Ok(())
 }

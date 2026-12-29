@@ -1258,7 +1258,6 @@ const FX_LOOKUP: u32 = 0x003c_bc20;
 /// `SND_EeFxProcess`, the post-mix hook `SND_EeFxLoad` installs.
 const FX_PROCESS: u32 = 0x003c_bc58;
 const MIXER_SHUTDOWN_STUB: u32 = 0x003c_7aa8;
-const RESONATOR_SET_PARAMS: u32 = 0x003c_f4d0;
 const ALLPASS_SET_PARAMS: u32 = 0x003c_f9d8;
 
 /// `wetbusactive` (+0x14 of the mixer): where the effect send goes when the IOP runs the effect.
@@ -1574,7 +1573,7 @@ fn fx_init_node(c: &mut Cpu, rate: u32, p: u32, off: u32, rec: u32, kind: u32) -
             let d = read_be(c, at(6), 2)?;
             wr32(c, p + 12, d);
             crate::snd_dsp::call_dsp_resonator_init(c, node)?;
-            gcall(c, RESONATOR_SET_PARAMS, [node, p])?;
+            crate::snd_dsp::call_dsp_resonator_set_params(c, node, p)?;
         }
         6 => {
             let node = fx_node(c, off);

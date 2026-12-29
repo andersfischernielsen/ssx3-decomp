@@ -79,8 +79,10 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 #[cfg(test)]
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `EA_MemFree(ptr)`.
+#[cfg(test)]
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `__builtin_delete(ptr)`.
+#[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `cAdfDataSource_ctor(mem, data)`: the bank object.
 #[cfg(test)]
@@ -200,10 +202,10 @@ pub fn script_anim_bank_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     gcall(c, REMOVE_ALL, [this, flags])?;
     let entries = read_bank_manager(c, this, |m| m.bank_info);
     if entries != 0 {
-        gcall(c, EA_MEM_FREE, [entries])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, entries)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -225,7 +227,7 @@ pub fn script_anim_bank_man_free_entry(c: &mut Cpu, _this: u32, entry: u32) -> R
     if rd32(c, entry.wrapping_add(E_USED)) != 0 {
         let map = rd32(c, entry.wrapping_add(E_MAP));
         if map != 0 {
-            gcall(c, EA_MEM_FREE, [map])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, map)?;
         }
     }
     wr32(c, entry.wrapping_add(E_MAP), 0);

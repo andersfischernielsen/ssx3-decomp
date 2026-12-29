@@ -69,11 +69,9 @@ const BOLT_FILE_CACHE_INIT: u32 = 0x0019_ce68;
 const FE_MODULE_SET_RIDER_PREVIEW_INDICES: u32 = 0x001a_0498;
 const FE_UI_CUSTOM_CTOR: u32 = 0x001a_0720;
 const IRRADIANCE_LOAD: u32 = 0x0038_acd0;
-const SSX_AUDIO_SYSTEM_LOAD_FRONT_END_AUDIO: u32 = 0x0028_5fb0;
 
 const SNDSTRM_GET_REQUEST_STATUS: u32 = 0x003b_7c40;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 const EA_FILE_LOAD_BIG_HEADER: u32 = 0x003e_1ec8;
 
 const STREAM_BUFFER_CTOR: u32 = 0x002a_99d8;
@@ -374,7 +372,7 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
 
     gcall(c, IRRADIANCE_LOAD, [FEMODULE_IRRADIANCE_ID, value, engine])?;
     let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
-    gcall(c, SSX_AUDIO_SYSTEM_LOAD_FRONT_END_AUDIO, [audio])
+    crate::audio_config::call_load_front_end_audio(c, audio)
 }
 
 // --- StreamBuffer lifetime and file. ------------------------------------------------------------
@@ -389,7 +387,7 @@ pub fn stream_buffer_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         if rd32(c, this.wrapping_add(SB_SKIP_FREE)) == 0 {
             let buffer = rd32(c, this.wrapping_add(SB_BUFFER));
             if buffer != 0 {
-                gcall(c, EA_MEM_FREE, [buffer])?;
+                ssx3_game_mem::delete::call_ea_mem_free_a(c, buffer)?;
             }
         }
     }
@@ -398,7 +396,7 @@ pub fn stream_buffer_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         ssx3_game_mem::block_alloc::call_free(c, header)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

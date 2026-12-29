@@ -52,8 +52,6 @@ type R<T> = Result<T, Unwound>;
 const SPRINTF: u32 = 0x0041_7828;
 const PATH_PLAT_INIT: u32 = 0x002a_e048;
 const PATH_PLAT_ADD_TRACK: u32 = 0x002a_e4c0;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const BANK_MONITOR_INSTANCE_POLL_FREE: u32 = 0x002a_bb80;
 const BANK_MONITOR_INSTANCE_FADE_VOLUME: u32 = 0x002a_cb80;
 
@@ -529,7 +527,10 @@ pub fn bank_monitor_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                 }
             }
             let base = monitor_instances(c, this);
-            gcall(c, EA_MEM_FREE, [base.wrapping_sub(MONITOR_INSTANCE_HEADER)])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(
+                c,
+                base.wrapping_sub(MONITOR_INSTANCE_HEADER),
+            )?;
         }
         call_bank_monitor_base_dtor(c, this, 0)?;
         if bit1 != 0 {
@@ -537,7 +538,7 @@ pub fn bank_monitor_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             crate::streamsys::call_sound_manager_ref_dtor(c, vb, 0)?;
         }
         if bit0 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })
@@ -581,7 +582,7 @@ pub fn bank_monitor_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             crate::streamsys::call_sound_manager_ref_dtor(c, vb, 0)?;
         }
         if bit0 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })

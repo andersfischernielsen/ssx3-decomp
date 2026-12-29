@@ -238,7 +238,7 @@ pub fn lobby_man_dtor(c: &mut Cpu, self_: u64, flags: u64) -> R<u64> {
     destroy_account(c, s.wrapping_add(NEW_ACCOUNT))?;
     gcall(c, STD_LIST_CLEAR, [s.wrapping_add(EVENT_LIST)])?;
     let head = c.lw(s.wrapping_add(EVENT_LIST_HEAD));
-    gcall(c, OPERATOR_DELETE, [head as u32])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, head as u32)?;
     for off in [
         SERVER_NAME,
         AUTH,

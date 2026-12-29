@@ -37,7 +37,7 @@
 //! read them.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -62,8 +62,6 @@ const PLANE_DISTANCE: u32 = 0x0033_0360;
 const TRIANGLE_INTERSECT: u32 = 0x0032_b6a8;
 /// `CollSphere_HitsTriangleEdges(sphere, a, b, c)`.
 const HITS_TRIANGLE_EDGES: u32 = 0x0033_0250;
-/// `EA_MemFree(ptr)`.
-const MEM_FREE: u32 = 0x0031_7e98;
 
 /// The game's `gp`: the `.lit4` constants and the cache globals are read at `gp + off`.
 const GP_BASE: u32 = 0x004a_30f0;
@@ -410,14 +408,14 @@ fn free_buffer_table(c: &mut Cpu, table_g: u32, count_g: u32) -> R<()> {
         let current = rd32(c, table_g);
         let buffer = rd32(c, current.wrapping_add((i as u32) << 2));
         if buffer != 0 {
-            gcall(c, MEM_FREE, [buffer])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, buffer)?;
         }
         n = rd32(c, count_g) as i32;
         i += 1;
         table = rd32(c, table_g);
     }
     if table != 0 {
-        gcall(c, MEM_FREE, [table])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, table)?;
     }
     wr32(c, table_g, 0);
     Ok(())
@@ -427,7 +425,7 @@ fn free_buffer_table(c: &mut Cpu, table_g: u32, count_g: u32) -> R<()> {
 fn free_id_table(c: &mut Cpu, ids_g: u32) -> R<()> {
     let ids = rd32(c, ids_g);
     if ids != 0 {
-        gcall(c, MEM_FREE, [ids])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, ids)?;
         wr32(c, ids_g, 0);
     }
     Ok(())

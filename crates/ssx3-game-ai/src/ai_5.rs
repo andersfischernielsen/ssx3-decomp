@@ -54,7 +54,6 @@ const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
 /// `RiderSpinSub_TryReverse(self)`, `RiderSpinSub_SetSpinDirection(self)` (`f12` = flip,
 /// `f13` = spin).
 const UPDATE_TRICK: u32 = 0x0013_52a8;
-const TRY_REVERSE: u32 = 0x0013_5be0;
 const SET_SPIN_DIRECTION: u32 = 0x0013_5b30;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Input_QuantizeStickDirection(rider, &flip, &spin)` (`f12`, `f13` = the angle and zero).
@@ -682,7 +681,9 @@ fn phase2(c: &mut Cpu, this: u32, rider: u32, busy: u32, mut flip_adj: FpuF32) -
     }
     let mut lean = true;
     if busy == 0 && layer_anim_id(c, rider)? != 0x120 {
-        on_spin_sub(c, this, |c| gcall(c, TRY_REVERSE, [this]))?;
+        on_spin_sub(c, this, |c| {
+            crate::ai_10::call_rider_spin_sub_try_reverse(c, this)
+        })?;
         lean = false;
     }
     if lean {
@@ -1082,7 +1083,9 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         }
     } else if state0 == 3
         && layer_anim_id(c, rider)? != 0x120
-        && on_spin_sub(c, this, |c| gcall(c, TRY_REVERSE, [this]))? == 0
+        && on_spin_sub(c, this, |c| {
+            crate::ai_10::call_rider_spin_sub_try_reverse(c, this)
+        })? == 0
         && (!spin.eq_s(ZERO) || !flip.eq_s(ZERO))
     {
         c.f[12] = lit(c, L_QUANTIZE_ANGLE).0;

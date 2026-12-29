@@ -21,7 +21,7 @@
 //! `SndPlayParams_SetRadiusVanish`. Kernel services: none.
 
 use crate::abi::{arg, farg, ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -33,10 +33,6 @@ use ssx3_game_base::vbase::{set_vbase, vbase};
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
-
-/// `EA_MemFree` (cMemMan_free, 0x317e98) and `operator delete` (`__builtin_delete`, 0x317e50).
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- cSndPlayOpts / SNDPLAYOPTS offsets (sound/bankmonitor.h, ealib/snd.h). --------------------
 
@@ -461,7 +457,7 @@ pub fn snd_play_params_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         for index in 0..14 {
             let p = opts(c, this, |a| array_member(a, index));
             if p != 0 {
-                gcall(c, EA_MEM_FREE, [p])?;
+                ssx3_game_mem::delete::call_ea_mem_free_a(c, p)?;
             }
         }
         if flags & 2 != 0 {
@@ -471,7 +467,7 @@ pub fn snd_play_params_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             })?;
         }
         if flags & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })

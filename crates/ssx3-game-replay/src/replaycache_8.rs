@@ -53,6 +53,7 @@ const INSEQ_INSTANCE_RUN_TO_END: u32 = 0x0027_4868;
 #[cfg(test)]
 const INSEQ_BLOCK_GET_SIZE: u32 = 0x0027_43c0;
 /// `Replay_FreeSnapshot(replay, node)`.
+#[cfg(test)]
 const REPLAY_FREE_SNAPSHOT: u32 = 0x0027_0238;
 /// `Replay_FindSnapshot(replay, tick)`.
 const REPLAY_FIND_SNAPSHOT: u32 = 0x0026_e448;
@@ -63,6 +64,7 @@ const RUN_LIST_SEEK: u32 = 0x0026_d4d8;
 #[cfg(test)]
 const REPLAY_RESTORE_SNAPSHOT: u32 = 0x0026_db88;
 /// `Replay_SeekToSnapshot(replay, index)`.
+#[cfg(test)]
 const REPLAY_SEEK_TO_SNAPSHOT: u32 = 0x0027_02f8;
 /// `Replay_StepFrame(replay, reset)` (this unit's own function, called through the table).
 #[cfg(test)]
@@ -88,6 +90,7 @@ const SNAPSHOT_LIST_CLEAR: u32 = 0x0026_e5c0;
 #[cfg(test)]
 const REPLAY_ALLOC_SNAPSHOT: u32 = 0x0027_0130;
 /// `Snapshot_Read(node, &cursor)`.
+#[cfg(test)]
 const SNAPSHOT_READ: u32 = 0x0026_d678;
 /// `SnapshotList_PushBack(list, node)`.
 #[cfg(test)]
@@ -407,7 +410,7 @@ pub fn replay_recycle_oldest_snapshot(c: &mut Cpu, replay: u32) -> R<()> {
             }
             if chapter == 0 && highlights == 0 {
                 with_replay(c, replay, |r| r.next_candidate = after);
-                gcall(c, REPLAY_FREE_SNAPSHOT, [replay, node])?;
+                crate::snapshot_control::call_free_snapshot(c, replay, node)?;
                 return Ok(());
             }
             cursor = node;
@@ -461,7 +464,7 @@ pub fn replay_step_frame(c: &mut Cpu, replay: u32, reset: u32) -> R<()> {
         crate::replay_stream::call_set_state(c, replay, STATE_ENDED)?;
         return Ok(());
     }
-    gcall(c, REPLAY_SEEK_TO_SNAPSHOT, [replay, 0])?;
+    crate::snapshot_control::call_seek_to_snapshot(c, replay, 0)?;
     call_step_frame(c, replay, 1)?;
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
@@ -553,7 +556,7 @@ pub fn replay_load_saved(c: &mut Cpu, replay: u32, save: u32) -> R<u32> {
             loop {
                 i = i.wrapping_add(1);
                 let node = crate::replaycache::call_alloc_snapshot(c, replay)?;
-                gcall(c, SNAPSHOT_READ, [node, cursor])?;
+                crate::playbackman::call_deserialize_snapshot(c, node, cursor)?;
                 crate::replay_stream::call_push_snapshot(c, list, node)?;
                 if i >= rd32(c, save.wrapping_add(S_COUNT)) as i32 {
                     break;

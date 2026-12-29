@@ -38,8 +38,6 @@ type V4 = [VuF32; 4];
 
 /// `void Rider_BuildWorldMatrix(Rider*)`.
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `void Rider_ToggleStance(Rider*)`.
-const TOGGLE_STANCE: u32 = 0x0011_5168;
 /// `void Rider_RotateAroundAxis(Rider*, Vec4* axis)`, the angle in `f12`.
 const ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
 /// `AnimController_RotateRoots(anim)`, the angle in `f12`.
@@ -152,7 +150,7 @@ fn rebuild(c: &mut Cpu, r: u32) -> R<()> {
         x.rotation = floats(qmul(a, lanes(x.rotation)));
     });
     gcall(c, BUILD_WORLD_MATRIX, [r])?;
-    gcall(c, TOGGLE_STANCE, [r])?;
+    crate::rider_16::call_rider_toggle_stance(c, r)?;
     Ok(())
 }
 

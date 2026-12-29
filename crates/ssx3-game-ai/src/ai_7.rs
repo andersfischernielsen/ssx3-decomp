@@ -59,8 +59,6 @@ const RIDER_SET_SLEW3_AND4_TARGETS: u32 = 0x0011_3f88;
 const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
 /// `Rider_TurnAroundIfBackward(rider)`.
 const RIDER_TURN_AROUND_IF_BACKWARD: u32 = 0x0011_4cc0;
-/// `RiderPrewindSub_PlayDirectionalAnim(sub, table)`.
-const PREWIND_PLAY_DIRECTIONAL_ANIM: u32 = 0x0012_ee30;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Math_SinCos(angle in f12, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
@@ -219,7 +217,7 @@ fn prewind_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
         }
         with_anim(c, anim, |a| a.orientation_offset[1] = yaw);
     }
-    gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, ANIM_TABLE_RELEASE])?;
+    crate::ai_9::call_rider_prewind_sub_play_directional_anim(c, this, ANIM_TABLE_RELEASE)?;
     with_rider(c, rider, |x| x.railslide_mode = 0);
     crate::rider_5::call_rider_empty_stance_hook(c, rider)?;
     if crate::rider_accessors::call_get_main_state(c, rider)? != 1 {
@@ -338,7 +336,7 @@ fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) ->
         c.f[12] = lean.0;
         gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
     }
-    gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, ANIM_TABLE_STEER])?;
+    crate::ai_9::call_rider_prewind_sub_play_directional_anim(c, this, ANIM_TABLE_STEER)?;
     Ok(())
 }
 

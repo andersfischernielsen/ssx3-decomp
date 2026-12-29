@@ -31,9 +31,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `__builtin_delete(ptr)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-
 // --- Guest data. -------------------------------------------------------------------------------
 
 // The list (`AlgorithmList`).
@@ -127,7 +124,7 @@ fn release_node(c: &mut Cpu, node: u32) -> R<()> {
     }
     wr32(c, node + NODE_PAYLOAD, 0);
     wr32(c, node + NODE_ARG, 0);
-    gcall(c, BUILTIN_DELETE, [node])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
     Ok(())
 }
 

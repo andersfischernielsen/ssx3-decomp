@@ -34,7 +34,6 @@ const MUSIC_SYS_GET_CURRENT_SONG_SED: u32 = 0x002b_4908;
 
 const SPEECH_SYS_PURGE_INSTANCE: u32 = 0x002b_11b0;
 const SPEECH_SYS_START_NEXT_SPEECH: u32 = 0x002b_1758;
-const SPEAK_DJ_CHOICE_LINE: u32 = 0x002a_26f0;
 
 const IS_PEAK_CHALLENGE_EVENT: u32 = 0x002a_42c8;
 const IS_TRACK_ID_GROUP0: u32 = 0x002a_40e0;
@@ -293,7 +292,7 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
     if v1 == 0 {
         let s0 = s1.wrapping_add(AUDIO_SPEECH);
         ssx3_game_fe::menu_audio_support::call_stop_speech_adapter(c, s0, 0)?;
-        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, 1, 0])?;
+        crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s1, 1, 0)?;
         crate::bankmonitor_9::call_speech_system_cancel_pending_instance(c, s0, 0)?;
         if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
             return Ok(1);
@@ -317,7 +316,7 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
         ssx3_game_fe::menu_audio_support::call_stop_speech_adapter(c, s0, 0)?;
         v1 = event_word(c, s3, EVENT_FIELD1C);
         let a1 = if v1 != 2 { 1 } else { 0 };
-        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, a1, 1])?;
+        crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s1, a1, 1)?;
         crate::bankmonitor_9::call_speech_system_cancel_pending_instance(c, s0, 0)?;
         if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
             return Ok(1);
@@ -333,7 +332,7 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
         // two track-announcement locks by category.
         let s0 = s1.wrapping_add(AUDIO_SPEECH);
         ssx3_game_fe::menu_audio_support::call_stop_speech_adapter(c, s0, 0)?;
-        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, 1, 0])?;
+        crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s1, 1, 0)?;
         crate::bankmonitor_9::call_speech_system_cancel_pending_instance(c, s0, 0)?;
         let player = s1.wrapping_add(AUDIO_PLAYER);
         put(c, s1, |a| &mut a.song_announce_pending, 1);
@@ -363,7 +362,7 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
         ssx3_game_fe::menu_audio_support::call_stop_speech_adapter(c, s0, 0)?;
         let st2 = event_word(c, s3, EVENT_FIELD1C);
         let a1 = if st2 != 4 { 1 } else { 0 };
-        gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, a1, 0])?;
+        crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s1, a1, 0)?;
         crate::bankmonitor_9::call_speech_system_cancel_pending_instance(c, s0, 0)?;
     }
     if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
@@ -480,7 +479,7 @@ fn race_start_hub(c: &mut Cpu, s3: u32) -> R<u32> {
         put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(v);
     }
-    gcall(c, SPEAK_DJ_CHOICE_LINE, [s3, 0, 1])?;
+    crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s3, 0, 1)?;
     gcall(
         c,
         SPEECH_SYS_START_NEXT_SPEECH,
@@ -699,7 +698,7 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
             put(c, s3, |a| &mut a.race_music_on, 1);
             return Ok(1);
         }
-        gcall(c, SPEAK_DJ_CHOICE_LINE, [s3, 0, 1])?;
+        crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, s3, 0, 1)?;
         gcall(
             c,
             SPEECH_SYS_START_NEXT_SPEECH,

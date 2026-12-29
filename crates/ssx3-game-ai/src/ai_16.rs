@@ -56,12 +56,8 @@ const AI_IS_RIDER_IN_SPECIAL_LIST: u32 = 0x0012_a1f0;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `RiderSphereTree_dtor(tree, flags)`, `Rider_dtor(rider, flags)`, `__builtin_delete(p)`.
 const RIDER_SPHERE_TREE_DTOR: u32 = 0x0032_9970;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const RIDER_METRIX_FINISH_HANDPLANT: u32 = 0x0011_9c38;
 /// `Rider_AddBoost(rider, 1; f12 = amount)`.
 const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-/// `RiderHandplantSub_PlayAnim(self, mode, type)`.
-const HANDPLANT_PLAY_ANIM: u32 = 0x0013_2fb8;
 const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 
 // --- Guest data. ---------------------------------------------------------------------------------
@@ -357,7 +353,7 @@ fn wipeout_state_destroy(c: &mut Cpu, this: u32, rider: u32, flags: u32) -> R<()
         crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -437,7 +433,7 @@ fn handplant_landing(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     let ty = hp_type(c, this);
     let mode = read_rider(c, rider, |x| x.handplant_mode) as u32;
-    gcall(c, HANDPLANT_PLAY_ANIM, [this, mode, ty])?;
+    crate::ai_18::call_rider_handplant_sub_play_anim(c, this, mode, ty)?;
     with_handplant_control(c, this, |h| h.enter_sec = 0.0);
     Ok(())
 }
@@ -562,7 +558,7 @@ fn handplant_exit_pose(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     });
     let ty = hp_type(c, this);
     let mode = read_rider(c, rider, |x| x.handplant_mode) as u32;
-    gcall(c, HANDPLANT_PLAY_ANIM, [this, mode, ty])?;
+    crate::ai_18::call_rider_handplant_sub_play_anim(c, this, mode, ty)?;
     Ok(())
 }
 
@@ -576,7 +572,7 @@ fn handplant_other(c: &mut Cpu, rider: u32) -> R<()> {
     let state = crate::rider_accessors::call_get_main_state(c, rider)?;
     if state == MAIN_STATE_GROUND {
         let metrix = read_rider(c, rider, |x| x.metrix);
-        gcall(c, RIDER_METRIX_FINISH_HANDPLANT, [metrix])?;
+        crate::ridermetrix_7::call_finish_handplant(c, metrix)?;
         let amount = c.f[0];
         c.f[12] = amount;
         gcall(c, RIDER_ADD_BOOST, [rider, 1])?;

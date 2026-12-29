@@ -3291,6 +3291,7 @@ const SND_STOP: u32 = 0x003b_89e0;
 const SND_HANDLE_TO_CHANNEL: u32 = 0x003b_a6e8;
 #[cfg(test)]
 const SND_INIT_PLAY_PARAMS: u32 = 0x003b_a020;
+#[cfg(test)]
 const SND_PLAY: u32 = 0x003b_6820;
 #[cfg(test)]
 const SND_CHANNEL_KEY_OFF: u32 = 0x003c_7138;
@@ -3486,7 +3487,7 @@ pub fn midi_note_on(
             wb(c, opts + 2, key as u8);
             (rh(c, seq + SQ_BANK) as i16 as i32 as u32, program)
         };
-        gcall(c, SND_PLAY, [bank, patch, opts])
+        crate::snd::call_play(c, bank, patch, opts)
     })?;
     ww(c, v + NV_HANDLE, handle);
     let pos = rw(c, seq + SQ_READ);

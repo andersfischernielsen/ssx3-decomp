@@ -38,7 +38,6 @@ const BUDDY_MAN_CONNECT: u32 = 0x0026_1248;
 const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
 const BUDDY_MAN_GET_ROSTER_COUNT: u32 = 0x0026_2598;
 const BUDDY_MAN_GET_ROSTER_ENTRY: u32 = 0x0026_25c8;
-const BUDDY_API_FLUSH_ROSTER: u32 = 0x003f_0be0;
 const LOBBY_LIST_GET_AT: u32 = 0x003e_e560;
 const STRCMP: u32 = 0x0041_65a8;
 const STRCASECMP: u32 = 0x0041_aa88;
@@ -260,7 +259,7 @@ pub fn buddy_man_destroy_api(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     let api = rd32(c, this.wrapping_add(BM_MP_BUDDY_API));
-    gcall(c, BUDDY_API_FLUSH_ROSTER, [api])?;
+    crate::buddyapi_2::call_buddy_api_flush_roster(c, api)?;
     let api = rd32(c, this.wrapping_add(BM_MP_BUDDY_API));
     crate::buddyapi::call_buddy_api_destroy(c, api)?;
     wr32(c, this.wrapping_add(BM_MP_ROSTER), 0);

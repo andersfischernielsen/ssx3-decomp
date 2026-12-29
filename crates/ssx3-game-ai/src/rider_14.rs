@@ -66,8 +66,6 @@ const MATH_SIN_COS: u32 = 0x0031_be50;
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `BoaderShadow_ComputeProjection(shadow, centre, up, light_dir, bones /*t0*/, 0 /*t1*/)`.
 const SHADOW_COMPUTE_PROJECTION: u32 = 0x0037_4d00;
-/// `BoaderShadow_Submit(shadow)`.
-const SHADOW_SUBMIT: u32 = 0x0037_5890;
 /// `RiderModel_RenderShadow(model, 3, &colour_a, &colour_b)`.
 const RIDER_MODEL_RENDER_SHADOW: u32 = 0x0031_0948;
 
@@ -625,7 +623,7 @@ pub fn rider_draw_shadow(c: &mut Cpu, rider: u32) -> R<()> {
         lend(c, SHADOW_FRAME, |c, buf| draw_shadow_setup(c, rider, buf))?;
     }
     let shadow = read_rider(c, rider, |r| r.shadow);
-    gcall(c, SHADOW_SUBMIT, [shadow])?;
+    ssx3_game_render::particle_3::call_boader_shadow_submit(c, shadow)?;
     Ok(())
 }
 

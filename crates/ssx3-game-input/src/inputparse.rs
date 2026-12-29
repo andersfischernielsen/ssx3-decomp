@@ -74,7 +74,6 @@ const MATH_COS: u32 = 0x0031_c040;
 const LOGF: u32 = 0x0040_da10;
 const EXPF: u32 = 0x0040_d758;
 const PREPROC_EMPTY_STUB: u32 = 0x0032_6a20;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 const SPRINTF: u32 = 0x0041_7828;
 
 // --- Guest data. ----------------------------------------------------------------------------------
@@ -667,7 +666,7 @@ pub fn preproc_write(c: &mut Cpu, p: u32, ch: u32) -> R<()> {
         ssx3_game_lib::memory::call_memcpy_a(c, new_buf, old_buf, old_cap)?;
         let old_buf = rd32(c, p + PP_BUF);
         if old_buf != 0 {
-            gcall(c, EA_MEM_FREE, [old_buf])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, old_buf)?;
         }
         wr32(c, p + PP_BUF, new_buf);
         wr32(c, p + PP_CAP, new_cap);
@@ -985,7 +984,6 @@ fn a_pad_device_stop_actuators(c: &mut Cpu) {
 // Same conventions as above: guest state keeps its address and layout, callees that are still
 // register-level (or whose old bodies the callers are checked against) are `gcall`s by address.
 
-const DELETE: u32 = 0x0031_7e50;
 #[cfg(test)]
 const STRNCASECMP: u32 = 0x0041_ab78;
 #[cfg(test)]
@@ -1249,7 +1247,7 @@ pub fn ps2_pad_dtor(c: &mut Cpu, pad: u32, flags: u32) -> R<()> {
     gcall(c, SCE_PAD_PORT_CLOSE, [port, slot])?;
     wr32(c, pad, PD_VTABLE_DEVICE);
     if flags & 1 != 0 {
-        gcall(c, DELETE, [pad])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, pad)?;
     }
     Ok(())
 }
@@ -1277,7 +1275,7 @@ pub fn ps2pad_set_actuator(c: &mut Cpu, pad: u32, mode: u32, strength: FpuF32) {
 pub fn pad_device_dtor(c: &mut Cpu, d: u32, flags: u32) -> R<()> {
     wr32(c, d, PD_VTABLE_DEVICE);
     if flags & 1 != 0 {
-        gcall(c, DELETE, [d])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, d)?;
     }
     Ok(())
 }
@@ -1298,13 +1296,13 @@ pub fn ai_fwd_diff_cache_ctor(c: &mut Cpu, this: u32) -> u32 {
 pub fn ai_fwd_diff_cache_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let (first, second) = read_fwd_diff_cache(c, this, |x| (x.cache, x.patch_hash));
     if first != 0 {
-        gcall(c, EA_MEM_FREE, [first])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, first)?;
     }
     if second != 0 {
-        gcall(c, EA_MEM_FREE, [second])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, second)?;
     }
     if flags & 1 != 0 {
-        gcall(c, DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -3123,10 +3121,6 @@ fn a_parse_statement(c: &mut Cpu) {
 // names, the emitters' operand slots) the typed one lends the same buffer (`scratch::lend`). Not reproduced: cycle charges, event delivery on the loop back edges, the
 // callee-saved spills and the register garbage the old bodies left.
 
-const PREPROC_SKIP_LINE_COMMENT: u32 = 0x0032_65c0;
-const PREPROC_SKIP_BLOCK_COMMENT: u32 = 0x0032_64b0;
-/// `PadDevice_StopActuators`.
-const PAD_DEVICE_STOP_ACTUATORS: u32 = 0x0032_6cf0;
 const STRRCHR: u32 = 0x0041_acc0;
 const STRNCPY: u32 = 0x0041_6ce0;
 const EAFILE_LOAD: u32 = 0x003e_1a10;
@@ -3662,12 +3656,12 @@ pub fn input_preproc_process_text(c: &mut Cpu, p: u32, cur: u32, a2: u32, a3: u3
         call_preproc_next_char(c, p, cur)?;
         let next = rd32(c, p + PP_CHAR);
         if next == b'/' as u32 {
-            gcall(c, PREPROC_SKIP_LINE_COMMENT, [p, cur, a2, a3])?;
+            call_preproc_skip_line_comment(c, p, cur, a2, a3)?;
             return Ok(alive(c));
         }
         if next == b'*' as u32 {
             call_preproc_next_char(c, p, cur)?;
-            gcall(c, PREPROC_SKIP_BLOCK_COMMENT, [p, cur, a2, a3])?;
+            call_skip_block_comment(c, p, cur, a2, a3)?;
             return Ok(alive(c));
         }
         call_preproc_write(c, p, b'/' as u32)?;
@@ -3707,7 +3701,7 @@ pub fn input_preproc_process_file(c: &mut Cpu, p: u32, path: u32, name: u32) -> 
         while call_process_text(c, p, stream, path, name)? != 0 {}
         let base = rd32(c, stream);
         if base != 0 {
-            gcall(c, EA_MEM_FREE, [base])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, base)?;
         }
         Ok(())
     })
@@ -3871,7 +3865,7 @@ pub fn input_preproc_run(c: &mut Cpu, p: u32, path: u32, size_out: u32) -> R<u32
     ssx3_game_lib::memory::call_memcpy_a(c, copy, work, len)?;
     let work = rd32(c, p + PP_BUF);
     if work != 0 {
-        gcall(c, EA_MEM_FREE, [work])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, work)?;
     }
     let len = rd32(c, p + PP_LEN);
     wr32(c, size_out, len);
@@ -3889,7 +3883,7 @@ pub fn pad_queue_stop_all_actuators(c: &mut Cpu, q: u32) -> R<()> {
             return Ok(());
         }
         let device = rd32(c, q + PQ_PADS + 4 * i);
-        gcall(c, PAD_DEVICE_STOP_ACTUATORS, [device])?;
+        call_pad_device_stop_actuators(c, device)?;
         i += 1;
     }
 }
@@ -4800,6 +4794,114 @@ pub fn call_sce_pad_get_state(
         let ra = c.g[RA][0];
         let r = sce_pad_get_state(c, x0, x1);
         done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputPreproc_SkipBlockComment called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_skip_block_comment(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003264b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_skip_block_comment)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = input_preproc_skip_block_comment(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// InputPreproc_SkipLineComment called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_preproc_skip_line_comment(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003265c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_preproc_skip_line_comment)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = preproc_skip_line_comment(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// PadDevice_StopActuators called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_pad_device_stop_actuators(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00326cf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_pad_device_stop_actuators)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = pad_device_stop_actuators(c, x0);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

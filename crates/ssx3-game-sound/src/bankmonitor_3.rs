@@ -53,10 +53,8 @@ type R<T> = Result<T, Unwound>;
 const SONG_INSTANCE_PICK_RANDOM_LOOP: u32 = 0x002b_24c0;
 const SND_BANK_LOAD_2: u32 = 0x0028_bd10;
 const SND_LOCK: u32 = 0x003b_58a0;
-const SONG_INSTANCE_GET_MS_TO_NEXT_BEAT: u32 = 0x002b_2718;
 const EA_FILE_LOAD_FILE_INTO_EX: u32 = 0x003e_1b68;
 const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
-const SPEECH_INSTANCE_UPDATE: u32 = 0x002a_fc88;
 const AUDIO_DEBUG_PRINTF: u32 = 0x002b_9100;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -395,7 +393,7 @@ pub fn music_player_get_ms_to_next_beat(c: &mut Cpu, this: u32) -> R<u32> {
     }
     gcall(c, SND_LOCK, [this])?;
     let song = song_instance(c, this);
-    gcall(c, SONG_INSTANCE_GET_MS_TO_NEXT_BEAT, [song])?;
+    crate::bankmonitor_2::call_song_instance_get_ms_to_next_beat(c, song)?;
     let value = c.f[0];
     ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
     Ok(value)
@@ -653,7 +651,7 @@ pub fn speech_system_update(c: &mut Cpu, this: u32) -> R<()> {
         let slot_addr = (i as u32).wrapping_shl(2).wrapping_add(instances);
         let instance = rd32(c, slot_addr);
         if instance != 0 {
-            gcall(c, SPEECH_INSTANCE_UPDATE, [instance, i as u32])?;
+            crate::audio_update::call_speech_instance_update(c, instance, i as u32)?;
         }
         i = (i as u32).wrapping_add(1) as i32 as i64;
         if i < 2 {

@@ -33,10 +33,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest callees still called by address. -----------------------------------------------------
 
-const MEM_ALLOC_NAMED_128: u32 = 0x0025_2fa0;
 const SSX_IS_IN_GAME: u32 = 0x0028_b1b0;
 const SSX_FIND_RIDER: u32 = 0x0028_5d98;
-const SSX_START_NEXT_SONG: u32 = 0x0028_df18;
 const SSX_IS_EVENT_MODE4: u32 = 0x002a_4040;
 const SSX_IS_RACE_TYPE6_11: u32 = 0x002a_42c8;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
@@ -206,7 +204,7 @@ fn music_state_switch(c: &mut Cpu, self_: u32, trigger: u32, cue: u32) -> R<()> 
     }
     let same = trigger_same_as_last(c, self_, trigger);
     if !same {
-        gcall(c, SSX_START_NEXT_SONG, [self_, 0])?;
+        crate::bankmanager_5::call_ssxaudio_start_next_song(c, self_, 0)?;
     }
     wr_audio(c, self_, |a| &mut a.music_trigger_ready, 0);
     Ok(())
@@ -403,7 +401,8 @@ pub fn ssx_audio_system_handle_music_trigger(
 /// records the buffer (+0x10) and size (+0x14), and returns the buffer.
 pub fn snd_bank_get_buffer(c: &mut Cpu, bank: u32, size: u32, flags: u32) -> R<u32> {
     if rd32(c, bank.wrapping_add(BANK_KIND)) == 0 {
-        let p = gcall(c, MEM_ALLOC_NAMED_128, [TAG_DYNAMIC_SOUND_MEM, size, flags])?;
+        let p =
+            ssx3_game_mem::memstd::call_mem_alloc_named128(c, TAG_DYNAMIC_SOUND_MEM, size, flags)?;
         wr32(c, bank.wrapping_add(BANK_MEM), p);
         wr32(c, bank.wrapping_add(BANK_SIZE), size);
     }

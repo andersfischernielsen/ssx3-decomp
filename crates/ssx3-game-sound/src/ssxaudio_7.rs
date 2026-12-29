@@ -133,17 +133,11 @@ fn channel_volume(c: &mut Cpu, this: u32, ch: u32) -> FpuF32 {
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const STOP_BOARD_LOOPS: u32 = 0x0029_2b48;
-const STOP_ALL_OBJECT_LOOPS: u32 = 0x0029_80b0;
-const MIX_VOLUME: u32 = 0x0028_83b0;
 const BANKMONITOR_STOP_BANK: u32 = 0x002a_d650;
-const RESET_RACE_SOUNDS: u32 = 0x0028_71b0;
 const IS_FREERIDE: u32 = 0x002a_4040;
-const PLAY_HISTORY_ADD: u32 = 0x0029_5628;
 const GET_GAME: u32 = 0x0028_b1c8;
 const BE_GET_BE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const SPEAK_DJ_CHOICE_LINE: u32 = 0x002a_26f0;
 const SET_CHANNEL_VOLUME: u32 = 0x0028_7700;
 const MONITOR_CREATE: u32 = 0x002a_dca0;
 const MONITOR_TRIGGERS: u32 = 0x002b_6950;
@@ -154,8 +148,6 @@ const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const GET_AI: u32 = 0x0028_b1d8;
 const STOP_WIPEOUT_LOOP: u32 = 0x0029_6e20;
 const STOP_WIPEOUT_LOOP2: u32 = 0x0029_7438;
-const SPEAK_PA_RIDER_PLACE: u32 = 0x002a_3708;
-const SPEAK_PA_PLACE: u32 = 0x002a_34d0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -250,7 +242,7 @@ pub fn ssx_audio_system_exit_game(c: &mut Cpu, this: u32) -> R<()> {
     c.f[12] = 0; // mtc1 zero, f12: StopTone(this, 0.0f)
     crate::soundsys_2::call_stop_loop_sfx(c, this)?;
     crate::soundsys_4::call_ssx_audio_system_clear_pending_speech(c, this)?;
-    gcall(c, STOP_BOARD_LOOPS, [this])?;
+    crate::soundsys::call_ssx_audio_system_stop_board_loops(c, this)?;
 
     // DeleteQuery on the six world-painter queries, in the compiled order: the first delete has
     // no clear store yet; each later link loads its object, clears the previous pointer, and
@@ -274,8 +266,8 @@ pub fn ssx_audio_system_exit_game(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     set_query(c, this, Query::Mix(1), 0);
-    gcall(c, STOP_ALL_OBJECT_LOOPS, [this])?;
-    gcall(c, MIX_VOLUME, [this, 0])?;
+    crate::soundsys_2::call_stop_all_object_loops(c, this)?;
+    crate::ssxaudio_2::call_set_mix_preset(c, this, 0)?;
 
     let holder = vbase(c, this.wrapping_add(MUSIC_SYS));
     let mgr = vbase(c, holder);
@@ -412,11 +404,11 @@ pub fn ssx_audio_system_unload_memory_bank(c: &mut Cpu, this: u32, handle: u32) 
 /// unless `IsEventMode4(self)` and then `IsTrackedSoundPlaying(self, 0, 0)` answer nonzero, track
 /// a new sound `(self, 0, 0, -1, 0, 0)`.
 pub fn ssx_audio_system_on_quick_restart(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, RESET_RACE_SOUNDS, [this])?;
+    crate::ssxaudio_4::call_ssx_audio_system_reset_race_sounds(c, this)?;
     if gcall(c, IS_FREERIDE, [this])? == 0
         && crate::soundsys_9::call_ssx_audio_system_is_tracked_sound_playing(c, this, 0, 0)? == 0
     {
-        gcall(c, PLAY_HISTORY_ADD, [this, 0, 0, 0xffff_ffff, 0, 0])?;
+        crate::soundsys_10::call_ssx_audio_system_track_sound(c, this, 0, 0, 0xffff_ffff, 0, 0)?;
     }
     Ok(())
 }
@@ -455,7 +447,7 @@ pub fn ssx_audio_system_start_pre_race_music(c: &mut Cpu, this: u32) -> R<()> {
     if event.wrapping_sub(4) < 2 {
         let path = c.lb(NEW_RACE.wrapping_add(NEW_RACE_GAME_PATH)) as u32;
         if path == 2 {
-            gcall(c, SPEAK_DJ_CHOICE_LINE, [this, 0, 0])?;
+            crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, this, 0, 0)?;
             crate::bankmonitor_9::call_speech_system_cancel_pending_instance(
                 c,
                 this.wrapping_add(SPEECH_SYS),
@@ -772,9 +764,9 @@ pub fn ssx_audio_system_on_rider_finish_2(c: &mut Cpu, this: u32, rider: u32) ->
             }
         };
         if speech == 0 {
-            gcall(c, SPEAK_PA_RIDER_PLACE, [this, rider])?;
+            crate::soundsys_4::call_ssx_audio_system_pa_say20c5(c, this, rider)?;
         } else {
-            gcall(c, SPEAK_PA_PLACE, [this, rider, 0, 0xffff_ffff])?;
+            crate::soundsys_36::call_ssx_audio_system_pa_say20_c4(c, this, rider, 0, 0xffff_ffff)?;
         }
     }
     let path = c.lb(NEW_RACE.wrapping_add(NEW_RACE_GAME_PATH)) as u32;
@@ -974,6 +966,38 @@ pub fn call_snd_load_queue_finish_current(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = snd_load_queue_finish_current(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_ExitGame called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_exit_game(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00286a80;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_exit_game)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_exit_game(c, x0);
         done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

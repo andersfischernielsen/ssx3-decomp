@@ -811,7 +811,13 @@ fn air_land(c: &mut Cpu, state: u32, buf: u32, vn: FpuF32) -> R<()> {
     let stype = rd32(c, ground + HIT_STYPE);
     let handler = read_rider(c, rider, |r| r.rider_handler);
     c.f[12] = vn.0;
-    gcall(c, SPRAY_BURST, [handler, ground, ground_normal, stype])?;
+    crate::computer_6::call_rider_base_trigger_dynamic_spray(
+        c,
+        handler,
+        ground,
+        ground_normal,
+        stype,
+    )?;
 
     let rider = vbase(c, state + WS_RIDER);
     let handler = read_rider(c, rider, |r| r.rider_handler);

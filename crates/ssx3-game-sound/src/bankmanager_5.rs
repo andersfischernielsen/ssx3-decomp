@@ -43,12 +43,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. -------------------------------------------------
 
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
-
 const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const SSX_AUDIO_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const SSX_AUDIO_START_NEXT_SONG: u32 = 0x0028_df18;
 const SSX_AUDIO_FIND_RIDER: u32 = 0x0028_5d98;
 
 const MUSIC_PLAYER_FADE_OUT: u32 = 0x002b_3d48;
@@ -328,7 +324,7 @@ pub fn snd_bank_man_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                     break;
                 }
             }
-            gcall(c, EA_MEM_FREE, [free_ptr.wrapping_sub(BANK_ARRAY_COOKIE)])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, free_ptr.wrapping_sub(BANK_ARRAY_COOKIE))?;
         }
         crate::bankmonitor_13::call_bank_monitor_dtor(c, mon_ptr, 0)?;
         crate::ssxaudio_2::call_snd_load_queue_dtor(c, this, 0)?;
@@ -337,7 +333,7 @@ pub fn snd_bank_man_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             crate::streamsys::call_sound_manager_ref_dtor(c, sound, 0)?;
         }
         if delete_this != 0 {
-            gcall(c, OPERATOR_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })
@@ -801,7 +797,7 @@ pub fn ssxaudio_start_next_song(c: &mut Cpu, this: u32, quiet: u64) -> R<u32> {
 /// `cSSXAudio::RetrySwitchToNextSong`): retry the next song quietly and report whether it
 /// started.
 pub fn ssxaudio_next_song_timer_callback(c: &mut Cpu, this: u32) -> R<u32> {
-    let _ = gcall(c, SSX_AUDIO_START_NEXT_SONG, [this, 1])?;
+    let _ = call_ssxaudio_start_next_song(c, this, 1)?;
     let r = c.g[V0][0];
     Ok((r != 0) as u32)
 }
@@ -1091,6 +1087,42 @@ pub fn call_ssxaudio_start_music_trigger(
         let r =
             ssxaudio_start_music_trigger(c, x0, ssx3_ee_rt::cpu::sx(x1), ssx3_ee_rt::cpu::sx(x2));
         done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_StartNextSong called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssxaudio_start_next_song(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0028df18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssxaudio_start_next_song)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssxaudio_start_next_song(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_ret(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

@@ -51,7 +51,6 @@ const SSX_AUDIO_TRACK_SOUND: u32 = 0x0029_5628;
 const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const SSX_AUDIO_STOP_WIPEOUT_LOOP: u32 = 0x0029_6e20;
 const SSX_AUDIO_STOP_WIPEOUT_LOOP2: u32 = 0x0029_7438;
-const SSX_AUDIO_STOP_BOOST_SOUND: u32 = 0x0029_92d8;
 const SSX_AUDIO_FIND_RIDER: u32 = 0x0028_5d98;
 
 #[cfg(test)]
@@ -316,7 +315,7 @@ pub fn ssx_audio_system_on_rider_reset(c: &mut Cpu, self_: u32, rider: u64) -> R
     let _ = gcall(c, SSX_AUDIO_STOP_WIPEOUT_LOOP, [self_, rider_low])?;
     let _ = gcall(c, SSX_AUDIO_STOP_WIPEOUT_LOOP2, [self_, rider_low])?;
     if (read_audio(c, self_, |a| a.turbo_ref) as i64) > 0 {
-        let _ = gcall(c, SSX_AUDIO_STOP_BOOST_SOUND, [self_, rider_low])?;
+        let _ = crate::audio_update::call_stop_boost_sound(c, self_, rider_low)?;
     }
     let _ = gcall(c, SSX_AUDIO_FIND_RIDER, [self_, 0xffff_ffff])?;
     let found = c.g[V0][0];

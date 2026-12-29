@@ -46,8 +46,6 @@ const SSX_AUDIO_BINDINGS_OFF: u32 = 0x0029_bcf8;
 const SSX_AUDIO_BINDINGS_ON: u32 = 0x0029_b968;
 const SSX_AUDIO_UNDO_BINDINGS: u32 = 0x0029_c088;
 const OPERATOR_NEW: u32 = 0x0031_7e30;
-const MEM_MAN_FREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const BXFILE_SIZE: u32 = 0x0031_7f98;
 const FILE_LOADAT: u32 = 0x003e_1b68;
 const STRCPY: u32 = 0x0041_66f4;
@@ -460,19 +458,19 @@ pub fn snd_load_queue_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     let g = gp(c);
     wr32(c, g.wrapping_add(GP_ASYNC_SYS), 0);
     if p0 != 0 {
-        gcall(c, MEM_MAN_FREE, [p0])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, p0)?;
     }
     if p1 != 0 {
-        gcall(c, MEM_MAN_FREE, [p1])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, p1)?;
     }
     if p2 != 0 {
-        gcall(c, MEM_MAN_FREE, [p2])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, p2)?;
     }
     if p3 != 0 {
-        gcall(c, MEM_MAN_FREE, [p3])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, p3)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -832,6 +830,42 @@ pub fn call_sndloadqueue_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_bas
         let ra = c.g[RA][0];
         let r = sndloadqueue_ctor(c, ssx3_ee_rt::cpu::sx(x0));
         done_v0_64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_SetMixPreset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_mix_preset(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002883b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_set_mix_preset)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_set_mix_preset(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

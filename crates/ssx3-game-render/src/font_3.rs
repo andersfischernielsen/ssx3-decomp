@@ -28,7 +28,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const SPR_STREAM_SET_MODE: u32 = 0x0038_f300;
-const RENDERER_BUILD_SINE_TABLE: u32 = 0x0039_2df0;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -393,7 +392,7 @@ fn renderer_construct_statics(c: &mut Cpu) -> R<()> {
         [RENDERER_SPR_STREAM, RENDERER_SPR_STREAM_MODE],
     )?;
     wr32(c, gp.wrapping_add(RENDERER_GP_STREAM_WORD), 0);
-    gcall(c, RENDERER_BUILD_SINE_TABLE, [RENDERER_SINE_TABLE])?;
+    crate::font::call_renderer_build_sine_table(c, RENDERER_SINE_TABLE)?;
 
     renderer_write_vec4s(c, RENDERER_VEC4S_C, &RENDERER_VEC4S_C_INIT);
     Ok(())

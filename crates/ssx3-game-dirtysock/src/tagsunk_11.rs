@@ -239,7 +239,7 @@ pub fn lobby_man_list_clear(c: &mut Cpu, this: u32) -> R<u32> {
         let mut node = first;
         loop {
             let next = rd32(c, node);
-            gcall(c, BUILTIN_DELETE, [node])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
             let current_head = rd32(c, this.wrapping_add(LOBBY_LIST_HEAD));
             tail_head = current_head;
             if next == current_head {

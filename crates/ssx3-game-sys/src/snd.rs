@@ -49,8 +49,6 @@ const NO_ARGS: [u32; 0] = [];
 // --- Guest functions still called by address. ------------------------------------------------
 
 const TICK_STUB: u32 = 0x003c_2438;
-const APPLY_VOLUME: u32 = 0x003c_2a50;
-const APPLY_SEND: u32 = 0x003c_27e0;
 const CHANNEL_RELEASE: u32 = 0x003b_a550;
 const PAN_FIX_QUADRANT: u32 = 0x003c_3780;
 const GET_PAN_GAINS: u32 = 0x003b_c4c0;
@@ -662,10 +660,10 @@ pub fn set_volume(c: &mut Cpu, handle: u32, volume: u32) -> R<u32> {
             wr32(c, ch + CH_SWEEP, volume);
             crate::snd_handles::call_channel_calc_volume(c, index)?;
             let now = rd32(c, cursor);
-            gcall(c, APPLY_VOLUME, [now])?;
+            call_channel_apply_volume(c, now)?;
             if rds16(c, ch + CH_SEND) > 0 {
                 let send_channel = rds16(c, ch + CH_VOICES) as u32;
-                gcall(c, APPLY_SEND, [send_channel, 0])?;
+                call_channel_apply_send(c, send_channel, 0)?;
             }
             if crate::snd_handles::call_next_handle_channel(c, first, cursor)? == 0 {
                 return Ok(first);
@@ -887,7 +885,7 @@ pub fn channel_apply_pan(c: &mut Cpu, index: u32) -> R<()> {
             let voice = rds16(c, ch + CH_VOICES + 10);
             wr32(c, gain_block(voice).wrapping_add(4), 0);
         }
-        gcall(c, APPLY_VOLUME, [index])?;
+        call_channel_apply_volume(c, index)?;
         return Ok(());
     }
     if rd8(c, ch + CH_VOICE_COUNT) == 1 {
@@ -895,7 +893,7 @@ pub fn channel_apply_pan(c: &mut Cpu, index: u32) -> R<()> {
     } else {
         pan_voices(c, ch, speakers)?;
     }
-    gcall(c, APPLY_VOLUME, [index])?;
+    call_channel_apply_volume(c, index)?;
     Ok(())
 }
 
@@ -1076,7 +1074,7 @@ fn tick_channel(c: &mut Cpu, index: u32) -> R<()> {
     if (rd32(c, ch) as i32) < 0 {
         return Ok(());
     }
-    gcall(c, APPLY_VOLUME, [index])?;
+    call_channel_apply_volume(c, index)?;
     Ok(())
 }
 
@@ -2022,7 +2020,7 @@ pub fn channel_apply_fx_enable(c: &mut Cpu, index: u32) -> R<()> {
         spu_effect_mask(c, ch, CH_FX_ENABLE, false, MASK_FX);
         return Ok(());
     }
-    gcall(c, APPLY_VOLUME, [index])?;
+    call_channel_apply_volume(c, index)?;
     Ok(())
 }
 
@@ -2208,14 +2206,14 @@ pub fn channel_start_voices(
         call_channel_apply_pitch(c, channel)?;
         call_channel_apply_pan(c, channel)?;
         call_channel_apply_fx_enable(c, channel)?;
-        gcall(c, APPLY_SEND, [channel, 0])?;
+        call_channel_apply_send(c, channel, 0)?;
         start_spu_voices(c, desc, ch);
         return Ok(());
     }
     if flags & F_IOP != 0 {
         call_channel_apply_pitch(c, channel)?;
         call_channel_apply_pan(c, channel)?;
-        gcall(c, APPLY_SEND, [channel, 0])?;
+        call_channel_apply_send(c, channel, 0)?;
         start_iop_voices(c, desc, ch);
         return Ok(());
     }
@@ -2272,7 +2270,7 @@ pub fn channel_start_voices(
     let v = first(c);
     call_channel_apply_pan(c, v)?;
     let v = first(c);
-    gcall(c, APPLY_SEND, [v, 0])?;
+    call_channel_apply_send(c, v, 0)?;
     let v = first(c);
     call_channel_apply_time_stretch(c, v, stretch)?;
     let v = first(c);
@@ -2927,7 +2925,7 @@ pub fn channel_start_stream_voices(
     let v = first(c);
     call_channel_apply_pan(c, v)?;
     let v = first(c);
-    gcall(c, APPLY_SEND, [v, 0])?;
+    call_channel_apply_send(c, v, 0)?;
     let v = first(c);
     call_channel_apply_time_stretch(c, v, stretch)?;
     let v = first(c);
@@ -4167,10 +4165,8 @@ fn a_bank_add(c: &mut Cpu) {
 /// Callees, fields and data of the functions below (list `n5-snd-4`).
 mod k4 {
     // Callees still register-level (or typed in this unit and called by address).
-    pub const CALC_PAN_GAINS: u32 = 0x003b_c000;
     pub const EE_FX_DISABLE: u32 = 0x003c_c848;
     pub const SIF_DMA_UPLOAD: u32 = 0x003c_4788;
-    pub const SIF_DMA_START_NEXT: u32 = 0x003c_4450;
     /// libkernel / libsif stubs: `FlushCache`, `iFlushCache`, `sceSifDmaStat`, `isceSifDmaStat`,
     /// `sceSifSetDma`, `isceSifSetDma`.
     pub const FLUSH_CACHE: u32 = 0x0042_4020;
@@ -4375,7 +4371,7 @@ pub fn set_master_volume(c: &mut Cpu, volume: u32) -> R<()> {
             let chan = rd32(c, STATE + ST_CHANNELS).wrapping_add(i.wrapping_mul(CH_SIZE));
             if rds8(c, chan + CH_ALLOCATED) == 1 && (rd32(c, chan + k::CH_HANDLE) as i32) >= 0 {
                 crate::snd_handles::call_channel_calc_volume(c, i)?;
-                gcall(c, APPLY_VOLUME, [i])?;
+                call_channel_apply_volume(c, i)?;
             }
             i += 1;
             if i as i32 >= rds16(c, STATE + ST_CHANNEL_COUNT) {
@@ -4409,7 +4405,7 @@ fn pan_pair(
     pos: u32,
     chans: (u32, u32),
 ) -> R<()> {
-    gcall(c, k4::CALC_PAN_GAINS, [out, angles.0, angles.1, pos])?;
+    crate::snd_chan::call_calc_pan_gains(c, out, angles.0, angles.1, pos)?;
     let byte = pan_byte(rdf(c, out));
     let row = rd32(c, PAN_TABLES.wrapping_add(chans.0 << 2));
     wr8(c, row.wrapping_add(step), byte);
@@ -4906,7 +4902,7 @@ pub fn sif_dma_kick(c: &mut Cpu, nested: u32) -> R<()> {
         }
     }
     if rd8(c, SYNC + k4::Y_BUSY) == 0 && (rd8(c, SYNC + k4::Y_QUEUED) as u8 as i8) > 0 {
-        gcall(c, k4::SIF_DMA_START_NEXT, [nested])?;
+        crate::snd_fx::call_sif_dma_start_next(c, nested)?;
     }
     if nested == 0 {
         c.ei();
@@ -4928,7 +4924,7 @@ pub fn sif_dma_poll(c: &mut Cpu, key: u32) -> R<u32> {
             let started = rd32(c, SYNC + k4::Y_STARTED);
             let tick = rd32(c, STATE + ST_TICKS);
             if started.wrapping_add(0x1f4) < tick {
-                gcall(c, k4::SIF_DMA_START_NEXT, [0u32])?;
+                crate::snd_fx::call_sif_dma_start_next(c, 0u32)?;
             }
             return Ok(0);
         }
@@ -6485,6 +6481,106 @@ pub fn call_parse_next_tag(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::
         let ra = c.g[RA][0];
         let r = parse_next_tag(c, x0);
         done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_Play called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_play(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003b6820;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_play)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = play(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_ChannelApplySend called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_channel_apply_send(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c27e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_channel_apply_send)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = channel_apply_send(c, x0, x1);
+        done(c, ra, r.map(|_| 0));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_ChannelApplyVolume called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_channel_apply_volume(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c2a50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_channel_apply_volume)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = channel_apply_volume(c, x0);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

@@ -42,7 +42,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE: u32 = 0x0029_b960;
-const WORLD_TRIGGER_INSTANCE_STOP: u32 = 0x002b_5758;
 const WORLD_TRIGGER_INSTANCE_UPDATE: u32 = 0x002b_4c38;
 const WORLD_SOUND_COMPUTE_FALLOFF: u32 = 0x002b_82b8;
 const MATH_ASIN: u32 = 0x0031_c128;
@@ -663,7 +662,10 @@ pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
             let list = c.read_object::<WorldTriggerManager, _>(self_, |m| m.instances);
             let inst = list.wrapping_add(off);
             c.object::<WorldTriggerInstance>(inst).in_use = 0;
-            gcall(c, WORLD_TRIGGER_INSTANCE_STOP, [list.wrapping_add(off)])?;
+            crate::worldtriggermanager_4::call_world_trigger_instance_stop(
+                c,
+                list.wrapping_add(off),
+            )?;
         }
         let list = c.read_object::<WorldTriggerManager, _>(self_, |m| m.instances);
         let inst = list.wrapping_add(off);

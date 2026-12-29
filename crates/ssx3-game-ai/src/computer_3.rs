@@ -57,14 +57,6 @@ const SET_TIMED_EVENT: u32 = 0x0010_e028;
 const ADD_BOOST: u32 = 0x0010_e098;
 /// `float RiderMetrix_RecordBestJump(metrix, float height in f12)` (0x119448): answers in `f0`.
 const RECORD_BEST_JUMP: u32 = 0x0011_9448;
-/// `RiderMetrix_OnSplitMarker(metrix, marker)` (0x1194c0).
-const METRIX_ON_SPLIT_MARKER: u32 = 0x0011_94c0;
-/// `float RiderMetrix_AwardBonusPoints(metrix)` (0x119608): answers in `f0`.
-const METRIX_AWARD_BONUS_POINTS: u32 = 0x0011_9608;
-/// `RiderMetrix_OnMissionCompleted(metrix, result)` (0x11a110).
-const METRIX_ON_MISSION_COMPLETED: u32 = 0x0011_a110;
-/// `RiderMetrix_AwardPoints(metrix, kind)` (0x119ef8).
-const METRIX_AWARD_POINTS: u32 = 0x0011_9ef8;
 /// `AI_ResetRiderRelations(ai)` (0x10f3b8).
 #[cfg(test)]
 const AI_RESET_RIDER_RELATIONS: u32 = 0x0010_f3b8;
@@ -209,7 +201,7 @@ pub fn rider_on_split_marker(c: &mut Cpu, this: u32, marker: u32) -> R<()> {
     if c.lb(METRICS_MODE) as i8 == 1 {
         let metrix = read_rider(c, this, |x| x.metrix);
         let id = rd32(c, marker);
-        gcall(c, METRIX_ON_SPLIT_MARKER, [metrix, id])?;
+        crate::ridermetrix_3::call_on_split_marker(c, metrix, id)?;
     }
     Ok(())
 }
@@ -316,7 +308,7 @@ pub fn rider_v15(c: &mut Cpu, this: u32, height: FpuF32) -> R<()> {
 /// `a1` is the caller's, passed on untouched to `AwardBonusPoints`, which reads it.
 pub fn rider_award_bonus_boost(c: &mut Cpu, this: u32, a1: u32) -> R<()> {
     let metrix = read_rider(c, this, |x| x.metrix);
-    gcall(c, METRIX_AWARD_BONUS_POINTS, [metrix, a1])?;
+    crate::ridermetrix_6::call_award_bonus_points(c, metrix, a1)?;
     c.f[12] = c.f[0];
     gcall(c, ADD_BOOST, [this, 0x10])?;
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
@@ -332,7 +324,7 @@ pub fn rider_award_bonus_boost(c: &mut Cpu, this: u32, a1: u32) -> R<()> {
 /// the character slot and `what`.
 pub fn rider_on_mission_completed(c: &mut Cpu, this: u32, what: u32, result: u32) -> R<()> {
     let metrix = read_rider(c, this, |x| x.metrix);
-    gcall(c, METRIX_ON_MISSION_COMPLETED, [metrix, result])?;
+    crate::ridermetrix_3::call_on_mission_completed(c, metrix, result)?;
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 0xd])?;
     let id = read_rider(c, this, |x| x.ai_index as u32);
@@ -345,7 +337,7 @@ pub fn rider_on_mission_completed(c: &mut Cpu, this: u32, what: u32, result: u32
 /// `a2` is the caller's, passed on untouched to `AwardPoints`, which reads it.
 pub fn rider_on_item_collected(c: &mut Cpu, this: u32, item: u32, a2: u32) -> R<()> {
     let metrix = read_rider(c, this, |x| x.metrix);
-    gcall(c, METRIX_AWARD_POINTS, [metrix, 3, a2])?;
+    crate::ridermetrix_7::call_award_points(c, metrix, 3, a2, 0)?;
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 0xd])?;
     let id = read_rider(c, this, |x| x.ai_index as u32);

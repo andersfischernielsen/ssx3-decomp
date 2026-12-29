@@ -30,7 +30,7 @@
 //! Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -43,8 +43,6 @@ use ssx3_game_base::scratch;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const CROWD_AUDIO_INSTANCE_STOP_SOUND: u32 = 0x002a_6848;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -610,7 +608,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
         }
         let state_after = crowd_read(c, voice, |i| i.state);
         if state_after == 1 && s0_full != 3 {
-            gcall(c, CROWD_AUDIO_INSTANCE_STOP_SOUND, [voice])?;
+            crate::soundsys_7::call_crowd_audio_instance_stop_sound(c, voice)?;
             let sys = sys_ptr(c);
             let list = s0_low
                 .wrapping_mul(0x54)
@@ -684,7 +682,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
         };
         c.object::<BankMonitorInstance>(inst_ptr).volume = vol;
     } else {
-        gcall(c, CROWD_AUDIO_INSTANCE_STOP_SOUND, [voice])?;
+        crate::soundsys_7::call_crowd_audio_instance_stop_sound(c, voice)?;
         crowd(c, voice).reaction = 0;
     }
     finish_update(c, voice, best, mean)

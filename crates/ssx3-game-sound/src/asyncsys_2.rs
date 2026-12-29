@@ -30,7 +30,7 @@ const LOAD_QUEUE_FINISH_CURRENT: u32 = 0x0028_9df0;
 const LOAD_QUEUE_START_NEXT: u32 = 0x0028_a298;
 use crate::abi::{arg, arg64};
 use crate::asyncsys::{Ring, async_busy, peek_queue, ring_set_head, ring_set_tail, ring_state};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -137,6 +137,7 @@ const MEM_FREE: u32 = 0x0025_23a8;
 /// `EATimer_Delay(ticks)` and `EA_MemFree(ptr)`.
 #[cfg(test)]
 const TIMER_DELAY: u32 = 0x003e_4fb0;
+#[cfg(test)]
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -503,7 +504,7 @@ pub fn snd_load_queue_flush(c: &mut Cpu, this: u32) -> R<()> {
     }
     let buffer = read_audio_base(c, this, ASYNC_SYS, |a| a.async_buffer);
     if buffer != 0 {
-        gcall(c, EA_MEM_FREE, [buffer])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buffer)?;
         with_audio_base(c, this, ASYNC_SYS, |a| {
             a.async_buffer_size = 0;
             a.async_buffer = 0;

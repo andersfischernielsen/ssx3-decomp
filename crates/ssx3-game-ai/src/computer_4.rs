@@ -51,8 +51,6 @@ const NO_ARGS: [u32; 0] = [];
 
 /// `Rider_UpdateDistToFinish(rider, a1, along_out, closest)` (0x112fb0).
 const UPDATE_DIST_TO_FINISH: u32 = 0x0011_2fb0;
-/// `Rider_SelectRacePath(rider, forced)` (0x1127f0).
-const SELECT_RACE_PATH: u32 = 0x0011_27f0;
 /// `Rider_HandleRacePathEvent(rider, entry, found, 1)` (0x10e5d8).
 const HANDLE_RACE_PATH_EVENT: u32 = 0x0010_e5d8;
 /// `Rider_SaveAIPathLookAhead(rider)` (0x1125a8).
@@ -416,7 +414,7 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
         let along = rdf(c, p_along);
         let mut selected = false;
         if fc(500.0).lt(along) && reselect_due(c) {
-            gcall(c, SELECT_RACE_PATH, [rider, 0])?;
+            crate::computer_5::call_rider_select_race_path(c, rider, 0)?;
             selected = true;
         }
         if !selected {
@@ -427,7 +425,7 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
             let other = rdf(c, p_other);
             let left = length - fc(200.0);
             if left.lt(other) {
-                gcall(c, SELECT_RACE_PATH, [rider, 1])?;
+                crate::computer_5::call_rider_select_race_path(c, rider, 1)?;
             } else {
                 // The path's event test (virtual slot 2): distance now and its estimate.
                 let (path, prev, dist) = read_rider(c, rider, |x| {
@@ -437,7 +435,7 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
                 c.f[13] = FpuF32::from_f32(dist).0;
                 let event = path_vcall(c, path, SLOT_EVENT, &[])?;
                 if event != 0 {
-                    gcall(c, SELECT_RACE_PATH, [rider, 0])?;
+                    crate::computer_5::call_rider_select_race_path(c, rider, 0)?;
                 }
             }
         }

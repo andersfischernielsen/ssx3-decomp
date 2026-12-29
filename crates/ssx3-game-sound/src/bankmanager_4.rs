@@ -45,7 +45,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const AUDIO_REPLAY_MODE: u32 = 0x0028_8ae0;
-const AUDIO_MENU_SOUND: u32 = 0x0029_4f78;
 const AUDIO_GET_FOCUS_RIDER: u32 = 0x0028_5d98;
 const AUDIO_IS_PEAK_CHALLENGE_EVENT: u32 = 0x002a_42c8;
 const AUDIO_IS_PEAK_TIME_EVENT: u32 = 0x002a_4318;
@@ -431,7 +430,7 @@ pub fn ssx_audio_system_on_event_select_enter(c: &mut Cpu, sys: u32) -> R<()> {
         ssx3_game_fe::menu_audio_control_support::call_pause_sfx_adapter(c, sys)?;
         wr_audio(c, sys, |a| &mut a.paused_sfx_for_map_screen, 1);
     }
-    gcall(c, AUDIO_MENU_SOUND, [sys, 9])?;
+    crate::soundsys_26::call_ssx_audio_system_play_fe_sound(c, sys, 9)?;
     let monitor = sys.wrapping_add(AUDIO_MUSIC_SYS);
     if rd_audio(c, sys, |a| a.radio_mode_id) != RADIO_MODE_MOUNTAIN {
         c.f[12] = 0x3f80_0000;

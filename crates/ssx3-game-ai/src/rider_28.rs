@@ -93,6 +93,7 @@ const METRIX_FINISH_RACE: u32 = 0x0011_93e0;
 const MODE_MAN_RACE_FINISH: u32 = 0x0023_8358;
 /// `void cChaseCameraController_switchCamera_EndRace(void* self)`
 /// (`ChaseCamController_StartPostRaceCamera`).
+#[cfg(test)]
 const CHASE_CAMERA_END_RACE: u32 = 0x0016_2258;
 /// `cSSXAudio* cAudioInterface_bxAudio()` (`SSXAudioSystem_GetInstance`).
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -118,6 +119,7 @@ const PATH_GET_START_POINT: u32 = 0x0026_b5e0;
 const WORLD_LINE_CTOR: u32 = 0x0032_e100;
 /// `float cBXNash_terrainIntersect1(void* nash, cWorldLine* ray, tIntersectInfo* out, int a3)`
 /// (`Nash_FindClosestContact`; the result in `f0`).
+#[cfg(test)]
 const NASH_TERRAIN_INTERSECT: u32 = 0x0033_6850;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
@@ -367,7 +369,7 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
         let list = c.read_object::<GameModule, _>(stage, |g| g.view_man);
         let entry = view_camera(c, list, view);
         let base = c.read_object::<GameCamera, _>(entry, |g| g.chase_controller);
-        gcall(c, CHASE_CAMERA_END_RACE, [base])?;
+        ssx3_game_camera::camera::call_chase_cam_start_post_race_camera(c, base)?;
     }
 
     let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
@@ -654,7 +656,9 @@ pub fn rider_get_event_switch_start_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32>
         let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
         let nash = c.read_object::<GameModule, _>(stage, |g| g.nash);
-        gcall(c, NASH_TERRAIN_INTERSECT, [nash, ray_at, hit_at, 0])?;
+        ssx3_game_intersect::worldsphtree_10::call_nash_find_closest_contact(
+            c, nash, ray_at, hit_at, 0,
+        )?;
         Ok(FpuF32::ZERO.le(FpuF32(c.f[0])).then(|| rdq(c, hit_at)))
     })?;
     if let Some(at) = hit {

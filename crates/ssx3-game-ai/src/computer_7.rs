@@ -79,8 +79,6 @@ const IS_TRICK_SCORE_ABOVE: u32 = 0x0014_9778;
 const ADD_BOOST: u32 = 0x0010_e098;
 /// `SSXAudioSystem_PlayLandingSound(audio, rider, f12 = boost)` (0x2948d0).
 const PLAY_LANDING_SOUND: u32 = 0x0029_48d0;
-/// `float RiderMetrix_OnWipeout(metrix, kind)` (0x119b08): the boost, in `f0`.
-const METRIX_ON_WIPEOUT: u32 = 0x0011_9b08;
 /// `SSXAudioSystem_PlayWipeoutImpact(audio, rider)` (0x296310).
 const PLAY_WIPEOUT_IMPACT: u32 = 0x0029_6310;
 /// `SSXAudioSystem_PlayRiderGrunt(audio, rider, 0, 0)` (0x29f660).
@@ -527,7 +525,7 @@ pub fn rider_start_wipeout(
         c.f[12] = (speed * FpuF32::from_f32(5.0)).0;
         gvcall(c, rider, R_IFACE, SLOT_SPEED, &[])?;
         let metrix = read_rider(c, rider, |r| r.metrix);
-        gcall(c, METRIX_ON_WIPEOUT, [metrix, kind])?;
+        crate::ridermetrix_5::call_on_wipeout(c, metrix, kind)?;
         let boost = FpuF32(c.f[0]);
         c.f[12] = boost.0;
         gcall(c, ADD_BOOST, [rider, 1])?;

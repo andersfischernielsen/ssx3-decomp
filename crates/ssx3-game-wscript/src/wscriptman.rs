@@ -675,6 +675,7 @@ const PROCESS_JUMP_TO_TASK: u32 = 0x0030_7ec0;
 #[cfg(test)]
 const PROCESS_GOTO_TASK: u32 = 0x0030_7f58;
 /// `__builtin_delete(ptr)`.
+#[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 /// A list node: the next pointer, the id (`FindById`) and the section key (`DeleteBySection`).
@@ -777,7 +778,7 @@ pub fn w_script_process_list_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         node = next;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -1451,7 +1452,7 @@ pub fn wscript_man_event_queue_push(c: &mut Cpu, this: u32, a: u32, b: u32, d: u
 pub fn wscript_man_sub_obj_dtor_d420(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + SUB_OBJ_VTABLE_FIELD, SUB_OBJ_VTABLE);
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -1707,6 +1708,7 @@ const SECTION_SHUTDOWN_FUNCS: u32 = 0x003a_6bd8;
 #[cfg(test)]
 const SECTION_SHUTDOWN_COUNT: u32 = 0x003a_6ba8;
 /// `EA_MemFree(p)`.
+#[cfg(test)]
 const MEM_FREE: u32 = 0x0031_7e98;
 /// `StrHash(name)`.
 const STR_HASH: u32 = 0x0031_7670;
@@ -2261,7 +2263,7 @@ pub fn rider_model_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     const MSG: &str = "RiderModel_dtor: parts or refs array missing or entry past its block";
     let free = |c: &mut Cpu, p: u32| -> R<()> {
         if p != 0 {
-            gcall(c, MEM_FREE, [p])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, p)?;
         }
         Ok(())
     };
@@ -2350,7 +2352,7 @@ pub fn rider_model_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     // The destructor ends the model's typed life.
     c.release_object(this);
     if flags != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -5577,6 +5579,48 @@ pub fn call_dead_node_ctor(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         let r = dead_node_ctor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// WScriptMan_CreateMission called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_wscript_man_create_mission(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+    x4: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00309568;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_wscript_man_create_mission)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3, x4]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            x0 as u64, x1 as u64, x2 as u64, x3 as u64, x4 as u64, 0, 0, 0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::T0][0] = ssx3_ee_rt::cpu::sx(x4);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = wscript_man_create_mission(c, x0, x1, x2, x3, x4);
         done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;

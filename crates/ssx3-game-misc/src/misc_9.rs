@@ -34,18 +34,12 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `void Rider_DeflectAlongWall(Rider*, WallHit*)`.
-const DEFLECT_ALONG_WALL: u32 = 0x0010_65b0;
 /// `void Rider_BuildWorldMatrix(Rider*)`.
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `void Rider_BankTrickBoost(Rider*, int, int, int, WallHit*, float)` (the hit is in `t0`).
 const BANK_TRICK_BOOST: u32 = 0x0010_e910;
-/// `void RiderMetrix_InterruptTrick(RiderMetrix*, bool switched, int arg)`.
-const INTERRUPT_TRICK: u32 = 0x0011_9e38;
 /// `void AirPredictor_Prime(AirPredictor*, sVec4* pos, sVec4* vel, float arg)`.
 const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
-/// `void Rider_HandleImpact(Rider*, void* info, int material)`.
-const HANDLE_IMPACT: u32 = 0x0010_5d98;
 /// `void AnimController_PlayAnim(AnimController*, int id, int layer, float speed)`.
 const ANIM_PLAY: u32 = 0x0031_28e8;
 
@@ -251,7 +245,7 @@ fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32
             (r.is_goofy_stance as u32, r.is_riding_fakie as u32, r.metrix)
         });
         let switched = ((stance ^ natural) != 0) as u32;
-        gcall(c, INTERRUPT_TRICK, [metrix, switched, 0])?;
+        ssx3_game_ai::ridermetrix_4::call_interrupt_trick(c, metrix, switched, 0)?;
         ssx3_game_ai::rider_main_state::call_rider_set_sub_state(c, rider, SUB_STATE_BAIL)?;
         ssx3_game_ai::rider_main_state::call_rider_set_sub_state(c, rider, SUB_STATE_5)?;
         let anim_id = read_rider(c, rider, |r| r.rider_anim);
@@ -344,7 +338,7 @@ pub fn rider_bounce_off_wall(
         bounce = vn + clamped;
         let state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
         if state == MAIN_STATE_GROUND {
-            gcall(c, DEFLECT_ALONG_WALL, [rider, hit])?;
+            ssx3_game_ai::rider_motion::call_deflect_along_wall(c, rider, hit)?;
         }
         gcall(c, BUILD_WORLD_MATRIX, [rider])?;
     } else {
@@ -422,7 +416,7 @@ pub fn rider_bounce_off_wall(
         let vel = vadd(rider_velocity(c, rider), vscale(normal, bounce));
         with_rider(c, rider, |r| r.velocity = floats(vel));
         let material = rd32(c, hit.wrapping_add(HIT_MATERIAL));
-        gcall(c, HANDLE_IMPACT, [rider, info, material])?;
+        crate::misc_10::call_rider_handle_impact(c, rider, info, material)?;
     }
     Ok(())
 }

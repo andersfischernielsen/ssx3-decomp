@@ -447,7 +447,7 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let app = rd32(c, gp.wrapping_sub(GP_APP));
     let game = rd32(c, app + APP_GAME);
     let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
-    gcall(c, FIND_CLOSEST, [nash, query, hit, 0])?;
+    ssx3_game_intersect::worldsphtree_10::call_nash_find_closest_contact(c, nash, query, hit, 0)?;
     let depth = FpuF32(c.f[0]);
     if depth.lt(FpuF32::ZERO) {
         ssx3_game_intersect::riderspheretree_3::call_coll_hull_dtor(c, query, 2)?;

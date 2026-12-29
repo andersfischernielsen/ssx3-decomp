@@ -52,10 +52,8 @@ const BX_RAND: u32 = 0x0031_77f0;
 const GAME_VIEW_MAN_CTOR: u32 = 0x0022_e3b8;
 const CAMERA_SWITCH_CHASE_TARGET: u32 = 0x0015_edc8;
 const FILE_LOAD: u32 = 0x003e_18c8;
-const MEM_FREE: u32 = 0x0031_7e98;
 const UI_ENGINE_LOAD_FILE: u32 = 0x0039_7c40;
 const UI_STATE_STACK_PUSH_EXPLICIT: u32 = 0x0039_f238;
-const GAME_IS_PRELOADED_STATE_READY: u32 = 0x0023_12d8;
 const AI_VFX_MAN_CONSTRUCT: u32 = 0x002f_0390;
 const VFX_MAN_CONSTRUCT: u32 = 0x002f_0510;
 const STATS_MAN_CONSTRUCT: u32 = 0x002d_2100;
@@ -495,7 +493,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     c.object::<GameModule>(this).box_texture_id = tex as i32;
     c.sw(menu.wrapping_add(MENU_BOX_TEXTURE), tex as u64);
     if file != 0 {
-        gcall(c, MEM_FREE, [file])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, file)?;
     }
     progress_set(c, gp, 0x42ba_0000)?; // 93
 
@@ -591,7 +589,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
             cx.sleep(1).await;
             let ready = {
                 let c = cx.cpu();
-                gcall(c, GAME_IS_PRELOADED_STATE_READY, [this])? != 0
+                crate::module_requests::call_is_overlay_state_done(c, this)? != 0
             };
             if ready {
                 break;

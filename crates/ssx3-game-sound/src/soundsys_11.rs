@@ -53,7 +53,6 @@ const FIND_RIDER: u32 = 0x0028_5d98;
 const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const GET_CHANNEL_GAIN: u32 = 0x0028_7968;
 const PLAY_PUSHED: u32 = 0x0029_06b8;
-const TRACK_SOUND: u32 = 0x0029_5628;
 const SET_RADIUS_VANISH: u32 = 0x002a_9988;
 const IS_CLOSER_SECOND_VIEW: u32 = 0x0028_8940;
 const MEMSET: u32 = 0x0041_6210;
@@ -315,7 +314,7 @@ pub fn ssx_audio_system_on_race_position_change(
         let monitor = vbase(c, snd_root);
         let time = bm(c, monitor, |a| a.monitor_counter as u32);
         let deadline = time.wrapping_add(0xc8);
-        gcall(c, TRACK_SOUND, [sys, 1, handle, deadline, 0, 0])?;
+        crate::soundsys_10::call_ssx_audio_system_track_sound(c, sys, 1, handle, deadline, 0, 0)?;
     }
 
     if ahead {
@@ -461,7 +460,7 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
     let mon = vbase(c, snd_root);
     let time = bm(c, mon, |a| a.monitor_counter as u32);
     let deadline = time.wrapping_add(0x32);
-    gcall(c, TRACK_SOUND, [sys, obj, handle, deadline, 0, 0])?;
+    crate::soundsys_10::call_ssx_audio_system_track_sound(c, sys, obj, handle, deadline, 0, 0)?;
     Ok(())
 }
 

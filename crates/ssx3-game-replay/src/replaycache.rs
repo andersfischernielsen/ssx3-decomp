@@ -83,6 +83,7 @@ const REPLAY_FIND_SNAPSHOT: u32 = 0x0026_e448;
 #[cfg(test)]
 const RUN_LIST_SEEK: u32 = 0x0026_d4d8;
 /// `Replay_FreeSnapshot(replay, node)`.
+#[cfg(test)]
 const REPLAY_FREE_SNAPSHOT: u32 = 0x0027_0238;
 /// `Replay_RequestInstantReplay(replay)`.
 #[cfg(test)]
@@ -382,7 +383,7 @@ pub fn replay_prune_snapshots(c: &mut Cpu, replay: u32) -> R<()> {
             )
         });
         if !kept {
-            gcall(c, REPLAY_FREE_SNAPSHOT, [replay, node])?;
+            crate::snapshot_control::call_free_snapshot(c, replay, node)?;
         }
         node = next;
     }
@@ -615,6 +616,7 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `__builtin_delete(ptr)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `EA_MemFree(ptr)`.
+#[cfg(test)]
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `EA_MemSet(dst, value, size)`.
 #[cfg(test)]
@@ -812,10 +814,10 @@ pub fn replay_alloc_save_buffers(c: &mut Cpu, this: u32) -> R<()> {
 /// buffer when there is one, and clear both pointers.
 pub fn replay_free_save_buffers(c: &mut Cpu, this: u32) -> R<()> {
     let block = read_replay(c, this, |r| r.write_block);
-    gcall(c, BUILTIN_DELETE, [block])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, block)?;
     let header = read_replay(c, this, |r| r.write_tmp);
     if header != 0 {
-        gcall(c, EA_MEM_FREE, [header])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, header)?;
     }
     with_replay(c, this, |r| {
         r.write_tmp = 0;
@@ -1028,7 +1030,7 @@ pub fn replay_save_write_footer(c: &mut Cpu, this: u32) -> R<()> {
 fn stream_deleting_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     wr32(c, this, STREAM_VTABLE);
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)
     } else {
         Ok(STREAM_VTABLE)
     }

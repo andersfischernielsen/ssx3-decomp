@@ -125,7 +125,7 @@ pub fn active_camera_trigger_list_clear(c: &mut Cpu, list: u32) -> R<()> {
     let mut node = head;
     loop {
         let next = rd32(c, node.wrapping_add(NODE_NEXT));
-        gcall(c, BUILTIN_DELETE, [node])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
         if next == 0 {
             wr32(c, list.wrapping_add(LIST_HEAD), 0);
             break;
@@ -242,7 +242,7 @@ pub fn active_camera_trigger_list_remove(c: &mut Cpu, list: u32, target: u64) ->
         if sx(node) == target {
             let next = rd32(c, node.wrapping_add(NODE_NEXT));
             wr32(c, prev.wrapping_add(NODE_NEXT), next);
-            gcall(c, BUILTIN_DELETE, [node])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
             let result = rd32(c, prev.wrapping_add(NODE_NEXT));
             return Ok(result);
         }

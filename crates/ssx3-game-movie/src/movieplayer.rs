@@ -1282,6 +1282,7 @@ const BE_SYSTEM_SAVE_SIZE: u32 = 0x0015_2948;
 #[cfg(test)]
 const READ_CARD_STATUS: u32 = 0x0024_1b20;
 /// `operator delete(p)`, `EA_MemAllocNamed(size, name, 0, 0)`, `MCManager_ctor(p)`.
+#[cfg(test)]
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 #[cfg(test)]
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
@@ -1495,7 +1496,7 @@ pub fn mc_manager_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + mgr::NOTIFIER, NOTIFIER_DTOR_TABLE);
     wr32(c, SAVE_ACTIVE, 0);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -1578,7 +1579,7 @@ pub fn occlusion_man_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// `void OcclusionMan_dtor(this, flags)` (0x242518): free the object when flag 1 is set.
 pub fn occlusion_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

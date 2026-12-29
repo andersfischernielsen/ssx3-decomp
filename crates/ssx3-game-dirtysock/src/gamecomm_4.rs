@@ -34,7 +34,6 @@ type R<T> = Result<T, Unwound>;
 
 const BUDDYMAN_CREATE: u32 = 0x0026_0f80;
 const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
-const C_GAME_COMM_SET_STATE: u32 = 0x0025_7038;
 const C_GAME_COMM_SEND_PACKET: u32 = 0x0025_7e98;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_COPY_PROFILE: u32 = 0x0014_e9c0;
@@ -204,7 +203,7 @@ pub fn c_game_comm_on_race_end(c: &mut Cpu, this: u32) -> R<()> {
     let down = !((state as i32 as i64) < 15);
     wr32(c, this.wrapping_add(C_SYNC_INPUT), 0);
     if !down {
-        gcall(c, C_GAME_COMM_SET_STATE, [this, 0xf])?;
+        crate::gamecomm::call_c_game_comm_set_state(c, this, 0xf)?;
     }
     let end_b = if rd32(c, this.wrapping_add(C_LOCAL_END_TIME)) != 0 {
         rd32(c, this.wrapping_add(C_REMOTE_END_TIME))

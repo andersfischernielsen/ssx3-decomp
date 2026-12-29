@@ -26,9 +26,6 @@ const UPDATE_FOR_RIDER: u32 = 0x0016_d320;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `CameraTrigger_ApplyAction(action, cam)`.
-const APPLY_ACTION: u32 = 0x0016_e1d8;
-
 // --- Guest data. -------------------------------------------------------------------------------
 
 /// `gp` as the game runs; `SSXApp` is the pointer at `gp - 0x848`.
@@ -201,7 +198,7 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
                 let changed = rd32(c, changed_ptr);
                 if popped != 0 {
                     let action = rd32(c, record.wrapping_add(RECORD_ACTION_POP));
-                    gcall(c, APPLY_ACTION, [action, cam])?;
+                    crate::cameratriggerman_8::call_camera_trigger_apply_action(c, action, cam)?;
                 } else if changed != 0 {
                     let out = rd32(c, out_ptr);
                     let found =
@@ -210,7 +207,9 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
                         )?;
                     if found != 0 {
                         let action = rd32(c, found.wrapping_add(RECORD_ACTION_PUSH));
-                        gcall(c, APPLY_ACTION, [action, cam])?;
+                        crate::cameratriggerman_8::call_camera_trigger_apply_action(
+                            c, action, cam,
+                        )?;
                     }
                 }
                 node = crate::triggeralgorithms::call_active_camera_trigger_list_remove(
@@ -236,7 +235,7 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
                 crate::cameratriggerman::call_camera_trigger_man_push_trigger_stack(c, stack, key)?;
                 let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
                 let action = rd32(c, record.wrapping_add(RECORD_ACTION_PUSH));
-                gcall(c, APPLY_ACTION, [action, cam])?;
+                crate::cameratriggerman_8::call_camera_trigger_apply_action(c, action, cam)?;
             }
             node = rd32(c, node.wrapping_add(LIST_NODE_NEXT));
         }

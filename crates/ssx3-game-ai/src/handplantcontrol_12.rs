@@ -20,15 +20,13 @@
 //! temporaries, and event delivery inside the vtable copy loops. Kernel services: none.
 
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
-
-const DELETE: u32 = 0x0031_7e50;
 
 /// The base the vtables are addressed from (`lui 0x46`).
 const VT_BASE: u32 = 0x46_0000;
@@ -148,7 +146,7 @@ fn sub_dtor(c: &mut Cpu, this: u32, flags: u32, l: &Layout) -> R<()> {
         crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
-        gcall(c, DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

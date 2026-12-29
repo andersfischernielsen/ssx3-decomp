@@ -56,8 +56,6 @@ type R<T> = Result<T, Unwound>;
 
 /// The luno table destructor `(table, flags)` and `cLunoTable_Write(table, stream, base)`.
 const LUNO_TABLE_DTOR: u32 = 0x0022_4df0;
-const MEM_FREE: u32 = 0x0031_7e98;
-const DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -146,14 +144,14 @@ pub fn process_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             }
         }
         let block = read_process(c, this, |p| p.tasks);
-        gcall(c, MEM_FREE, [block.wrapping_sub(TASK_ARRAY_HEADER)])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, block.wrapping_sub(TASK_ARRAY_HEADER))?;
     }
     let local = read_process(c, this, |p| p.local);
     if local != 0 {
         gcall(c, LUNO_TABLE_DTOR, [local, 3])?;
     }
     if flags & 1 != 0 {
-        gcall(c, DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -460,7 +458,7 @@ pub fn man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         crate::wscriptman::call_w_script_process_list_dtor(c, this + list, 2)?;
     }
     if flags & 1 != 0 {
-        gcall(c, DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -692,8 +690,6 @@ fn a_man_free_local_tables(c: &mut Cpu) {
 // event dispatch. -------------------------------------------------------------------------------
 
 const MAN_CREATE_LOCAL_TABLE: u32 = 0x0030_8b78;
-/// `WScriptMan_CreateMission(man, section, def, id, 0)`.
-const MAN_CREATE_MISSION: u32 = 0x0030_9568;
 const PLAYBACK_INIT_LOCATION: u32 = 0x0026_c6e8;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, 0)`, `BENewRaceInt_GetTrackInfo(it)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
@@ -1064,7 +1060,9 @@ pub fn man_spawn_missions(c: &mut Cpu, this: u32) -> R<()> {
                     ssx3_game_world::world::call_world_get_section_missions(c, world, section)?;
                 let id = (section << 16).wrapping_add(section);
                 for _ in 0..count {
-                    gcall(c, MAN_CREATE_MISSION, [this, section, def, id, 0])?;
+                    crate::wscriptman::call_wscript_man_create_mission(
+                        c, this, section, def, id, 0,
+                    )?;
                     def = def.wrapping_add(MISSION_DEF_SIZE);
                 }
             }

@@ -49,9 +49,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `operator delete(void* ptr)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-
 // --- Guest data. -------------------------------------------------------------------------------
 
 /// The identity matrix and the three world axes, in `.bss` at boot.
@@ -292,7 +289,7 @@ pub fn algorithmic_script_camera_get_view(c: &mut Cpu, out: u32, cam: u32) -> R<
 /// object with `operator delete` when `flags & 1`.
 pub fn camera_trigger_list_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

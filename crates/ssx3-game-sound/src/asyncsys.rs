@@ -16,7 +16,7 @@
 //! the dropped-argument audit).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::guest_call;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -113,8 +113,6 @@ const SND_BANK_HEADER_COPY: u32 = 0x003b_6548;
 const EA_MEM_COPY: u32 = 0x003e_6574;
 const LOAD_QUEUE_FINISH_CURRENT: u32 = 0x0028_9df0;
 const SND_LOAD_QUEUE_START_NEXT: u32 = 0x0028_a298;
-
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 // --- Helpers. -------------------------------------------------------------------------------
 
@@ -296,7 +294,7 @@ pub fn snd_bank_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     crate::bankmanager::call_snd_bank_unlink(c, this)?;
     crate::bankmanager::call_snd_bank_free_memory(c, this)?;
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

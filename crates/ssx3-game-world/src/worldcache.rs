@@ -46,8 +46,6 @@ type R<T> = Result<T, Unwound>;
 
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const DELETE: u32 = 0x0031_7e50;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 const MEMSET: u32 = 0x0041_6210;
 
 const WORLD_BLOCK_POOL_INIT: u32 = 0x003a_7598;
@@ -368,7 +366,7 @@ pub fn world_block_pool_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
             let blocks = read_pool(c, this).blocks;
             let data = block(c, blocks.wrapping_add(offset)).data;
             if data != 0 {
-                let _ = gcall(c, EA_MEM_FREE, [data])?;
+                let _ = ssx3_game_mem::delete::call_ea_mem_free_a(c, data)?;
             }
             i = sx((i as u32).wrapping_add(1));
             if i >= sx(read_pool(c, this).count as u32) {
@@ -380,13 +378,13 @@ pub fn world_block_pool_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
 
     let array = read_pool(c, this).blocks;
     if array != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [array])?;
+        let _ = ssx3_game_mem::delete::call_ea_mem_free_a(c, array)?;
     }
     let flag = flags & 1;
     if flag == 0 {
         return Ok(flag);
     }
-    gcall(c, DELETE, [this])
+    ssx3_game_mem::delete::call_builtin_delete_a(c, this)
 }
 
 /// `void* WorldBlockPool_AllocBlock(WorldBlockPool* self)` (0x3a7768): pop a block from the
@@ -443,7 +441,7 @@ pub fn section_allocator_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     if flags & 1 == 0 {
         return Ok(base);
     }
-    gcall(c, DELETE, [this])
+    ssx3_game_mem::delete::call_builtin_delete_a(c, this)
 }
 
 // --- World memory manager. ---------------------------------------------------------------------
@@ -526,7 +524,7 @@ pub fn world_memman_dtor(c: &mut Cpu, self_full: u64, flags: u32) -> R<u32> {
     if flag == 0 {
         return Ok(0);
     }
-    gcall(c, DELETE, [self_full as u32])
+    ssx3_game_mem::delete::call_builtin_delete_a(c, self_full as u32)
 }
 
 /// `void WorldMemman_CreateSectionAllocator(self, int index, int section)` (0x3a7b18):
@@ -590,14 +588,14 @@ pub fn c_hull_page_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     page.count = 0;
     let buffer = page.entries;
     if buffer != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [buffer])?;
+        let _ = ssx3_game_mem::delete::call_ea_mem_free_a(c, buffer)?;
     }
     let flag = flags & 1;
     if flag == 0 {
         return Ok(flag);
     }
     c.release_object(this);
-    gcall(c, DELETE, [this])
+    ssx3_game_mem::delete::call_builtin_delete_a(c, this)
 }
 
 /// `SectionTable* SectionTable_ctor(SectionTable* self, void* sizes)` (0x3a7c88): read the 28
@@ -655,13 +653,13 @@ pub fn section_table_ctor(c: &mut Cpu, this_full: u64, sizes: u32) -> R<u64> {
 pub fn section_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     let pool = read_table(c, this, |t| t.storage);
     if pool != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [pool])?;
+        let _ = ssx3_game_mem::delete::call_ea_mem_free_a(c, pool)?;
     }
     let flag = flags & 1;
     if flag == 0 {
         return Ok(flag);
     }
-    gcall(c, DELETE, [this])
+    ssx3_game_mem::delete::call_builtin_delete_a(c, this)
 }
 
 // --- World cache lifetime. ---------------------------------------------------------------------
@@ -675,7 +673,7 @@ pub fn world_cache_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     if flags & 1 == 0 {
         return Ok(last);
     }
-    gcall(c, DELETE, [this])
+    ssx3_game_mem::delete::call_builtin_delete_a(c, this)
 }
 
 /// `void cWorldCache_Reset(cWorldCache* self)` (0x3a7f90): free the cache and clear its resolver,
@@ -873,7 +871,7 @@ pub fn c_world_cache_flag_section_objects(c: &mut Cpu, this: u32, section: u32) 
 pub fn c_world_cache_streamer_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let _ = gcall(c, WORLD_CACHE_STREAMER_DTOR_STUB, [this, flags])?;
     if flags & 1 != 0 {
-        let _ = gcall(c, DELETE, [this])?;
+        let _ = ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

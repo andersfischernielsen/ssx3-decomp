@@ -26,6 +26,8 @@
 //! argument lanes for callees that do not read them, and leftover GPR/FPR/LO/HI registers.
 //! Kernel services: none.
 
+#[cfg(test)]
+const EA_MEM_FREE: u32 = 0x0031_7e98;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
@@ -40,7 +42,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const FONT_DRAW_TEXT_VARARGS: u32 = 0x0039_1c48;
 const FONT_MEASURE_TEXT_W: u32 = 0x0039_21f0;
@@ -286,7 +287,7 @@ pub fn font_draw_text_centered_varargs_2(
 pub fn font_free(c: &mut Cpu, this: u32) -> R<()> {
     let pix = read_font(c, this, |f| f.glyphs);
     if pix != 0 {
-        gcall(c, EA_MEM_FREE, [pix])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, pix)?;
     }
     let handle = read_font(c, this, |f| f.texture_id) as i64 as u64;
     with_font(c, this, |f| {

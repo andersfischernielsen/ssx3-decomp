@@ -846,8 +846,6 @@ pub fn fire_sound_events(c: &mut Cpu, this: u32, anim: u32, a3_stale: u32) -> R<
 // --- The second list: the rest of the per-type updates, the sequence-end handlers, the state
 // --- streaming and the sound event. ---------------------------------------------------------
 
-/// `AnimController_ReplaceSequence(anim, list, seq, anim_id)`.
-const REPLACE_SEQUENCE: u32 = 0x0031_2b18;
 /// `RiderAnim_ClearFlagsAndPlayAnim(anim, list, seq, anim_id)`.
 const CLEAR_FLAGS_AND_PLAY_ANIM: u32 = 0x0031_2bd0;
 /// `AnimSeqList_Save(list, stream)`, `AnimSeqList_Clear(list)`, `AnimSeqList_Load(list, stream)`.
@@ -1060,7 +1058,7 @@ pub fn seq_end_type00(c: &mut Cpu, _anim: u32, list: u32, seq: u32, a3: u32) -> 
 
 /// `AnimController_ReplaceSequence(anim, list, seq, id)`, as the one-line end handlers do.
 fn replace_with(c: &mut Cpu, anim: u32, list: u32, seq: u32, id: u32) -> R<u32> {
-    gcall(c, REPLACE_SEQUENCE, [anim, list, seq, id])
+    crate::rideranimbase::call_anim_controller_replace_sequence(c, anim, list, seq, id)
 }
 
 /// `RiderAnim_ClearFlagsAndPlayAnim(anim, list, seq, id)`, as the end handlers do.

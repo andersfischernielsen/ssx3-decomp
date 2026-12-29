@@ -42,10 +42,8 @@ const SCE_SET_DCHAIN: u32 = 0x0042_4180;
 const SCE_SIF_SEND_CMD: u32 = 0x0042_61b0;
 const ISCE_SIF_SEND_CMD: u32 = 0x0042_61f0;
 const SCE_SIF_RPC_GET_FPACKET: u32 = 0x0042_6698;
-const SCE_SIF_INIT_RPC: u32 = 0x0042_6408;
 const SCE_SIF_INIT_IOP_HEAP: u32 = 0x0042_ab18;
 const SCE_SIF_ALLOC_IOP_HEAP: u32 = 0x0042_aba0;
-const SCE_SIF_LOAD_MODULE: u32 = 0x0042_ba68;
 const SCE_SIF_BIND_RPC: u32 = 0x0042_6b48;
 const SCE_SIF_SET_CMD_BUFFER: u32 = 0x0042_5ff0;
 const SCE_SIF_ADD_CMD_HANDLER: u32 = 0x0042_6020;
@@ -54,7 +52,6 @@ const GET_VIDEO_MODE: u32 = 0x003f_daa0;
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
 const SND_INIT_IOP_CMD_BUFFER: u32 = 0x003c_1638;
-const SND_IOP_CALL_RPC: u32 = 0x003c_0b10;
 const SND_IOP_INIT_DEFAULTS: u32 = 0x003c_7480;
 const SND_RUN_SERVICE_CALLBACKS: u32 = 0x003c_60e0;
 const SND_AFTER_MIXER: u32 = 0x003c_8018;
@@ -407,7 +404,7 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
     // First start only: the SIF RPC layer and the IOP heap.
     let started = rd32(c, SND_STARTED);
     if started == 0 {
-        gcall(c, SCE_SIF_INIT_RPC, [0])?;
+        crate::sif::call_sce_sif_init_rpc_a(c)?;
         gcall(c, SCE_SIF_INIT_IOP_HEAP, NO_ARGS)?;
     }
     // Optional IOP module loading (first start, `load_modules` set): the configured path, then
@@ -421,8 +418,8 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
         wr8(c, sp, 0);
         crate::snd_fx::call_str_cat(c, sp, path)?;
         crate::snd_fx::call_str_cat(c, sp, STR_A)?;
-        if (gcall(c, SCE_SIF_LOAD_MODULE, [sp, 0, 0])? as i32) < 0
-            && (gcall(c, SCE_SIF_LOAD_MODULE, [FALLBACK_A, 0, 0])? as i32) < 0
+        if (crate::sif::call_sce_sif_load_module_a(c, sp, 0, 0)? as i32) < 0
+            && (crate::sif::call_sce_sif_load_module_a(c, FALLBACK_A, 0, 0)? as i32) < 0
         {
             return Ok(u32::MAX);
         }
@@ -430,8 +427,8 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
         wr8(c, sp, 0);
         crate::snd_fx::call_str_cat(c, sp, path)?;
         crate::snd_fx::call_str_cat(c, sp, STR_B)?;
-        if (gcall(c, SCE_SIF_LOAD_MODULE, [sp, 0, 0])? as i32) < 0
-            && (gcall(c, SCE_SIF_LOAD_MODULE, [FALLBACK_B, 0, 0])? as i32) < 0
+        if (crate::sif::call_sce_sif_load_module_a(c, sp, 0, 0)? as i32) < 0
+            && (crate::sif::call_sce_sif_load_module_a(c, FALLBACK_B, 0, 0)? as i32) < 0
         {
             return Ok(u32::MAX);
         }
@@ -551,7 +548,7 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
         read_set(c, |s| s.route_spu_fx_to_iop_cpu).into()
     };
     wr8(c, REQ + 0x13, v);
-    gcall(c, SND_IOP_CALL_RPC, [0, REQ, 0x14])?;
+    crate::snd_util::call_iop_call_rpc(c, 0, REQ, 0x14)?;
     wr8(c, drv + 0x1aad, 1);
     wr32(c, SND_STARTED, 1);
     gcall(c, SND_IOP_INIT_DEFAULTS, NO_ARGS)?;
@@ -632,7 +629,7 @@ pub fn snd_iop_shutdown(c: &mut Cpu) -> R<u32> {
             enable_intc(c, 2)?;
         }
     }
-    gcall(c, SND_IOP_CALL_RPC, [1, 0, 0])?;
+    crate::snd_util::call_iop_call_rpc(c, 1, 0, 0)?;
     // (The driver thread and its semaphore are deleted here: both are gone.)
     let heap = rd32(c, drv + 0xe8c);
     crate::sif::call_sce_sif_free_sys_memory_a(c, heap)?;
@@ -1787,7 +1784,6 @@ fn libkernl_tty_ring_push_a(c: &mut Cpu) {
 // - `kCopy_3/4/5_Impl`: the kernel's byte / word copy loops, typed.
 // - Cycle charges and the old loops' event delivery are not reproduced.
 
-const VPRINTF: u32 = 0x0042_5638;
 const PRINT_DOUBLE: u32 = 0x0042_54d0;
 const EXTEND_SF_DF2: u32 = 0x0041_3af8;
 const SET_VSYNC_FLAG: u32 = 0x0042_4110;
@@ -1930,7 +1926,7 @@ pub fn libkernl_printf(c: &mut Cpu, fmt: u32, va: [u64; 7]) -> R<u32> {
         for (i, v) in va.iter().enumerate() {
             c.bus.write64(base + 0x58 + 8 * i as u32, *v);
         }
-        gcall(c, VPRINTF, [fmt, base + 0x58])
+        call_libkernl_vprintf_a(c, fmt, base + 0x58)
     })
 }
 
@@ -3173,6 +3169,40 @@ pub fn call_rfu116_set_syscall_3_a(
         };
         let r = c.firmware(call);
         firmware_ret(c, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libkernl_vprintf called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_libkernl_vprintf_a(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00425638;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(libkernl_vprintf_a)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (fmt, ap) = (x0, x1);
+        let r = libkernl_vprintf(c, fmt, ap);
+        done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

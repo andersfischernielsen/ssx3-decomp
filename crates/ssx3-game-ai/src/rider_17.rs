@@ -71,8 +71,6 @@ const REPORT_RIDER_HIT2: u32 = 0x0010_e3a8;
 const REPORT_RIDER_HIT3: u32 = 0x0010_e468;
 /// `unsigned Rand_NextGame()` (AIrand).
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
-/// `void RiderBoardPressSub_Cancel(BoardPressSub*)`.
-const BOARD_PRESS_CANCEL: u32 = 0x0013_1348;
 /// `void AnimController_PlayAnim(AnimController*, int anim, int flags, float blend /*f12*/)`.
 const PLAY_ANIM: u32 = 0x0031_28e8;
 /// `SSXAudioSystem* SSXAudioSystem_GetInstance()`.
@@ -610,7 +608,9 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
     if crate::rider_accessors::call_get_sub_state(c, me)? == SUB_STATE_PRESS {
         let ai = read_rider(c, me, |x| x.rider_handler);
         let press = ai.wrapping_add(BOARD_PRESS_CONTROL);
-        c.lend_at(&[press], |c| gcall(c, BOARD_PRESS_CANCEL, [press]))?;
+        c.lend_at(&[press], |c| {
+            crate::ai_3::call_rider_board_press_sub_cancel(c, press)
+        })?;
     } else {
         let plays = crate::rider_accessors::call_get_sub_state(c, me)? == 0
             || crate::rider_accessors::call_get_sub_state(c, me)? == 2

@@ -40,7 +40,6 @@ const NO_ARGS: [u32; 0] = [];
 const LOCK: u32 = 0x003b_58a0;
 const UNLOCK: u32 = 0x003b_58d8;
 const SET_SPU_FX_VOLUME: u32 = 0x003c_36c8;
-const IOP_CALL_RPC: u32 = 0x003c_0b10;
 const SIF_DMA_QUEUE: u32 = 0x003c_4668;
 const SIF_SEND_CMD: u32 = 0x0042_61b0;
 const ISIF_SEND_CMD: u32 = 0x0042_61f0;
@@ -435,7 +434,7 @@ pub fn iop_set_effect(c: &mut Cpu, effect: u32) -> R<()> {
         wr8(c, MIXER + 0xf, 1);
     }
     if effect != 1 {
-        gcall(c, IOP_CALL_RPC, [2, 0x0044_dd70, 4])?;
+        crate::snd_util::call_iop_call_rpc(c, 2, 0x0044_dd70, 4)?;
         if route_main_fx_to_iop(c) != 0 {
             wr8(c, MIXER + 0xf, 0);
         }
@@ -446,7 +445,7 @@ pub fn iop_set_effect(c: &mut Cpu, effect: u32) -> R<()> {
             wr8(c, MIXER + 0xf, 1);
         }
         let v = crate::snd::call_read_big_endian(c, param.wrapping_add(4), 4)?;
-        gcall(c, IOP_CALL_RPC, [2, param, v])?;
+        crate::snd_util::call_iop_call_rpc(c, 2, param, v)?;
     }
     Ok(())
 }
@@ -1054,6 +1053,35 @@ pub fn call_apply_group_effect_wrapper(
         let ra = c.g[RA][0];
         let r = apply_group_effect_wrapper(c, x0, x1);
         done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_SifDmaStartNext called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sif_dma_start_next(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c4450;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_sif_dma_start_next)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sif_dma_start_next(c, x0);
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

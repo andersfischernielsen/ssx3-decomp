@@ -46,7 +46,6 @@ const UI_STATE_MGR_FIND_STATE: u32 = 0x0039_f9d8;
 const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_SYSTEM_ON_RESET_RACE: u32 = 0x0028_7108;
 
-const REPLAY_FINISH: u32 = 0x0027_06f0;
 const GAME_MODULE_REQUEST_STATE: u32 = 0x0023_1250;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const PRE_GAME_LOAD_SCREEN_CTOR: u32 = 0x0023_2720;
@@ -319,7 +318,7 @@ pub fn game_module_quit_to_load_screen(c: &mut Cpu, this_full: u64, to_front_end
     let gp = c.g[GP][0] as u32;
     let this = this_full as u32;
     let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
-    gcall(c, REPLAY_FINISH, [replay])?;
+    ssx3_game_replay::snapshot_control::call_finish(c, replay)?;
     call_full(
         c,
         GAME_MODULE_REQUEST_STATE,

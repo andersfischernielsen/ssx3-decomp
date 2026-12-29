@@ -36,8 +36,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `__builtin_delete(void*)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `RiderWipeoutState_dtor(void* this, int)`.
 const WIPEOUT_STATE_DTOR: u32 = 0x0013_6ad0;
 
@@ -240,7 +238,7 @@ pub fn rider_base_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> {
             crate::rider_25::call_rider_dtor(c, vb, 0)?;
         }
         if in_chrg & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })

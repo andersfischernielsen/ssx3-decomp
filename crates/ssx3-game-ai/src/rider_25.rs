@@ -70,8 +70,6 @@ const AUDIO_PLAY_SOUND: u32 = 0x002a_1b58;
 const AUDIO_PLAY_SOUND_ARG: u32 = 0x002a_1b88;
 /// `int Sound_Lookup(table, byte, handle->word8)`.
 const SOUND_LOOKUP: u32 = 0x0027_9f18;
-/// `void EA_Free(void*)` (`__builtin_delete`).
-const MEM_FREE: u32 = 0x0031_7e50;
 /// `SSXAudioSystem_KillRiderTimers` through its wrapper `(audio, rider)`.
 const AUDIO_KILL_RIDER_TIMERS: u32 = 0x0028_9af8;
 const SCRIPT_BASE_RESET: u32 = 0x0028_3228;
@@ -79,8 +77,6 @@ const SCRIPT_BASE_RESET: u32 = 0x0028_3228;
 /// `FocusMan_RemoveFocusBox(man, box)` and `void Fx_Delete(fx, flags)`.
 const HANDLER_DELETE: u32 = 0x0030_d540;
 const OVERLAY_DELETE: u32 = 0x0032_9970;
-/// `void Irradiance_BuildSH(SH* out, int)`.
-const BUILD_SH: u32 = 0x0038_9c38;
 
 // --- Guest struct offsets. ----------------------------------------------------------------------
 
@@ -473,7 +469,7 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
     }
     let (first, second) = read_rider(c, rider, |x| (x.track_path_hint, x.ai_path_hint));
     for p in [first, second] {
-        gcall(c, MEM_FREE, [p])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, p)?;
     }
     let obj = read_rider(c, rider, |x| x.air_predictor);
     if obj != 0 {
@@ -489,7 +485,7 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
         ssx3_game_ui::focusman::call_focus_man_remove_focus_box(c, man, focus)?;
     }
     let p = read_rider(c, rider, |x| x.focus_box);
-    gcall(c, MEM_FREE, [p])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, p)?;
     let obj = read_rider(c, rider, |x| x.metrix);
     if obj != 0 {
         crate::ridermetrix_7::call_dtor(c, obj, 3, 0, 0)?;
@@ -498,7 +494,7 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
         let p = read_rider(c, rider, |x| {
             [x.overlap_list, x.wall_hint, x.line_hint][field]
         });
-        gcall(c, MEM_FREE, [p])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, p)?;
     }
     let obj = read_rider(c, rider, |x| x.bolt_on_fx);
     if obj != 0 {
@@ -517,7 +513,7 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
     gcall(c, SCRIPT_BASE_RESET, [script, 0])?;
     wr32(c, rider.wrapping_add(R_VTBL_6C0), VT_RIDER_459CC8);
     if flags & 1 != 0 {
-        gcall(c, MEM_FREE, [rider])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, rider)?;
     }
     Ok(())
 }
@@ -624,7 +620,7 @@ fn a_rider_render_fx(c: &mut Cpu) {
 /// record (a `0xa0`-byte scratch buffer) and hand it to the graphics manager.
 pub fn rider_apply_default_irradiance(c: &mut Cpu) -> R<()> {
     lend(c, 0xa0, |c, sh| {
-        gcall(c, BUILD_SH, [sh, 0])?;
+        ssx3_game_render::irradiance_sh::call_irradiance_build_sh(c, sh, 0)?;
         gm_call(c, VT_SET_IRRADIANCE, &[sh, 0])?;
         Ok(())
     })

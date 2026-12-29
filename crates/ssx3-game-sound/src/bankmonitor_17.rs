@@ -46,7 +46,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const PATH_GET_TRACK_STREAM: u32 = 0x003d_3030;
 #[cfg(test)]
 const MEMSET: u32 = 0x0041_6210;
 #[cfg(test)]
@@ -648,7 +647,7 @@ pub fn path_find_playing_track_id(c: &mut Cpu, group: u32, channel: u32) -> R<u3
         let id = (0x1000_0000u32.wrapping_shl(k) | 0x0100_0000u32.wrapping_shl(group))
             .wrapping_add(1u32.wrapping_shl(channel));
         // By address, so the call log matches the old body's `PATH_GetTrackStream` calls.
-        if (gcall(c, PATH_GET_TRACK_STREAM, [id])? as i32) >= 0
+        if (crate::path_platform::call_path_get_track_stream(c, id)? as i32) >= 0
             && let Some(status) = path_track_status(c, sx(id))?
             && status.played_node >= 0
         {

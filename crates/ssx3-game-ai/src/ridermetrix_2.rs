@@ -153,10 +153,6 @@ const SHOW_HUD_TEXT: u32 = 0x0011_7ae8;
 const SHOW_NUMBER_DELAYED: u32 = 0x0011_71a8;
 /// `AI_GetFrameCounter()`.
 const GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `RiderPrewindSub_GetHUDAngle(sub, int *no_angle)` (heading in `f0`).
-const GET_HUD_ANGLE: u32 = 0x0012_f118;
-/// `RiderSpinSub_GetHUDDirAngle(sub, int *no_pitch)` (pitch in `f0`).
-const BOARD_HUD_PITCH: u32 = 0x0013_5f70;
 /// `Math_Cos(f12)` (the banner's wobble; `f0`).
 const MATH_WOBBLE: u32 = 0x0031_c040;
 /// `SSXAudioSystem_GetInstance()` and the audio calls `(audio, rider)` / `(audio, rider, points)`.
@@ -534,7 +530,7 @@ fn trick_messages(c: &mut Cpu, m: u32) -> R<()> {
         let owner = rider_owner(c, rider);
         if st == 2 {
             c.peek_at(&[owner + 0x1f0], |c| {
-                gcall(c, GET_HUD_ANGLE, [owner + 0x1f0, out])
+                crate::ai_9::call_rider_prewind_sub_get_hud_angle(c, owner + 0x1f0, out)
             })?;
         } else {
             c.peek_at(&[owner + SPIN_CONTROL], |c| {
@@ -570,7 +566,7 @@ fn trick_messages(c: &mut Cpu, m: u32) -> R<()> {
         let rider = rider_of(c, m);
         let owner = rider_owner(c, rider);
         c.peek_at(&[owner + SPIN_CONTROL], |c| {
-            gcall(c, BOARD_HUD_PITCH, [owner + SPIN_CONTROL, out])
+            crate::ai_4::call_rider_spin_sub_get_hud_dir_angle(c, owner + SPIN_CONTROL, out)
         })?;
         Ok::<_, Unwound>(rd32(c, out) != 0)
     })?;

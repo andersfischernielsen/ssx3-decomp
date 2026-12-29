@@ -47,7 +47,6 @@ const GET_LANGUAGE_MASK: u32 = 0x0029_f198;
 const GET_SPEECH_CONTEXT_MASK: u32 = 0x002a_1bd8;
 const GET_RIDER_VOICE_MASK: u32 = 0x002a_1d48;
 const GET_FINISH_SPEECH_MASK: u32 = 0x002a_1e68;
-const DJ_SAY_20E5: u32 = 0x002a_26f0;
 const IS_TRACK_ID_GROUP0: u32 = 0x002a_40e0;
 const IS_TRACK_ID_GROUP1: u32 = 0x002a_4158;
 const IS_TRACK_ID_GROUP2: u32 = 0x002a_41c8;
@@ -181,7 +180,7 @@ pub fn ssx_audio_system_dj_say212f(c: &mut Cpu, this: u32, arg1: u64) -> R<()> {
 /// `void SSXAudioSystem_PlayDJSongIntro(SSXAudioSystem* self)` (0x2a3170): cut the DJ speech,
 /// mark the intro pending and remember the selected song's SED value.
 pub fn ssx_audio_system_play_dj_song_intro(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, DJ_SAY_20E5, [this, 0, 0])?;
+    crate::soundsys_3::call_ssx_audio_system_dj_say20e5(c, this, 0, 0)?;
     let speech = this.wrapping_add(SYS_SPEECH);
     crate::bankmonitor_9::call_speech_system_cancel_pending_instance(c, speech, 0)?;
     with_audio(c, this, |a| a.song_announce_pending = 1);
@@ -1226,6 +1225,51 @@ pub fn call_crowd_audio_pick_random_sample(
         let ra = c.g[RA][0];
         let r = crowd_audio_pick_random_sample(c, x0);
         done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_PASay20C5 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_pa_say20c5(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a3708;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_pa_say20c5)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_pa_say20c5(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

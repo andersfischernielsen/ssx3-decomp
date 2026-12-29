@@ -88,8 +88,6 @@ const SPEECH_COLLISION: u32 = 0x002a_0a30;
 const AGGRESSION_GET_INSTANCE: u32 = 0x0015_5a50;
 /// `BEAggressionInt_AddAggression(agg, rider, rival, event)` (0x155bf0).
 const ADD_AGGRESSION: u32 = 0x0015_5bf0;
-/// `RiderMetrix_OnKnockdownOpponent(metrix)` (0x119400): the boost, in `f0`.
-const ON_KNOCKDOWN_OPPONENT: u32 = 0x0011_9400;
 /// `Rider_AddBoost(rider, kind, float amount /*f12*/)` (0x10e098).
 const ADD_BOOST: u32 = 0x0010_e098;
 /// `SSXAudioSystem_PlayRiderSfx(audio, kind, rider, float volume /*f12*/)` (0x29ced8).
@@ -590,7 +588,7 @@ pub fn rider_report_rider_hit3(c: &mut Cpu, a: u32, b: u32) -> R<()> {
     let index_a = gvcall(c, at(a, R_IFACE), 0, SLOT_INDEX, &[])?;
     gcall(c, ADD_AGGRESSION, [aggression, index_b, index_a, 3])?;
     let metrix = read_rider(c, b, |x| x.metrix);
-    gcall(c, ON_KNOCKDOWN_OPPONENT, [metrix])?;
+    crate::ridermetrix_3::call_on_knockdown_opponent(c, metrix)?;
     c.f[12] = c.f[0];
     gcall(c, ADD_BOOST, [b, 2])?;
     Ok(())

@@ -57,7 +57,6 @@ const GET_TRANSITION_MAN: u32 = 0x0023_0698;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const FIXUNSSFSI: u32 = 0x0041_39f8;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
-const AUDIO_ARCADE_SAY_20A8: u32 = 0x002a_3c00;
 const IS_ARCADE_SPEECH_ON: u32 = 0x0029_f160;
 const AUDIO_FIND_RIDER: u32 = 0x0028_5d98;
 const AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
@@ -487,7 +486,7 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
                     with_rider(c, r, |x| x.did_not_finish = 1);
                     crate::rider_28::call_rider_on_finish_race(c, r)?;
                     let inst = gcall(c, AUDIO_GET_INSTANCE, [])?;
-                    gcall(c, AUDIO_ARCADE_SAY_20A8, [inst, r, 2])?;
+                    call_ssx_audio_system_arcade_say20a8(c, inst, r, 2)?;
                     break 'finish;
                 }
             }
@@ -978,6 +977,42 @@ pub fn call_rider_get_sync_checksum(
         let v = rider_get_sync_checksum(c, r);
         set_ret(c, v);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_ArcadeSay20A8 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_arcade_say20a8(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002a3c00;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_ssx_audio_system_arcade_say20a8)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (this, obj, a) = (x0, x1, x2);
+        let v = ssx_audio_system_arcade_say20a8(c, this, obj, a);
+        done_void(c, ra, v);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

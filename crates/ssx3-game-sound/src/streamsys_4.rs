@@ -46,8 +46,6 @@ type R<T> = Result<T, Unwound>;
 const STREAM_BUFFER_PAUSE: u32 = 0x002a_a2b0;
 const STREAM_BUFFER_RESUME: u32 = 0x002a_a2e8;
 const STREAM_BUFFER_CLEAR_PREBUFFER_HANDLE: u32 = 0x002a_a240;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const MUSIC_PLAYER_DTOR: u32 = 0x002b_3398;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
@@ -377,7 +375,7 @@ pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         }
         let table = read_audio_base(c, this, STREAM_SYS, |a| a.stream_instance);
         if table != 0 {
-            gcall(c, EA_MEM_FREE, [table])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, table)?;
         }
         if flags & 2 != 0 {
             let array = rd32(c, this.wrapping_add(SA_PARENT));
@@ -387,7 +385,7 @@ pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             crate::streamsys::call_sound_manager_ref_dtor(c, sub, 0)?;
         }
         if flags & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })
@@ -481,7 +479,7 @@ pub fn ssx_audio_system_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             crate::streamsys::call_sound_manager_ref_dtor(c, sub, 0)?;
         }
         if flags & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })

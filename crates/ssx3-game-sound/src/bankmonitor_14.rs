@@ -48,9 +48,6 @@ const SND_TIME_REMAINING: u32 = 0x003b_8ad8;
 const SND_GET_VOLUME: u32 = 0x003b_86c0;
 const SNDSTRM_GET_VOLUME: u32 = 0x003b_7f18;
 
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const OPERATOR_DELETE: u32 = 0x0031_7e50;
-
 const SPEECH_INSTANCE_IS_PLAYING: u32 = 0x002b_07c0;
 const SPEECH_INSTANCE_LOAD_SPEECH_INF: u32 = 0x002b_0088;
 const SPEECH_SYSTEM_REQUEST_EVENT: u32 = 0x002b_1058;
@@ -521,7 +518,7 @@ pub fn speech_instance_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let array = rd32(c, speech);
     crate::streamsys::call_stream_array_destroy_stream(c, array, stream_slot)?;
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -609,7 +606,7 @@ pub fn speech_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         }
         let instance = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
         if instance != 0 {
-            gcall(c, EA_MEM_FREE, [instance])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, instance)?;
         }
         let destroy_managers = flags & 2 != 0;
         set_gp_word(c, GP_SPEECH_SYSTEM, 0);
@@ -625,7 +622,7 @@ pub fn speech_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             crate::streamsys::call_sound_manager_ref_dtor(c, sound, 0)?;
         }
         if flags & 1 != 0 {
-            gcall(c, OPERATOR_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })

@@ -55,7 +55,6 @@ const AP_START_LAUNCH: u32 = 0x0011_35b8;
 const AP_UPDATE: u32 = 0x0011_3648;
 /// `Rider_UpdateOrientation(rider, &a, &b, x, y)` (`f12`, `f13`).
 const RIDER_UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
-const DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -631,7 +630,7 @@ pub fn mission_rider_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
-        gcall(c, DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

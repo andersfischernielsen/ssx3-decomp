@@ -64,7 +64,6 @@ const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 const IS_SPEECH_VOLUME_ON: u32 = 0x0029_f0a0;
 const SPEECH_IS_INSTANCE_READY: u32 = 0x002b_0e28;
 const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
-const PLAY_RIDER_GRUNT: u32 = 0x0029_f660;
 const GET_RIDER_SPEECH_MASK: u32 = 0x0029_f330;
 const SPEECH_SET_EVENT_CONTEXT: u32 = 0x002b_1458;
 const SPCH_MAKE_ID: u32 = 0x003d_8008;
@@ -759,7 +758,7 @@ pub fn ssx_audio_system_rider_say_2077(c: &mut Cpu, sys: u32, rider: u64, play: 
     if (in_range as i32) < 0 {
         return Ok(());
     }
-    gcall(c, PLAY_RIDER_GRUNT, [sys, rider_lo, 2, 0])?;
+    crate::soundsys_19::call_ssx_audio_system_play_rider_grunt(c, sys, rider_lo, 2, 0)?;
     if play == 0 {
         return Ok(());
     }

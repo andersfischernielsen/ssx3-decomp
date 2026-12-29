@@ -270,7 +270,7 @@ fn pop_render_state(c: &mut Cpu, gp: u32) -> u64 {
 pub fn avalanche_stop(c: &mut Cpu, this: u32) -> R<u64> {
     let spawn = rd32(c, this.wrapping_add(STOP_SPAWN_BUFFER));
     if spawn != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [spawn])?;
+        let _ = ssx3_game_mem::delete::call_ea_mem_free_a(c, spawn)?;
         c.sw(this.wrapping_add(STOP_SPAWN_BUFFER), 0);
     }
     let live = rd32(c, this.wrapping_add(STOP_LIVE));

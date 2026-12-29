@@ -37,8 +37,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `cBackgroundMan`'s freeing helper with its flag argument.
 const FREE_BACKGROUNDS: u32 = 0x0017_abe0;
-/// `operator delete(p)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `Serialize_ReadVec3` (three words) and `Serialize_ReadU32` (a float word).
 const READ_VEC3: u32 = 0x002d_25a0;
 const READ_U32: u32 = 0x002d_2510;
@@ -225,7 +223,7 @@ pub fn debug_menu_v01(c: &mut Cpu, this: u32, flags: u32) -> R<u64> {
     if flags & 1 == 0 {
         return Ok(sx(DEBUG_SCREEN_VTABLE));
     }
-    gcall(c, BUILTIN_DELETE, [this])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     Ok(c.g[V0][0])
 }
 

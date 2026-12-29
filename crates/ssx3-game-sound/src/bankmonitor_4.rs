@@ -47,7 +47,6 @@ const SONG_INSTANCE_SET_VOLUME_PERCENT: u32 = 0x002b_23e8;
 const SONG_INSTANCE_PATH_CMD_A: u32 = 0x002b_2120;
 const PATH_SET_VOLUME_PERCENT: u32 = 0x003d_5508;
 const PATH_UPDATE: u32 = 0x003d_5128;
-const PATH_PLAT_GET_TIME_MS: u32 = 0x002a_f370;
 const SND_PLAY: u32 = 0x003b_6820;
 const SNDSTRM_QUEUE_MEMORY: u32 = 0x003b_7e10;
 const SNDSTRM_QUEUE_FILE: u32 = 0x003b_78d8;
@@ -374,7 +373,7 @@ pub fn path_plat_queue(
             [bank_handle as u32, m_patch, slot.wrapping_add(PL_VOLUME)],
         )?;
         ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
-        let now = gcall(c, PATH_PLAT_GET_TIME_MS, [])?;
+        let now = crate::path_platform::call_path_plat_get_time_ms(c)?;
         let bank_slot =
             PLAT_QUEUE_BANK_SLOTS.wrapping_add((bank_index as u32).wrapping_mul(BANK_SLOT_SIZE));
         wr32(c, bank_slot.wrapping_add(BANK_SLOT_LAST_PLAY), now);

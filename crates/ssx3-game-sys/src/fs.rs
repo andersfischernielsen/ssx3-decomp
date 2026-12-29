@@ -81,7 +81,6 @@ const UNCACHED: u32 = 0x2000_0000;
 
 // Guest functions the calls here go to.
 const SIF_ADD_CMD_HANDLER: u32 = 0x0042_6020;
-const SIF_INIT_RPC: u32 = 0x0042_6408;
 const SIF_BIND_RPC: u32 = 0x0042_6b48;
 const SIF_CALL_RPC: u32 = 0x0042_6d18;
 const DINTR: u32 = 0x0042_c078;
@@ -319,7 +318,7 @@ fn a_get_fd(c: &mut Cpu) {
 /// and send the reply buffers' addresses; 0, -1 when the bind fails, 0xfffeffff when the version
 /// call fails.
 pub fn sce_fs_init(c: &mut Cpu) -> R<i32> {
-    gcall(c, SIF_INIT_RPC, [0])?;
+    crate::sif::call_sce_sif_init_rpc_a(c)?;
     sw(c, USER_CB, 0);
     sw(c, USER_CB + 4, 0);
     let intr_was_on = gcall(c, DINTR, NONE)?;

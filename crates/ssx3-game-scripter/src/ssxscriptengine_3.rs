@@ -61,10 +61,13 @@ const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
 #[cfg(test)]
 const CLEAR_SLOT: u32 = 0x0027_7f08;
 /// `cDataManager_DetachData(manager, handle)`: the data instance.
+#[cfg(test)]
 const DETACH_DATA: u32 = 0x0027_5a20;
 /// `cDataManager_AttachData(manager, name, data, size)`: the new data handle.
+#[cfg(test)]
 const ATTACH_DATA: u32 = 0x0027_5920;
 /// `cMemMan_free(ptr)`.
+#[cfg(test)]
 const MEM_FREE: u32 = 0x0031_7e98;
 /// `sprintf(buffer, format, ...)`.
 const SPRINTF: u32 = 0x0041_7828;
@@ -227,10 +230,10 @@ pub fn script_engine_unload_bank(c: &mut Cpu, this: u32, index: u32) -> R<()> {
     let (handle, file) = read_bank_slot(c, slot, |s| (s.attach_handle, s.async_handle));
     if handle != 0 {
         let manager = this.wrapping_add(ScriptEngine::DATA_MANAGER);
-        let instance = gcall(c, DETACH_DATA, [manager, handle])?;
+        let instance = crate::datamanager::call_data_instance_man_remove_data(c, manager, handle)?;
         let dynamic = read_bank_slot(c, slot, |s| s.dynamic_mem);
         if dynamic != 0 && instance != 0 {
-            gcall(c, MEM_FREE, [instance])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, instance)?;
         }
     } else if file != 0 {
         release_async(c, this, slot, file)?;
@@ -326,7 +329,8 @@ pub fn script_engine_on_bank_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> 
         with_bank_slot(c, slot, |s| s.async_handle = 0);
         with_script_engine(c, this, |e| e.curr_attaching_bank_num = index as i32);
         let manager = this.wrapping_add(ScriptEngine::DATA_MANAGER);
-        let handle = gcall(c, ATTACH_DATA, [manager, buf, data, size])?;
+        let handle =
+            crate::datamanager::call_data_instance_man_add_data(c, manager, buf, data, size)?;
         with_bank_slot(c, slot, |s| s.attach_handle = handle);
         with_script_engine(c, this, |e| e.curr_attaching_bank_num = NO_ATTACHING_BANK);
         Ok(())

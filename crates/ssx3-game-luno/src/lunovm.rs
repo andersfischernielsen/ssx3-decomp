@@ -60,9 +60,6 @@ const AS_INT: u32 = 0x0022_6610;
 const AS_FLOAT: u32 = 0x0022_6618;
 /// `LunoVMRegister_AsId(value)`.
 const AS_ID: u32 = 0x0022_6620;
-/// `__builtin_delete(p)` and `EA_MemFree(p)`.
-const OP_DELETE: u32 = 0x0031_7e50;
-const MEM_FREE: u32 = 0x0031_7e98;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -308,7 +305,7 @@ pub fn register_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     release(c, this)?;
     wr32(c, this.wrapping_add(V_TYPE), 0);
     if flags & 1 != 0 {
-        gcall(c, OP_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -344,7 +341,7 @@ pub fn table_entry_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     call_register_dtor(c, this.wrapping_add(ND_VALUE), 2)?;
     call_register_dtor(c, this, 2)?;
     if flags & 1 != 0 {
-        gcall(c, OP_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -369,10 +366,10 @@ pub fn luno_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             }
         }
         let block = table_at(c, this).nodes.wrapping_sub(0x10);
-        gcall(c, MEM_FREE, [block])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, block)?;
     }
     if flags & 1 != 0 {
-        gcall(c, OP_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -386,7 +383,7 @@ pub fn table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         call_table_free_data(c, this)?;
     }
     if flags & 1 != 0 {
-        gcall(c, OP_DELETE, [this])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -1268,7 +1265,7 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
                 }
             }
         }
-        gcall(c, MEM_FREE, [args.wrapping_sub(0x10)])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, args.wrapping_sub(0x10))?;
     }
     // delete[] m_Regs
     let regs = rd32(c, vm);
@@ -1287,7 +1284,7 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
             }
         }
         let block = rd32(c, vm).wrapping_sub(0x10);
-        gcall(c, MEM_FREE, [block])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, block)?;
     }
     Ok(())
 }
@@ -1638,7 +1635,7 @@ fn free_nodes(c: &mut Cpu, this: u32) -> R<()> {
     }
     let table = rd32(c, this);
     let block = table_at(c, table).nodes.wrapping_sub(0x10);
-    gcall(c, MEM_FREE, [block])?;
+    ssx3_game_mem::delete::call_ea_mem_free_a(c, block)?;
     Ok(())
 }
 

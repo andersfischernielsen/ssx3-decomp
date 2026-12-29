@@ -28,8 +28,6 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `__builtin_delete(ptr)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// The game's random generator (`AIrand`): no arguments, the number in `v0`.
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
 
@@ -98,7 +96,7 @@ pub fn ai_anim_event_map_create(c: &mut Cpu) -> R<()> {
 pub fn ai_anim_event_map_destroy(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let map = c.lw(gp.wrapping_add(GP_MAP)) as u32;
-    gcall(c, BUILTIN_DELETE, [map])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, map)?;
     c.sw(gp.wrapping_add(GP_MAP), 0);
     Ok(())
 }

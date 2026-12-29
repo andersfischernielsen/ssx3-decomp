@@ -58,7 +58,6 @@ const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
 const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
 const RIDER_UPDATE_TWEAK_LAYER_ANIM: u32 = 0x0011_63b0;
-const RIDER_ADD_WIPEOUT_RECOVERY_BOOST: u32 = 0x0010_f280;
 /// The gate sub-state's methods: `IsStartTimeReached(sub)`, `CanStart(sub)` and the four
 /// per-mode updates `UpdateCharge`, `UpdateLaunch`, `UpdateWaitPush`, `UpdatePush(sub, pad)`.
 const GATE_IS_START_TIME_REACHED: u32 = 0x0012_c028;
@@ -476,9 +475,9 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
     if recovers {
         if read_rider(c, rider, |r| r.use_root_pose_override) == 1 {
             crate::race_state::call_rider_check_reset_path(c, rider, 0, 3)?;
-            gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, 1])?;
+            crate::computer_8::call_rider_add_wipeout_recovery_boost(c, rider, 1)?;
         } else {
-            gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, 1])?;
+            crate::computer_8::call_rider_add_wipeout_recovery_boost(c, rider, 1)?;
             lent_call(c, this, WIPEOUT_PLAY_END_ANIM_B, [this])?;
             with_wipeout_control(c, this, |w| w.rider_state = 3);
         }

@@ -52,10 +52,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `operator new(size, tag, align, flags)`.
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-/// `operator delete(ptr)` (`__builtin_delete`).
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `EA_MemFree(ptr)`.
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `EA_MemSet(dst, value, bytes)`.
 #[cfg(test)]
 const EA_MEM_SET: u32 = 0x003e_6448;
@@ -288,7 +284,7 @@ pub fn init(c: &mut Cpu, this: u32, count: u32) -> R<()> {
 pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
     let parser = map(c, this).parser;
     if parser != 0 {
-        gcall(c, BUILTIN_DELETE, [parser])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, parser)?;
     }
     let m = map(c, this);
     m.parser = 0;
@@ -306,7 +302,7 @@ pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
     })?;
     adopt_opcodes(c, copy);
     if m.code != 0 {
-        gcall(c, EA_MEM_FREE, [m.code])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, m.code)?;
     }
     let m = map(c, this);
     m.code = copy;
@@ -408,7 +404,7 @@ pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
                 ssx3_game_libc::mem::call_ea_mem_copy(c, buf, m.code, bytes)
             })?;
             adopt_opcodes(c, buf);
-            gcall(c, EA_MEM_FREE, [m.code])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, m.code)?;
         } else {
             adopt_opcodes(c, buf);
         }
@@ -436,10 +432,10 @@ pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
 pub fn free(c: &mut Cpu, this: u32) -> R<()> {
     let m = read_map(c, this);
     if m.offsets != 0 {
-        gcall(c, EA_MEM_FREE, [m.offsets])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, m.offsets)?;
     }
     if m.code != 0 {
-        gcall(c, EA_MEM_FREE, [m.code])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, m.code)?;
     }
     Ok(())
 }
@@ -472,7 +468,7 @@ pub fn parse_file(c: &mut Cpu, this: u32, path: u32) -> R<()> {
     })?;
     call_create_parser(c, this, buffer, size)?;
     if buffer != 0 {
-        gcall(c, EA_MEM_FREE, [buffer])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buffer)?;
     }
     Ok(())
 }

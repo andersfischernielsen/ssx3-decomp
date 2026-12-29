@@ -53,7 +53,6 @@ const PLAY_PUSHED: u32 = 0x0029_06b8;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 const MEMSET: u32 = 0x0041_6210;
 pub(crate) const GET_RACE_MAN: u32 = 0x0028_b1d8;
-const ARCADE_SAY: u32 = 0x002a_3c00;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -282,7 +281,7 @@ pub fn ssx_audio_system_on_mission_start(c: &mut Cpu, this: u32) -> R<()> {
     push_voice_and_play(c, this, 0x6d)?;
     let race = crate::audio_update::call_get_race_man(c)?;
     let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
-    gcall(c, ARCADE_SAY, [this, rider, 1])?;
+    ssx3_game_ai::rider_12::call_ssx_audio_system_arcade_say20a8(c, this, rider, 1)?;
     Ok(())
 }
 

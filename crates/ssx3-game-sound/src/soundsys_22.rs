@@ -44,7 +44,6 @@ const MEMSET: u32 = 0x0041_6210;
 const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
 const GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
 const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
-const TRACK_SOUND: u32 = 0x0029_5628;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -750,7 +749,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     let player_track = vbase(c, holder4);
     let clock = mgr_word(c, player_track, MON_CLOCK);
     let time = clock.wrapping_add(0x32);
-    gcall(c, TRACK_SOUND, [snd, 5, pushed, time, 0, 0])?;
+    crate::soundsys_10::call_ssx_audio_system_track_sound(c, snd, 5, pushed, time, 0, 0)?;
     Ok(())
 }
 

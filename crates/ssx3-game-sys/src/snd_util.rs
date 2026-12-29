@@ -37,7 +37,6 @@ const IS_INITIALISED: u32 = 0x003c_5df0;
 const SHUTDOWN: u32 = 0x003b_5320;
 const LOCK: u32 = 0x003b_58a0;
 const UNLOCK: u32 = 0x003b_58d8;
-const CHANNEL_APPLY_SEND: u32 = 0x003c_27e0;
 const PARSE_STREAM_HEADER: u32 = 0x003b_b820;
 const MIDI_STOP_ALL: u32 = 0x003b_98c0;
 const SIF_CHECK_STAT_RPC: u32 = 0x0042_6f08;
@@ -391,7 +390,7 @@ pub fn set_aux_send(c: &mut Cpu, handle: u32, send: u32, level: u32) -> R<u32> {
             let now = rd32(c, cursor);
             crate::snd::call_channel_calc_send(c, send, now)?;
             let now = rd32(c, cursor);
-            gcall(c, CHANNEL_APPLY_SEND, [now, send])?;
+            crate::snd::call_channel_apply_send(c, now, send)?;
         }
         Ok(first)
     })
@@ -1235,6 +1234,42 @@ pub fn call_remove_service_callback(
         let cb = x0;
         remove_service_callback(c, cb);
         ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_IopCallRpc called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_iop_call_rpc(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c0b10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked(a_iop_call_rpc)
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (command, src, size) = (x0, x1, x2);
+        let r = iop_call_rpc(c, command, src, size);
+        done(c, ra, r);
     })(c);
     ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
     Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)

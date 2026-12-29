@@ -97,13 +97,10 @@ const FOCUS_MAN_UPDATE: u32 = 0x0010_1b60;
 
 /// `Camera_AddShake(camera, 4, amount in f12, 0.0 in f13)`.
 const CAMERA_ADD_SHAKE: u32 = 0x0015_e360;
-const WIPEOUT_START_GET_UP: u32 = 0x0012_e010;
-const WIPEOUT_SWITCH_TO_ANIM_SET_B: u32 = 0x0012_dcb0;
 /// `AnimController_IsLayerAnimFinished(model, layer)`, `AnimController_GetLayerAnimEntry(model,
 /// layer)`.
 const ANIM_LAYER_FINISHED: u32 = 0x0031_2ae8;
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
-const RIDER_ADD_WIPEOUT_RECOVERY_BOOST: u32 = 0x0010_f280;
 /// `SSXAudioSystem_GetInstance()`, `PlayGrunt(audio, rider, 1, 0)`, `StopWipeoutLoop(audio,
 /// rider)`, `StopWipeoutLoop2(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -339,7 +336,7 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, rider: u32, speed: FpuF32) -> R<
     if read_rider(c, rider, |r| r.use_root_pose_override) == 1 {
         let limit = lit(c, LIT_AI_GET_UP);
         if speed.lt(limit) {
-            gcall(c, WIPEOUT_START_GET_UP, [this])?;
+            crate::ai_20::call_rider_wipeout_sub_start_get_up(c, this)?;
             set_state(c, this, 4);
             return Ok(true);
         }
@@ -375,18 +372,18 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, rider: u32, speed: FpuF32) -> R<
             // On surface 0x12 or as an AI: reset (fast) or get up (slow).
             if fast {
                 crate::race_state::call_rider_check_reset_path(c, rider, 0, 3)?;
-                gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, 1])?;
+                crate::computer_8::call_rider_add_wipeout_recovery_boost(c, rider, 1)?;
                 return Ok(true);
             }
             let get_up = lit(c, LIT_FAST_GET_UP);
             if speed.lt(get_up) {
-                gcall(c, WIPEOUT_START_GET_UP, [this])?;
+                crate::ai_20::call_rider_wipeout_sub_start_get_up(c, this)?;
                 set_state(c, this, 4);
             }
             return Ok(true);
         }
         // A human: the boost (a grunt for the animation 0x1c), the end animation, state 3.
-        gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, fast as u32])?;
+        crate::computer_8::call_rider_add_wipeout_recovery_boost(c, rider, fast as u32)?;
         if layer_entry(c, rider)? == 0x1c {
             let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
             gcall(c, AUDIO_PLAY_GRUNT, [audio, rider, 1, 0])?;
@@ -400,7 +397,7 @@ fn update_phase2_decide(c: &mut Cpu, this: u32, rider: u32, speed: FpuF32) -> R<
     let handler = read_rider(c, rider, |r| r.rider_handler);
     let set = read_wipeout_motion(c, handler + WIPEOUT_MOTION, |m| m.wipeout_motion_state) as u32;
     if set == 1 {
-        gcall(c, WIPEOUT_SWITCH_TO_ANIM_SET_B, [this])?;
+        crate::ai_15::call_rider_wipeout_sub_switch_to_anim_set_b(c, this)?;
         set_state(c, this, set);
         return Ok(true);
     }

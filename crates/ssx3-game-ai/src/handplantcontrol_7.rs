@@ -68,7 +68,6 @@ const UPDATE_BOUNDS: u32 = 0x0011_e150;
 const PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
 /// `RiderGroundState_CollideWalls(state)` (the old body leaves `a1 = rider`).
 const GROUND_COLLIDE_WALLS: u32 = 0x0013_f488;
-const RIDER_DEFLECT_ALONG_WALL: u32 = 0x0010_65b0;
 const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 const RIDER_HANDLE_IMPACT: u32 = 0x0010_5d98;
 /// `SSXAudioSystem_GetInstance()` / `SSXAudioSystem_PlayGroundWallHitSound(audio, rider)`.
@@ -568,7 +567,7 @@ fn collide_walls_hit(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
         x.velocity = floats(vadd(lanes(x.velocity), impulse));
     });
     // Rider_DeflectAlongWall(rider, &contact); Rider_BuildWorldMatrix(rider)
-    gcall(c, RIDER_DEFLECT_ALONG_WALL, [rider, buf])?;
+    crate::rider_motion::call_deflect_along_wall(c, rider, buf)?;
     gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
     // Rider_HandleImpact(rider, &{ contact.pos, dir, contact.normal, into }, contact.material)
     let pos = rdq(c, buf + F_HIT);

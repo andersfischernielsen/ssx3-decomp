@@ -51,8 +51,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `void Rider_UpdateSpeedAnims(Rider*)`.
-const UPDATE_SPEED_ANIMS: u32 = 0x0012_0378;
 /// `SSXAudioSystem* SSXAudioSystem_GetInstance(void)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `void SSXAudioSystem_UpdateRiderWorldPaint(SSXAudioSystem*, Rider*)`.
@@ -254,7 +252,7 @@ fn slew(x: FpuF32, rate: FpuF32, target: FpuF32) -> FpuF32 {
 /// moves each of the 19 slewed values (`+0x1f0 + 12 * i`: value, rate at `+4`, target at `+8`)
 /// toward its target by at most its rate.
 pub fn rider_update_slewed_params(c: &mut Cpu, r: u32) -> R<()> {
-    gcall(c, UPDATE_SPEED_ANIMS, [r])?;
+    crate::rider_10::call_rider_update_speed_anims(c, r)?;
     with_rider(c, r, |x| {
         for ch in x.slewed.iter_mut() {
             let (cur, rate, target) = (

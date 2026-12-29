@@ -53,8 +53,6 @@ type V4 = [VuF32; 4];
 
 /// `Math_SinCos(angle in f12, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `RiderSpinSub_GetSpinFactor(sub)` (answers a float in `f0`).
-const SPIN_GET_SPIN_FACTOR: u32 = 0x0013_5180;
 const RIDER_PREPARE_LIGHTING: u32 = 0x0012_25c0;
 const RIDER_RENDER_MODEL: u32 = 0x0012_2448;
 const RIDER_RENDER_SHADOW: u32 = 0x0012_25f0;
@@ -352,7 +350,7 @@ pub fn rider_spin_sub_apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> 
 
     // Ease the lean to the spin factor (`GetSpinFactor` reads only the rider, through the
     // `_vb$6cRider` word).
-    gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
+    crate::ai_9::call_rider_spin_sub_get_spin_factor(c, this)?;
     let target = FpuF32(c.f[0]);
     let current = read_spin_control(c, this, |s| FpuF32::from_f32(s.flip_axis_weight));
     let k = lit(c, LIT_LEAN_STEP);

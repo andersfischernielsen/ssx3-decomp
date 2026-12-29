@@ -70,8 +70,6 @@ const QSORT: u32 = 0x0041_8ef8;
 const COLL_SPHERE_CTOR: u32 = 0x0032_fb48;
 /// `float Nash_FindClosestObjectContact(world, sweep, hit*, full)`.
 const NASH_FIND_CLOSEST_OBJECT_CONTACT: u32 = 0x0033_78c0;
-/// `float Nash_FindClosestContact(world, sweep, hit*, ignore)`.
-const NASH_FIND_CLOSEST_CONTACT: u32 = 0x0033_6850;
 /// `Avalanche_CompareFloat` / `Avalanche_CompareU16`: the sort orders.
 const COMPARE_FLOAT: u32 = 0x002d_5718;
 const COMPARE_U16: u32 = 0x002d_5750;
@@ -475,7 +473,9 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
                     c.f[12] = radius.0;
                     gcall(c, COLL_SPHERE_CTOR, [sweep2, pos_at, 0])?;
                     put_hit(c, hit_at, &hit);
-                    gcall(c, NASH_FIND_CLOSEST_CONTACT, [ctx, sweep2, hit_at, 0])?;
+                    ssx3_game_intersect::worldsphtree_10::call_nash_find_closest_contact(
+                        c, ctx, sweep2, hit_at, 0,
+                    )?;
                     sd = FpuF32(c.f[0]);
                     hit = get_hit(c, hit_at);
                     if FpuF32::ZERO.le(sd) && hit.index() != 0xffff_ffff {

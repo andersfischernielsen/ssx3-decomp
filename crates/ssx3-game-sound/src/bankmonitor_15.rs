@@ -53,13 +53,10 @@ type R<T> = Result<T, Unwound>;
 const STREAM_ARRAY_CREATE_STREAM_EX: u32 = 0x002a_a870;
 const AUDIO_RAND: u32 = 0x002a_df60;
 const SONG_INSTANCE_GET_STREAM_HANDLE: u32 = 0x002b_2488;
-const SONG_INSTANCE_GET_MS_TO_NEXT_BEAT: u32 = 0x002b_2718;
 const SNDSTRM_GET_STATUS: u32 = 0x003b_7b48;
 const SONG_INSTANCE_GET_BEAT_MS: u32 = 0x002b_2690;
 const SONG_INSTANCE_GET_PHRASE_MS: u32 = 0x002b_26b8;
 const SONG_INSTANCE_PATH_CMD_B: u32 = 0x002b_2140;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
 const BANK_MONITOR_KILL_TIMERS: u32 = 0x002a_dde0;
 const MUSIC_PLAYER_SCHEDULE_LOOP: u32 = 0x002b_4568;
@@ -466,7 +463,7 @@ pub fn music_player_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         // Part D: free the MPF file, then destroy the song instance.
         let mpf = mu(c, this, |a| a.music_mpf_file);
         if mpf != 0 {
-            gcall(c, EA_MEM_FREE, [mpf])?;
+            ssx3_game_mem::delete::call_ea_mem_free_a(c, mpf)?;
         }
         let song = mu(c, this, |a| a.music_song_instance);
         if song != 0 {
@@ -487,7 +484,7 @@ pub fn music_player_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             crate::streamsys::call_sound_manager_ref_dtor(c, sound, 0)?;
         }
         if flags & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
         }
         Ok(())
     })
@@ -768,7 +765,7 @@ pub fn music_player_schedule_loop(c: &mut Cpu, this: u32, ent: u32) -> R<()> {
     }
     gcall(c, SONG_INSTANCE_GET_BEAT_MS, [ent])?;
     let beat_ms = FpuF32(c.f[0]);
-    gcall(c, SONG_INSTANCE_GET_MS_TO_NEXT_BEAT, [ent])?;
+    crate::bankmonitor_2::call_song_instance_get_ms_to_next_beat(c, ent)?;
     let time_to_beat = FpuF32(c.f[0]);
     let beat_index = call_song_instance_get_beat_index(c, ent)?;
     let next_beat = beat_index.wrapping_add(1) as i32 as i64;

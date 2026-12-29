@@ -548,7 +548,6 @@ fn a_translate(c: &mut Cpu) {
 }
 
 const BUILD_MATRIX: u32 = 0x0031_0120;
-const DELETE: u32 = 0x0031_7e50;
 
 /// Return `result` to the caller at `ra` (the calls in between set `ra`); after an unwind leave
 /// the callee's `pc`.
@@ -636,7 +635,7 @@ fn remove(c: &mut Cpu, list: u32, target: u64) -> Result<u32, Unwound> {
             abi::set_word(c, V1, link.addr());
             if node != 0 {
                 crate::animsequencer::call_free_triggers(c, node as u32)?;
-                gcall(c, DELETE, [node as u32])?;
+                ssx3_game_mem::delete::call_builtin_delete_a(c, node as u32)?;
             }
             let remaining = with_sequencer(c, list, |s| {
                 s.num_playing = s.num_playing.wrapping_sub(1);
