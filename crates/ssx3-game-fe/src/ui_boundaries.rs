@@ -819,8 +819,10 @@ mod tests {
         fakes::boundary(old_start_thread, new_start_thread, 48, &|c, seed| {
             let mut r = setup(c, seed, 0x0039_c870);
             crate::difftest::elf_image(c);
-            assert_eq!(c.bus.read16(PLAYBACK_VTABLE + 8), 0);
-            assert_eq!(c.bus.read32(PLAYBACK_VTABLE + 0xc), PLAYBACK_DTOR);
+            // The real vtable's destructor slot (delta 0, the destructor), written here: the
+            // synthetic image has hash words there.
+            c.bus.write16(PLAYBACK_VTABLE + 8, 0);
+            c.bus.write32(PLAYBACK_VTABLE + 0xc, PLAYBACK_DTOR);
             let previous = if seed % 4 == 0 {
                 0
             } else {
@@ -956,8 +958,10 @@ mod tests {
             &|c, seed| {
                 let mut r = setup(c, seed, 0x0039_e390);
                 crate::difftest::elf_image(c);
-                assert_eq!(c.bus.read16(SCREEN_VTABLE + 8), 0);
-                assert_eq!(c.bus.read32(SCREEN_VTABLE + 0xc), SCREEN_DTOR);
+                // The real vtable's destructor slot (delta 0, the destructor), written here: the
+                // synthetic image has hash words there.
+                c.bus.write16(SCREEN_VTABLE + 8, 0);
+                c.bus.write32(SCREEN_VTABLE + 0xc, SCREEN_DTOR);
                 let state = STATE + 0x100 * (seed % 4);
                 c.bus.write32(DESTRUCTED_STATE, state);
                 singleton(c, state);

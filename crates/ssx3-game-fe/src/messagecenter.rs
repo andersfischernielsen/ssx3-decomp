@@ -2390,6 +2390,9 @@ mod tests {
             AMOUNTS.len() as u32 * 8 + 4,
             &|c, seed| {
                 setup(c, seed, FORMAT_MONEY);
+                // The old body prints the amount with the `sprintf` format at 0x4a12c0 (game
+                // data), the "%d" the typed side does in Rust.
+                difftest::put_c_str(c, 0x004a_12c0, "%d");
                 let format = seed % 8;
                 let options = c.bus.read32(MONEY_OPTIONS);
                 c.bus

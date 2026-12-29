@@ -2014,7 +2014,20 @@ mod tests {
             c.bus.write16(pointer, b'O' as u16);
             c.bus.write16(pointer + 2, 0);
         }
+        // The old `USTR_vsprintf` widens its two digit strings into 24-character frame arrays
+        // first: on hash bytes the copy runs on over its saved `dst` and return address.
+        difftest::put_c_str(c, USTR_LOWER_DIGITS, "0123456789abcdef");
+        difftest::put_c_str(c, USTR_UPPER_DIGITS, "0123456789ABCDEF");
+        // The rodata formats the old bodies copy to their frames (fixed-size copies, so
+        // unterminated hash bytes there differ from the owned formats): "%s-%S", "%d" and the
+        // result time.
+        difftest::put_c_str(c, 0x004a_2bd8, "%s-%S");
+        difftest::put_c_str(c, INT_FORMAT, "%d");
+        difftest::put_c_str(c, 0x0047_bf78, "%02.0f:%02.0f");
     }
+
+    const USTR_LOWER_DIGITS: u32 = 0x0049_5bc0;
+    const USTR_UPPER_DIGITS: u32 = 0x0049_5bd8;
 
     fn transition_setup(c: &mut Cpu, seed: u32, entry: u32) {
         setup(c, seed, entry);
@@ -2437,6 +2450,8 @@ mod tests {
     fn widget_setup(c: &mut Cpu, seed: u32, entry: u32) {
         setup(c, seed, entry);
         text_storage_setup(c, seed);
+        // The old side's real newlib `sprintf` reads `_impure_ptr` and the locale.
+        difftest::c_library(c);
         let bits = seed.wrapping_mul(0x9e37_79b1) >> 8;
         c.bus.write32(REAL_STRING, 1);
         c.bus.write32(MUTATE, u32::from(seed % 5 == 4));

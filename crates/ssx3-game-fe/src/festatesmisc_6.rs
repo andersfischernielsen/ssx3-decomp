@@ -4146,6 +4146,10 @@ mod tests {
         32,
         |c, seed, rng| {
             let (rows, busy, empties) = ACTIVATE_CASES[seed as usize % ACTIVATE_CASES.len()];
+            // The row-name format of the old body's `sprintf` and its C library state: on hash
+            // words it overflows the stack buffer onto the saved return address.
+            difftest::c_library(c);
+            difftest::put_c_str(c, 0x004a_2138, "%d");
             c.bus.write32(THIS + PF_ITEM_COUNT, rows);
             c.bus.write32(THIS + PF_GROUP, SCREEN_OBJ);
             c.bus.write8(GAME_GP.wrapping_sub(0xc88), busy);

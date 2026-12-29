@@ -551,8 +551,10 @@ mod tests {
 
     fn setup(c: &mut Cpu, seed: u32, fixture: Case, mutate: bool, unwind: u32) {
         difftest::elf_image(c);
-        assert_eq!(c.bus.read32(GRAPHICS_TABLE + 0x238 + 4), ENTRY);
-        assert_eq!(c.bus.read32(GAME_GP + STREAM_GP), LIVE_STREAM);
+        // Game data the synthetic image lacks: the graphics manager's own vtable has this
+        // consumer at slot 0x238, and the stream word starts at the live stream.
+        c.bus.write32(GRAPHICS_TABLE + 0x238 + 4, ENTRY);
+        c.bus.write32(GAME_GP + STREAM_GP, LIVE_STREAM);
         let mut random = fakes::machine(c, seed, u64::from(MAGIC), 0);
         for address in (BASE..BASE + 0x20000).step_by(4) {
             c.bus.write32(address, random.next_u32());

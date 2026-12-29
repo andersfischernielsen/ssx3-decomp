@@ -729,7 +729,9 @@ mod tests {
         let index = record(c, NODE_DTOR, &[A0]);
         list_snapshot(c, index);
         if !unwind_real(c, index) {
-            ee::s13::f_003a4868__generated(c);
+            // The node dtor's port (the slot's body before the hook): both sides run
+            // no generated callee, so the typed side replays without the oracle.
+            fall_back(c, prev_cell(node_dtor), ee::s13::f_003a4868__generated);
         }
     });
 
@@ -737,7 +739,7 @@ mod tests {
         native_list(c, LIST_RESET);
     });
     fake!(unlink, ee::s13::f_00397740__generated, |c| {
-        ee::s13::f_00397740__generated(c);
+        fall_back(c, prev_cell(unlink), ee::s13::f_00397740__generated);
     });
 
     fake!(child_dtor, ee::s13::f_0039e390__generated, |c| {
@@ -877,8 +879,9 @@ mod tests {
                 update_states,
                 prev_cell(update_states),
             );
+            // The two real input tables' poll slots, as the shipped tables have them.
             for (table, target) in [(INPUT_TABLE, POLL_INPUT), (BASE_INPUT_TABLE, POLL_BASE)] {
-                assert_eq!(c.bus.read32(table + INPUT_POLL_SLOT + 4), target);
+                crate::slot(c, table, INPUT_POLL_SLOT, target, 0);
             }
             let target = if seed & 1 == 0 { POLL_INPUT } else { POLL_BASE };
             c.bus.write32(SELF + ENGINE_INPUT, ENGINE);
@@ -933,10 +936,8 @@ mod tests {
                     set_current_item,
                     prev_cell(set_current_item),
                 );
-                assert_eq!(
-                    c.bus.read32(AUDIO_OPTIONS_TABLE + WIDGET_NOTIFY_SLOT + 4),
-                    MENU_NOTIFY,
-                );
+                // The audio-options table's notify slot, as the shipped table has it.
+                crate::slot(c, AUDIO_OPTIONS_TABLE, WIDGET_NOTIFY_SLOT, MENU_NOTIFY, 0);
                 let case = seed % 16;
                 let (selection, top, visible) = [
                     (9u8, 3u8, 5u8),
@@ -1016,8 +1017,9 @@ mod tests {
                 push_back,
                 prev_cell(push_back),
             );
+            // The base and title state tables' Init slots, as the shipped tables have them.
             for (table, target) in [(BASE_STATE_TABLE, STATE_INIT), (TITLE_TABLE, TITLE_INIT)] {
-                assert_eq!(c.bus.read32(table + STATE_INIT_SLOT + 4), target);
+                crate::slot(c, table, STATE_INIT_SLOT, target, 0);
             }
             c.g[A1][0] = wide(seed / 3, STATE);
             c.bus.write32(STATE + VTABLE, TABLE);
@@ -1073,7 +1075,8 @@ mod tests {
             install!(ee::s13::OVERRIDE_00397740, unlink);
             install!(ee::s13::OVERRIDE_0039E390, child_dtor);
             install!(ee::s10::OVERRIDE_00317E50, delete);
-            assert_eq!(c.bus.read32(BASE_STATE_TABLE + 0x0c), CHILD_DTOR);
+            // The base state table's dtor slot (+8), which DeleteAll calls on each node.
+            crate::slot(c, BASE_STATE_TABLE, 8, CHILD_DTOR, 0);
             let length = seed % 4;
             let end = SELF + LIST_END;
             c.bus.write32(SELF + NODE_PREV, SELF);

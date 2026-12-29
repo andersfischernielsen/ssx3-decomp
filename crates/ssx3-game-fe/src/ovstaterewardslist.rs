@@ -784,26 +784,16 @@ mod tests {
             &|c, seed| {
                 setup(c, seed, 0x0020_0288);
                 crate::difftest::elf_image(c);
-                assert_eq!(
-                    c.bus
-                        .read32(REAL_OBJECT_TABLE + WIDGET_COLOR_SLOT + VIRTUAL_FUNCTION),
-                    OBJECT_SET_COLOR,
-                );
-                assert_eq!(
-                    c.bus
-                        .read32(REAL_VECTOR_TABLE + WIDGET_COLOR_SLOT + VIRTUAL_FUNCTION),
-                    VECTOR_SET_COLOR,
-                );
-                assert_eq!(
-                    c.bus
-                        .read32(REAL_CUSTOM_TABLE + CUSTOM_CREATE_SLOT + VIRTUAL_FUNCTION),
-                    CREATE_STATE,
-                );
-                assert_eq!(
-                    c.bus
-                        .read32(REAL_CUSTOM_TABLE + CUSTOM_PREVIOUS_SLOT + VIRTUAL_FUNCTION),
-                    PREVIOUS_STATE,
-                );
+                // The game's own vtables (game data, not in the synthetic image) hold these
+                // methods; the fixture's tables below copy them with deltas of their own.
+                for (at, method) in [
+                    (REAL_OBJECT_TABLE + WIDGET_COLOR_SLOT, OBJECT_SET_COLOR),
+                    (REAL_VECTOR_TABLE + WIDGET_COLOR_SLOT, VECTOR_SET_COLOR),
+                    (REAL_CUSTOM_TABLE + CUSTOM_CREATE_SLOT, CREATE_STATE),
+                    (REAL_CUSTOM_TABLE + CUSTOM_PREVIOUS_SLOT, PREVIOUS_STATE),
+                ] {
+                    c.bus.write32(at + VIRTUAL_FUNCTION, method);
+                }
                 let color = if seed / 12 % 2 == 0 {
                     OBJECT_SET_COLOR
                 } else {

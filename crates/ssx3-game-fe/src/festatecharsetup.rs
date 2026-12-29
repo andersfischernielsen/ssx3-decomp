@@ -1157,6 +1157,22 @@ mod tests {
         );
     }
 
+    /// The `.lit4` constants of the real old `Math_SinCos` the old side composes (`gp - 0x2ec0`:
+    /// 2/pi, pi/2 and the sine polynomial, the values the typed core uses). On hash words the old
+    /// range reduction leaves a different remainder in `f12`, which the next calls observe.
+    fn sin_cos_constants(c: &mut Cpu) {
+        use ssx3_game_util::math_sincos::{HALF_PI, SIN_POLY, TWO_OVER_PI};
+        let words = [
+            TWO_OVER_PI,
+            HALF_PI,
+            SIN_POLY[0],
+            SIN_POLY[1],
+            SIN_POLY[2],
+            SIN_POLY[3],
+        ];
+        difftest::put_words(c, 0x004a_0230, &words.map(|v| v.0));
+    }
+
     #[test]
     fn update_preview_boundary() {
         // Invalid kinds (including a negative lw), missing textures/models, inactive,
@@ -1168,15 +1184,18 @@ mod tests {
             update_preview_a,
             UPDATE_PREVIEW,
             192,
-            &|c, seed| match seed % 8 {
-                0 => c.bus.write32(RIDER + RIDER_KIND, 10),
-                1 => c.bus.write32(RIDER + RIDER_KIND, u32::MAX),
-                2 => c.bus.write32(RIDER + RIDER_TEXTURES, 0),
-                3 => c.bus.write32(RIDER + RIDER_MODELS, 0),
-                4 => c.bus.write32(SELF + PREVIEW_ACTIVE, 0),
-                5 => c.bus.write32(SELF + PREVIEW_FIRST_FRAME, 0),
-                6 => c.bus.write32(RIDER + RIDER_ANIMATION, 0),
-                _ => {}
+            &|c, seed| {
+                sin_cos_constants(c);
+                match seed % 8 {
+                    0 => c.bus.write32(RIDER + RIDER_KIND, 10),
+                    1 => c.bus.write32(RIDER + RIDER_KIND, u32::MAX),
+                    2 => c.bus.write32(RIDER + RIDER_TEXTURES, 0),
+                    3 => c.bus.write32(RIDER + RIDER_MODELS, 0),
+                    4 => c.bus.write32(SELF + PREVIEW_ACTIVE, 0),
+                    5 => c.bus.write32(SELF + PREVIEW_FIRST_FRAME, 0),
+                    6 => c.bus.write32(RIDER + RIDER_ANIMATION, 0),
+                    _ => {}
+                }
             },
         );
     }

@@ -878,7 +878,8 @@ mod tests {
             (REMOVE_TEXTURE_SLOT, REMOVE_TEXTURE),
             (PURGE_TEXTURES_SLOT, PURGE_TEXTURES),
         ] {
-            assert_eq!(c.bus.read32(GRAPHICS_REAL_TABLE + slot + 4), target);
+            // The shipped graphics table's method, which the typed code names.
+            c.bus.write32(GRAPHICS_REAL_TABLE + slot + 4, target);
             for (table, extra) in [(TABLE_A, 0), (TABLE_B, 1)] {
                 let delta = [-0x20i16, 0, 0x14][(seed + extra) as usize % 3];
                 c.bus.write16(table + slot, delta as u16);
@@ -902,7 +903,8 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            assert_eq!(c.bus.read32(real_table + DESTRUCTOR_SLOT + 4), target);
+            // The shipped class table's destructor, which the typed code names.
+            c.bus.write32(real_table + DESTRUCTOR_SLOT + 4, target);
             let delta = [-0x10i16, 0, 0x18][(seed as usize + index) % 3];
             c.bus.write16(table + DESTRUCTOR_SLOT, delta as u16);
             c.bus.write16(table + DESTRUCTOR_SLOT + 2, 0);

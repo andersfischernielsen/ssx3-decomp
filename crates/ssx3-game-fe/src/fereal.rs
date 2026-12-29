@@ -825,6 +825,13 @@ mod tests {
     const FE_CAMERA_VTABLE: u32 = 0x0046_d8d8;
     const CAMERA_UPDATE: u32 = 0x0016_8060;
 
+    /// The game's own vtable entry the old body's path may dispatch through (this adjustment 0,
+    /// the target the typed code documents): the synthetic image has hash words there.
+    fn vtable_entry(c: &mut Cpu, table: u32, slot: u32, target: u32) {
+        c.bus.write16(table + slot, 0);
+        c.bus.write32(table + slot + 4, target);
+    }
+
     fn fake(c: &mut Cpu, target: u32, arguments: usize) {
         let n = c.bus.read32(COUNT);
         assert!(n < 128, "unbounded FE module fixture");
@@ -1300,10 +1307,7 @@ mod tests {
     fn feuicustom_v03_boundary() {
         fakes::boundary(old_event, new_event, 48, &|c, seed| {
             setup(c, seed, 0x001a_07c8);
-            assert_eq!(
-                c.bus.read32(TRANSITION_VTABLE + START_FADE_SLOT + 4),
-                START_FADE
-            );
+            vtable_entry(c, TRANSITION_VTABLE, START_FADE_SLOT, START_FADE);
             let case = seed / 4 % 6;
             c.bus
                 .write32(THIS + CUSTOM_STATE, if case == 2 { 0 } else { STATE });
@@ -1415,10 +1419,7 @@ mod tests {
             32,
             &|c, seed| {
                 setup(c, seed, 0x001a_2190);
-                assert_eq!(
-                    c.bus.read32(GRAPHICS_REAL_TABLE + WAIT_IDLE_SLOT + 4),
-                    WAIT_IDLE
-                );
+                vtable_entry(c, GRAPHICS_REAL_TABLE, WAIT_IDLE_SLOT, WAIT_IDLE);
                 c.bus.write32(global(c, GRAPHICS_GP), GRAPHICS);
                 c.bus.write32(GRAPHICS + GRAPHICS_VTABLE, TABLE);
                 c.bus.write16(
@@ -1564,14 +1565,13 @@ mod tests {
             56,
             &|c, seed| {
                 setup(c, seed, 0x001a_1dc0);
-                assert_eq!(
-                    c.bus.read32(GRAPHICS_REAL_TABLE + SET_CLEAR_COLOR_SLOT + 4),
-                    SET_CLEAR_COLOR
+                vtable_entry(
+                    c,
+                    GRAPHICS_REAL_TABLE,
+                    SET_CLEAR_COLOR_SLOT,
+                    SET_CLEAR_COLOR,
                 );
-                assert_eq!(
-                    c.bus.read32(MODULE_VTABLE + LOAD_START_STATE_SLOT + 4),
-                    LOAD_START_STATE
-                );
+                vtable_entry(c, MODULE_VTABLE, LOAD_START_STATE_SLOT, LOAD_START_STATE);
                 c.bus.write32(global(c, RESTART_GP), seed / 14 % 2);
                 c.bus.write32(global(c, GRAPHICS_GP), GRAPHICS);
                 c.bus.write32(global(c, APP_GP), APP);
@@ -1610,10 +1610,7 @@ mod tests {
             216,
             &|c, seed| {
                 setup(c, seed, 0x001a_2c40);
-                assert_eq!(
-                    c.bus.read32(BACKGROUND_VTABLE + STATE_INIT_SLOT + 4),
-                    BACKGROUND_INIT
-                );
+                vtable_entry(c, BACKGROUND_VTABLE, STATE_INIT_SLOT, BACKGROUND_INIT);
                 let starts = [0, 0x27, 0x34, 1, u32::MAX, 53];
                 let start = starts[seed as usize / 18 % starts.len()];
                 let mutate = seed / 108 % 2;
@@ -1875,10 +1872,7 @@ mod tests {
             for field in [module::BOOT_PLAYER, module::BOOT_FINISHED] {
                 assert_eq!(c.bus.read32(this + field), 0);
             }
-            assert_eq!(
-                c.bus.read32(FE_CAMERA_VTABLE + CAMERA_UPDATE_SLOT + 4),
-                CAMERA_UPDATE
-            );
+            vtable_entry(c, FE_CAMERA_VTABLE, CAMERA_UPDATE_SLOT, CAMERA_UPDATE);
             c.bus.write32(this + module::UI, STATE);
             c.bus.write32(this + module::CAMERA_VTABLE, TABLE);
             c.bus.write16(

@@ -478,15 +478,13 @@ mod tests {
                 crate::difftest::elf_image(c);
                 c.pc = 0x001a_3160;
                 arm(c);
-                assert_eq!(
-                    c.bus
-                        .read32(FE_CUSTOM_VTABLE + CUSTOM_CREATE_STATE_SLOT + 4),
-                    CREATE_STATE
+                // The real cFEUICustom slots (the synthetic image has hash words there).
+                c.bus.write32(
+                    FE_CUSTOM_VTABLE + CUSTOM_CREATE_STATE_SLOT + 4,
+                    CREATE_STATE,
                 );
-                assert_eq!(
-                    c.bus.read32(FE_CUSTOM_VTABLE + CUSTOM_BACK_STATE_SLOT + 4),
-                    BACK_STATE
-                );
+                c.bus
+                    .write32(FE_CUSTOM_VTABLE + CUSTOM_BACK_STATE_SLOT + 4, BACK_STATE);
                 let case = seed % 16;
                 let message = match case {
                     0 | 1 | 8..=11 => 5,

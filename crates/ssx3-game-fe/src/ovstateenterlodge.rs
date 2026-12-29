@@ -2302,6 +2302,19 @@ mod n37_top_times {
         let entry = 0x001f_7958;
         let mut rng = fakes::machine(c, seed, 0x6e37_0e00_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        // The formats (game data) the old body prints into its fixed stack buffers (16 wide
+        // units for a caption format, 0x40 bytes for a row name or time), which formats of hash
+        // words overrun: the Jam and the named caption, the three row names and the plain time.
+        for (at, format) in [
+            (TT_FORMAT_JAM, "%S - Jam"),
+            (TT_FORMAT_NAMED, "%S - %s"),
+            (TT_NAME_FORMAT, "name%d"),
+            (TT_WITH_FORMAT, "with%d"),
+            (TT_TIME_FORMAT, "time%d"),
+            (TT_INT_FORMAT, "%d"),
+        ] {
+            put_ascii(c, at, format);
+        }
         install();
         c.hooks.miss = fake_miss;
         c.pc = entry;

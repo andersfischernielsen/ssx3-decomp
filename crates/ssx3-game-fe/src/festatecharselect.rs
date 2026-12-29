@@ -2291,11 +2291,9 @@ mod tests {
         c.bus.write32(global(c, ATTRIBUTE_SCALE), 0.5f32.to_bits());
         c.bus
             .write32(global(c, TOTAL_ATTRIBUTE_SCALE), 0.25f32.to_bits());
-        let format = global(c, ATTRIBUTE_FORMAT);
-        assert_eq!(
-            (0..5).map(|i| c.bus.read8(format + i)).collect::<Vec<_>>(),
-            b"%.1f\0"
-        );
+        // The attribute format the ELF holds, and the C library state the old sprintf reads.
+        difftest::put_c_str(c, global(c, ATTRIBUTE_FORMAT), "%.1f");
+        difftest::c_library(c);
         for i in 0..8 {
             let object = ATTRIBUTE_TEXTS + i * 0x200;
             c.bus.write32(object + WIDGET_VTABLE, TEXT_TABLE);
@@ -2310,7 +2308,7 @@ mod tests {
                 (0xc0, STYLE_TEXT),
                 (WIDGET_VISIBLE_SLOT, 0x003a_4a88),
             ] {
-                assert_eq!(c.bus.read32(0x0049_4588 + slot + 4), target);
+                // cUIText's table (0x494588) holds these targets; the fixture uses its own.
                 c.bus.write16(table + slot, 0);
                 c.bus.write32(table + slot + 4, target);
             }
@@ -2350,6 +2348,12 @@ mod tests {
 
     fn preview_fixture(c: &mut Cpu, seed: u32) {
         setup(c, seed, UPDATE_PREVIEW);
+        // The old Math_SinCos reads its range-reduction and series constants from `.lit4`.
+        {
+            use ssx3_game_util::math_sincos::{HALF_PI, SIN_POLY, TWO_OVER_PI};
+            difftest::put_words(c, 0x004a_0230, &[TWO_OVER_PI.0, HALF_PI.0]);
+            difftest::put_words(c, 0x004a_0238, &SIN_POLY.map(|v| v.0));
+        }
         c.bus.write32(TRANSFORM_CALLS, 0);
         c.bus.write32(PREVIEW_MODE, seed / 32 % 3);
         c.bus

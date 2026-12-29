@@ -8377,6 +8377,25 @@ mod t5 {
         c.bus.write32(TERMS_GATE, TERMS_MAGIC);
     }
 
+    /// `printf`'s sixteen zeros of padding (for the `%03d` numbers).
+    const TERMS_ZEROES: u32 = 0x0049_a5b0;
+    /// The numbered names' format, `kT_TOS%03d` (`P5TermsRun::Numbered`).
+    const TERMS_FORMAT: u32 = 0x0046_5590;
+
+    /// What the old body's real `sprintf` and `StrHash` read: newlib's locale state and padding,
+    /// the format of the numbered names, and a name of our own in every 16-byte literal slot
+    /// (`P5TermsRun::Literal`), so both hash the same terminated strings.
+    fn terms_text(c: &mut Cpu) {
+        crate::difftest::c_library(c);
+        crate::difftest::put_c_str(c, TERMS_ZEROES, "0000000000000000");
+        crate::difftest::put_c_str(c, TERMS_FORMAT, "kT_TOS%03d");
+        for (index, run) in P5_TERMS_RUNS.iter().enumerate() {
+            if let P5TermsRun::Literal(name) = *run {
+                crate::difftest::put_c_str(c, name, &format!("kT_TOSL{index:02}"));
+            }
+        }
+    }
+
     // The table has the 178 entries the count word says.
     #[test]
     fn agreement_terms_plan_has_the_table_size() {
@@ -8404,6 +8423,7 @@ mod t5 {
             &|c, seed| {
                 machine(c, seed, 0x001c_0540);
                 arm_terms(c);
+                terms_text(c);
                 object(c, OBJ, 0x1c0);
                 c.g[A0][0] = wide(seed, OBJ);
                 let list = [0, LIST_OLD, 0x8000_0010, LIST_OLD, LIST_OLD, 0, 0][seed as usize % 7];
@@ -8668,7 +8688,8 @@ mod t5 {
     // registers with the upper word set) go to the base handler with the incoming registers; events
     // 5 and 6 pick the next state by the saved step: login, world, create step 1 with flag 1 and 0,
     // create step 2, and out-of-range or negative steps (world). The engine word is read after the
-    // allocation (an effect changes it); every call unwinds in turn. The jump table is asserted.
+    // allocation (an effect changes it); every call unwinds in turn. The fixture writes the jump
+    // table.
     #[test]
     fn c_fe_state_online_agreement_on_widget_action_boundary() {
         fakes::boundary(
@@ -8677,12 +8698,13 @@ mod t5 {
             136,
             &|c, seed| {
                 machine(c, seed, 0x001c_0d28);
-                for (index, target) in [0x1c0d7cu32, 0x1c0e34, 0x1c0da8, 0x1c0dd8, 0x1c0e08]
-                    .into_iter()
-                    .enumerate()
-                {
-                    assert_eq!(c.bus.read32(0x0046_5760 + 4 * index as u32), target);
-                }
+                // The old body's switch on the saved step (cases 0..=4): the fixture writes
+                // the table, which the oracle's overlay does not cover.
+                crate::difftest::put_words(
+                    c,
+                    0x0046_5760,
+                    &[0x1c0d7c, 0x1c0e34, 0x1c0da8, 0x1c0dd8, 0x1c0e08],
+                );
                 object(c, OBJ, 0x1c0);
                 c.bus.write32(
                     OBJ + AGREEMENT_ENGINE,
@@ -8792,6 +8814,12 @@ mod t6 {
     const REAL_GATE: u32 = FIXTURE + 0x2f00;
     /// The SPU memory state block: block count, the three limits, the block list pointer.
     const SPU_STATE: u32 = 0x0050_ad00;
+    /// `gMutexLockFn` / `gMutexUnlockFn`: the hooks `SND_Lock` and `SND_Unlock` call.
+    const LOCK_HOOK: u32 = 0x0044_c46c;
+    const UNLOCK_HOOK: u32 = 0x0044_c470;
+    /// `SND_DefaultLock` / `SND_DefaultUnlock` (the driver's recursive mutex).
+    const DEFAULT_LOCK: u32 = 0x003b_5860;
+    const DEFAULT_UNLOCK: u32 = 0x003b_5880;
 
     /// `SND_SpuMemGetFree` for real on the old side while [`REAL_GATE`] holds the magic.
     fn real_get_free(c: &mut Cpu) {
@@ -8828,6 +8856,10 @@ mod t6 {
             fakes::prev_cell(real_get_free),
         );
         c.bus.write32(REAL_GATE, MAGIC);
+        // The sound driver's lock and unlock hooks, which `SND_Lock`/`SND_Unlock` call on both
+        // sides: the driver's defaults, as the executable initialises them.
+        c.bus.write32(LOCK_HOOK, DEFAULT_LOCK);
+        c.bus.write32(UNLOCK_HOOK, DEFAULT_UNLOCK);
         read_mask(c, OPERATOR_NEW_NAMED, 0x0f);
         read_mask(c, SND_START_TIMER_SERVICE, 0x00);
         read_mask(c, SND_INIT, 0x07);

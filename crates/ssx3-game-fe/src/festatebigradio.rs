@@ -1925,6 +1925,34 @@ mod tests {
         }
     }
 
+    /// Own label strings of the rule rows (`LABELS` holds one `char*` per rule).
+    const LABEL_TEXT: u32 = BASE + 0x7100;
+
+    /// The executable's data these bodies read beyond `initialize`'s tables: the state's
+    /// `UIState_Render` slot (`0x70`, the base render begin), `SetVisible` of the plain object
+    /// table (`0x494bd8 + 0x48`), the menu focus slot of the list table (`0x494798 + 0x38`), the
+    /// row-name template `"1"` (`0x4a14f8`: digit, then the terminator), the six event layouts'
+    /// rule rows (8 bytes each from `gp - 0x19e0`; own rules 0..8, 8 a row with no items) and the
+    /// rule label table (`0x441108`, own names).
+    fn real_data(c: &mut Cpu, seed: u32) {
+        let adjustment = [0, 4, -4][seed as usize % 3];
+        crate::slot(c, STATE_TABLE, 0x70, STATE_RENDER_BEGIN, adjustment);
+        crate::slot(c, 0x0049_4bd8, 0x48, OBJECT_SHOW, 0);
+        crate::slot(c, 0x0049_4798, 0x38, MENU_FOCUS, 0);
+        difftest::put_c_str(c, 0x004a_14f8, "1");
+        for layout in 0..6u32 {
+            let rules = global(c, -0x19e0 + 8 * layout as i32);
+            for row in 0..8u32 {
+                c.bus.write8(rules + row, ((row + layout) % 9) as u8);
+            }
+        }
+        for rule in 0..9u32 {
+            let label = LABEL_TEXT + 0x10 * rule;
+            difftest::put_c_str(c, label, &format!("rule{rule}"));
+            c.bus.write32(0x0044_1108 + 4 * rule, label);
+        }
+    }
+
     fn initialize(c: &mut Cpu, seed: u32, entry: u32) {
         install_fakes();
         install_real();
@@ -2274,6 +2302,7 @@ mod tests {
             42,
             &|c, seed| {
                 initialize(c, seed, 0x0019_2d80);
+                real_data(c, seed);
                 c.bus.write32(
                     MODE,
                     INITIALIZING
@@ -2327,6 +2356,7 @@ mod tests {
             24,
             &|c, seed| {
                 initialize(c, seed, 0x0019_3318);
+                real_data(c, seed);
                 if seed & 1 != 0 {
                     c.bus.write32(SELF + SCREENS + 4, SCR);
                     c.bus.write32(SCR + 4, SCR2);
@@ -2399,6 +2429,7 @@ mod tests {
             75,
             &|c, seed| {
                 initialize(c, seed, 0x0019_3650);
+                real_data(c, seed);
                 let choice = seed % 25;
                 let name_hash = if choice < 8 {
                     let name = [

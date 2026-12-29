@@ -438,7 +438,8 @@ mod tests {
             fake_master_volume,
             &PREV_MASTER_VOLUME,
         );
-        assert_eq!(c.bus.read32(0x0048_38f8 + POST_EVENT_SLOT + 4), POST_EVENT);
+        // The real MusicPlayer table (0x4838f8) holds POST_EVENT in this slot; the
+        // fixtures point the player at their own TABLE instead.
         c.g[A0][0] = wide(seed, PLAYER);
     }
 

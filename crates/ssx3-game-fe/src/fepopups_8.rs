@@ -4207,6 +4207,10 @@ mod tests {
             }
             // `FreestyleStandings_OnActivate`: the rider answer and the table words.
             0x001e_64c8 => {
+                // The two animation-name formats (rodata; on hash bytes the old `sprintf`
+                // overruns its stack buffer).
+                difftest::put_c_str(c, RIDER_NAME_FORMAT, "rider_%d");
+                difftest::put_c_str(c, RUN_NAME_FORMAT, "run_%d.%d");
                 let riders = [0u64, 1, 2, 3, 0x1_0000_0002];
                 c.bus
                     .write64(RIDER_ANSWER, riders[seed as usize % riders.len()]);
@@ -4236,6 +4240,37 @@ mod tests {
                 // random word and both bodies walk a huge number of rows.
                 c.bus.write32(APP + 0xc0, STATS);
                 c.bus.write64(FIND_ANSWER, WIDGET as u64);
+                // The rodata both bodies read: the title, row, number, marker and option formats
+                // (the names the typed side documents), the five default option ids and their
+                // caption keys (own ids; each key a string address the fake hash takes as is).
+                // On hash words the ids index the key table outside RAM.
+                for (format, text) in [
+                    (TITLE_FORMAT, "%s - %s"),
+                    (ROW_RIDER_FORMAT, "rider_%d"),
+                    (ROW_RUN_ONE_FORMAT, "run_1.%d"),
+                    (ROW_RUN_TWO_FORMAT, "run_2.%d"),
+                    (ROW_TOTAL_FORMAT, "total_%d"),
+                    (NUMBER_FORMAT, "%d"),
+                    (HELP_CURRENT_FORMAT, "help_current0%d"),
+                    (OPTION_FORMAT, "overlayOpt%d"),
+                ] {
+                    difftest::put_c_str(c, format, text);
+                }
+                for (i, id) in [1u32, 3, 4, 5, 6].into_iter().enumerate() {
+                    c.bus.write32(OPTION_IDS + 4 * i as u32, id);
+                }
+                let keys = [
+                    KEY_HEAT_ONE,
+                    KEY_HEAT_TWO,
+                    KEY_SCORE_COLON,
+                    KEY_EARNED_POINTS,
+                    KEY_FINAL_ROUND,
+                    CAPTION_SLOPE,
+                    CAPTION_BIG_AIR,
+                ];
+                for (id, key) in keys.into_iter().enumerate() {
+                    c.bus.write32(OPTION_KEYS + 4 * id as u32, key);
+                }
                 if seed < 240 && seed % 40 == 0 {
                     let name = sprintf_guest_format(c, OPTION_FORMAT, &[Arg::Int(0)]);
                     c.bus.write32(MISSING_NAME, str_hash_bytes(&name) as u32);

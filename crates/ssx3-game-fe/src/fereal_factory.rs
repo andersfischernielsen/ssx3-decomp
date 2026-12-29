@@ -937,14 +937,14 @@ mod tests {
             .write32(BACKGROUND_STATE + STATE_VTABLE, TRANSITION_VTABLE);
         c.bus.write32(RACE + INTERFACE_VTABLE, NEW_RACE_VTABLE);
         // These are actual class vtables and implementations of these slots,
-        // not arbitrary function addresses with a convenient fake signature.
-        assert_eq!(c.bus.read16(TRANSITION_VTABLE + BACKGROUND_FADE), 0);
-        assert_eq!(
-            c.bus.read32(TRANSITION_VTABLE + BACKGROUND_FADE + 4),
-            START_FADE,
-        );
-        assert_eq!(c.bus.read16(NEW_RACE_VTABLE + RACE_COMMIT), 0);
-        assert_eq!(c.bus.read32(NEW_RACE_VTABLE + RACE_COMMIT + 4), COMMIT_RACE,);
+        // not arbitrary function addresses with a convenient fake signature. The synthetic
+        // image has hash words there, so the slots (delta 0 and the real target) are written.
+        c.bus.write16(TRANSITION_VTABLE + BACKGROUND_FADE, 0);
+        c.bus
+            .write32(TRANSITION_VTABLE + BACKGROUND_FADE + 4, START_FADE);
+        c.bus.write16(NEW_RACE_VTABLE + RACE_COMMIT, 0);
+        c.bus
+            .write32(NEW_RACE_VTABLE + RACE_COMMIT + 4, COMMIT_RACE);
         c.bus.write32(global(c, APP), APP_INITIAL);
         c.bus.write32(global(c, ONLINE), case.online);
         c.bus.write32(global(c, MULTIPLAYER), case.multiplayer);

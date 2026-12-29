@@ -153,8 +153,9 @@ mod tests {
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         difftest::elf_image(c);
-        assert_eq!(c.bus.read32(SND_LOCK_HOOK), DEFAULT_LOCK);
-        assert_eq!(c.bus.read32(SND_UNLOCK_HOOK), DEFAULT_UNLOCK);
+        // The ELF initializes both hook slots to the default callbacks.
+        c.bus.write32(SND_LOCK_HOOK, DEFAULT_LOCK);
+        c.bus.write32(SND_UNLOCK_HOOK, DEFAULT_UNLOCK);
         fakes::machine(c, seed, u64::from(MAGIC ^ entry), 0);
         c.pc = entry;
         c.bus.write32(GATE, MAGIC);

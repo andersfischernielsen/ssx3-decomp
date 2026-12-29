@@ -2818,6 +2818,9 @@ mod tests {
             // OnWidgetCreated: the flag widget, both title paths, the multiplayer widget with
             // each player, the ten digit keys and an unknown name.
             0x0018_1620 => {
+                // The digit key template (`"0"`, NUL-terminated): the old body copies its two
+                // bytes and replaces the digit; a suffix of hash bytes halts the typed side.
+                difftest::put_c_str(c, la(0x004a_0000, 0x13a0), "0");
                 let kind = seed % 18;
                 let hash = match kind {
                     0 => hash_of(c, la(0x0046_0000, -0x29f0)),
@@ -3538,6 +3541,27 @@ mod meter_tests {
     fn setup_meter(c: &mut Cpu, seed: u32) {
         let mut r = machine(c, seed);
         difftest::elf_image(c);
+        // The percentage format and the C library state of the folded `sprintf` (on hash words
+        // its text runs over the old frame's saved `ra`), and the `.lit4` floats (own values: the
+        // slew steps, the window of +-5000 around the player the racer offsets are placed
+        // around, the text shrink, the arrow step, the bar and fill half widths, the side shift).
+        difftest::c_library(c);
+        difftest::put_c_str(c, PERCENT_FORMAT, "%d%%");
+        let lit4 = |offset: u32| difftest::GAME_GP.wrapping_sub(offset);
+        difftest::put_floats(
+            c,
+            &[
+                (lit4(0x54ec), -50.0),
+                (lit4(0x54e8), 50.0),
+                (lit4(0x54e4), 5000.0),
+                (lit4(0x54e0), 10000.0),
+                (lit4(0x54dc), 0.8),
+                (lit4(0x54d8), 4.0),
+                (lit4(0x54d4), 8.0),
+                (lit4(0x54d0), 6.0),
+                (lit4(0x54cc), 0.01),
+            ],
+        );
         let gp = c.g[GP][0] as u32;
         let at_gp = |offset: i32| gp.wrapping_add(offset as u32);
         c.bus.write32(at_gp(-0x990), (seed % 29 == 0) as u32);

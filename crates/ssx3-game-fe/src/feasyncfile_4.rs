@@ -4596,7 +4596,28 @@ mod tests {
             0x001c_32b8 => {
                 c.g[A1][0] = [0, 1, 0x1_0000_0000][s as usize % 3];
             }
+            // The "%s %d" format of the old `UStr_SprintfAsciiFmt` calls (rodata; on hash words
+            // the old text overruns its buffer).
+            0x001b_1808 => difftest::put_c_str(c, 0x004a_1a88, "%s %d"),
             0x001c_3310 => {
+                // The rodata the old body and its real callees read: the rank entry's repeated
+                // long-word template ("l*", `TagFieldGetBinary`), the three row-name patterns,
+                // the score and plain-time "%d", the clock formats with their tick, and the
+                // empty text of blank rows (this fixture's own names).
+                difftest::put_c_str(c, 0x004a_2f30, "l*");
+                for (at, text) in [
+                    (0x0046_5d90, "rowName%d"),
+                    (0x0046_5da0, "rowScore%d"),
+                    (0x0046_5db0, "rowTime%d"),
+                    (0x004a_12c0, "%d"),
+                    (0x004a_1c20, "%d"),
+                    (0x0046_5f00, "%d:%02d:%02d.%03d"),
+                    (0x0046_5f18, "%d:%02d.%03d"),
+                    (GAME_GP - 0x1d60, ""),
+                ] {
+                    difftest::put_c_str(c, at, text);
+                }
+                difftest::put_floats(c, &[(GAME_GP - 0x590c, 1.0 / 60.0)]);
                 // The real `LobbyMan_GetRankListEntry` runs on the old side: a lobby that is up
                 // (or not), mode 0..2 and, behind every fake list answer, a parsable "l,l" text.
                 for net in [NET_A, NET_B] {

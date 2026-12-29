@@ -5638,6 +5638,9 @@ mod tests {
         row_map,
         |c, _rng, seed| {
             wire_lobby(c);
+            // The old body's row-name format (rodata; on hash words its sprintf overruns the
+            // stack buffer). The typed side builds the same "TextPlayer<row>" names.
+            difftest::put_c_str(c, 0x0046_4f50, "TextPlayer%d");
             unwind_at(c, u32::MAX);
             args(c, &[wide(THIS, seed), wide(WIDGET, seed + 1)]);
             let case = seed % 34;
@@ -6853,6 +6856,8 @@ mod text_tests {
 
     fn login_setup(c: &mut Cpu, seed: u32) {
         let mut rng = base(c, seed, 0x001b_ef60);
+        // The old body's "%s %S" format (rodata; the typed side formats with the same literal).
+        difftest::put_c_str(c, 0x004a_1bf8, "%s %S");
         let widget = obj(0);
         let name = (seed % 9) as usize;
         let hash = if name < 6 {

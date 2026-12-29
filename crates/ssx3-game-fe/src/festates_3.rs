@@ -6374,6 +6374,22 @@ mod tests {
                 difftest::put_c_str(c, at, &format!("w{i}%d"));
             }
         }
+        // The names `Update` and `UpdateModePanels` print into their 32-byte frame buffers (on
+        // hash words the text runs past them, over the old frame's saved `ra`), and the list
+        // name the null-name masks of `mode_t` look up.
+        match entry {
+            0x0020_2828 => difftest::put_c_str(c, 0x0047_07b0, "P%dyou are here"),
+            0x0020_2ad8 => {
+                for (at, text) in [
+                    (0x0047_0870, "peak%dindicators"),
+                    (0x0047_06d8, "SPG_Peak%dGoals"),
+                    (0x0047_0600, "SP_PeakList"),
+                ] {
+                    difftest::put_c_str(c, at, text);
+                }
+            }
+            _ => {}
+        }
         install_fakes();
         c.bus.write32(GATE, MAGIC);
         c.pc = entry;

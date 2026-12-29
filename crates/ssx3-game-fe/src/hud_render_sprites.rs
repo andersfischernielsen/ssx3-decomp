@@ -643,7 +643,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use crate::hud_render::tests::{
-        ArmFn, ArmSetup, FRAME, THIS, arm_boundary, context_from_frame, fixture,
+        ArmFn, ArmSetup, FRAME, THIS, arm_boundary, context_from_frame, fixture, sane_layouts,
     };
     use crate::hud_render::{after_arm, hud};
     use ssx3_ee_rt::cpu::reg::SP;
@@ -786,6 +786,15 @@ mod tests {
             seeds,
             &|c, seed| {
                 fixture(c, seed, setup);
+                if setup.entry == 0x001e_fac0 {
+                    // The tail's texts: "MISSION SUCCESS" and the money format of
+                    // `FE_FormatMoney` (with the C library state of its `sprintf`); on hash
+                    // words the typed text draw halts on the unterminated text.
+                    difftest::c_library(c);
+                    difftest::put_c_str(c, TEXT_MISSION_SUCCESS as u32, "MISSION SUCCESS");
+                    difftest::put_c_str(c, 0x004a_12c0, "%d");
+                    sane_layouts(c, seed);
+                }
                 let id = ids[(seed as usize * 5 + 1) % ids.len()];
                 c.bus.write32(THIS + hud::MESSAGE_ID, id);
             },

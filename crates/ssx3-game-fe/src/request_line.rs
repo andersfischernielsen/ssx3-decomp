@@ -597,7 +597,9 @@ mod tests {
         hook!(ee::s10::OVERRIDE_00317E98, fake_free, PREV_FREE);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(UNWIND_AT, u32::MAX);
-        assert_eq!(c.bus.read32(0x0049_41b8 + WIDGET_SHOW + 4), SHOW);
+        // The real widget vtable's show slot, written here: the synthetic image has a hash word
+        // there.
+        c.bus.write32(0x0049_41b8 + WIDGET_SHOW + 4, SHOW);
         for (table, delta) in [(WIDGET_TABLE, -4i16), (OTHER_WIDGET_TABLE, 4i16)] {
             c.bus.write16(table + WIDGET_SHOW, delta as u16);
             c.bus.write32(table + WIDGET_SHOW + 4, SHOW);

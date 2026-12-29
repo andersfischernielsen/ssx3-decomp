@@ -811,13 +811,14 @@ mod tests {
         ] {
             c.bus.write64(at, value);
         }
+        // The game's own vtables (game data, not in the synthetic image) hold these entries with
+        // no `this` adjustment; the fixture's tables copy them with adjustments of their own.
         for (real_table, entries, table, delta) in [
             (0x0046_dba8, BASE_INPUT, INPUT_TABLE, -12),
             (0x0046_d1d0, FE_INPUT, INPUT_TABLE2, 20),
         ] {
             for &(offset, target) in entries {
-                assert_eq!(c.bus.read16(real_table + offset), 0);
-                assert_eq!(c.bus.read32(real_table + offset + 4), target);
+                slot(c, real_table, offset, 0, target);
                 slot(c, table, offset, delta, target);
             }
         }
@@ -827,8 +828,7 @@ mod tests {
             (0x0046_dd60, 0x10, 0x001e_1078),
             (0x0046_9348, 0x10, 0x001a_2e58),
         ] {
-            assert_eq!(c.bus.read16(real_table + offset), 0);
-            assert_eq!(c.bus.read32(real_table + offset + 4), target);
+            slot(c, real_table, offset, 0, target);
         }
         for (table, delta) in [(OWNER_TABLE, -16), (OWNER_TABLE2, 28)] {
             slot(c, table, 0x98, delta, 0x003a_5b18);

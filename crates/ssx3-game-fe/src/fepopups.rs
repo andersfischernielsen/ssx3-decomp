@@ -5566,9 +5566,15 @@ mod tests {
                     [(r.next_u32() % 10) as usize];
             }
             0x001c_a6a0 => {
+                // The "..." the entry text is cut to (rodata): on hash bytes the dots measure
+                // wider than the widget and the cut loop never ends.
+                difftest::put_c_str(c, DOTS, "...");
                 c.g[A1][0] = widget(1 + seed % 8);
                 c.g[A2][0] = sx(STRINGS + 0x80 * (seed % 4));
             }
+            // The old body's "Option%d" format (rodata; on hash bytes its text overruns the stack
+            // buffer). The typed side hashes the same "Option<i>" names.
+            0x001c_6230 => difftest::put_c_str(c, 0x0046_6080, "Option%d"),
             _ => {}
         }
     }

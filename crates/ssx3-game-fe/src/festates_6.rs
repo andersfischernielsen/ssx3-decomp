@@ -11684,6 +11684,21 @@ mod tests {
     }
     fn fs_fx_rewards_on_widget_menu(c: &mut Cpu, seed: u32, _rng: &mut Rng) {
         c.hooks.jump_out = fs_menu_jump;
+        // The old body's jump table over `event - 2` (`0x4703e0`, eight words). Its targets are
+        // function starts of the generated code, so the oracle does not lay them over the
+        // synthetic image: written here, by the cases of the typed `match` (2, 3: the page
+        // test; 4: ShowPage; 5, 6: 0x101; 7..=9: 0).
+        let table = [
+            0x001f_f798u32,
+            0x001f_f798,
+            0x001f_f780,
+            0x001f_f7a8,
+            0x001f_f7a8,
+            0x001f_f790,
+            0x001f_f790,
+            0x001f_f790,
+        ];
+        difftest::put_words(c, 0x0047_03e0, &table);
         if seed % 4 == 3 {
             c.bus.write32(UNWIND_AT, 0);
         }

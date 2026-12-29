@@ -926,24 +926,16 @@ mod tests {
 
     fn graphics_fixture(c: &mut Cpu, seed: u32, entry: u32) {
         setup(c, seed, entry);
-        assert_eq!(
-            c.bus.read32(GRAPHICS_REAL_TABLE + GRAPHICS_IDLE_SLOT + 4),
-            IDLE
-        );
-        assert_eq!(
-            c.bus
-                .read32(GRAPHICS_REAL_TABLE + GRAPHICS_SNAPSHOT_SLOT + 4),
-            SNAPSHOT
-        );
-        assert_eq!(
-            c.bus
-                .read32(EXECUTION_REAL_TABLE + EXECUTION_RESTORE_SLOT + 4),
-            RESTORE
-        );
-        assert_eq!(
-            c.bus.read32(EXECUTION_REAL_TABLE + EXECUTION_SAVE_SLOT + 4),
-            SAVE
-        );
+        // The real vtables' slots (the targets the fixture's tables use), written here: the
+        // synthetic image has hash words there.
+        for (at, target) in [
+            (GRAPHICS_REAL_TABLE + GRAPHICS_IDLE_SLOT, IDLE),
+            (GRAPHICS_REAL_TABLE + GRAPHICS_SNAPSHOT_SLOT, SNAPSHOT),
+            (EXECUTION_REAL_TABLE + EXECUTION_RESTORE_SLOT, RESTORE),
+            (EXECUTION_REAL_TABLE + EXECUTION_SAVE_SLOT, SAVE),
+        ] {
+            c.bus.write32(at + 4, target);
+        }
         let delta = if seed % 2 == 0 { -32 } else { 32 };
         c.bus.write32(OBJECT + GRAPHICS_VTABLE, TABLE);
         slot(c, TABLE, GRAPHICS_IDLE_SLOT, IDLE, delta);

@@ -2412,6 +2412,69 @@ pub(crate) mod tests {
         c.bus.write32(GAME_GP.wrapping_sub(0x204), net);
     }
 
+    /// The two element layouts (`LAYOUT_1P`, `LAYOUT_2P`: 80 `HudElemDef`s of 0x24 bytes each,
+    /// image data) with plausible own values: a position on the screen, an explicit size of 300
+    /// to 460 (wider than the longest fixture word at the largest scales) by 16 to 120, a scale
+    /// of 0.5 to 1.5, a colour, the alignment bytes and a layer. On hash words an element can be
+    /// narrower than one glyph, and the old line-break loops over it never end.
+    pub(crate) fn sane_layouts(c: &mut Cpu, seed: u32) {
+        const SCALES: [f32; 5] = [0.5, 0.75, 1.0, 1.25, 1.5];
+        const LANES: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+        for (t, table) in [LAYOUT_1P, LAYOUT_2P].into_iter().enumerate() {
+            for k in 0..80u32 {
+                let h = fakes::mix(u64::from(seed) << 24 ^ (t as u64) << 16 ^ u64::from(k));
+                let def = table + 0x24 * k;
+                c.bus.write16(def, (h % 640) as u16);
+                c.bus.write16(def + 2, ((h >> 10) % 448) as u16);
+                c.bus.write16(def + 4, 300 + ((h >> 20) % 161) as u16);
+                c.bus.write16(def + 6, 16 + ((h >> 30) % 105) as u16);
+                for lane in 0..2u32 {
+                    let scale = SCALES[((h >> (36 + 3 * lane)) % 5) as usize];
+                    c.bus.write32(def + 8 + 4 * lane, scale.to_bits());
+                }
+                for lane in 0..4u32 {
+                    let v = LANES[((h >> (42 + 3 * lane)) % 5) as usize];
+                    c.bus.write32(def + 0x10 + 4 * lane, v.to_bits());
+                }
+                c.bus.write8(def + 0x20, ((h >> 54) % 3) as u8);
+                c.bus.write8(def + 0x21, ((h >> 56) % 3) as u8);
+                c.bus.write8(def + 0x22, ((h >> 58) % 20) as u8);
+                c.bus.write8(def + 0x23, 0);
+            }
+        }
+    }
+
+    /// Where [`after_items_data`] puts the trick-name parts (six strings of 0x10 bytes).
+    const TRICK_PARTS: u32 = AREA + 0xf000;
+
+    /// The game data the after-items block reads from the image: the C library state and the
+    /// mission lines' formats of its `sprintf`, and the trick-name tables of `Trick_BuildName`
+    /// (every slot of the pointer tables at `0x43cf40..0x43d3a0` and the two grab-name slots at
+    /// `gp - 0x2100`) pointing at short own words. On hash words the name is built from hash
+    /// pointers and the old line-break loop over it never ends.
+    fn after_items_data(c: &mut Cpu) {
+        difftest::c_library(c);
+        for (at, fmt) in [
+            (0x0046_ebe0, "GOAL %d"),
+            (0x0046_ebf0, "%d/%d"),
+            (0x0046_ec00, "%d.%02dM"),
+        ] {
+            difftest::put_c_str(c, at, fmt);
+        }
+        const PARTS: [&str; 6] = ["", "BS ", "AIR ", "GRAB ", "SPIN ", "720 "];
+        for (k, part) in PARTS.iter().enumerate() {
+            difftest::put_c_str(c, TRICK_PARTS + 0x10 * k as u32, part);
+        }
+        let part = |k: u32| TRICK_PARTS + 0x10 * (fakes::mix(u64::from(k)) % 6) as u32;
+        for (k, slot) in (0x0043_cf40..0x0043_d3a0u32).step_by(4).enumerate() {
+            c.bus.write32(slot, part(k as u32));
+        }
+        for k in 0..2u32 {
+            c.bus
+                .write32(GAME_GP.wrapping_sub(0x2100) + 4 * k, part(0x100 + k));
+        }
+    }
+
     /// The machine, the read-only image, the fakes and the world for `seed`.
     fn machine(c: &mut Cpu, seed: u32, salt: u64, unwind_period: u32) -> Rng {
         let mut rng = fakes::machine(c, seed, 0x4e34_3645_0000_0000 ^ salt, 0);
@@ -2430,6 +2493,8 @@ pub(crate) mod tests {
                 | 0x001e_f924
                 | 0x001e_f468
                 | 0x001e_dc6c
+                | 0x001e_fad4
+                | 0x001e_c3f8
         ) {
             // Format conversions and plausible timing constants for the text arms.
             for (at, fmt) in [
@@ -2477,6 +2542,15 @@ pub(crate) mod tests {
                 0x0049_db60,
                 &[1.0f32 / 60.0, 0.1, 0.6, 5.0 / 3.0, 0.6, 0.4].map(f32::to_bits),
             );
+        }
+        // The after-items block and the whole entry (`ENTRY`).
+        if matches!(salt, 0x001e_fad4 | 0x001e_c3f8) {
+            after_items_data(c);
+        }
+        // The wrapped-text arm, the after-items block (the trick name) and the whole entry break
+        // texts at an element's width.
+        if matches!(salt, 0x001e_d8fc | 0x001e_fad4 | 0x001e_c3f8) {
+            sane_layouts(c, seed);
         }
         install_fakes();
         c.hooks.miss = miss;
