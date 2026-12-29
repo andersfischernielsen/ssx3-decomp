@@ -223,22 +223,6 @@ const LONG_WORDS: u64 = 0x004a_2f30; // "l*"
 const HOST_YES: u64 = 0x004a_3240;
 const HOST_NO: u64 = 0x004a_3250;
 
-/// Keep the original depth at guest calls, including on unwind. Only the final send
-/// gets a pointer into this frame. Being replaced by `scratch::lend` around the send (#408);
-/// delete it with its last user.
-pub(crate) fn request_frame<T>(
-    c: &mut Cpu,
-    size: u32,
-    body: impl FnOnce(&mut Cpu, u32) -> R<T>,
-) -> R<T> {
-    let stack = c.g[SP][0] as u32;
-    let sp = stack.wrapping_sub(size);
-    c.g[SP][0] = sx(sp);
-    let answer = body(c, sp)?;
-    c.g[SP][0] = sx(stack);
-    Ok(answer)
-}
-
 /// Send `record` through the lobby manager, which keeps `state` until the reply. The caller's last
 /// setter supplies v0 when the send leaves it alone.
 pub(crate) fn send_request(

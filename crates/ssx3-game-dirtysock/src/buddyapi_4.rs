@@ -4,7 +4,8 @@
 //! The buddy client, its roster and the text of a packet stay in guest RAM. The event that the
 //! update gives to its callbacks is in guest memory lent for the update (`scratch::lend`, the old
 //! frame's addresses), and the update reads it again after each. `DirtyRpc_Call` lends its
-//! callee's three stack words.
+//! callee's three stack words. A `Request` to the I/O processor is Rust values until it is sent:
+//! the send lends `DirtyRpc_Call` its two stack words, the record and the answer word.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves,
 //! and stale argument registers left for callees that ignore them. Kernel services: none (the
@@ -258,56 +259,64 @@ fn find_client(c: &mut Cpu, module: u64, function: u64) -> Option<(u64, u64)> {
 
 // --- Requests that wait for their answer. ------------------------------------------------------
 
-/// Where most senders keep the answer in their frame.
-pub(crate) const ANSWER: u32 = 0x20;
-
-/// A request to a module on the I/O processor. The sender waits until it completes. Its frame
-/// holds the request record and the two stack words of `DirtyRpc_Call`.
+/// A request to a module on the I/O processor: the client of its module and function, found when
+/// it is made. The sender waits until it completes. Sending lends `DirtyRpc_Call` its two stack
+/// words (the wait flag and where the answer goes) with the request record after them, and for
+/// [`Request::ask`] the answer word after the record.
 pub(crate) struct Request {
-    sp: u32,
-    record: u32,
+    module: u64,
+    function: u64,
+    index: u64,
+    id: u64,
 }
 
 impl Request {
-    /// Where most senders keep the record in their frame.
+    /// The lent memory: the two stack words at `+0` and `+8`, the record, then the answer.
     const RECORD: u32 = 0x10;
+    const ANSWER: u32 = 0x20;
+    const SEND_BYTES: u32 = 0x20;
+    const ASK_BYTES: u32 = 0x30;
 
-    pub(crate) fn new(c: &mut Cpu, sp: u32, module: &[u8; 4], function: &[u8; 4]) -> Self {
-        Self::at(c, sp, Self::RECORD, module, function)
-    }
-
-    pub(crate) fn at(
-        c: &mut Cpu,
-        sp: u32,
-        offset: u32,
-        module: &[u8; 4],
-        function: &[u8; 4],
-    ) -> Self {
+    pub(crate) fn new(c: &mut Cpu, module: &[u8; 4], function: &[u8; 4]) -> Self {
         let [module, function] = [module, function].map(|tag| sx(u32::from_be_bytes(*tag)));
         let (index, id) = find_client(c, module, function).unwrap_or_default();
-        let record = sp.wrapping_add(offset);
-        c.sw(record.wrapping_add(REQ_INDEX), index);
-        c.sw(record.wrapping_add(REQ_SERVER), module);
-        c.sw(record.wrapping_add(REQ_KEY), function);
-        c.sw(record.wrapping_add(REQ_ID), id);
-        Self { sp, record }
+        Self {
+            module,
+            function,
+            index,
+            id,
+        }
     }
 
     /// Send it with `args` in `a1`..`t3`. The answer goes to the word at `answer`, unless that
     /// is 0. Returns what the send returns.
     pub(crate) fn send(&self, c: &mut Cpu, answer: u32, args: [u64; 7]) -> R<u64> {
-        const WAIT: u64 = 1;
-        c.sw(self.sp, WAIT);
-        c.sw(self.sp.wrapping_add(8), sx(answer));
-        let [a1, a2, a3, t0, t1, t2, t3] = args;
-        let record = sx(self.record);
-        call_wide(c, DIRTY_RPC_CALL, [record, a1, a2, a3, t0, t1, t2, t3])
+        lend(c, Self::SEND_BYTES, |c, at| {
+            self.send_from(c, at, answer, args)
+        })
     }
 
-    /// Send it and return its answer, which it writes to the word at `at` in the sender's frame.
-    pub(crate) fn ask(&self, c: &mut Cpu, at: u32, args: [u64; 7]) -> R<u64> {
-        let answer = answer_at(c, at, |c| self.send(c, at, args))?;
-        Ok(sx(u32::from_le_bytes(answer)))
+    /// Send it and return its answer, which it writes to a word lent for it.
+    pub(crate) fn ask(&self, c: &mut Cpu, args: [u64; 7]) -> R<u64> {
+        lend(c, Self::ASK_BYTES, |c, at| {
+            let to = at.wrapping_add(Self::ANSWER);
+            let answer = answer_at(c, to, |c| self.send_from(c, at, to, args))?;
+            Ok(sx(u32::from_le_bytes(answer)))
+        })
+    }
+
+    /// The send from the memory lent at `at` (the callee's `sp`).
+    fn send_from(&self, c: &mut Cpu, at: u32, answer: u32, args: [u64; 7]) -> R<u64> {
+        const WAIT: u64 = 1;
+        let record = at.wrapping_add(Self::RECORD);
+        c.sw(record.wrapping_add(REQ_INDEX), self.index);
+        c.sw(record.wrapping_add(REQ_SERVER), self.module);
+        c.sw(record.wrapping_add(REQ_KEY), self.function);
+        c.sw(record.wrapping_add(REQ_ID), self.id);
+        c.sw(at, WAIT);
+        c.sw(at.wrapping_add(8), sx(answer));
+        let [a1, a2, a3, t0, t1, t2, t3] = args;
+        call_wide(c, DIRTY_RPC_CALL, [sx(record), a1, a2, a3, t0, t1, t2, t3])
     }
 }
 

@@ -28,24 +28,28 @@
 //! - `NetConnShutdown` (0x003f4118): `NetConnDisconnect` called by address, then the
 //!   `netw.dest` request, then the open flag cleared.
 //!
+//! The requests lend their record and answer (`Request`); `NetConnMAC` lends the 16 bytes that
+//! `NetConnStatus` fills (`scratch::lend`).
+//!
 //! Floats: none (the variadic leaf only spills and discards its FP argument registers). Not
 //! reproduced on purpose: cycle charges, stack frames and register saves (apart from the
-//! resumable sleep frame and the old frame sizes kept for the held bodies), stale argument
+//! resumable sleep frame), stale argument
 //! registers for callees that do not read them, and `NetConn_ReturnTrue`'s dead variadic spills.
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::buddyapi_4::{ANSWER, Request, answer_at};
+use crate::buddyapi_4::{Request, answer_at};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::tags::write_text;
 use crate::tags_2::poll;
 use crate::tags_4::seconds_to_calendar;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use crate::waits::advance_to_event;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,11 +87,10 @@ const NET_CONN_HANDLE_GP: u32 = 0x1ab4;
 const NET_CONN_NEXT_IDLE_GP: u32 = 0x1abc;
 
 /// The connection module, and what its requests have in common: the flag for an answer in the
-/// caller's memory, the length for a text, and where the address is in the frame.
+/// caller's memory and the length for a text.
 const NET_CONN: &[u8; 4] = b"netw";
 const ANSWERS_TO: u64 = 5;
 const TEXT: u64 = u64::MAX;
-const ADDRESS_ANSWER: u32 = 0x24;
 
 /// The text of the adapter's address, empty until it is known.
 const NET_CONN_MAC_TEXT: u32 = 0x0045_12e8;
@@ -128,19 +131,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `size` bytes below `sp`, restoring `sp` on success only (the
-/// old prologue/epilogue pair leaves the frame lowered when a callee unwinds).
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// The connection module's handle.
 fn handle(c: &mut Cpu) -> u64 {
     c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_HANDLE_GP))
@@ -157,12 +147,12 @@ fn open_frame(c: &mut Cpu, size: u32) -> u32 {
 /// `void NetTick_Wrapper(void)` (0x3f4198): forward the timer callback to `NetTick` and return
 /// its whole `v0`.
 pub fn net_tick_wrapper(c: &mut Cpu) -> R<u64> {
-    with_frame(c, 0x10, |c, _frame| call_full(c, NET_TICK, [0; 8]))
+    call_full(c, NET_TICK, [0; 8])
 }
 
 /// `void NetTick_Wrapper2(void)` (0x3f4330): the second timer callback, same forward.
 pub fn net_tick_wrapper2(c: &mut Cpu) -> R<u64> {
-    with_frame(c, 0x10, |c, _frame| call_full(c, NET_TICK, [0; 8]))
+    call_full(c, NET_TICK, [0; 8])
 }
 
 // --- NetConnSleep. -----------------------------------------------------------------------------
@@ -230,46 +220,44 @@ fn finish_sleep(c: &mut Cpu, frame: u32) -> R<()> {
 /// RPC replies; then walk the 16 idle callbacks, calling each non-null entry with its argument
 /// and the current `NetTick()` result.
 pub fn net_conn_idle(c: &mut Cpu) -> R<()> {
-    with_frame(c, 0x30, |c, _frame| {
-        let gp = c.g[GP][0] as u32;
-        if c.lw(gp.wrapping_add(NET_CONN_OPEN_GP)) != 0 {
+    let gp = c.g[GP][0] as u32;
+    if c.lw(gp.wrapping_add(NET_CONN_OPEN_GP)) != 0 {
+        let tick = call_full(c, NET_TICK, [0; 8])?;
+        let next = c.lw(gp.wrapping_add(NET_CONN_NEXT_IDLE_GP));
+        let throttle = tick < next;
+        c.g[V0][0] = throttle as u64;
+        if throttle {
+            return Ok(());
+        }
+        let tick2 = call_full(c, NET_TICK, [0; 8])?;
+        let stored = sx((tick2 as u32).wrapping_add(5));
+        c.g[V0][0] = stored;
+        c.sw(gp.wrapping_add(NET_CONN_NEXT_IDLE_GP), stored);
+    }
+    let _ = call_full(c, DIRTY_RPC_PROCESS_REPLIES, [0; 8])?;
+    let mut s0: u32 = NET_CONN_IDLE_CALLBACKS;
+    let mut s1: u64 = (NET_CONN_IDLE_CALLBACK_COUNT - 1) as u64;
+    loop {
+        let ptr = c.lw(s0);
+        c.g[V0][0] = ptr;
+        let active = ptr != 0;
+        s1 = sx((s1 as u32).wrapping_sub(1));
+        if active {
             let tick = call_full(c, NET_TICK, [0; 8])?;
-            let next = c.lw(gp.wrapping_add(NET_CONN_NEXT_IDLE_GP));
-            let throttle = tick < next;
-            c.g[V0][0] = throttle as u64;
-            if throttle {
-                return Ok(());
-            }
-            let tick2 = call_full(c, NET_TICK, [0; 8])?;
-            let stored = sx((tick2 as u32).wrapping_add(5));
-            c.g[V0][0] = stored;
-            c.sw(gp.wrapping_add(NET_CONN_NEXT_IDLE_GP), stored);
+            let target = c.lw(s0) as u32;
+            let argument = c.lw(s0.wrapping_add(4));
+            let _ = call_full(c, target, [argument, tick, 0, 0, 0, 0, 0, 0])?;
         }
-        let _ = call_full(c, DIRTY_RPC_PROCESS_REPLIES, [0; 8])?;
-        let mut s0: u32 = NET_CONN_IDLE_CALLBACKS;
-        let mut s1: u64 = (NET_CONN_IDLE_CALLBACK_COUNT - 1) as u64;
-        loop {
-            let ptr = c.lw(s0);
-            c.g[V0][0] = ptr;
-            let active = ptr != 0;
-            s1 = sx((s1 as u32).wrapping_sub(1));
-            if active {
-                let tick = call_full(c, NET_TICK, [0; 8])?;
-                let target = c.lw(s0) as u32;
-                let argument = c.lw(s0.wrapping_add(4));
-                let _ = call_full(c, target, [argument, tick, 0, 0, 0, 0, 0, 0])?;
-            }
-            let more = (s1 as i64) >= 0;
-            s0 = sx(s0.wrapping_add(8)) as u32;
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, NET_CONN_IDLE_HEAD);
-            }
+        let more = (s1 as i64) >= 0;
+        s0 = sx(s0.wrapping_add(8)) as u32;
+        if !more {
+            break;
         }
-        Ok(())
-    })
+        if event_due(c) {
+            deliver_event_here(c, NET_CONN_IDLE_HEAD);
+        }
+    }
+    Ok(())
 }
 
 // --- NetConn_ReturnTrue. -----------------------------------------------------------------------
@@ -286,38 +274,36 @@ pub fn net_conn_return_true() -> u64 {
 /// read after the old body's 15-cycle prologue/loop charge (`cycles + 15`; retry rounds add the
 /// old 11/15-cycle loop charges).
 pub fn net_tick(c: &mut Cpu) -> R<u64> {
-    with_frame(c, 0x30, |c, _frame| {
-        let mut skew = NET_TICK_COUNT_SKEW;
-        loop {
-            let count_sample = c.lw(DIRTY_RPC_STATE.wrapping_add(NET_TICK_COUNT));
-            let epoch_sample = c.ld(DIRTY_RPC_STATE.wrapping_add(NET_TICK_EPOCH));
-            let sample = c.now().wrapping_add(skew) as u32;
-            let reload_count = c.lw(DIRTY_RPC_STATE.wrapping_add(NET_TICK_COUNT));
-            if count_sample != reload_count {
-                if event_due(c) {
-                    deliver_event_here(c, NET_TICK_RETRY_HEAD);
-                }
-                skew = skew.wrapping_add(NET_TICK_COUNT_RETRY_SKEW);
-                continue;
+    let mut skew = NET_TICK_COUNT_SKEW;
+    loop {
+        let count_sample = c.lw(DIRTY_RPC_STATE.wrapping_add(NET_TICK_COUNT));
+        let epoch_sample = c.ld(DIRTY_RPC_STATE.wrapping_add(NET_TICK_EPOCH));
+        let sample = c.now().wrapping_add(skew) as u32;
+        let reload_count = c.lw(DIRTY_RPC_STATE.wrapping_add(NET_TICK_COUNT));
+        if count_sample != reload_count {
+            if event_due(c) {
+                deliver_event_here(c, NET_TICK_RETRY_HEAD);
             }
-            let reload_epoch = c.ld(DIRTY_RPC_STATE.wrapping_add(NET_TICK_EPOCH));
-            if epoch_sample != reload_epoch {
-                if event_due(c) {
-                    deliver_event_here(c, NET_TICK_RETRY_HEAD);
-                }
-                skew = skew.wrapping_add(NET_TICK_EPOCH_RETRY_SKEW);
-                continue;
-            }
-            let diff = sample.wrapping_sub(count_sample as u32);
-            let elapsed = epoch_sample.wrapping_add(u64::from(diff));
-            let divided = call_full(
-                c,
-                UDIVDI3,
-                [elapsed, NET_TICK_MILLISECOND_CYCLES, 0, 0, 0, 0, 0, 0],
-            )?;
-            return Ok(sx(divided as u32));
+            skew = skew.wrapping_add(NET_TICK_COUNT_RETRY_SKEW);
+            continue;
         }
-    })
+        let reload_epoch = c.ld(DIRTY_RPC_STATE.wrapping_add(NET_TICK_EPOCH));
+        if epoch_sample != reload_epoch {
+            if event_due(c) {
+                deliver_event_here(c, NET_TICK_RETRY_HEAD);
+            }
+            skew = skew.wrapping_add(NET_TICK_EPOCH_RETRY_SKEW);
+            continue;
+        }
+        let diff = sample.wrapping_sub(count_sample as u32);
+        let elapsed = epoch_sample.wrapping_add(u64::from(diff));
+        let divided = call_full(
+            c,
+            UDIVDI3,
+            [elapsed, NET_TICK_MILLISECOND_CYCLES, 0, 0, 0, 0, 0, 0],
+        )?;
+        return Ok(sx(divided as u32));
+    }
 }
 
 // --- Lobby_MemAlloc / Lobby_MemFree. -----------------------------------------------------------
@@ -326,33 +312,29 @@ pub fn net_tick(c: &mut Cpu) -> R<u64> {
 /// heap (`operator new` with tag `0x004a2f28`, heap `0x20000000`, flags 0); returns the callee's
 /// whole `v0`.
 pub fn lobby_mem_alloc(c: &mut Cpu, size: u64) -> R<u64> {
-    with_frame(c, 0x10, |c, _frame| {
-        call_full(
-            c,
-            OPERATOR_NEW_NAMED,
-            [
-                size,
-                LOBBY_ALLOC_TAG as u64,
-                LOBBY_ALLOC_HEAP,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )
-    })
+    call_full(
+        c,
+        OPERATOR_NEW_NAMED,
+        [
+            size,
+            LOBBY_ALLOC_TAG as u64,
+            LOBBY_ALLOC_HEAP,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )
 }
 
 /// `void Lobby_MemFree(void* ptr)` (0x259210): release a lobby-heap block, ignoring null. Leaves
 /// `v0` as the callee's whole answer for a non-null block and untouched for null.
 pub fn lobby_mem_free(c: &mut Cpu, ptr: u64) -> R<()> {
-    with_frame(c, 0x10, |c, _frame| {
-        if ptr != 0 {
-            let _ = call_full(c, EA_MEM_FREE, [ptr, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        Ok(())
-    })
+    if ptr != 0 {
+        let _ = call_full(c, EA_MEM_FREE, [ptr, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
 }
 
 // --- Lobby_HashStrCmpNoCase. -------------------------------------------------------------------
@@ -410,40 +392,34 @@ pub fn lobby_hash_str_cmp_no_case(c: &mut Cpu, a: u32, b: u32) -> u32 {
 pub fn net_conn_startup(c: &mut Cpu, options: u64) -> R<u64> {
     /// The module checks it ("1731").
     const VERSION: u64 = 0x3137_3331;
-    request_frame(c, 0x50, |c, sp| {
-        let gp = c.g[GP][0] as u32;
-        if c.lw(gp.wrapping_add(NET_CONN_OPEN_GP)) != 0 {
-            return Ok(u64::MAX);
-        }
-        if call_wide(c, DIRTY_RPC_IS_STARTED, [])? as i64 <= 0 {
-            call_wide(c, DIRTY_RPC_STARTUP, [0])?;
-            call_wide(c, DIRTY_RPC_INIT_IOP, [])?;
-        }
-        let args = [1, 0, VERSION, options, TEXT, 0, 0];
-        let handle = gp.wrapping_add(NET_CONN_HANDLE_GP);
-        Request::new(c, sp, NET_CONN, b"crea").send(c, handle, args)?;
-        c.sw(gp.wrapping_add(NET_CONN_OPEN_GP), 1);
-        Ok(0)
-    })
+    let gp = c.g[GP][0] as u32;
+    if c.lw(gp.wrapping_add(NET_CONN_OPEN_GP)) != 0 {
+        return Ok(u64::MAX);
+    }
+    if call_wide(c, DIRTY_RPC_IS_STARTED, [])? as i64 <= 0 {
+        call_wide(c, DIRTY_RPC_STARTUP, [0])?;
+        call_wide(c, DIRTY_RPC_INIT_IOP, [])?;
+    }
+    let args = [1, 0, VERSION, options, TEXT, 0, 0];
+    let handle = gp.wrapping_add(NET_CONN_HANDLE_GP);
+    Request::new(c, NET_CONN, b"crea").send(c, handle, args)?;
+    c.sw(gp.wrapping_add(NET_CONN_OPEN_GP), 1);
+    Ok(0)
 }
 
 /// `int NetConnQuery(const char* device, NetConfigRec* list, int count)` (0x3f3bc8): list the
 /// stored network configurations; returns how many there are.
 pub fn net_conn_query(c: &mut Cpu, device: u64, list: u64, count: u64) -> R<u64> {
     const RECORD_SHIFT: u32 = 8;
-    request_frame(c, 0x70, |c, sp| {
-        let bytes = sx((count as u32) << RECORD_SHIFT);
-        let args = [ANSWERS_TO, handle(c), 0, device, TEXT, list, bytes];
-        Request::new(c, sp, NET_CONN, b"list").ask(c, sp.wrapping_add(ANSWER), args)
-    })
+    let bytes = sx((count as u32) << RECORD_SHIFT);
+    let args = [ANSWERS_TO, handle(c), 0, device, TEXT, list, bytes];
+    Request::new(c, NET_CONN, b"list").ask(c, args)
 }
 
 /// `int NetConnConnect(const char* conn)` (0x3f3c50): connect with this configuration.
 pub fn net_conn_connect(c: &mut Cpu, conn: u64) -> R<u64> {
-    request_frame(c, 0x50, |c, sp| {
-        let args = [1, handle(c), 0, conn, TEXT, 0, 0];
-        Request::new(c, sp, NET_CONN, b"star").ask(c, sp.wrapping_add(ANSWER), args)
-    })
+    let args = [1, handle(c), 0, conn, TEXT, 0, 0];
+    Request::new(c, NET_CONN, b"star").ask(c, args)
 }
 
 // --- NetConnStatus. ----------------------------------------------------------------------------
@@ -458,35 +434,32 @@ pub fn net_conn_connect(c: &mut Cpu, conn: u64) -> R<u64> {
 pub fn net_conn_status(c: &mut Cpu, kind: u64, data: u64, size: u64) -> R<u64> {
     const BROADBAND: u64 = 1 << 2;
     let name = u32::try_from(kind).map_or([0; 4], u32::to_be_bytes);
-    request_frame(c, 0x80, |c, sp| {
-        let handle = handle(c);
-        let ask = |c: &mut Cpu, flags: u64, tag: &[u8; 4], [data, size]: [u64; 2]| {
-            let tag = u32::from_be_bytes(*tag).into();
-            let args = [flags, handle, tag, 0, 0, data, size];
-            Request::new(c, sp, NET_CONN, b"stat").ask(c, sp.wrapping_add(ANSWER), args)
-        };
-        Ok(match &name {
-            b"open" => c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_OPEN_GP)),
-            b"onln" => (ask(c, 1, b"host", [0; 2])? != 0).into(),
-            b"conn" => ask(c, ANSWERS_TO, b"conn", [data, size])?,
-            b"host" | b"addr" => {
-                let args = [1, handle, kind, 0, 0, 0, 0];
-                let at = sp.wrapping_add(ADDRESS_ANSWER);
-                Request::new(c, sp, NET_CONN, b"stat").ask(c, at, args)?
-            }
-            b"macx" => {
-                let args = [ANSWERS_TO, handle, kind, 0, 0, data, size];
-                Request::new(c, sp, NET_CONN, b"stat").send(c, 0, args)?;
-                0
-            }
-            b"bbnd" => {
-                let kind = ask(c, 1, b"type", [data, size])?;
-                poll(c, NET_CONN_STATUS_HEAD);
-                (kind & BROADBAND != 0).into()
-            }
-            b"type" => ask(c, 1, b"type", [data, size])?,
-            _ => u64::MAX,
-        })
+    let handle = handle(c);
+    let ask = |c: &mut Cpu, flags: u64, tag: &[u8; 4], [data, size]: [u64; 2]| {
+        let tag = u32::from_be_bytes(*tag).into();
+        let args = [flags, handle, tag, 0, 0, data, size];
+        Request::new(c, NET_CONN, b"stat").ask(c, args)
+    };
+    Ok(match &name {
+        b"open" => c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_OPEN_GP)),
+        b"onln" => (ask(c, 1, b"host", [0; 2])? != 0).into(),
+        b"conn" => ask(c, ANSWERS_TO, b"conn", [data, size])?,
+        b"host" | b"addr" => {
+            let args = [1, handle, kind, 0, 0, 0, 0];
+            Request::new(c, NET_CONN, b"stat").ask(c, args)?
+        }
+        b"macx" => {
+            let args = [ANSWERS_TO, handle, kind, 0, 0, data, size];
+            Request::new(c, NET_CONN, b"stat").send(c, 0, args)?;
+            0
+        }
+        b"bbnd" => {
+            let kind = ask(c, 1, b"type", [data, size])?;
+            poll(c, NET_CONN_STATUS_HEAD);
+            (kind & BROADBAND != 0).into()
+        }
+        b"type" => ask(c, 1, b"type", [data, size])?,
+        _ => u64::MAX,
     })
 }
 
@@ -498,10 +471,11 @@ pub fn net_conn_status(c: &mut Cpu, kind: u64, data: u64, size: u64) -> R<u64> {
 pub fn net_conn_mac(c: &mut Cpu) -> R<u64> {
     const SIZE: usize = 0x10;
     if c.lb(NET_CONN_MAC_TEXT) == 0 {
-        let answer: [u8; SIZE] = request_frame(c, 0x50, |c, sp| {
-            answer_at(c, sp, |c| {
+        // `NetConnStatus` fills the lent bytes.
+        let answer: [u8; SIZE] = lend(c, SIZE as u32, |c, at| {
+            answer_at(c, at, |c| {
                 let kind = u32::from_be_bytes(*b"macx").into();
-                call_wide(c, NET_CONN_STATUS, [kind, sx(sp), SIZE as u64])
+                call_wide(c, NET_CONN_STATUS, [kind, sx(at), SIZE as u64])
             })
         })?;
         let digits = answer[..6].iter().map(|byte| format!("{byte:02x}"));
@@ -515,11 +489,9 @@ pub fn net_conn_mac(c: &mut Cpu) -> R<u64> {
 
 /// `int NetConnDisconnect(void)` (0x3f40b8): close the connection; returns 0.
 pub fn net_conn_disconnect(c: &mut Cpu) -> R<u64> {
-    request_frame(c, 0x30, |c, sp| {
-        let args = [1, handle(c), 0, 0, 0, 0, 0];
-        Request::new(c, sp, NET_CONN, b"shut").send(c, 0, args)?;
-        Ok(0)
-    })
+    let args = [1, handle(c), 0, 0, 0, 0, 0];
+    Request::new(c, NET_CONN, b"shut").send(c, 0, args)?;
+    Ok(0)
 }
 
 // --- NetConnShutdown. --------------------------------------------------------------------------
@@ -527,17 +499,15 @@ pub fn net_conn_disconnect(c: &mut Cpu) -> R<u64> {
 /// `int NetConnShutdown(void)` (0x3f4118): -1 when the connection layer is not open; otherwise
 /// disconnect (by address), send `netw.dest` and clear the open flag; returns 0.
 pub fn net_conn_shutdown(c: &mut Cpu) -> R<u64> {
-    request_frame(c, 0x30, |c, sp| {
-        let open = (c.g[GP][0] as u32).wrapping_add(NET_CONN_OPEN_GP);
-        if c.lw(open) == 0 {
-            return Ok(u64::MAX);
-        }
-        call_wide(c, NET_CONN_DISCONNECT, [0; 8])?;
-        let args = [1, handle(c), 0, 0, 0, 0, 0];
-        Request::new(c, sp, NET_CONN, b"dest").send(c, 0, args)?;
-        c.sw(open, 0);
-        Ok(0)
-    })
+    let open = (c.g[GP][0] as u32).wrapping_add(NET_CONN_OPEN_GP);
+    if c.lw(open) == 0 {
+        return Ok(u64::MAX);
+    }
+    call_wide(c, NET_CONN_DISCONNECT, [0; 8])?;
+    let args = [1, handle(c), 0, 0, 0, 0, 0];
+    Request::new(c, NET_CONN, b"dest").send(c, 0, args)?;
+    c.sw(open, 0);
+    Ok(0)
 }
 
 // --- ds_timetosecs. ----------------------------------------------------------------------------
